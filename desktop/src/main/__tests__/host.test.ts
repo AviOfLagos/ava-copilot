@@ -1,0 +1,196 @@
+import { describe, expect, it } from 'vitest';
+import { BrainHost, commandFromPlist, CRASHES_MAX, hostLine, LAUNCH_AGENT_LABEL } from '../host';
+import type { BrainCommand, ChildLike, HostState } from '../host';
+
+// Stand-ins only: no launchctl, no Ava Brain, no files of his are touched
+const HOME = '/Users/test';
+const APP = '/Users/test/Library/Application Support/Ava';
+const PLIST = `${HOME}/Library/LaunchAgents/${LAUNCH_AGENT_LABEL}.plist`;
+const PLIST_JSON = JSON.stringify({
+  Label: LAUNCH_AGENT_LABEL,
+  ProgramArguments: [
+    '/brain/Ava Brain.app/Contents/MacOS/ava-brain',
+    '/opt/homebrew/bin/node',
+    '/repo/companion/dist/nex-brain.mjs',
+    'start',
+  ],
+  WorkingDirectory: '/repo/companion',
+  EnvironmentVariables: { EVE_TELEMETRY_DISABLED: '1', PATH: '/usr/bin:/bin' },
+  StandardOutPath: `${HOME}/Library/Logs/Avi Brain/brain.log`,
+});
+
+class FakeChild implements ChildLike {
+  static next = 100;
+  pid = FakeChild.next++;
+  killed: NodeJS.Signals[] = [];
+  private listeners: ((code: number | null, signal: NodeJS.Signals | null) => void)[] = [];
+  kill(signal: NodeJS.Signals) {
+    this.killed.push(signal);
+    if (signal === 'SIGTERM') this.exit();
+    return true;
+  }
+  on(_event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void) {
+    this.listeners.push(listener);
+    return this;
+  }
+  exit() {
+    for (const listener of [...this.listeners]) listener(0, null);
+  }
+}
+
+function setup(options: { plist?: boolean; loaded?: boolean; answers?: boolean; record?: string } = {}) {
+  const files = new Map<string, string>();
+  if (options.plist ?? true) files.set(PLIST, '<plist/>');
+  if (options.record) files.set(`${APP}/brain-host.json`, options.record);
+  let loaded = options.loaded ?? true;
+  let answers = options.answers ?? false;
+  const calls: string[] = [];
+  const children: FakeChild[] = [];
+  const spawned: BrainCommand[] = [];
+  const states: HostState[] = [];
+  const timers: (() => void)[] = [];
+  const login: boolean[] = [];
+  let now = 0;
+  const host = new BrainHost({
+    home: HOME,
+    uid: 501,
+    appData: APP,
+    exec: async (command, args) => {
+      calls.push([command, ...args].join(' '));
+      if (command === '/usr/bin/plutil')
+        return files.has(args.at(-1)!) ? { code: 0, stdout: PLIST_JSON } : { code: 1, stdout: '' };
+      if (args[0] === 'print') return { code: loaded ? 0 : 1, stdout: '' };
+      if (args[0] === 'bootout') loaded = false;
+      if (args[0] === 'bootstrap') loaded = true;
+      return { code: 0, stdout: '' };
+    },
+    spawn: command => {
+      spawned.push(command);
+      const child = new FakeChild();
+      children.push(child);
+      return child;
+    },
+    readFile: async path => files.get(path) ?? null,
+    writeFile: async (path, text) => void files.set(path, text),
+    rename: async (from, to) => {
+      files.set(to, files.get(from)!);
+      files.delete(from);
+    },
+    answers: async () => answers,
+    loginItem: open => login.push(open),
+    onState: state => states.push(state),
+    now: () => now,
+    sleep: async () => undefined,
+    setTimer: run => timers.push(run),
+    clearTimer: () => undefined,
+  });
+  return {
+    host,
+    files,
+    calls,
+    children,
+    spawned,
+    states,
+    timers,
+    login,
+    setAnswers: (value: boolean) => (answers = value),
+    tick: (ms: number) => (now += ms),
+  };
+}
+
+describe('commandFromPlist', () => {
+  it('reads how the LaunchAgent starts Ava Brain', () => {
+    expect(commandFromPlist(PLIST_JSON)).toEqual({
+      program: '/brain/Ava Brain.app/Contents/MacOS/ava-brain',
+      args: ['/opt/homebrew/bin/node', '/repo/companion/dist/nex-brain.mjs', 'start'],
+      cwd: '/repo/companion',
+      env: { EVE_TELEMETRY_DISABLED: '1', PATH: '/usr/bin:/bin' },
+      log: `${HOME}/Library/Logs/Avi Brain/brain.log`,
+    });
+    expect(commandFromPlist('not json')).toBeNull();
+    expect(commandFromPlist(JSON.stringify({ ProgramArguments: ['node', 'x'] }))).toBeNull();
+  });
+});
+
+describe('BrainHost', () => {
+  it('takes Ava Brain over from the LaunchAgent once, keeping its plist aside', async () => {
+    const test = setup();
+    await test.host.start();
+    expect(test.calls).toContain(`/bin/launchctl bootout gui/501/${LAUNCH_AGENT_LABEL}`);
+    expect(test.files.has(PLIST)).toBe(false);
+    expect(test.files.has(`${APP}/${LAUNCH_AGENT_LABEL}.plist.kept-by-ava`)).toBe(true);
+    expect(test.spawned[0].args.at(-1)).toBe('start');
+    expect(test.login).toEqual([true]);
+    expect(test.host.current()).toMatchObject({ kind: 'running' });
+    expect(hostLine(test.host.current())).toBe('Ava Brain: running');
+
+    // Next start: the command is remembered, the plist stays aside
+    await test.host.stop();
+    await test.host.start();
+    expect(test.spawned).toHaveLength(2);
+  });
+
+  it('never starts a second Ava Brain while one answers', async () => {
+    const test = setup({ answers: true, loaded: false });
+    await test.host.start();
+    expect(test.spawned).toEqual([]);
+    expect(test.host.current()).toEqual({ kind: 'elsewhere' });
+    // When that one goes, the app runs it
+    test.setAnswers(false);
+    test.timers.shift()!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(test.spawned).toHaveLength(1);
+  });
+
+  it('starts it again when it stops, and gives up after five stops in two minutes', async () => {
+    const test = setup();
+    await test.host.start();
+    for (let index = 1; index < CRASHES_MAX; index += 1) {
+      test.children.at(-1)!.exit();
+      expect(test.host.current().kind).toBe('restarting');
+      test.timers.shift()!();
+      await Promise.resolve();
+      await Promise.resolve();
+      test.tick(1000);
+    }
+    expect(test.spawned).toHaveLength(CRASHES_MAX);
+    test.children.at(-1)!.exit();
+    expect(test.host.current().kind).toBe('failed');
+    // His click starts it again
+    await test.host.restart();
+    expect(test.spawned).toHaveLength(CRASHES_MAX + 1);
+  });
+
+  it('stops Ava Brain with the app, and does not start it again', async () => {
+    const test = setup();
+    await test.host.start();
+    await test.host.stop();
+    expect(test.children[0].killed).toEqual(['SIGTERM']);
+    expect(test.timers).toEqual([]);
+  });
+
+  it('gives Ava Brain back to the LaunchAgent, and takes it again on his click', async () => {
+    const test = setup();
+    await test.host.start();
+    await test.host.giveBack();
+    expect(test.files.has(PLIST)).toBe(true);
+    expect(test.calls.at(-1)).toBe(`/bin/launchctl bootstrap gui/501 ${PLIST}`);
+    expect(test.host.current()).toEqual({ kind: 'launchagent' });
+    // The app's next start leaves it to the LaunchAgent
+    const spawned = test.spawned.length;
+    await test.host.start();
+    expect(test.spawned).toHaveLength(spawned);
+    await test.host.takeBack();
+    expect(test.files.has(PLIST)).toBe(false);
+    expect(test.spawned).toHaveLength(spawned + 1);
+  });
+
+  it('says plainly when Ava Brain is not installed', async () => {
+    const test = setup({ plist: false, loaded: false });
+    await test.host.start();
+    expect(test.host.current()).toMatchObject({ kind: 'missing' });
+    expect(test.spawned).toEqual([]);
+    expect(test.login).toEqual([]);
+  });
+});
