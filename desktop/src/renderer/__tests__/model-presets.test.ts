@@ -32,6 +32,8 @@ describe('checkModelSet (main process)', () => {
   it('refuses anything else from the window', () => {
     expect(checkModelSet({ ...model, extra: 1 }, undefined)).toBeNull();
     expect(checkModelSet({ ...model, baseUrl: 'file:///etc/passwd' }, undefined)).toBeNull();
+    expect(checkModelSet({ ...model, baseUrl: 'http://example.com/v1' }, undefined)).toBeNull();
+    expect(checkModelSet({ ...model, baseUrl: 'http://127.0.0.1:11434/v1' }, undefined)).not.toBeNull();
     expect(checkModelSet(model, 'sk with space')).toBeNull();
     expect(checkModelSet(model, 42)).toBeNull();
     expect(checkModelSet('x', undefined)).toBeNull();

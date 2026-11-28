@@ -3,7 +3,8 @@ import { generateText, stepCountIs } from 'ai';
 import type { LanguageModel, ModelMessage } from 'ai';
 import type { AssistantModel } from '@protocol';
 import { assistantModelSchema } from '@protocol';
-import { fail } from '../errors';
+import { AppError, fail } from '../errors';
+import { redact } from '../log';
 import type { KeyStore } from '../workflows/keys';
 import type { Capabilities } from './capabilities/capability';
 import type { AvaStore } from './store';
@@ -67,8 +68,13 @@ export class Assistant {
     const raw = this.deps.store.setting(MODEL_SETTING);
     let model: AssistantModel | null = null;
     if (raw) {
-      const parsed = assistantModelSchema.safeParse(JSON.parse(raw));
-      model = parsed.success ? parsed.data : null;
+      try {
+        const parsed = assistantModelSchema.safeParse(JSON.parse(raw));
+        model = parsed.success ? parsed.data : null;
+      } catch {
+        // A broken row reads as no model: the chat falls back to the browser rather than Ava Brain failing
+        model = null;
+      }
     }
     return { model, keySet: this.deps.store.setting(KEY_SETTING) === '1' };
   }
@@ -79,9 +85,21 @@ export class Assistant {
     return Boolean(model) && (keySet || isLocal(model!.baseUrl));
   }
 
-  /** His click in the app's Settings. The key goes to the Keychain only; an empty key keeps the one set before. */
+  /**
+   * His click in the app's Settings. The key goes to the Keychain only. An empty key keeps the one set before only
+   * for the same address: a key is never sent anywhere but where he typed it for.
+   */
   async setModel(model: AssistantModel, key: string | null): Promise<void> {
     const parsed = assistantModelSchema.parse(model);
+    const url = new URL(parsed.baseUrl);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal(parsed.baseUrl))) {
+      fail('invalid', 'Use https:// for a model that is not on this Mac.');
+    }
+    const before = this.model().model;
+    if (!key && (!before || new URL(before.baseUrl).origin !== url.origin)) {
+      await this.deps.keys.delete(MODEL_KEY_REF);
+      this.deps.store.setSetting(KEY_SETTING, null);
+    }
     if (key) {
       await this.deps.keys.set(MODEL_KEY_REF, key, true);
       this.deps.store.setSetting(KEY_SETTING, '1');
@@ -107,8 +125,11 @@ export class Assistant {
     );
   }
 
-  /** One turn: his words in, Ava's answer out (also kept in the conversation). Turns of one conversation wait in line. */
-  answer(conversation: string, text: string, signal: AbortSignal = AbortSignal.timeout(TURN_MS)): Promise<string> {
+  /**
+   * One turn: his words in, Ava's answer out (both kept in the conversation once it answered). Turns of one
+   * conversation wait in line; each has TURN_MS from when it starts, not from when it was asked.
+   */
+  answer(conversation: string, text: string, signal?: AbortSignal): Promise<string> {
     const before = this.busy.get(conversation) ?? Promise.resolve();
     const turn = before.catch(() => undefined).then(() => this.turn(conversation, text, signal));
     this.busy.set(conversation, turn);
@@ -120,11 +141,20 @@ export class Assistant {
     return turn;
   }
 
-  private async turn(conversation: string, text: string, signal: AbortSignal): Promise<string> {
+  private async turn(conversation: string, text: string, caller?: AbortSignal): Promise<string> {
+    const signal = caller ? AbortSignal.any([caller, AbortSignal.timeout(TURN_MS)]) : AbortSignal.timeout(TURN_MS);
     const model = await this.languageModel();
     const history = this.deps.store.history(conversation);
-    this.deps.store.add(conversation, { role: 'user', text, at: this.now() });
-    const state: TurnState = { conversation, tainted: false, signal };
+    const asked = this.now();
+    const state: TurnState = {
+      conversation,
+      userText: text,
+      // What was said after outside content earlier in the chat may carry its words
+      tainted: history.some(message => message.tainted),
+      readWeb: false,
+      readPrivate: false,
+      signal,
+    };
     const capabilities = this.deps.capabilities.list().map(item => ({
       label: item.label,
       tool: item.tool.name,
@@ -157,9 +187,27 @@ export class Assistant {
       abortSignal: signal,
     });
     const answer = result.text.trim() || 'I could not put an answer together. Try asking another way.';
-    this.deps.store.add(conversation, { role: 'assistant', text: answer, at: this.now() });
+    this.deps.store.add(conversation, { role: 'user', text, at: asked });
+    this.deps.store.add(conversation, { role: 'assistant', text: answer, at: this.now(), tainted: state.tainted });
     return answer;
   }
+}
+
+/** A failed turn in plain words for the window, never a provider's raw message (it may echo a key or an account). */
+export function plainTurnError(error: unknown): string {
+  if (AppError.isInstance(error)) return (error as Error).message;
+  const err = error as { name?: string; statusCode?: number; message?: string; lastError?: unknown };
+  const inner = (err?.name === 'AI_RetryError' && err.lastError ? err.lastError : err) as typeof err;
+  if (inner?.name === 'AbortError' || inner?.name === 'TimeoutError') return 'Ava took too long on this and stopped.';
+  const status = inner?.statusCode;
+  if (status === 401 || status === 403) return 'The model refused the key. Set it again in Settings.';
+  if (status === 404) return 'The model was not found at that address. Check the model name in Settings.';
+  if (status === 429) return 'The model’s provider says too many requests. Try again in a minute.';
+  if (status && status >= 500) return 'The model’s provider had a problem. Try again soon.';
+  if (inner?.name === 'AI_APICallError' || /fetch failed|ECONNREFUSED|ENOTFOUND/i.test(inner?.message ?? '')) {
+    return 'Ava could not reach the model. Check the address in Settings and the connection.';
+  }
+  return `Ava could not answer: ${redact(String(inner?.message ?? 'unknown error')).slice(0, 200)}`;
 }
 
 function isLocal(baseUrl: string): boolean {

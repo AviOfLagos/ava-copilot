@@ -71,3 +71,12 @@ export function modelFromForm(form: { provider: string; baseUrl: string; model: 
   }
   return { provider: form.provider, baseUrl, model };
 }
+
+/** The address's origin, or '' when it is not one. */
+export function originOf(baseUrl: string): string {
+  try {
+    return new URL(baseUrl.trim()).origin;
+  } catch {
+    return '';
+  }
+}

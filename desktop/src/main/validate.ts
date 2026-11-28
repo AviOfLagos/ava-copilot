@@ -41,6 +41,9 @@ export function checkModelSet(model: unknown, key: unknown): { model: AssistantM
   if (model === null) return { model: null };
   const parsed = assistantModelSchema.strict().safeParse(model);
   if (!parsed.success) return null;
-  if (!/^https?:$/.test(new URL(parsed.data.baseUrl).protocol)) return null;
+  const url = new URL(parsed.data.baseUrl);
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  // The key never goes in the clear: http only to a model on this Mac
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) return null;
   return { model: parsed.data, key: words };
 }

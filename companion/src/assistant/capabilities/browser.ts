@@ -12,11 +12,15 @@ import type { Capability, CapabilityResult } from './capability';
 
 export const BROWSER_SEEN_MS = 15_000;
 export const BROWSER_TASK_MS = 5 * 60_000;
+// A task handed over this long ago goes again: the pull's reply may not have arrived. The browser runs each id once
+export const BROWSER_RESEND_MS = 20_000;
 const TASKS_MAX = 10;
+const CANCELLED_MAX = 50;
 
 interface Waiting {
   task: BrowserTask;
-  taken: boolean;
+  // When it was last handed over; 0 while not yet
+  takenAt: number;
   resolve: (result: CapabilityResult) => void;
 }
 
@@ -32,30 +36,41 @@ const input = z.object({
 export class BrowserHands {
   private seenAt = 0;
   private readonly waiting = new Map<string, Waiting>();
+  private cancelled: string[] = [];
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /** `onWaiting`: a task's chat waits for his click in the Ava panel (the conversation, and what for). */
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly onWaiting: (conversation: string, what: string) => void = () => undefined,
+  ) {}
 
   connected(): boolean {
     return this.seenAt > 0 && this.now() - this.seenAt < BROWSER_SEEN_MS;
   }
 
-  /** The extension's pull: the tasks not yet taken, which it now owns. */
-  pull(): BrowserTask[] {
+  /** The extension's pull: tasks not handed over yet (or long enough ago to go again), and those to stop. */
+  pull(): { tasks: BrowserTask[]; cancelled: string[] } {
     this.seenAt = this.now();
     const tasks: BrowserTask[] = [];
     for (const item of this.waiting.values()) {
-      if (item.taken) continue;
-      item.taken = true;
+      if (item.takenAt && this.now() - item.takenAt < BROWSER_RESEND_MS) continue;
+      item.takenAt = this.now();
       tasks.push(item.task);
     }
-    return tasks;
+    const cancelled = this.cancelled;
+    this.cancelled = [];
+    return { tasks, cancelled };
   }
 
   /** The extension's answer to one task. False when no task waits under that id (it ended or Ava Brain restarted). */
-  done(id: string, result: CapabilityResult): boolean {
+  done(id: string, result: CapabilityResult & { waiting?: boolean }): boolean {
     this.seenAt = this.now();
     const item = this.waiting.get(id);
     if (!item) return false;
+    if (result.waiting) {
+      this.onWaiting(item.task.conversation, result.answer);
+      return true;
+    }
     this.waiting.delete(id);
     item.resolve({ ok: result.ok, answer: result.answer });
     return true;
@@ -67,10 +82,21 @@ export class BrowserHands {
     }
     const id = `bt_${randomBytes(9).toString('base64url')}`;
     return new Promise(resolve => {
-      this.waiting.set(id, { task: { id, task: text, conversation, at: this.now() }, taken: false, resolve });
-      signal.addEventListener('abort', () => {
-        if (this.waiting.delete(id)) resolve({ ok: false, answer: 'The browser task was stopped before it answered.' });
+      const stop = () => {
+        if (!this.waiting.delete(id)) return;
+        // The browser stops its chat at the next pull, rather than going on after Ava told him it failed
+        this.cancelled = [...this.cancelled, id].slice(-CANCELLED_MAX);
+        resolve({ ok: false, answer: 'The browser task was stopped before it answered.' });
+      };
+      this.waiting.set(id, {
+        task: { id, task: text, conversation, at: this.now() },
+        takenAt: 0,
+        resolve: result => {
+          signal.removeEventListener('abort', stop);
+          resolve(result);
+        },
       });
+      signal.addEventListener('abort', stop, { once: true });
     });
   }
 

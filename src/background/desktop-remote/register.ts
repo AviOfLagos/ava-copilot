@@ -62,9 +62,14 @@ const handsStorage = createStorage<HandsState>('browser-hands-state', DEFAULT_HA
 });
 
 export const browserHands = new BrowserHandsWorker({
-  pull: async () => (await companionClient.browserPull()).tasks,
+  pull: async () => {
+    const reply = await companionClient.browserPull();
+    return { tasks: reply.tasks, cancelled: reply.cancelled };
+  },
   done: request => companionClient.browserDone(request),
-  startTask: text => services().threads.send({ threadId: null, text, origin: 'desktop' }),
+  startTask: text => services().threads.send({ threadId: null, text, origin: 'brain' }),
+  stopTask: threadId => services().threads.cancel(threadId),
+  getThread: id => threadStore.get(id),
   messages: id => threadStore.messages(id),
   getState: async () => ({ ...DEFAULT_HANDS_STATE, ...(await handsStorage.get()) }),
   setState: state => handsStorage.set(state),
@@ -179,11 +184,17 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 
 db.threads.hook('updating', (changes: Partial<ThreadRecord>, _key, before: ThreadRecord) => {
-  if (!changes.status || before.origin !== 'desktop') return;
+  if (!changes.status) return;
+  if (before.origin === 'brain') {
+    setTimeout(() => {
+      void browserHands
+        .onThreadUpdate(before, changes)
+        .catch(error => logger.warning('Browser task answer not sent', error));
+    });
+    return;
+  }
+  if (before.origin !== 'desktop') return;
   setTimeout(() => {
     void desktopBridge.onThreadUpdate(before, changes).catch(error => logger.warning('Desktop answer not sent', error));
-    void browserHands
-      .onThreadUpdate(before, changes)
-      .catch(error => logger.warning('Browser task answer not sent', error));
   });
 });

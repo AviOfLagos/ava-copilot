@@ -1,31 +1,41 @@
 import type { ThreadMessage, ThreadRecord } from '@extension/storage';
+import { BROWSER_ANSWER_MAX } from '@src/shared/lib/protocol/companion';
 import type { BrowserTask } from '@src/shared/lib/protocol/companion';
 import { answerOf } from '../whatsapp-remote/bridge';
-import { plainOutside } from '../whatsapp-remote/format';
+import { describeRequest, plainOutside } from '../whatsapp-remote/format';
 
 /**
  * The browser as Ava Brain's hands (docs/desktop-app.md §7.3, D7a): Ava's own loop runs in Ava Brain, and a task that
- * needs a page comes here. Each task runs as a chat of its own (origin 'desktop': every step that sends, posts or
- * deletes still asks in the panel through `reviewAction`) and its answer goes back. Pulling is what tells Ava Brain the
- * browser is connected. Everything it touches comes in as deps, so it is tested without Chrome or Ava Brain.
+ * needs a page comes here. Each task runs as a chat of its own with origin 'brain' (the model's words, not his: it
+ * runs like an agent's, and every step that sends, posts or deletes asks in the panel through `reviewAction`). Its
+ * answer goes back, and is sent again at each pull until Ava Brain has it. Pulling is what tells Ava Brain the browser
+ * is connected. Everything it touches comes in as deps, so it is tested without Chrome or Ava Brain.
  */
 
-export const ANSWER_MAX = 20_000;
 // A task is forgotten here after Ava Brain has stopped waiting for it
 const TASK_KEEP_MS = 10 * 60_000;
 
+export interface HandsTask {
+  threadId: string;
+  at: number;
+  // The answer, kept until Ava Brain took it
+  answer?: { ok: boolean; answer: string };
+}
+
 export interface HandsState {
-  // The task's id → its chat and when it came
-  tasks: Record<string, { threadId: string; at: number }>;
+  tasks: Record<string, HandsTask>;
 }
 
 export const DEFAULT_HANDS_STATE: HandsState = { tasks: {} };
 
 export interface BrowserHandsDeps {
-  pull: () => Promise<BrowserTask[]>;
-  done: (request: { id: string; ok: boolean; answer: string }) => Promise<unknown>;
+  pull: () => Promise<{ tasks: BrowserTask[]; cancelled: string[] }>;
+  // Throws when Ava Brain did not take it
+  done: (request: { id: string; ok: boolean; answer: string; waiting?: boolean }) => Promise<unknown>;
   // Starts a new chat with the task; its id
   startTask: (text: string) => Promise<string>;
+  stopTask: (threadId: string) => Promise<unknown>;
+  getThread: (threadId: string) => Promise<ThreadRecord | undefined>;
   messages: (threadId: string) => Promise<ThreadMessage[]>;
   getState: () => Promise<HandsState>;
   setState: (state: HandsState) => Promise<unknown>;
@@ -40,8 +50,20 @@ export function taskPrompt(task: string): string {
 
 export class BrowserHandsWorker {
   private pulling: Promise<void> | null = null;
+  // Every change to the state goes through here, one at a time, so none is lost to another
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: BrowserHandsDeps) {}
+
+  private update<T>(change: (state: HandsState) => { state: HandsState; result: T }): Promise<T> {
+    const next = this.queue.then(async () => {
+      const { state, result } = change(await this.deps.getState());
+      await this.deps.setState(state);
+      return result;
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
 
   poll(): Promise<void> {
     this.pulling ??= this.pullOnce().finally(() => {
@@ -51,17 +73,36 @@ export class BrowserHandsWorker {
   }
 
   private async pullOnce(): Promise<void> {
-    const tasks = await this.deps.pull();
-    const state = await this.deps.getState();
-    const kept: HandsState['tasks'] = {};
-    for (const [id, item] of Object.entries(state.tasks)) {
-      if (this.deps.now() - item.at < TASK_KEEP_MS) kept[id] = item;
+    const { tasks, cancelled } = await this.deps.pull();
+    const now = this.deps.now();
+    const known = await this.update(state => {
+      const kept: HandsState['tasks'] = {};
+      for (const [id, item] of Object.entries(state.tasks)) if (now - item.at < TASK_KEEP_MS) kept[id] = item;
+      return { state: { tasks: kept }, result: kept };
+    });
+    for (const id of cancelled) {
+      const item = known[id];
+      if (item && !item.answer) await this.deps.stopTask(item.threadId).catch(() => undefined);
+      await this.update(state => {
+        const next = { ...state.tasks };
+        delete next[id];
+        return { state: { tasks: next }, result: null };
+      });
     }
+    // Answers Ava Brain has not taken yet go again
+    for (const [id, item] of Object.entries(known)) if (item.answer && !cancelled.includes(id)) await this.send(id);
     for (const task of tasks) {
-      if (kept[task.id]) continue;
+      if (known[task.id]) continue;
       try {
         const threadId = await this.deps.startTask(taskPrompt(task.task));
-        kept[task.id] = { threadId, at: this.deps.now() };
+        // Kept at once, so a chat that ends before the rest start still finds its task
+        await this.update(state => ({
+          state: { tasks: { ...state.tasks, [task.id]: { threadId, at: this.deps.now() } } },
+          result: null,
+        }));
+        // It may have ended already, before it was kept
+        const thread = await this.deps.getThread(threadId).catch(() => undefined);
+        if (thread && (thread.status === 'idle' || thread.status === 'error')) await this.finish(thread);
       } catch (error) {
         this.deps.warn('A browser task did not start', error);
         await this.deps
@@ -73,18 +114,31 @@ export class BrowserHandsWorker {
           .catch(() => undefined);
       }
     }
-    await this.deps.setState({ tasks: kept });
   }
 
-  /** A chat changed status: a task's answer or its error goes back to Ava Brain. A wait for a click stays here. */
+  /** A chat changed status: a task's answer or error goes back to Ava Brain, and a wait for his click is said. */
   async onThreadUpdate(before: ThreadRecord, changes: Partial<ThreadRecord>): Promise<void> {
     if (!changes.status || changes.status === before.status) return;
     const thread = { ...before, ...changes };
-    if (thread.status !== 'idle' && thread.status !== 'error') return;
+    if (thread.status === 'waiting_confirm') {
+      const id = this.idOf(await this.deps.getState(), thread.id);
+      if (id) {
+        const what = `Waiting for your click in Chrome’s Ava panel: ${describeRequest(thread.pendingRequest)}`;
+        await this.deps.done({ id, ok: true, answer: plainOutside(what, 500), waiting: true }).catch(() => undefined);
+      }
+      return;
+    }
+    if (thread.status === 'idle' || thread.status === 'error') await this.finish(thread);
+  }
+
+  private idOf(state: HandsState, threadId: string): string | undefined {
+    return Object.entries(state.tasks).find(([, item]) => item.threadId === threadId)?.[0];
+  }
+
+  private async finish(thread: ThreadRecord): Promise<void> {
     // Queued to try again by itself: Ava Brain hears when it is done
     if (thread.status === 'error' && thread.failure?.retryAt) return;
-    const state = await this.deps.getState();
-    const id = Object.entries(state.tasks).find(([, item]) => item.threadId === thread.id)?.[0];
+    const id = this.idOf(await this.deps.getState(), thread.id);
     if (!id) return;
     const answer =
       thread.status === 'error'
@@ -93,13 +147,31 @@ export class BrowserHandsWorker {
             ok: true,
             answer: (
               answerOf(await this.deps.messages(thread.id))?.content ?? 'The browser finished without an answer.'
-            ).slice(0, ANSWER_MAX),
+            ).slice(0, BROWSER_ANSWER_MAX),
           };
-    await this.deps.done({ id, ...answer });
-    const latest = await this.deps.getState();
-    const tasks = { ...latest.tasks };
-    delete tasks[id];
-    await this.deps.setState({ tasks });
+    await this.update(state => {
+      const item = state.tasks[id];
+      if (!item) return { state, result: null };
+      return { state: { tasks: { ...state.tasks, [id]: { ...item, answer } } }, result: null };
+    });
+    await this.send(id);
+  }
+
+  /** Sends a kept answer; forgets the task only once Ava Brain took it. */
+  private async send(id: string): Promise<void> {
+    const item = (await this.deps.getState()).tasks[id];
+    if (!item?.answer) return;
+    try {
+      await this.deps.done({ id, ...item.answer });
+    } catch (error) {
+      this.deps.warn('A browser answer did not reach Ava Brain; it goes again at the next pull', error);
+      return;
+    }
+    await this.update(state => {
+      const next = { ...state.tasks };
+      delete next[id];
+      return { state: { tasks: next }, result: null };
+    });
   }
 }
 

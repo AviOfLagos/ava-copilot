@@ -113,7 +113,8 @@ export interface ThreadRecord {
   agentId?: string | null;
   // Who started it: the user typing or talking, an agent, a routine, the morning brief, or the user on WhatsApp
   // (his own words, but he is not at the computer: every commit waits for the panel click)
-  origin?: 'user' | 'voice' | 'agent' | 'workflow' | 'brief' | 'whatsapp' | 'desktop';
+  // 'brain': a task Ava Brain's own loop wrote for the browser (D7a) — the model's words, not his, so it runs like an agent's
+  origin?: 'user' | 'voice' | 'agent' | 'workflow' | 'brief' | 'whatsapp' | 'desktop' | 'brain';
   // Whether this run read content from outside (a page, an email, someone else's message). True or absent on a chat
   // that was not started by the user at the computer means a saved "Allow every time" rule never answers for it.
   // `false` is only ever written by code that knows the run is clean. See gate/origins.ts `rulesMayAnswer`.

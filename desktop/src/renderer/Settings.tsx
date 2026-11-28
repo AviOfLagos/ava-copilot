@@ -1,6 +1,6 @@
 import type { ModelStatusReply } from '@protocol';
 import { useEffect, useState } from 'react';
-import { MODEL_PRESETS, modelFromForm, presetFor } from './model-presets';
+import { MODEL_PRESETS, modelFromForm, originOf, presetFor } from './model-presets';
 
 /**
  * Ava's model on this Mac (docs/desktop-app.md §7, D7a). With one set, Ava Brain answers the chat itself and the
@@ -34,7 +34,8 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
   }
 
   const preset = presetFor(provider);
-  const sameProvider = current?.provider === provider;
+  // A kept key is used only at the address it was typed for: a new address needs its key again (Ava Brain forgets it)
+  const sameProvider = Boolean(current) && originOf(current!.baseUrl) === originOf(baseUrl);
   const keyNeeded = preset.needsKey && !(sameProvider && status.keySet);
 
   const choose = (next: string) => {

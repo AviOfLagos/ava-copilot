@@ -60,7 +60,7 @@ export function assistantRoutes(deps: {
       auth: 'api',
       rate: 'desktop',
       async handler() {
-        return json({ ok: true, tasks: deps.browser.pull() });
+        return json({ ok: true, ...deps.browser.pull() });
       },
     },
     {
@@ -70,10 +70,14 @@ export function assistantRoutes(deps: {
       auth: 'api',
       rate: 'desktop',
       dedupe: false,
-      maxBodyBytes: 60_000,
+      // 20,000 characters may be 4 bytes each, and JSON escapes make some 6
+      maxBodyBytes: 130_000,
       async handler({ body }) {
         const request = parse(browserDoneRequestSchema, body);
-        return json({ ok: true, kept: deps.browser.done(request.id, { ok: request.ok, answer: request.answer }) });
+        return json({
+          ok: true,
+          kept: deps.browser.done(request.id, { ok: request.ok, answer: request.answer, waiting: request.waiting }),
+        });
       },
     },
   ];

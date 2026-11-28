@@ -48,7 +48,13 @@ const flat = (text: string, max: number) => text.replace(/\s+/g, ' ').trim().sli
 
 /** A chat as material: the last turns, the user's and the assistant's. Agent, routine and brief runs are left out. */
 export function chatMaterial(thread: ThreadRecord, messages: ThreadMessage[]): ReflectionMaterial | null {
-  if (thread.origin === 'agent' || thread.origin === 'workflow' || thread.origin === 'brief') return null;
+  if (
+    thread.origin === 'agent' ||
+    thread.origin === 'workflow' ||
+    thread.origin === 'brief' ||
+    thread.origin === 'brain'
+  )
+    return null;
   if (thread.tags.includes('brief') || thread.tags.includes('meeting')) return null;
   const turns = messages
     .filter(message => message.actor === 'user' || message.actor === 'planner')

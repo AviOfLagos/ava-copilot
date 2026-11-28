@@ -2263,11 +2263,19 @@ export const browserTaskSchema = z.object({
   at: z.number(),
 });
 export type BrowserTask = z.infer<typeof browserTaskSchema>;
-export const browserPullReplySchema = z.object({ ok: z.literal(true), tasks: z.array(browserTaskSchema) });
+export const browserPullReplySchema = z.object({
+  ok: z.literal(true),
+  tasks: z.array(browserTaskSchema),
+  // Tasks Ava Brain stopped waiting for (timed out, or its turn was stopped): the browser stops their chats
+  cancelled: z.array(browserTaskSchema.shape.id).max(100).default([]),
+});
+export const BROWSER_ANSWER_MAX = 20_000;
 export const browserDoneRequestSchema = z.object({
   id: browserTaskSchema.shape.id,
   ok: z.boolean(),
-  answer: z.string().max(20_000),
+  answer: z.string().max(BROWSER_ANSWER_MAX),
+  // Not the answer yet: the chat waits for his click in the Ava panel, and `answer` says what for
+  waiting: z.boolean().optional(),
 });
 export type BrowserDoneRequest = z.infer<typeof browserDoneRequestSchema>;
 // kept: false when no task waits under that id any more (it ended, or Ava Brain restarted)

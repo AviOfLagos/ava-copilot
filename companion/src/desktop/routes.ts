@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   DESKTOP_ROUTES,
   DESKTOP_TEXT_MAX,
@@ -11,6 +12,7 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { WhatsAppService } from '../whatsapp/service';
+import { plainTurnError } from '../assistant/loop';
 import type { DesktopChannel } from './channel';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -72,7 +74,7 @@ export function desktopRoutes(deps: {
         const request = parse(desktopSendRequestSchema, body);
         if (deps.assistant?.ready()) {
           answerHere(request.chatId, request.text);
-          return json({ ok: true, id: `dm_here_${deps.now()}`, browserOpen: channel.browserOpen() });
+          return json({ ok: true, id: `dm_here_${randomUUID()}`, browserOpen: channel.browserOpen() });
         }
         const message = channel.send(request.chatId, request.text);
         return json({ ok: true, id: message.id, browserOpen: channel.browserOpen() });

@@ -189,7 +189,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...traceRoutes({ traces }));
   const avaStore = new AvaStore(config.dataDir);
-  const browserHands = new BrowserHands(now);
+  // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
+  const browserHands = new BrowserHands(now, (conversation, what) => {
+    if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
+  });
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
   const assistant = new Assistant({
