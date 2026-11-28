@@ -21,6 +21,10 @@ export interface WaIncoming {
   senderNumber: string | null;
   // The name the sender gave WhatsApp (their own choice, so content, never trusted)
   senderName?: string | null;
+  // In a group: who wrote it, the ids it @mentions, and whose message it quotes (#20)
+  participant?: string | null;
+  mentions?: string[];
+  quotedParticipant?: string | null;
   // Passed on from another chat: someone else's words
   forwarded: boolean;
   // A voice note, picture, document…: what WhatsApp says about the file (body holds its caption)
@@ -33,6 +37,12 @@ export interface WaIncoming {
   quotedId?: string | null;
   // type 'reaction': the message reacted to, by id, and the emoji (empty when the reaction was taken back)
   reaction?: { targetId: string; emoji: string };
+}
+
+export interface WaGroup {
+  chatId: string;
+  name: string;
+  size: number;
 }
 
 /** A message in a chat, as WhatsApp addresses it for a reaction, an edit or a delete. */
@@ -106,6 +116,8 @@ export interface WaDriver {
   start(events: WaEvents): Promise<void>;
   /** Sends text to a chat, quoting a message when asked; the message's id when the client gives one. */
   sendText(chatId: string, text: string, options?: { quote?: WaQuote }): Promise<string | null>;
+  /** The groups this number is in (#20): ids and names, and how many people each has. */
+  groups?(): Promise<WaGroup[]>;
   /** Sends a voice note (push to talk). */
   sendVoice?(chatId: string, voice: WaVoice, options?: { quote?: WaQuote }): Promise<string | null>;
   /** Sends a picture, a short video or a file (#204). */

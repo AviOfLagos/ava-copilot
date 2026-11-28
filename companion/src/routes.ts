@@ -49,6 +49,8 @@ import {
   whatsappGuestsRequestSchema,
   whatsappJoinCodesRequestSchema,
   whatsappGuestReplyRequestSchema,
+  whatsappGroupsRequestSchema,
+  whatsappGroupReplyRequestSchema,
   whatsappVoiceRequestSchema,
 } from '@protocol';
 import type { HealthReply, MacApp } from '@protocol';
@@ -824,6 +826,52 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body }) {
         const request = parse(whatsappGuestReplyRequestSchema, body);
         return json({ ok: true, status: await deps.whatsapp.guestReply(request) });
+      },
+    },
+    {
+      // Groups Ava's number is in (#20): only the extension's settings turn one on
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groups,
+      name: 'whatsapp.groups',
+      auth: 'api',
+      rate: 'read',
+      maxBodyBytes: 2000,
+      async handler({ body }) {
+        return json({ ok: true, groups: await deps.whatsapp.groupList(parse(whatsappGroupsRequestSchema, body)) });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupInbox,
+      name: 'whatsapp.groupInbox',
+      auth: 'api',
+      rate: 'read',
+      async handler() {
+        return json({ ok: true, messages: deps.whatsapp.groupPull() });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupAck,
+      name: 'whatsapp.groupAck',
+      auth: 'api',
+      rate: 'read',
+      async handler({ body }) {
+        deps.whatsapp.groupAck(parse(whatsappAckRequestSchema, body).ids);
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupReply,
+      name: 'whatsapp.groupReply',
+      auth: 'api',
+      rate: 'run',
+      dedupe: true,
+      maxBodyBytes: 40_000,
+      async handler({ body }) {
+        const request = parse(whatsappGroupReplyRequestSchema, body);
+        return json({ ok: true, status: await deps.whatsapp.groupReply(request) });
       },
     },
     {

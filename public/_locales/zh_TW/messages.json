@@ -13215,5 +13215,71 @@
   },
   "wava_settings_guests_none": {
     "message": "還沒有訪客。"
+  },
+  "wava_settings_groups_title": {
+    "message": "WhatsApp 群組"
+  },
+  "wava_settings_groups_hint": {
+    "message": "Ava 號碼所在的群組。在你開啟的群組中，只有當有人 @提及 Ava 或回覆她時她才會回答，不接受群組中任何人的指示，只保留統計數字，從不保留對話內容。"
+  },
+  "wava_settings_groups_quiet": {
+    "message": "已開啟 · 尚無訊息"
+  },
+  "wava_settings_groups_week": {
+    "message": "7 天：$MESSAGES$ 則訊息，每天最多 $PEOPLE$ 人，詢問 Ava $ASKED$ 次，回答 $ANSWERED$ 次",
+    "placeholders": {
+      "messages": {
+        "content": "$1",
+        "example": "120"
+      },
+      "people": {
+        "content": "$2",
+        "example": "8"
+      },
+      "asked": {
+        "content": "$3",
+        "example": "5"
+      },
+      "answered": {
+        "content": "$4",
+        "example": "5"
+      }
+    }
+  },
+  "wava_settings_groups_people": {
+    "message": "$COUNT$ 人 · 已關閉",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "wava_settings_groups_turnOn": {
+    "message": "在 $NAME$ 開啟 Ava",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Book club"
+      }
+    }
+  },
+  "wava_settings_groups_turnOff": {
+    "message": "在 $NAME$ 關閉 Ava",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Book club"
+      }
+    }
+  },
+  "wava_settings_groups_onShort": {
+    "message": "開啟"
+  },
+  "wava_settings_groups_offShort": {
+    "message": "關閉"
+  },
+  "wava_settings_groups_none": {
+    "message": "Ava 的號碼不在任何群組中。"
   }
 }

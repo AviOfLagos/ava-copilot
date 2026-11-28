@@ -835,6 +835,11 @@ export const WHATSAPP_ROUTES = {
   guestInbox: '/v1/whatsapp/guest-inbox',
   guestAck: '/v1/whatsapp/guest-ack',
   guestReply: '/v1/whatsapp/guest-reply',
+  // Groups he turned on (#20): mentions of Ava, her answers, and counts
+  groups: '/v1/whatsapp/groups',
+  groupInbox: '/v1/whatsapp/group-inbox',
+  groupAck: '/v1/whatsapp/group-ack',
+  groupReply: '/v1/whatsapp/group-reply',
   revise: '/v1/whatsapp/revise',
 } as const;
 
@@ -1268,6 +1273,65 @@ export const whatsappGuestReplyRequestSchema = z.object({
   text: z.string().min(1).max(WHATSAPP_TEXT_MAX),
 });
 export type WhatsAppGuestReplyRequest = z.infer<typeof whatsappGuestReplyRequestSchema>;
+
+// ── Groups (#20) ──
+// Groups Ava's number is in. She reads only the ones he turned on, answers only when @mentioned or replied to, and
+// takes no instruction from anyone there: every member's words are outside content. Counts only are kept.
+export const WHATSAPP_GROUP_NAME_MAX = 100;
+
+export const whatsappGroupDaySchema = z.object({
+  day: z.string().max(10),
+  messages: z.number().int(),
+  // People who wrote that day (counted, never named or numbered)
+  active: z.number().int(),
+  questions: z.number().int(),
+  mentions: z.number().int(),
+  answered: z.number().int(),
+  // Messages per hour of the day, 0–23, on this Mac's clock
+  hours: z.array(z.number().int()).length(24),
+});
+export type WhatsAppGroupDay = z.infer<typeof whatsappGroupDaySchema>;
+
+export const whatsappGroupSchema = z.object({
+  // "w_" and 16 hex characters: the group's WhatsApp id never leaves Ava Brain
+  id: z.string().regex(/^w_[0-9a-f]{16}$/),
+  name: z.string().max(WHATSAPP_GROUP_NAME_MAX),
+  size: z.number().int(),
+  on: z.boolean(),
+  lastInAt: z.number().nullable(),
+  // The last 7 days with anything in them, oldest first; empty for a group that is off
+  days: z.array(whatsappGroupDaySchema),
+});
+export type WhatsAppGroup = z.infer<typeof whatsappGroupSchema>;
+
+export const whatsappGroupsRequestSchema = z.object({
+  action: z.enum(['list', 'on', 'off']),
+  groupId: z.string().max(40).optional(),
+});
+export type WhatsAppGroupsRequest = z.infer<typeof whatsappGroupsRequestSchema>;
+export const whatsappGroupsReplySchema = z.object({ ok: z.literal(true), groups: z.array(whatsappGroupSchema) });
+
+// Someone in a group he turned on @mentioned Ava or replied to her: their words, for an answer in words
+export const whatsappGroupMessageSchema = z.object({
+  id: z.string().max(200),
+  groupId: z.string().max(40),
+  group: z.string().max(WHATSAPP_GROUP_NAME_MAX),
+  name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
+  text: z.string().max(WHATSAPP_TEXT_MAX),
+  at: z.number(),
+});
+export type WhatsAppGroupMessage = z.infer<typeof whatsappGroupMessageSchema>;
+export const whatsappGroupInboxReplySchema = z.object({
+  ok: z.literal(true),
+  messages: z.array(whatsappGroupMessageSchema),
+});
+export const whatsappGroupReplyRequestSchema = z.object({
+  requestId: requestIdSchema,
+  groupId: z.string().max(40),
+  replyTo: z.string().max(200),
+  text: z.string().min(1).max(WHATSAPP_TEXT_MAX),
+});
+export type WhatsAppGroupReplyRequest = z.infer<typeof whatsappGroupReplyRequestSchema>;
 
 // A queued message's media: a voice note or picture as base64 bytes, a document as its text. Only for a message
 // still in the queue (the owner's, not yet acked), and never larger than WHATSAPP_MEDIA_MAX_BYTES.

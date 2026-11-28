@@ -57,6 +57,7 @@ interface BaileysSocket {
   // Asks the phone to upload a file again when WhatsApp's copy has expired
   updateMediaMessage(message: BaileysMessage): Promise<BaileysMessage>;
   logout(): Promise<void>;
+  groupFetchAllParticipating?(): Promise<Record<string, { id: string; subject?: string; participants?: unknown[] }>>;
   end(error: Error | undefined): void;
 }
 
@@ -165,6 +166,27 @@ function reactionOf(content: Record<string, unknown>): { targetId: string; emoji
 }
 
 /** A Baileys message as the service reads it. `download` fetches its file, when it has one. */
+/** Who wrote a group message, whom it @mentions, and whose message it quotes, in the service's id form. */
+function groupPartsOf(
+  key: BaileysKey,
+  context: { participant?: unknown; mentionedJid?: unknown } | undefined,
+  lib: Pick<BaileysModule, 'jidNormalizedUser'>,
+): Pick<WaIncoming, 'participant' | 'mentions' | 'quotedParticipant'> {
+  const jid = (value: unknown) =>
+    typeof value === 'string' && value.length < 200 ? toServiceJid(lib.jidNormalizedUser(value)) : null;
+  const mentions = Array.isArray(context?.mentionedJid)
+    ? context.mentionedJid
+        .slice(0, 50)
+        .map(jid)
+        .filter((item): item is string => Boolean(item))
+    : [];
+  return {
+    participant: jid(key.participant),
+    mentions,
+    quotedParticipant: jid(context?.participant),
+  };
+}
+
 export function incomingOfBaileys(
   raw: BaileysMessage,
   lib: Pick<BaileysModule, 'jidNormalizedUser' | 'isPnUser' | 'normalizeMessageContent' | 'getContentType'>,
@@ -186,7 +208,14 @@ export function incomingOfBaileys(
           ? file.caption
           : null;
   const context = (extended?.contextInfo ?? file?.contextInfo) as
-    { isForwarded?: unknown; forwardingScore?: unknown; stanzaId?: unknown } | undefined;
+    | {
+        isForwarded?: unknown;
+        forwardingScore?: unknown;
+        stanzaId?: unknown;
+        participant?: unknown;
+        mentionedJid?: unknown;
+      }
+    | undefined;
   const link = kind === 'extendedTextMessage' ? linkOf(extended as Record<string, unknown>) : undefined;
   // He swiped to reply to this message
   const quotedId = textOf(context?.stanzaId, 200);
@@ -209,6 +238,7 @@ export function incomingOfBaileys(
     at: typeof at === 'number' ? at : typeof at?.toNumber === 'function' ? at.toNumber() : Number(at ?? 0),
     senderNumber: phoneJid ? numberOfJid(lib.jidNormalizedUser(phoneJid)) : null,
     ...(typeof raw.pushName === 'string' && raw.pushName ? { senderName: raw.pushName.slice(0, 100) } : {}),
+    ...(chatId.endsWith('@g.us') ? groupPartsOf(key, context, lib) : {}),
     ...(file ? { media: mediaInfoOf(file) } : {}),
     ...(link ? { link } : {}),
     ...(file && download ? { download } : {}),
@@ -448,6 +478,18 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
         if (!online) await current.sendPresenceUpdate('available');
         online = true;
         await current.sendPresenceUpdate(state, toBaileysJid(chatId));
+      },
+      async groups() {
+        const socket = connected();
+        if (!socket.groupFetchAllParticipating) return [];
+        const all = await socket.groupFetchAllParticipating();
+        return Object.values(all)
+          .slice(0, 200)
+          .map(group => ({
+            chatId: group.id,
+            name: typeof group.subject === 'string' ? group.subject.slice(0, 100) : '',
+            size: Array.isArray(group.participants) ? group.participants.length : 0,
+          }));
       },
       async logout() {
         await socket?.logout();

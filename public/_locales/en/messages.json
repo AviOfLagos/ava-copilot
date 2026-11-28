@@ -13215,5 +13215,71 @@
   },
   "wava_settings_guests_none": {
     "message": "No guests yet."
+  },
+  "wava_settings_groups_title": {
+    "message": "WhatsApp groups"
+  },
+  "wava_settings_groups_hint": {
+    "message": "Groups Ava’s number is in. In a group you turn on, Ava answers only when someone @mentions her or replies to her, takes no instruction from anyone there, and keeps counts, never what was said."
+  },
+  "wava_settings_groups_quiet": {
+    "message": "On · nothing yet"
+  },
+  "wava_settings_groups_week": {
+    "message": "7 days: $MESSAGES$ messages, up to $PEOPLE$ people a day, asked Ava $ASKED$, answered $ANSWERED$",
+    "placeholders": {
+      "messages": {
+        "content": "$1",
+        "example": "120"
+      },
+      "people": {
+        "content": "$2",
+        "example": "8"
+      },
+      "asked": {
+        "content": "$3",
+        "example": "5"
+      },
+      "answered": {
+        "content": "$4",
+        "example": "5"
+      }
+    }
+  },
+  "wava_settings_groups_people": {
+    "message": "$COUNT$ people · off",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "wava_settings_groups_turnOn": {
+    "message": "Turn Ava on in $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Book club"
+      }
+    }
+  },
+  "wava_settings_groups_turnOff": {
+    "message": "Turn Ava off in $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Book club"
+      }
+    }
+  },
+  "wava_settings_groups_onShort": {
+    "message": "Turn on"
+  },
+  "wava_settings_groups_offShort": {
+    "message": "Turn off"
+  },
+  "wava_settings_groups_none": {
+    "message": "Ava’s number is in no group."
   }
 }

@@ -66,7 +66,7 @@ const idOf = (chatId: string) => `g_${createHash('sha256').update(chatId).digest
 const normal = (code: string) => code.trim().replace(/\s+/g, ' ').toUpperCase();
 
 /** A name the guest chose: printable, one line, short; their number's last digits when there is none. */
-export function guestName(name: string | null | undefined, chatId: string): string {
+export function guestName(name: string | null | undefined, chatId: string, fallback?: string): string {
   const clean = Array.from(
     (name ?? '')
       .normalize('NFKC')
@@ -78,6 +78,8 @@ export function guestName(name: string | null | undefined, chatId: string): stri
     .join('')
     .trim();
   if (clean) return clean;
+  // Where the name reaches others (a group), no digits of anyone's number
+  if (fallback) return fallback;
   const digits = chatId.split('@')[0].replace(/\D/g, '');
   return digits ? `Guest …${digits.slice(-4)}` : 'Guest';
 }
