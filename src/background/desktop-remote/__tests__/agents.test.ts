@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { JobRecord, KnowledgeItem, RunRecord } from '@extension/storage';
+import { desktopAgentsSnapshotSchema } from '@src/shared/lib/protocol/companion';
 import type { DesktopAgentCommand } from '@src/shared/lib/protocol/companion';
 import { agentRecord, profile } from '../../agents/__tests__/fixtures';
 import type { AgentClicks, AgentsSnapshotInput } from '../agents';
 
 vi.mock('@extension/i18n', () => ({ t: (key: string) => key }));
 
-const { AgentsRelay, buildAgentsSnapshot, runAgentClick } = await import('../agents');
+const { AgentsRelay, buildAgentsSnapshot, runAgentClick, SNAPSHOT_BUDGET_BYTES } = await import('../agents');
 
 // The Agents screen of the desktop app (#38): the picture of the agents, and his clicks run with the panel's calls
 
@@ -134,7 +135,12 @@ const clicks = (): AgentClicks & { calls: unknown[][] } => {
             ...agentRecord({ id: 'new', status: 'draft' }),
             draft: { profile: profile({ owns: ['social posts', 'replies'] }), base: null, request: 'r', createdAt: 1 },
           }
-        : agentRecord({ id, owns: ['Social posts', 'replies'] }),
+        : id === 'changed'
+          ? {
+              ...agentRecord({ id }),
+              draft: { profile: profile(), base: profile(), request: 'r', createdAt: 7 },
+            }
+          : agentRecord({ id, owns: ['Social posts', 'replies'] }),
   };
 };
 
@@ -146,14 +152,34 @@ const command = (overrides: Partial<DesktopAgentCommand>): DesktopAgentCommand =
   ...overrides,
 });
 
+describe('buildAgentsSnapshot limits', () => {
+  it('always passes what Ava Brain checks: a long page pattern, a big team', () => {
+    const agents = Array.from({ length: 60 }, (_, index) =>
+      agentRecord({
+        id: `a${index}`,
+        instructions: '指示'.repeat(1999),
+        triggers: [{ type: 'tab', urlPattern: `https://example.com/${'x'.repeat(280)}` }],
+      }),
+    );
+    const snapshot = buildAgentsSnapshot(input({ agents }));
+    expect(desktopAgentsSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(snapshot)).length).toBeLessThanOrEqual(SNAPSHOT_BUDGET_BYTES);
+  });
+});
+
 describe('runAgentClick', () => {
   it('maps each click to the service call, and an error to his sentence', async () => {
     const service = clicks();
     expect(await runAgentClick(service, command({ kind: 'resume' }))).toMatchObject({ ok: true });
-    expect(await runAgentClick(service, command({ kind: 'confirm' }))).toEqual({
+    expect(await runAgentClick(service, command({ kind: 'confirm', agentId: 'changed', draftAt: 7 }))).toEqual({
       id: 'ac_aaaaaaaaaa',
       ok: false,
       message: '"Social" already owns social posts.',
+    });
+    // Ava changed the draft after he looked: not kept unseen
+    expect(await runAgentClick(service, command({ kind: 'confirm', agentId: 'changed', draftAt: 3 }))).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/changed since you looked/),
     });
     await runAgentClick(service, command({ kind: 'drop_area', area: 'social posts' }));
     await runAgentClick(service, command({ kind: 'drop_area', agentId: 'new', area: 'Social Posts' }));
@@ -161,7 +187,7 @@ describe('runAgentClick', () => {
     expect(await runAgentClick(service, command({ kind: 'edit', fields: {} }))).toMatchObject({ ok: false });
     expect(service.calls).toEqual([
       ['setEnabled', 'a1', true],
-      ['confirm', 'a1'],
+      ['confirm', 'changed'],
       ['update', 'a1', { owns: ['replies'] }],
       // A draft changes as a draft
       ['saveDraft', { agentId: 'new', profile: expect.objectContaining({ owns: ['replies'] }), request: 'r' }],
@@ -188,21 +214,30 @@ describe('AgentsRelay', () => {
       clicks: service,
     });
     await relay.tick();
-    // Ava Brain lost the "done": the same click comes again, and is not run twice
-    now += 10_000;
+    // Ava Brain lost the "done": the same click comes again (after the idle wait), and is not run twice
+    now += 20_000;
     await relay.tick();
     expect(service.calls).toEqual([['run', 'a1']]);
     expect(done).toHaveLength(2);
     handed = [];
     const pushes = push.mock.calls.length;
+    // Nobody watching: nothing before the idle wait is over
     now += 4000;
     await relay.tick();
     expect(push.mock.calls.length).toBe(pushes);
-    now += 6000;
     watched = true;
+    now += 16_000;
     await relay.tick();
+    // Watched now: every 4 seconds
     now += 4000;
     await relay.tick();
     expect(push.mock.calls.length).toBe(pushes + 2);
+    // A failed push waits the idle time too, never every tick
+    push.mockRejectedValueOnce(new Error('closed'));
+    now += 4000;
+    await relay.tick().catch(() => {});
+    now += 4000;
+    await relay.tick();
+    expect(push.mock.calls.length).toBe(pushes + 3);
   });
 });

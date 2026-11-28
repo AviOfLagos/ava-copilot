@@ -9,7 +9,7 @@ import { companionClient } from '../companion/client';
 import { brainSettingsStore } from '../companion/state';
 import { createLogger } from '../log';
 import { services } from '../registry/services';
-import { agentSpend } from '../agents/budget';
+import { itemScope } from '../kb/scope';
 import { agentService } from '../agents/instance';
 import { waitsFor } from '../agents/service';
 import { allPersonalities } from '@extension/storage';
@@ -54,19 +54,24 @@ export const desktopBridge = new DesktopBridge({
 });
 
 // The Agents screen of the desktop app (#38): the picture of the agents, and his clicks from the window
+const RECENT_RUNS_MS = 14 * 86_400_000;
 async function agentsSnapshot() {
   const agents = await db.agents.toArray();
   const openRuns = await db.runs.where('status').anyOf('queued', 'running', 'waiting_user').toArray();
+  // Read by index, never every run or usage event ever: the newest ended run of the last two weeks, today's usage
   const lastRuns = new Map<string, RunRecord>();
+  const recent = await db.runs
+    .where('startedAt')
+    .above(Date.now() - RECENT_RUNS_MS)
+    .filter(run => run.kind === 'agent' && run.endedAt !== null)
+    .toArray();
+  for (const run of recent) {
+    const best = run.agentId ? lastRuns.get(run.agentId) : undefined;
+    if (run.agentId && (!best || run.startedAt > best.startedAt)) lastRuns.set(run.agentId, run);
+  }
   const spentToday = new Map<string, number>();
-  for (const agent of agents) {
-    const runs = await db.runs.where('agentId').equals(agent.id).toArray();
-    const newest = runs.reduce<RunRecord | null>(
-      (best, run) => (!best || run.startedAt > best.startedAt ? run : best),
-      null,
-    );
-    if (newest) lastRuns.set(agent.id, newest);
-    spentToday.set(agent.id, (await agentSpend(db, agent.id, localDay())).costUsd);
+  for (const event of await db.usageEvents.where('day').equals(localDay()).toArray()) {
+    if (event.agentId) spentToday.set(event.agentId, (spentToday.get(event.agentId) ?? 0) + (event.costUsd ?? 0));
   }
   const waits = new Map<string, string>();
   for (const run of openRuns.filter(item => item.status === 'waiting_user')) {
@@ -75,7 +80,16 @@ async function agentsSnapshot() {
     const thread = threadId ? await threadStore.get(threadId).catch(() => undefined) : undefined;
     if (thread) waits.set(run.id, waitsFor(thread.pendingRequest));
   }
-  const kbItems = (await db.kbItems.toArray()) as KnowledgeItem[];
+  // Memory: each agent's own items by index, and only the newest team items (the count is counted, not loaded)
+  const kbItems: KnowledgeItem[] = [];
+  for (const agent of agents) {
+    kbItems.push(...((await db.kbItems.where('agentId').equals(agent.id).toArray()) as KnowledgeItem[]));
+  }
+  const isTeam = (item: KnowledgeItem) => itemScope(item) === 'team';
+  kbItems.push(
+    ...((await db.kbItems.orderBy('sourceDate').reverse().filter(isTeam).limit(5).toArray()) as KnowledgeItem[]),
+  );
+  const teamCount = await db.kbItems.filter(isTeam).count();
   const workspaces = new Map((await workspaceStore.list()).map(item => [item.id, item.name]));
   const personalities = new Map(
     allPersonalities(await personalityStore.getState()).map(item => [item.id, { name: item.name, icon: item.icon }]),
@@ -87,6 +101,7 @@ async function agentsSnapshot() {
     jobs: await db.jobs.where('status').equals('scheduled').toArray(),
     waits,
     kbItems,
+    teamCount,
     workspaces,
     personalities,
     spentToday,

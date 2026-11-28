@@ -19,6 +19,7 @@ const agent = (overrides: Partial<DesktopAgent>): DesktopAgent => ({
   waiting: null,
   changeWaiting: false,
   request: null,
+  draftAt: null,
   clash: null,
   personality: null,
   voice: null,

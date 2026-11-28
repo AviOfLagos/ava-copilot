@@ -12,6 +12,9 @@ import { clashText, STATE_TEXT, STATE_TONE, stale, teamShape, usd, waitingFirst,
 
 type Click = Omit<DesktopAgentCommandRequest, 'requestId'>;
 
+// A click neither waiting in Ava Brain nor answered this long after it was taken: Ava Brain restarted
+const LOST_AFTER_MS = 15_000;
+
 interface Props {
   view: DesktopAgentsView | null;
   now: number;
@@ -258,7 +261,9 @@ function WaitingCard({
             type="button"
             className="primary"
             disabled={busy || Boolean(clash)}
-            onClick={() => click({ kind: 'confirm', agentId: agent.id })}>
+            onClick={() =>
+              click({ kind: 'confirm', agentId: agent.id, ...(agent.draftAt ? { draftAt: agent.draftAt } : {}) })
+            }>
             {agent.state === 'draft' ? 'Keep it' : 'Apply'}
           </button>
           <button
@@ -342,23 +347,41 @@ export function Agents({ view, now, onChanged, onDescribe }: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   const [words, setWords] = useState('');
   const [clicks, setClicks] = useState<string[]>([]);
+  // When each click was taken, so one is only called lost after a read that should have seen it
+  const [clickedAt] = useState(() => new Map<string, number>());
   const [error, setError] = useState<string | null>(null);
 
   // How his clicks went: an error says so, a success clears it
   useEffect(() => {
     if (!view) return;
     const ended = view.results.filter(result => clicks.includes(result.id));
-    if (!ended.length) return;
+    // Neither waiting nor answered: Ava Brain restarted and forgot it
+    const lost = clicks.filter(
+      id =>
+        Date.now() - (clickedAt.get(id) ?? 0) > LOST_AFTER_MS &&
+        !view.pending.includes(id) &&
+        !view.results.some(result => result.id === id),
+    );
+    if (!ended.length && !lost.length) return;
     const failed = ended.find(result => !result.ok);
-    setError(failed ? (failed.message ?? 'That did not work.') : null);
-    setClicks(current => current.filter(id => !ended.some(result => result.id === id)));
-  }, [view, clicks]);
+    setError(
+      failed
+        ? (failed.message ?? 'That did not work.')
+        : lost.length
+          ? 'Ava Brain restarted before the browser took that. Try again.'
+          : null,
+    );
+    setClicks(current => current.filter(id => !ended.some(result => result.id === id) && !lost.includes(id)));
+  }, [view, clicks, clickedAt]);
 
   const click = async (command: Click) => {
     setError(null);
     const result = await window.ava.agentCommand(command);
     if (!result.ok || !result.id) setError(result.message ?? 'Ava Brain did not take it.');
-    else setClicks(current => [...current, result.id!]);
+    else {
+      clickedAt.set(result.id, Date.now());
+      setClicks(current => [...current, result.id!]);
+    }
     onChanged();
   };
 

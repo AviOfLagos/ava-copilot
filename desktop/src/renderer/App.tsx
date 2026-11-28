@@ -24,7 +24,8 @@ const KEYS_SHOWN_MS = 2000;
 const KEYS_HIDDEN_MS = 5000;
 // The Agents screen: often while shown, slowly for the tab's count otherwise
 const AGENTS_SHOWN_MS = 3000;
-const AGENTS_HIDDEN_MS = 10_000;
+// Slower than Ava Brain's 15 s "watched" window, so the extension sends often only while the screen is shown
+const AGENTS_HIDDEN_MS = 30_000;
 
 const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
   dark: 'Dark',

@@ -100,7 +100,7 @@ The agents stay in the extension (its database runs them) until D7. So:
 
 - The extension sends Ava Brain a picture of them (`src/background/desktop-remote/agents.ts`, `buildAgentsSnapshot`):
   state, last and next run, what waits for Avi, the areas each owns and any clash, personality and voice, and the
-  newest titles of its own and the team's memory. Every 4 seconds while the window shows the screen, every 10
+  newest titles of its own and the team's memory. Every 4 seconds while the window shows the screen, every 20
   otherwise. Ava Brain keeps only the newest, in memory (`companion/src/desktop/agents.ts`).
 - His clicks in the window (pause, resume, run now, keep or discard a draft, apply a change, leave an area to its
   owner, a hand edit of name, line and instructions) wait in Ava Brain until the extension takes them, and run there

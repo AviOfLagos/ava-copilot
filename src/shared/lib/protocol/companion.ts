@@ -2142,6 +2142,8 @@ export const desktopAgentSchema = z.object({
   changeWaiting: z.boolean(),
   // The words a draft was made from
   request: line(2000).nullable(),
+  // When the draft (or change) was made: "Keep it" sends it back, so a draft Ava changed since is not kept unseen
+  draftAt: z.number().nullable(),
   // Another agent already owns one of its areas (only checked for drafts and paused agents)
   clash: z.object({ area: line(40), ownerId: line(100), owner: line(60) }).nullable(),
   personality: z.object({ name: line(40), icon: line(8) }).nullable(),
@@ -2167,6 +2169,8 @@ export const desktopAgentCommandRequestSchema = z.object({
   agentId: line(100).min(1),
   // drop_area: the area to give up
   area: line(40).optional(),
+  // confirm: the draft he saw (its draftAt)
+  draftAt: z.number().optional(),
   // edit: the fields changed by hand (the extension checks the whole profile again)
   fields: z
     .object({ name: line(60).min(1), charter: line(200).nullable(), instructions: line(4000).min(1) })
