@@ -840,6 +840,8 @@ export const WHATSAPP_ROUTES = {
   groupInbox: '/v1/whatsapp/group-inbox',
   groupAck: '/v1/whatsapp/group-ack',
   groupReply: '/v1/whatsapp/group-reply',
+  // Joining, leaving and running a group: from his click in the settings only (#20)
+  groupAdmin: '/v1/whatsapp/group-admin',
   revise: '/v1/whatsapp/revise',
 } as const;
 
@@ -1287,6 +1289,9 @@ export const whatsappGroupDaySchema = z.object({
   questions: z.number().int(),
   mentions: z.number().int(),
   answered: z.number().int(),
+  // People added to and leaving the group that day
+  joins: z.number().int().default(0),
+  leaves: z.number().int().default(0),
   // Messages per hour of the day, 0–23, on this Mac's clock
   hours: z.array(z.number().int()).length(24),
 });
@@ -1332,6 +1337,35 @@ export const whatsappGroupReplyRequestSchema = z.object({
   text: z.string().min(1).max(WHATSAPP_TEXT_MAX),
 });
 export type WhatsAppGroupReplyRequest = z.infer<typeof whatsappGroupReplyRequestSchema>;
+
+// A member as he sees them in his settings: an id of Ava Brain's own, and what WhatsApp shows of them
+export const whatsappGroupMemberSchema = z.object({
+  id: z.string().regex(/^m_[0-9a-f]{16}$/),
+  // "+234 801 …" for a phone id; "Member …ab12" when WhatsApp hides the number
+  label: z.string().max(40),
+  admin: z.boolean(),
+  ava: z.boolean(),
+});
+export type WhatsAppGroupMember = z.infer<typeof whatsappGroupMemberSchema>;
+
+export const WHATSAPP_GROUP_DESCRIPTION_MAX = 2048;
+export const whatsappGroupAdminRequestSchema = z.object({
+  requestId: requestIdSchema,
+  action: z.enum(['join', 'leave', 'members', 'remove', 'promote', 'demote', 'rename', 'describe']),
+  groupId: z.string().max(40).optional(),
+  // For join: the invite link or its code
+  invite: z.string().max(200).optional(),
+  // For remove, promote, demote: ids from "members"
+  memberIds: z.array(z.string().max(40)).max(20).optional(),
+  // For rename and describe
+  text: z.string().max(WHATSAPP_GROUP_DESCRIPTION_MAX).optional(),
+});
+export type WhatsAppGroupAdminRequest = z.infer<typeof whatsappGroupAdminRequestSchema>;
+export const whatsappGroupAdminReplySchema = z.object({
+  ok: z.literal(true),
+  groups: z.array(whatsappGroupSchema),
+  members: z.array(whatsappGroupMemberSchema).optional(),
+});
 
 // A queued message's media: a voice note or picture as base64 bytes, a document as its text. Only for a message
 // still in the queue (the owner's, not yet acked), and never larger than WHATSAPP_MEDIA_MAX_BYTES.

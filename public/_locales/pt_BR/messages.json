@@ -13281,5 +13281,47 @@
   },
   "wava_settings_groups_none": {
     "message": "O número da Ava não está em nenhum grupo."
+  },
+  "wava_settings_groups_manage": {
+    "message": "Gerenciar"
+  },
+  "wava_settings_groups_rename": {
+    "message": "Renomear"
+  },
+  "wava_settings_groups_members": {
+    "message": "Membros"
+  },
+  "wava_settings_groups_leave": {
+    "message": "Sair do grupo"
+  },
+  "wava_settings_groups_ava": {
+    "message": "Ava (este número)"
+  },
+  "wava_settings_groups_admin": {
+    "message": "admin"
+  },
+  "wava_settings_groups_promote": {
+    "message": "Tornar admin"
+  },
+  "wava_settings_groups_demote": {
+    "message": "Tirar admin"
+  },
+  "wava_settings_groups_removeMember": {
+    "message": "Remover $MEMBER$ do grupo",
+    "placeholders": {
+      "member": {
+        "content": "$1",
+        "example": "+2348033334444"
+      }
+    }
+  },
+  "wava_settings_groups_removeShort": {
+    "message": "Remover"
+  },
+  "wava_settings_groups_join": {
+    "message": "Entrar com um link de convite"
+  },
+  "wava_settings_groups_digest": {
+    "message": "Toda segunda às 9:00 a Ava envia a você as contagens da semana dos grupos em que está ativa."
   }
 }

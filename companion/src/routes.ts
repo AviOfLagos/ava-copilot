@@ -51,6 +51,7 @@ import {
   whatsappGuestReplyRequestSchema,
   whatsappGroupsRequestSchema,
   whatsappGroupReplyRequestSchema,
+  whatsappGroupAdminRequestSchema,
   whatsappVoiceRequestSchema,
 } from '@protocol';
 import type { HealthReply, MacApp } from '@protocol';
@@ -872,6 +873,20 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body }) {
         const request = parse(whatsappGroupReplyRequestSchema, body);
         return json({ ok: true, status: await deps.whatsapp.groupReply(request) });
+      },
+    },
+    {
+      // Joining, leaving and running a group: the extension's settings send this only on his click
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupAdmin,
+      name: 'whatsapp.groupAdmin',
+      auth: 'api',
+      rate: 'run',
+      dedupe: true,
+      maxBodyBytes: 8000,
+      async handler({ body }) {
+        const request = parse(whatsappGroupAdminRequestSchema, body);
+        return json({ ok: true, ...(await deps.whatsapp.groupAdmin(request)) });
       },
     },
     {

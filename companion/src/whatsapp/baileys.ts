@@ -58,6 +58,12 @@ interface BaileysSocket {
   updateMediaMessage(message: BaileysMessage): Promise<BaileysMessage>;
   logout(): Promise<void>;
   groupFetchAllParticipating?(): Promise<Record<string, { id: string; subject?: string; participants?: unknown[] }>>;
+  groupAcceptInvite?(code: string): Promise<string | undefined>;
+  groupLeave?(jid: string): Promise<void>;
+  groupMetadata?(jid: string): Promise<{ participants?: { id?: string; admin?: string | null }[] }>;
+  groupParticipantsUpdate?(jid: string, ids: string[], action: string): Promise<unknown>;
+  groupUpdateSubject?(jid: string, subject: string): Promise<void>;
+  groupUpdateDescription?(jid: string, description?: string): Promise<void>;
   end(error: Error | undefined): void;
 }
 
@@ -367,6 +373,16 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
               retryLater();
             }
           }) as never);
+          current.ev.on('group-participants.update', ((update: {
+            id?: string;
+            participants?: unknown[];
+            action?: string;
+          }) => {
+            if (!mine() || typeof update.id !== 'string' || !Array.isArray(update.participants)) return;
+            const action = update.action;
+            if (action !== 'add' && action !== 'remove' && action !== 'promote' && action !== 'demote') return;
+            events.groupMembers?.({ chatId: update.id, count: update.participants.length, action });
+          }) as never);
           current.ev.on('messages.upsert', ((upsert: { messages: BaileysMessage[]; type: string }) => {
             // 'notify' is what just arrived. 'append' is history, her own sends coming back, and also what others
             // sent while the line was down (delivered on reconnect): only the last counts, and the service still
@@ -490,6 +506,44 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
             name: typeof group.subject === 'string' ? group.subject.slice(0, 100) : '',
             size: Array.isArray(group.participants) ? group.participants.length : 0,
           }));
+      },
+      async joinGroup(code) {
+        const socket = connected();
+        if (!socket.groupAcceptInvite) throw new Error('This WhatsApp client cannot join groups.');
+        return (await socket.groupAcceptInvite(code)) ?? null;
+      },
+      async leaveGroup(chatId) {
+        const socket = connected();
+        if (!socket.groupLeave) throw new Error('This WhatsApp client cannot leave groups.');
+        await socket.groupLeave(chatId);
+      },
+      async members(chatId) {
+        const socket = connected();
+        if (!socket.groupMetadata) return [];
+        const meta = await socket.groupMetadata(chatId);
+        return (meta.participants ?? [])
+          .filter(member => typeof member.id === 'string')
+          .slice(0, 1100)
+          .map(member => ({
+            // A device part (":12") never belongs in a member's id
+            id: toServiceJid(member.id!.replace(/:\d+(?=@)/, '')),
+            admin: member.admin === 'admin' || member.admin === 'superadmin',
+          }));
+      },
+      async changeMembers(chatId, ids, change) {
+        const socket = connected();
+        if (!socket.groupParticipantsUpdate) throw new Error('This WhatsApp client cannot change members.');
+        await socket.groupParticipantsUpdate(chatId, ids.map(toBaileysJid), change);
+      },
+      async renameGroup(chatId, name) {
+        const socket = connected();
+        if (!socket.groupUpdateSubject) throw new Error('This WhatsApp client cannot rename groups.');
+        await socket.groupUpdateSubject(chatId, name);
+      },
+      async describeGroup(chatId, description) {
+        const socket = connected();
+        if (!socket.groupUpdateDescription) throw new Error('This WhatsApp client cannot change descriptions.');
+        await socket.groupUpdateDescription(chatId, description);
       },
       async logout() {
         await socket?.logout();

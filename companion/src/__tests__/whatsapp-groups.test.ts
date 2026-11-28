@@ -5,13 +5,14 @@ import type {
   WaEvents,
   WaGroup,
   WaIncoming,
+  WaMember,
   WaMedia,
   WaPresence,
   WaQuote,
   WaRef,
   WaVoice,
 } from '../whatsapp/driver';
-import { OWN_MARK, WhatsAppService } from '../whatsapp/service';
+import { inviteCodeOf, OWN_MARK, WhatsAppService } from '../whatsapp/service';
 import { GROUP_REPLIES_PER_HOUR, withoutMentions } from '../whatsapp/groups';
 import { tempDir } from './helpers';
 
@@ -29,6 +30,24 @@ class FakeDriver implements WaDriver {
   groupList: WaGroup[] = [];
   async groups() {
     return this.groupList;
+  }
+  admin: string[] = [];
+  memberList: WaMember[] = [];
+  async joinGroup(code: string) {
+    this.admin.push(`join:${code}`);
+    return null;
+  }
+  async leaveGroup(chatId: string) {
+    this.admin.push(`leave:${chatId}`);
+  }
+  async members() {
+    return this.memberList;
+  }
+  async changeMembers(chatId: string, ids: string[], change: string) {
+    this.admin.push(`${change}:${chatId}:${ids.join(',')}`);
+  }
+  async renameGroup(chatId: string, name: string) {
+    this.admin.push(`rename:${chatId}:${name}`);
   }
   events: WaEvents | null = null;
   sent: { chatId: string; text: string; quote?: WaQuote }[] = [];
@@ -229,6 +248,56 @@ describe('WhatsApp groups', () => {
     expect(service.groupPull()).toEqual([]);
     await expect(service.groupReply({ groupId: club.id, replyTo: 'x', text: 'hi' })).rejects.toThrow(/off/);
     expect((await service.groupList({ action: 'list' }))[0]).toMatchObject({ on: false, lastInAt: null, days: [] });
+  });
+
+  it('joins by invite link and leaves, only on his request, and forgets a group it left', async () => {
+    const { driver, service, club } = await withGroups();
+    const admin = (request: Record<string, unknown>) => service.groupAdmin(request as never);
+    await expect(admin({ action: 'join', invite: 'https://example.com/x' })).rejects.toThrow(/invite link/);
+    await admin({ action: 'join', invite: 'https://chat.whatsapp.com/AbCdEfGhIjKlMnOpQr12' });
+    await admin({ action: 'leave', groupId: club.id });
+    expect(driver.admin).toEqual(['join:AbCdEfGhIjKlMnOpQr12', `leave:${CLUB}`]);
+  });
+
+  it('lists members under ids of its own, never changes her place or his, and renames', async () => {
+    const { driver, service, club } = await withGroups();
+    driver.memberList = [
+      { id: AVA_LID, admin: true },
+      { id: `${PHONE}@c.us`, admin: true },
+      { id: '2348033334444@c.us', admin: false },
+      { id: '31313@lid', admin: false },
+    ];
+    const { members = [] } = await service.groupAdmin({ action: 'members', groupId: club.id });
+    expect(members.map(member => [member.label.startsWith('+') ? member.label : 'hidden', member.ava])).toEqual([
+      ['hidden', true],
+      [`+${PHONE}`, false],
+      ['+2348033334444', false],
+      ['hidden', false],
+    ]);
+    expect(JSON.stringify(members)).not.toContain('@');
+    const remove = (id: string) => service.groupAdmin({ action: 'remove', groupId: club.id, memberIds: [id] });
+    await expect(remove(members[0].id)).rejects.toThrow(/her own place/);
+    await expect(remove(members[1].id)).rejects.toThrow(/or yours/);
+    await expect(remove('m_0000000000000000')).rejects.toThrow(/old/);
+    await remove(members[3].id);
+    await service.groupAdmin({ action: 'rename', groupId: club.id, text: 'Book club 2027' });
+    expect(driver.admin).toEqual([`remove:${CLUB}:31313@lid`, `rename:${CLUB}:Book club 2027`]);
+  });
+
+  it('counts people joining and leaving a group that is on', async () => {
+    const { driver, service, club } = await withGroups();
+    driver.events!.groupMembers?.({ chatId: CLUB, count: 2, action: 'add' });
+    await service.groupList({ action: 'on', groupId: club.id });
+    driver.events!.groupMembers?.({ chatId: CLUB, count: 3, action: 'add' });
+    driver.events!.groupMembers?.({ chatId: CLUB, count: 1, action: 'remove' });
+    const [day] = (await service.groupList({ action: 'list' }))[0].days;
+    expect(day).toMatchObject({ joins: 3, leaves: 1 });
+  });
+
+  it('reads an invite code from a link or alone', () => {
+    expect(inviteCodeOf(' chat.whatsapp.com/AbCdEfGhIjKlMnOpQr12?mode=r ')).toBe('AbCdEfGhIjKlMnOpQr12');
+    expect(inviteCodeOf('AbCdEfGhIjKlMnOpQr12')).toBe('AbCdEfGhIjKlMnOpQr12');
+    expect(inviteCodeOf('https://chat.whatsapp.com.evil.test/AbCdEfGhIjKlMnOpQr12')).toBeNull();
   });
 
   it('takes the @mentions out of their words', () => {
