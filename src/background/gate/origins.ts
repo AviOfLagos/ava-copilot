@@ -11,6 +11,12 @@ import type { ThreadRecord } from '@extension/storage';
 type Origin = NonNullable<ThreadRecord['origin']>;
 type Chat = Pick<ThreadRecord, 'origin'> | undefined;
 
+/**
+ * Chats nobody is watching, whose words a page could have steered: an agent's, a routine's, the brief's, and a task
+ * Ava Brain's model handed the browser (D7a). Every "unattended" list uses this one, so a new origin is added once.
+ */
+export const UNATTENDED_ORIGINS: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief', 'brain']);
+
 // Started by something other than the user
 // 'brain': a page task Ava Brain's model wrote (D7a), possibly after reading outside content
 const NOT_THE_USER: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'brief', 'brain']);

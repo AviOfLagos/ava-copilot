@@ -14,6 +14,7 @@ import { services } from '../../registry/services';
 import { addVocabulary, NOT_SAID, saidByUser } from './add';
 import { pendingCorrections } from './pending';
 import { dismissSeed, syncVocabularySeeds } from './seeds';
+import { UNATTENDED_ORIGINS } from '../../gate/origins';
 
 const logger = createLogger('Vocabulary');
 
@@ -160,7 +161,7 @@ const vocabAddSchema = {
 } satisfies ActionSchema;
 
 // A chat that an agent or a routine started is steered by pages: it never changes how Ava writes
-const UNATTENDED = new Set(['agent', 'workflow', 'brief']);
+const UNATTENDED = UNATTENDED_ORIGINS;
 
 registerAgentAction({
   prompt:

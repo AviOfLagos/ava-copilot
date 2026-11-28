@@ -6,6 +6,7 @@ import { wrapUntrustedContent } from '../agent/messages/utils';
 import { generateStructured } from '../llm/generate';
 import { systemMessage, userMessage } from '../llm/messages';
 import type { ChatModel } from '../llm/types';
+import { UNATTENDED_ORIGINS } from '../gate/origins';
 
 // The most characters of a chat given to the model when writing a skill from it
 const MAX_TRANSCRIPT_CHARS = 30_000;
@@ -38,7 +39,7 @@ export const skillDraftSchema = z.object({
 export type SkillDraft = z.infer<typeof skillDraftSchema>;
 
 // Chats nobody was watching: an agent, a routine or the morning brief started them
-const UNATTENDED: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief']);
+const UNATTENDED: ReadonlySet<string> = UNATTENDED_ORIGINS;
 
 /**
  * Whether a finished chat may be offered as a skill: the user's own, finished without an error, not a meeting.

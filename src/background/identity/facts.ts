@@ -9,7 +9,7 @@ import type { FactCategory, FactStatus } from '@extension/storage';
  */
 
 // Runs started by something other than the user: they never write the user's memory
-export const UNATTENDED_ORIGINS = new Set(['agent', 'workflow', 'brief']);
+export { UNATTENDED_ORIGINS } from '../gate/origins';
 
 const STOPWORDS = new Set(
   (

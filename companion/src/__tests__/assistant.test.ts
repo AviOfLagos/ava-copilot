@@ -62,6 +62,27 @@ describe('AvaStore', () => {
   });
 });
 
+describe('AvaStore from an earlier build', () => {
+  it('adds the taint columns to a database made without them', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'ava-db-'));
+    const old = new DatabaseSync(join(dir, 'ava.db'));
+    old.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, role TEXT NOT NULL,
+      text TEXT NOT NULL, at INTEGER NOT NULL); CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT,
+      text TEXT NOT NULL, at INTEGER NOT NULL); INSERT INTO memory (text, at) VALUES ('old note', 1);`);
+    old.close();
+    const store = new AvaStore(dir);
+    store.add('c', { role: 'user', text: 'hi', at: 2, tainted: true });
+    expect(store.history('c')).toEqual([{ role: 'user', text: 'hi', at: 2, tainted: true }]);
+    expect(store.recall('old')[0]).toMatchObject({ text: 'old note', tainted: false });
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe('Capabilities', () => {
   const capability = (over: Partial<Capability> = {}): Capability => ({
     id: 'thing',
@@ -151,6 +172,9 @@ describe('BrowserHands, when things go wrong', () => {
     stop.abort();
     expect((await answer).answer).toMatch(/stopped/);
     expect(hands.pull()).toEqual({ tasks: [], cancelled: [task.id] });
+    // Again until a minute passed, in case that reply was lost
+    expect(hands.pull().cancelled).toEqual([task.id]);
+    now += 60_000;
     expect(hands.pull().cancelled).toEqual([]);
   });
 });

@@ -152,7 +152,8 @@ export class Assistant {
       // What was said after outside content earlier in the chat may carry its words
       tainted: history.some(message => message.tainted),
       readWeb: false,
-      readPrivate: false,
+      // Earlier answers made from his notes or his browser are in the history: the same rule as reading them now
+      readPrivate: history.some(message => message.tainted),
       signal,
     };
     const capabilities = this.deps.capabilities.list().map(item => ({

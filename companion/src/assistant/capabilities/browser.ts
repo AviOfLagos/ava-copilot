@@ -16,6 +16,8 @@ export const BROWSER_TASK_MS = 5 * 60_000;
 export const BROWSER_RESEND_MS = 20_000;
 const TASKS_MAX = 10;
 const CANCELLED_MAX = 50;
+// A stop goes with every pull for this long, so a lost pull reply does not lose it
+const CANCEL_RESEND_MS = 60_000;
 
 interface Waiting {
   task: BrowserTask;
@@ -36,7 +38,7 @@ const input = z.object({
 export class BrowserHands {
   private seenAt = 0;
   private readonly waiting = new Map<string, Waiting>();
-  private cancelled: string[] = [];
+  private cancelled: { id: string; at: number }[] = [];
 
   /** `onWaiting`: a task's chat waits for his click in the Ava panel (the conversation, and what for). */
   constructor(
@@ -57,9 +59,8 @@ export class BrowserHands {
       item.takenAt = this.now();
       tasks.push(item.task);
     }
-    const cancelled = this.cancelled;
-    this.cancelled = [];
-    return { tasks, cancelled };
+    this.cancelled = this.cancelled.filter(item => this.now() - item.at < CANCEL_RESEND_MS);
+    return { tasks, cancelled: this.cancelled.map(item => item.id) };
   }
 
   /** The extension's answer to one task. False when no task waits under that id (it ended or Ava Brain restarted). */
@@ -85,7 +86,7 @@ export class BrowserHands {
       const stop = () => {
         if (!this.waiting.delete(id)) return;
         // The browser stops its chat at the next pull, rather than going on after Ava told him it failed
-        this.cancelled = [...this.cancelled, id].slice(-CANCELLED_MAX);
+        this.cancelled = [...this.cancelled, { id, at: this.now() }].slice(-CANCELLED_MAX);
         resolve({ ok: false, answer: 'The browser task was stopped before it answered.' });
       };
       this.waiting.set(id, {

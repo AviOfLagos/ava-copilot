@@ -56,6 +56,13 @@ export class AvaStore {
       );
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    // A database from before taint was kept gets the columns (an existing table is not changed by CREATE … IF NOT EXISTS)
+    for (const table of ['messages', 'memory']) {
+      const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!columns.some(column => column.name === 'tainted')) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0`);
+      }
+    }
   }
 
   add(conversation: string, message: StoredMessage): void {
