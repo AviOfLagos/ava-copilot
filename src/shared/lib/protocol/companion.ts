@@ -829,6 +829,12 @@ export const WHATSAPP_ROUTES = {
   folders: '/v1/whatsapp/folders',
   files: '/v1/whatsapp/files',
   sendFile: '/v1/whatsapp/send-file',
+  // People he let talk to Ava with a join code (#205): their own queue, their own replies
+  guests: '/v1/whatsapp/guests',
+  joinCodes: '/v1/whatsapp/join-codes',
+  guestInbox: '/v1/whatsapp/guest-inbox',
+  guestAck: '/v1/whatsapp/guest-ack',
+  guestReply: '/v1/whatsapp/guest-reply',
   revise: '/v1/whatsapp/revise',
 } as const;
 
@@ -1189,6 +1195,79 @@ export const whatsappSendFileReplySchema = z.object({
   sent: z.boolean(),
   asked: z.boolean(),
 });
+
+// ── Guests (#205) ──
+// Someone the owner let talk to Ava by sending one of his join codes. A guest's words are outside content: they
+// never reach the owner's chats, tools or data, and Ava answers them with words only.
+export const WHATSAPP_GUEST_NAME_MAX = 60;
+export const WHATSAPP_GUESTS_MAX = 50;
+export const WHATSAPP_JOIN_CODES_MAX = 10;
+
+export const whatsappGuestSchema = z.object({
+  // "g_" and 16 hex characters: the chat itself never leaves Ava Brain
+  id: z.string().regex(/^g_[0-9a-f]{16}$/),
+  name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
+  joinedAt: z.number(),
+  paused: z.boolean(),
+  lastInAt: z.number().nullable(),
+});
+export type WhatsAppGuest = z.infer<typeof whatsappGuestSchema>;
+
+export const whatsappGuestsRequestSchema = z.object({
+  action: z.enum(['list', 'pause', 'resume', 'remove']),
+  guestId: z.string().max(40).optional(),
+});
+export type WhatsAppGuestsRequest = z.infer<typeof whatsappGuestsRequestSchema>;
+export const whatsappGuestsReplySchema = z.object({ ok: z.literal(true), guests: z.array(whatsappGuestSchema) });
+
+export const whatsappJoinCodeSchema = z.object({
+  code: z.string().max(40),
+  // null: until he revokes it
+  until: z.number().nullable(),
+  singleUse: z.boolean(),
+  uses: z.number().int(),
+});
+export type WhatsAppJoinCode = z.infer<typeof whatsappJoinCodeSchema>;
+
+export const whatsappJoinCodesRequestSchema = z.object({
+  action: z.enum(['list', 'create', 'revoke']),
+  code: z.string().max(40).optional(),
+  // For create: how long it works, 0 = until revoked
+  hours: z
+    .number()
+    .int()
+    .min(0)
+    .max(24 * 90)
+    .optional(),
+  singleUse: z.boolean().optional(),
+});
+export type WhatsAppJoinCodesRequest = z.infer<typeof whatsappJoinCodesRequestSchema>;
+export const whatsappJoinCodesReplySchema = z.object({
+  ok: z.literal(true),
+  codes: z.array(whatsappJoinCodeSchema),
+});
+
+// A guest's words, waiting for the extension: text only
+export const whatsappGuestMessageSchema = z.object({
+  id: z.string().max(200),
+  guestId: z.string().max(40),
+  name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
+  text: z.string().max(WHATSAPP_TEXT_MAX),
+  at: z.number(),
+});
+export type WhatsAppGuestMessage = z.infer<typeof whatsappGuestMessageSchema>;
+export const whatsappGuestInboxReplySchema = z.object({
+  ok: z.literal(true),
+  messages: z.array(whatsappGuestMessageSchema),
+});
+export const whatsappGuestReplyRequestSchema = z.object({
+  requestId: requestIdSchema,
+  guestId: z.string().max(40),
+  // The guest message answered
+  replyTo: z.string().max(200),
+  text: z.string().min(1).max(WHATSAPP_TEXT_MAX),
+});
+export type WhatsAppGuestReplyRequest = z.infer<typeof whatsappGuestReplyRequestSchema>;
 
 // A queued message's media: a voice note or picture as base64 bytes, a document as its text. Only for a message
 // still in the queue (the owner's, not yet acked), and never larger than WHATSAPP_MEDIA_MAX_BYTES.

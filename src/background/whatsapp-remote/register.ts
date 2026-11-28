@@ -22,7 +22,13 @@ import { services } from '../registry/services';
 import { WhatsAppBridge } from './bridge';
 import { PICTURE_PROMPT, sendPictureAction, sendPictureActionSchema } from './picture';
 import { FILE_PROMPT, sendFileAction, sendFileActionSchema } from './file';
-import { whatsappFoldersRequestSchema } from '@src/shared/lib/protocol/companion';
+import {
+  whatsappFoldersRequestSchema,
+  whatsappGuestsRequestSchema,
+  whatsappJoinCodesRequestSchema,
+} from '@src/shared/lib/protocol/companion';
+import { GUESTS_PROMPT, guestsAction, guestsActionSchema } from './guest-action';
+import { guestDesk } from './guests';
 import { photoAttachment } from './media';
 import { HHMM, whatsappRemoteSettingsStore, whatsappRemoteStateStore } from './state';
 import { TaskDesk } from './task-desk';
@@ -202,6 +208,11 @@ async function tick(fromJob: boolean): Promise<void> {
   });
   // Task lists held for quiet hours go once they are over
   if ((await whatsappRemoteStateStore.getState()).status?.state === 'linked') {
+    // Guests are answered apart from his chat, words only (#205); an older Ava Brain has no guests
+    await guestDesk.poll().catch(error => {
+      const kind = toAppError(error).kind;
+      if (kind !== 'network' && kind !== 'not_found') logger.warning(`WhatsApp guests not answered (${kind})`);
+    });
     await taskDesk.flush().catch(error => logger.warning(`WhatsApp task lists not sent (${toAppError(error).kind})`));
   }
 }
@@ -354,4 +365,21 @@ registerAgentAction({
 // The folders he shares, from the WhatsApp settings only: no agent action can add one
 command('wava_folders', whatsappFoldersRequestSchema, async request => ({
   folders: (await companionClient.whatsappFolders(request)).folders,
+}));
+
+// People he lets talk to Ava (#205): codes and guests from the WhatsApp settings; his chat can only narrow it
+registerAgentAction({
+  prompt: GUESTS_PROMPT,
+  create: context =>
+    new Action((input: z.infer<typeof guestsActionSchema.schema>) => guestsAction(context, input), guestsActionSchema),
+});
+
+command('wava_guests', whatsappGuestsRequestSchema, async request => {
+  const { guests } = await companionClient.whatsappGuests(request);
+  if (request.guestId && request.action !== 'list' && request.action !== 'resume') guestDesk.forget(request.guestId);
+  return { guests };
+});
+
+command('wava_join_codes', whatsappJoinCodesRequestSchema, async request => ({
+  codes: (await companionClient.whatsappJoinCodes(request)).codes,
 }));

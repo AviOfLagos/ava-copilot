@@ -46,6 +46,9 @@ import {
   whatsappFilesRequestSchema,
   whatsappFoldersRequestSchema,
   whatsappSendFileRequestSchema,
+  whatsappGuestsRequestSchema,
+  whatsappJoinCodesRequestSchema,
+  whatsappGuestReplyRequestSchema,
   whatsappVoiceRequestSchema,
 } from '@protocol';
 import type { HealthReply, MacApp } from '@protocol';
@@ -763,6 +766,64 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body }) {
         const request = parse(whatsappFilesRequestSchema, body);
         return json({ ok: true, files: deps.whatsapp.findFiles(request) });
+      },
+    },
+    {
+      // People he let talk to Ava with a join code (#205): only the extension's settings and his own chat manage them
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guests,
+      name: 'whatsapp.guests',
+      auth: 'api',
+      rate: 'read',
+      maxBodyBytes: 2000,
+      async handler({ body }) {
+        return json({ ok: true, guests: deps.whatsapp.guestList(parse(whatsappGuestsRequestSchema, body)) });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.joinCodes,
+      name: 'whatsapp.joinCodes',
+      auth: 'api',
+      rate: 'read',
+      maxBodyBytes: 2000,
+      async handler({ body }) {
+        return json({ ok: true, codes: deps.whatsapp.joinCodes(parse(whatsappJoinCodesRequestSchema, body)) });
+      },
+    },
+    {
+      // Guests' words, apart from his: the extension answers them with words only
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guestInbox,
+      name: 'whatsapp.guestInbox',
+      auth: 'api',
+      rate: 'read',
+      async handler() {
+        return json({ ok: true, messages: deps.whatsapp.guestPull() });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guestAck,
+      name: 'whatsapp.guestAck',
+      auth: 'api',
+      rate: 'read',
+      async handler({ body }) {
+        deps.whatsapp.guestAck(parse(whatsappAckRequestSchema, body).ids);
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guestReply,
+      name: 'whatsapp.guestReply',
+      auth: 'api',
+      rate: 'run',
+      dedupe: true,
+      maxBodyBytes: 40_000,
+      async handler({ body }) {
+        const request = parse(whatsappGuestReplyRequestSchema, body);
+        return json({ ok: true, status: await deps.whatsapp.guestReply(request) });
       },
     },
     {

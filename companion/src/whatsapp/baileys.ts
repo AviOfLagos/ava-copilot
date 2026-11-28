@@ -41,6 +41,7 @@ interface BaileysMessage {
   key: BaileysKey;
   message?: Record<string, unknown> | null;
   messageTimestamp?: number | { toNumber?: () => number } | null;
+  pushName?: string | null;
 }
 
 interface BaileysSocket {
@@ -207,6 +208,7 @@ export function incomingOfBaileys(
     body: text ?? '',
     at: typeof at === 'number' ? at : typeof at?.toNumber === 'function' ? at.toNumber() : Number(at ?? 0),
     senderNumber: phoneJid ? numberOfJid(lib.jidNormalizedUser(phoneJid)) : null,
+    ...(typeof raw.pushName === 'string' && raw.pushName ? { senderName: raw.pushName.slice(0, 100) } : {}),
     ...(file ? { media: mediaInfoOf(file) } : {}),
     ...(link ? { link } : {}),
     ...(file && download ? { download } : {}),

@@ -24,6 +24,12 @@ import type {
   WhatsAppFilesRequest,
   WhatsAppFolder,
   WhatsAppFoldersRequest,
+  WhatsAppGuest,
+  WhatsAppGuestMessage,
+  WhatsAppGuestReplyRequest,
+  WhatsAppGuestsRequest,
+  WhatsAppJoinCode,
+  WhatsAppJoinCodesRequest,
   WhatsAppPcFile,
   WhatsAppSendFileRequest,
   WhatsAppState,
@@ -38,6 +44,7 @@ import { runProcess } from '../sandbox/process';
 import type { ProcessRunner } from '../sandbox/process';
 import { documentText } from './documents';
 import { PcFiles } from './files';
+import { Guests } from './guests';
 import type { PendingFile } from './files';
 import { numberOfJid } from './driver';
 import type { WaAccount, WaDriver, WaDriverFactory, WaIncoming, WaQuote, WaRef } from './driver';
@@ -111,6 +118,10 @@ const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(bytes < 
 export const firstFromFolderText = (name: string, folder: string, code: string) =>
   `I'd like to send you "${name}" from ${folder}. It is the first file from that folder: reply YES ${code} to allow files from ${folder}, or NO ${code}.`;
 export const FILE_DECLINED_TEXT = 'OK, not sent.';
+export const GUEST_WELCOME_TEXT =
+  "Hi, I'm Ava. You can ask me things here and I'll answer in words. I can't do anything else for you from this chat.";
+export const guestJoinedText = (name: string) =>
+  `"${name}" (the name they gave WhatsApp) joined as a guest with one of your join codes. They can chat with me, nothing more. Pause or remove them in the WhatsApp settings.`;
 
 const MEDIA_NOUN = { image: 'picture', video: 'video', document: 'file' } as const;
 
@@ -316,6 +327,7 @@ export class WhatsAppService {
   private readonly quotable = new Map<string, { text: string; voiceSeconds: number | null }>();
   // Files from his folders (#204); made in init, where the folder exists
   private files: PcFiles | null = null;
+  private guests: Guests | null = null;
 
   constructor(private readonly deps: WhatsAppServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -334,6 +346,7 @@ export class WhatsAppService {
   async init(): Promise<void> {
     privateDir(this.dir);
     this.files = new PcFiles(this.dir, this.now, this.deps.home);
+    this.guests = new Guests(this.dir, this.now);
     try {
       if (existsSync(this.file)) this.saved = { ...EMPTY, ...JSON.parse(readFileSync(this.file, 'utf8')) };
     } catch {
@@ -494,6 +507,8 @@ export class WhatsAppService {
   setOwner(number: string | null): WhatsAppStatus {
     const next = number && number !== this.saved.number ? number : null;
     if (next !== this.saved.ownerNumber) {
+      // His own chat is never a guest's as well
+      if (next) this.guests?.forgetChat(cUs(next));
       this.saved.ownerNumber = next;
       this.saved.ownerAliases = [];
       this.saved.needsFirstMessage = false;
@@ -857,7 +872,7 @@ export class WhatsAppService {
         outcome: typeof outcome === 'string' ? outcome.slice(0, 20) : null,
         chat: chatId.split('@')[1] ?? null,
       });
-      if (!this.isSelfChat(chatId) && NEW_CHAT_REFUSED.test(errorText(error))) {
+      if (!this.isSelfChat(chatId) && this.isOwnerChat(chatId) && NEW_CHAT_REFUSED.test(errorText(error))) {
         this.saved.needsFirstMessage = true;
         this.save();
         fail('forbidden', FIRST_MESSAGE_TEXT);
@@ -888,6 +903,7 @@ export class WhatsAppService {
     // A different account than the one linked before: nothing of the old one carries over
     if (this.saved.number && this.saved.number !== number) {
       this.saved = { ...EMPTY };
+      this.guests?.clear();
     }
     this.saved.linked = true;
     this.saved.number = number || null;
@@ -907,7 +923,7 @@ export class WhatsAppService {
     // A reaction goes through the same owner check as words: one from anyone else, or in any other chat, is
     // dropped here before anything about it is kept
     const chatId = this.ownerChatFor(message);
-    if (!chatId) return;
+    if (!chatId) return this.fromOthers(message);
     if (message.type === 'reaction') return this.takeReaction(message, chatId);
     if (this.isEcho(message)) return;
     // History synced at link or after a restart is not something he just said
@@ -946,6 +962,93 @@ export class WhatsAppService {
       this.awayNoticeSent = true;
       await this.sendTo(chatId, AWAY_TEXT).catch(() => {});
     }
+  }
+
+  /**
+   * A message in a chat that is not his (#205). A guest's words wait in the guests' queue; someone who sends one of
+   * his join codes, exactly, becomes a guest and he is told; anyone else gets nothing, and nothing of it is kept.
+   */
+  private async fromOthers(message: WaIncoming): Promise<void> {
+    const guests = this.guests;
+    if (!guests || message.fromMe || message.isGroup || message.type !== 'chat') return;
+    if (/@(g\.us|broadcast|newsletter)$/.test(message.chatId) || this.isSelfChat(message.chatId)) return;
+    // Guests keep their own "seen": nothing of theirs pushes his out of his
+    if (!this.isNew(millisOf(message.at))) return;
+    const guest = guests.of(message.chatId);
+    if (guest) {
+      guests.take(guest, message.id, message.body);
+      return;
+    }
+    if (message.forwarded) return;
+    const joined = guests.join(message.chatId, message.body, message.senderName);
+    if (!joined) return;
+    guests.take(joined, message.id, '');
+    if (guests.canWelcome()) {
+      await this.sendToGuest(joined.chatId, GUEST_WELCOME_TEXT)
+        .then(() => guests.sent(null))
+        .catch(() => {});
+    }
+    const owner = this.defaultChat();
+    if (owner) await this.sendTo(owner, guestJoinedText(joined.name)).catch(() => {});
+  }
+
+  /**
+   * Words to a guest's chat, never his: linked, never quoting, and counted by the guests' own limits (see
+   * ./guests.ts), never his. Nothing of it is kept here: a send to a guest is not "hers" for his "delete that",
+   * and its words are never remembered, so nothing he types himself is ever taken for it. Her copy coming back
+   * in that chat is hers (fromMe) and dropped.
+   */
+  private async sendToGuest(chatId: string, text: string): Promise<void> {
+    if (this.isOwnerChat(chatId)) fail('forbidden', 'That chat is yours, not a guest’s.');
+    const driver = this.driver;
+    if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
+    const body = bodyOf(text);
+    if (!body) fail('invalid', 'There is nothing to send.');
+    try {
+      await driver.sendText(chatId, `${body}${OWN_MARK}`, {});
+    } catch (error) {
+      this.deps.log.warn('WhatsApp guest send failed', { error: (error as Error).name });
+      throw error;
+    }
+  }
+
+  private guestBook(): Guests {
+    if (!this.guests) fail('unavailable', 'WhatsApp is still starting.');
+    return this.guests;
+  }
+
+  guestList(request: WhatsAppGuestsRequest): WhatsAppGuest[] {
+    const guests = this.guestBook();
+    if (request.action === 'list') return guests.list();
+    if (!request.guestId) fail('invalid', 'Say which guest.');
+    return guests.manage(request.action, request.guestId);
+  }
+
+  joinCodes(request: WhatsAppJoinCodesRequest): WhatsAppJoinCode[] {
+    const guests = this.guestBook();
+    if (request.action === 'create') return guests.createCode(request);
+    if (request.action === 'revoke') {
+      if (!request.code) fail('invalid', 'Say which code.');
+      return guests.revokeCode(request.code);
+    }
+    return guests.codes();
+  }
+
+  guestPull(): WhatsAppGuestMessage[] {
+    return this.guests?.pull() ?? [];
+  }
+
+  guestAck(ids: string[]): void {
+    this.guests?.ack(ids);
+  }
+
+  /** Ava's answer to a guest: words only, to that guest's chat only, within their hourly cap. */
+  async guestReply(request: Omit<WhatsAppGuestReplyRequest, 'requestId'>): Promise<WhatsAppStatus> {
+    const guests = this.guestBook();
+    const chatId = guests.replyChat(request.guestId);
+    await this.sendToGuest(chatId, request.text);
+    guests.sent(request.guestId);
+    return this.status();
   }
 
   /**
@@ -1078,6 +1181,7 @@ export class WhatsAppService {
     if (message.chatId === cUs(owner) || numberOfJid(message.chatId) === owner) return message.chatId;
     // A chat in @lid form is the owner's only when the message shows his number
     if (message.chatId.endsWith('@lid') && message.senderNumber === owner) {
+      this.guests?.forgetChat(message.chatId);
       this.saved.ownerAliases = [...this.saved.ownerAliases, message.chatId].slice(-5);
       return message.chatId;
     }
@@ -1096,6 +1200,7 @@ export class WhatsAppService {
 
   /** Keeps a chat of his that Ava heard from, newest last. */
   private learnChat(chatId: string): void {
+    this.guests?.forgetChat(chatId);
     this.saved.ownerAliases = [...this.saved.ownerAliases.filter(id => id !== chatId), chatId].slice(-5);
   }
 

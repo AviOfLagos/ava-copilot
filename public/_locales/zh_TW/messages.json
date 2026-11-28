@@ -13131,5 +13131,89 @@
   },
   "wava_settings_folders_none": {
     "message": "尚無資料夾：Ava 無法從這台 Mac 傳送檔案。"
+  },
+  "wava_settings_guests_title": {
+    "message": "其他可以和 Ava 聊天的人"
+  },
+  "wava_settings_guests_hint": {
+    "message": "把這些代碼傳到 Ava 號碼的人會成為訪客。訪客只能聊天：不能在這台電腦上執行任務，也碰不到你的任何資料。其他人不會收到回覆。"
+  },
+  "wava_settings_guests_once": {
+    "message": "僅限一次"
+  },
+  "wava_settings_guests_until": {
+    "message": "有效至 $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "5/12/2026"
+      }
+    }
+  },
+  "wava_settings_guests_noEnd": {
+    "message": "直到撤銷"
+  },
+  "wava_settings_guests_revoke": {
+    "message": "撤銷 $CODE$",
+    "placeholders": {
+      "code": {
+        "content": "$1",
+        "example": "JOIN-7K2MQX9P"
+      }
+    }
+  },
+  "wava_settings_guests_revokeShort": {
+    "message": "撤銷"
+  },
+  "wava_settings_guests_noCodes": {
+    "message": "沒有加入代碼。"
+  },
+  "wava_settings_guests_codePlaceholder": {
+    "message": "自訂代碼（選填）"
+  },
+  "wava_settings_guests_lasts": {
+    "message": "代碼有效時間"
+  },
+  "wava_settings_guests_day": {
+    "message": "1 天"
+  },
+  "wava_settings_guests_week": {
+    "message": "1 週"
+  },
+  "wava_settings_guests_make": {
+    "message": "建立代碼"
+  },
+  "wava_settings_guests_paused": {
+    "message": "已暫停"
+  },
+  "wava_settings_guests_joined": {
+    "message": "$DATE$ 加入",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "5/12/2026"
+      }
+    }
+  },
+  "wava_settings_guests_pause": {
+    "message": "暫停"
+  },
+  "wava_settings_guests_resume": {
+    "message": "恢復"
+  },
+  "wava_settings_guests_remove": {
+    "message": "移除 $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ada"
+      }
+    }
+  },
+  "wava_settings_guests_removeShort": {
+    "message": "移除"
+  },
+  "wava_settings_guests_none": {
+    "message": "還沒有訪客。"
   }
 }

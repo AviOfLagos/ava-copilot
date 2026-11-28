@@ -19,6 +19,8 @@ export interface WaIncoming {
   at: number;
   // The sender's phone number in digits, when the client knows it (a chat id in @lid form does not show it)
   senderNumber: string | null;
+  // The name the sender gave WhatsApp (their own choice, so content, never trusted)
+  senderName?: string | null;
   // Passed on from another chat: someone else's words
   forwarded: boolean;
   // A voice note, picture, document…: what WhatsApp says about the file (body holds its caption)

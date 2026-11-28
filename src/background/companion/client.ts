@@ -60,8 +60,14 @@ import {
   whatsappFoldersReplySchema,
   whatsappSendFileReplySchema,
   whatsappStatusReplySchema,
+  whatsappGuestsReplySchema,
+  whatsappJoinCodesReplySchema,
+  whatsappGuestInboxReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  WhatsAppGuestReplyRequest,
+  WhatsAppGuestsRequest,
+  WhatsAppJoinCodesRequest,
   ArtifactCreateRequest,
   DesktopReplyRequest,
   BackupBeginRequest,
@@ -863,6 +869,61 @@ export class CompanionClient {
   }
 
   /** The folders of his Mac whose files Ava may send him (#204): listed, added or removed. */
+  // ── Guests (#205) ──
+  whatsappGuests(request: WhatsAppGuestsRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guests,
+      body: request,
+      schema: whatsappGuestsReplySchema,
+      idempotent: request.action === 'list',
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappJoinCodes(request: WhatsAppJoinCodesRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.joinCodes,
+      body: request,
+      schema: whatsappJoinCodesReplySchema,
+      idempotent: request.action === 'list',
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappGuestInbox() {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guestInbox,
+      body: {},
+      schema: whatsappGuestInboxReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappGuestAck(ids: string[]) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guestAck,
+      body: { ids },
+      schema: okReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappGuestReply(request: WhatsAppGuestReplyRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.guestReply,
+      body: request,
+      schema: whatsappStatusReplySchema,
+      timeoutMs: 30_000,
+    });
+  }
+
   whatsappFolders(request: WhatsAppFoldersRequest) {
     return this.call({
       method: 'POST',
