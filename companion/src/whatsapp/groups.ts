@@ -71,6 +71,8 @@ const dayFrom = (value: Partial<SavedDay> & { active?: unknown }): SavedDay => (
   questions: count(value.questions),
   mentions: count(value.mentions),
   answered: count(value.answered),
+  joins: count(value.joins),
+  leaves: count(value.leaves),
   hours: Array.isArray(value.hours) && value.hours.length === 24 ? value.hours.map(count) : Array<number>(24).fill(0),
 });
 const SAVE_AFTER_MS = 2000;
@@ -96,6 +98,8 @@ export class GroupBook {
   private readonly people = new Map<string, { day: string; seen: Set<string> }>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private listedAt = 0;
+  // Groups just left: WhatsApp may still list one for a moment, and it must not come back
+  private readonly left = new Map<string, number>();
 
   constructor(
     private readonly dataDir: string,
@@ -172,6 +176,8 @@ export class GroupBook {
     if (!groups.length && this.stored.groups.length) return;
     this.listedAt = this.now();
     const known = new Map(this.stored.groups.map(group => [group.chatId, group]));
+    for (const [chatId, at] of this.left) if (at < this.now() - 10 * 60_000) this.left.delete(chatId);
+    groups = groups.filter(group => !this.left.has(group.chatId));
     // Groups that are on come first, so one is never dropped past the cap and comes back off
     const ordered = [...groups].sort(
       (a, b) => Number(known.get(b.chatId)?.on ?? false) - Number(known.get(a.chatId)?.on ?? false),
@@ -236,6 +242,39 @@ export class GroupBook {
   }
 
   /** A group he turned on, by its WhatsApp id; null for any other. */
+  /** People added to or leaving a group that is on: counted for the day, nothing about them kept. */
+  memberChange(chatId: string, action: string, count: number): void {
+    const group = this.onOf(chatId);
+    if (!group || (action !== 'add' && action !== 'remove')) return;
+    const day = this.today(group, this.now());
+    if (action === 'add') day.joins += Math.min(count, 1000);
+    else day.leaves += Math.min(count, 1000);
+    this.saveSoon();
+  }
+
+  /** Any group Ava's number is in, on or off, by its id (for his own changes from the settings). */
+  chatOfAny(groupId: string): string {
+    const group = this.stored.groups.find(item => item.id === groupId);
+    if (!group) fail('not_found', 'There is no group with that id. Look again: Ava may have left it.');
+    return group.chatId;
+  }
+
+  /** The list is fetched again on the next look (Ava joined or left one). */
+  stale(): void {
+    this.listedAt = 0;
+  }
+
+  /** Ava left a group: everything of it goes. */
+  forget(chatId: string): void {
+    const group = this.stored.groups.find(item => item.chatId === chatId);
+    if (!group) return;
+    this.stored.groups = this.stored.groups.filter(item => item !== group);
+    this.left.set(chatId, this.now());
+    this.stored.queue = this.stored.queue.filter(item => item.chatId !== chatId);
+    this.people.delete(group.id);
+    this.save();
+  }
+
   onOf(chatId: string): SavedGroup | null {
     const group = this.stored.groups.find(item => item.chatId === chatId);
     return group?.on ? group : null;
@@ -310,7 +349,17 @@ export class GroupBook {
     const key = dayOf(at);
     let day = group.days.at(-1);
     if (day?.day !== key) {
-      day = { day: key, messages: 0, active: 0, questions: 0, mentions: 0, answered: 0, hours: Array(24).fill(0) };
+      day = {
+        day: key,
+        messages: 0,
+        active: 0,
+        questions: 0,
+        mentions: 0,
+        answered: 0,
+        joins: 0,
+        leaves: 0,
+        hours: Array(24).fill(0),
+      };
       group.days = [...group.days, day].slice(-DAYS_KEPT);
     }
     return day;

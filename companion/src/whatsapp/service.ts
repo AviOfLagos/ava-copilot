@@ -25,6 +25,8 @@ import type {
   WhatsAppFolder,
   WhatsAppFoldersRequest,
   WhatsAppGroup,
+  WhatsAppGroupAdminRequest,
+  WhatsAppGroupMember,
   WhatsAppGroupMessage,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
@@ -268,6 +270,17 @@ export interface WhatsAppServiceDeps {
   home?: string;
 }
 
+// Members' ids for his settings are salted afresh each start
+const MEMBER_SALT = randomInt(1, 2 ** 47).toString(36);
+
+/** The code in an invite link he pasted ("https://chat.whatsapp.com/AbC…" or the code alone), or null. */
+export function inviteCodeOf(typed: string): string | null {
+  const text = typed.trim();
+  const link = /^(?:https?:\/\/)?chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9]{16,40})\/?(?:\?.*)?$/i.exec(text);
+  if (link) return link[1];
+  return /^[A-Za-z0-9]{16,40}$/.test(text) ? text : null;
+}
+
 const hashOf = (text: string) =>
   createHash('sha256').update(text.replaceAll(OWN_MARK, '').trim()).digest('hex').slice(0, 32);
 
@@ -473,6 +486,9 @@ export class WhatsAppService {
           this.setState('failed', message);
           this.driver = null;
           void driver.stop().catch(() => {});
+        },
+        groupMembers: update => {
+          if (current()) this.groups?.memberChange(update.chatId, update.action, update.count);
         },
         message: message => {
           if (!current()) return;
@@ -1056,6 +1072,113 @@ export class WhatsAppService {
       );
     }
     return groups.set(request.groupId, request.action === 'on');
+  }
+
+  /**
+   * Joining, leaving and running a group (#20). Reached only from his click in the WhatsApp settings: no agent
+   * action calls it. Members get ids of Ava Brain's own, good until it restarts.
+   */
+  async groupAdmin(
+    request: Omit<WhatsAppGroupAdminRequest, 'requestId'>,
+  ): Promise<{ groups: WhatsAppGroup[]; members?: WhatsAppGroupMember[] }> {
+    const groups = this.groupBook();
+    const driver = this.driver;
+    if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
+    if (!this.saved.ownerNumber) {
+      fail('invalid', 'Ava needs a WhatsApp number of her own for groups: on your own account she would act as you.');
+    }
+    const relist = async () => {
+      groups.stale();
+      return this.groupList({ action: 'list' });
+    };
+    if (request.action === 'join') {
+      const code = inviteCodeOf(request.invite ?? '');
+      if (!code) fail('invalid', 'Paste the group’s invite link (chat.whatsapp.com/…).');
+      if (!driver.joinGroup) fail('unavailable', 'This WhatsApp client cannot join groups.');
+      await driver.joinGroup(code);
+      return { groups: await relist() };
+    }
+    if (!request.groupId) fail('invalid', 'Say which group.');
+    const chatId = groups.chatOfAny(request.groupId);
+    switch (request.action) {
+      case 'leave':
+        if (!driver.leaveGroup) fail('unavailable', 'This WhatsApp client cannot leave groups.');
+        await driver.leaveGroup(chatId);
+        groups.forget(chatId);
+        return { groups: await relist() };
+      case 'rename': {
+        const name = (request.text ?? '').trim();
+        if (!name || name.length > 100) fail('invalid', 'A group name is 1 to 100 characters.');
+        if (!driver.renameGroup) fail('unavailable', 'This WhatsApp client cannot rename groups.');
+        await driver.renameGroup(chatId, name);
+        return { groups: await relist() };
+      }
+      case 'describe':
+        if (!driver.describeGroup) fail('unavailable', 'This WhatsApp client cannot change descriptions.');
+        await driver.describeGroup(chatId, (request.text ?? '').trim());
+        return { groups: groups.list() };
+      case 'remove':
+      case 'promote':
+      case 'demote': {
+        const found = (request.memberIds ?? []).map(id => this.memberIds.get(`${request.groupId}:${id}`));
+        if (!found.length || found.some(member => !member)) {
+          fail('not_found', 'Look at the members again: that list is old.');
+        }
+        const members = found as { id: string; phone: string | null }[];
+        if (members.some(member => this.isAvaOrOwner(member))) {
+          fail('invalid', 'Ava does not change her own place in a group, or yours.');
+        }
+        if (!driver.changeMembers) fail('unavailable', 'This WhatsApp client cannot change members.');
+        await driver.changeMembers(
+          chatId,
+          members.map(member => member.id),
+          request.action,
+        );
+        return { groups: groups.list(), members: await this.membersOf(request.groupId, chatId) };
+      }
+      default:
+        return { groups: groups.list(), members: await this.membersOf(request.groupId, chatId) };
+    }
+  }
+
+  // "<groupId>:m_…" → the member's WhatsApp ids, from the last members list he looked at
+  private readonly memberIds = new Map<string, { id: string; phone: string | null }>();
+
+  /** Ava herself, or him: by either id WhatsApp gives (a @lid one, or the phone one beside it). */
+  private isAvaOrOwner(member: { id: string; phone?: string | null }): boolean {
+    const mine = this.mine();
+    const owner = this.saved.ownerNumber;
+    return [member.id, member.phone].some(
+      id =>
+        Boolean(id) &&
+        (mine.has(id!) ||
+          this.saved.ownerAliases.includes(id!) ||
+          (owner !== null && (id === cUs(owner) || numberOfJid(id) === owner))),
+    );
+  }
+
+  private mine(): Set<string> {
+    return new Set([...this.saved.selfIds, ...(this.saved.number ? [cUs(this.saved.number)] : [])]);
+  }
+
+  private async membersOf(groupId: string, chatId: string): Promise<WhatsAppGroupMember[]> {
+    const driver = this.driver;
+    if (!driver?.members) fail('unavailable', 'This WhatsApp client cannot list members.');
+    const mine = this.mine();
+    for (const key of [...this.memberIds.keys()]) if (key.startsWith(`${groupId}:`)) this.memberIds.delete(key);
+    return (await driver.members(chatId)).slice(0, 1100).map(member => {
+      const id = `m_${createHash('sha256').update(`${groupId}:${member.id}:${MEMBER_SALT}`).digest('hex').slice(0, 16)}`;
+      this.memberIds.set(`${groupId}:${id}`, { id: member.id, phone: member.phone ?? null });
+      const number = numberOfJid(member.id) ?? numberOfJid(member.phone);
+      const ava = mine.has(member.id) || Boolean(member.phone && mine.has(member.phone));
+      return {
+        id,
+        label: number ? `+${number}` : `Member …${id.slice(-4)}`,
+        admin: member.admin,
+        ava,
+        owner: !ava && this.isAvaOrOwner(member),
+      };
+    });
   }
 
   groupPull(): WhatsAppGroupMessage[] {

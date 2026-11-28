@@ -65,8 +65,10 @@ import {
   whatsappGuestInboxReplySchema,
   whatsappGroupsReplySchema,
   whatsappGroupInboxReplySchema,
+  whatsappGroupAdminReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  WhatsAppGroupAdminRequest,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
   WhatsAppGuestReplyRequest,
@@ -882,6 +884,17 @@ export class CompanionClient {
       schema: whatsappGroupsReplySchema,
       idempotent: request.action === 'list',
       timeoutMs: 20_000,
+    });
+  }
+
+  /** Joining, leaving and running a group: only from his click in the settings. */
+  whatsappGroupAdmin(request: WhatsAppGroupAdminRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupAdmin,
+      body: request,
+      schema: whatsappGroupAdminReplySchema,
+      timeoutMs: 30_000,
     });
   }
 

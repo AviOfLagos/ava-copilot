@@ -4,6 +4,7 @@ import type { ModelMessage } from 'ai';
 import type { WhatsAppGroup, WhatsAppGroupMessage } from '@src/shared/lib/protocol/companion';
 import type { AgentContext } from '../../agent/types';
 import { createGroupDesk } from '../groups';
+import { groupDigest } from '../group-digest';
 import { groupsAction, groupsActionSchema } from '../group-action';
 import type { GroupActionDeps } from '../group-action';
 
@@ -54,6 +55,8 @@ describe('groups on WhatsApp (#20)', () => {
           active: 4,
           questions: 2,
           mentions: 1,
+          joins: 2,
+          leaves: 1,
           answered: 1,
           hours: Array.from({ length: 24 }, (_, h) => (h === 20 ? 7 : h === 9 ? 3 : 0)),
         },
@@ -73,5 +76,40 @@ describe('groups on WhatsApp (#20)', () => {
     await groupsAction(context, input({ action: 'off', group_id: group.id }), deps('whatsapp'));
     expect(forgotten).toEqual([group.id]);
     expect(() => input({ action: 'on', group_id: group.id })).toThrow();
+  });
+
+  it('writes the Monday digest from counts only, and nothing when no group that is on had anything', () => {
+    const day = (date: string, messages: number, extra: Record<string, number> = {}) => ({
+      day: date,
+      messages,
+      active: 3,
+      questions: 1,
+      mentions: 0,
+      answered: 0,
+      joins: 0,
+      leaves: 0,
+      hours: Array.from({ length: 24 }, (_, h) => (h === 19 ? messages : 0)),
+      ...extra,
+    });
+    const group = (on: boolean, days: ReturnType<typeof day>[]) => ({
+      id: 'w_0123456789abcdef',
+      name: 'Book club',
+      size: 12,
+      on,
+      lastInAt: 1,
+      days,
+    });
+    const now = Date.UTC(2026, 10, 30, 9);
+    expect(groupDigest([group(false, []), group(true, [])], now)).toBeNull();
+    // A week already reported is not reported again
+    expect(groupDigest([group(true, [day('2026-11-10', 30)])], now)).toBeNull();
+    const text = groupDigest(
+      [group(true, [day('2026-11-23', 4), day('2026-11-24', 9, { mentions: 2, answered: 2, joins: 1 })])],
+      now,
+    )!;
+    expect(text).toContain('*Book club*: 13 messages, up to 3 people a day');
+    expect(text).toContain('Joined 1, left 0. 2 questions asked.');
+    expect(text).toContain('Busiest: 2026-11-24, around 19:00.');
+    expect(text).toContain('I was asked 2 times and answered 2.');
   });
 });

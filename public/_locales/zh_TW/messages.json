@@ -13281,5 +13281,50 @@
   },
   "wava_settings_groups_none": {
     "message": "Ava 的號碼不在任何群組中。"
+  },
+  "wava_settings_groups_manage": {
+    "message": "管理"
+  },
+  "wava_settings_groups_rename": {
+    "message": "重新命名"
+  },
+  "wava_settings_groups_members": {
+    "message": "成員"
+  },
+  "wava_settings_groups_leave": {
+    "message": "離開群組"
+  },
+  "wava_settings_groups_you": {
+    "message": "你"
+  },
+  "wava_settings_groups_ava": {
+    "message": "Ava（此號碼）"
+  },
+  "wava_settings_groups_admin": {
+    "message": "管理員"
+  },
+  "wava_settings_groups_promote": {
+    "message": "設為管理員"
+  },
+  "wava_settings_groups_demote": {
+    "message": "取消管理員"
+  },
+  "wava_settings_groups_removeMember": {
+    "message": "將 $MEMBER$ 移出群組",
+    "placeholders": {
+      "member": {
+        "content": "$1",
+        "example": "+2348033334444"
+      }
+    }
+  },
+  "wava_settings_groups_removeShort": {
+    "message": "移除"
+  },
+  "wava_settings_groups_join": {
+    "message": "用邀請連結加入"
+  },
+  "wava_settings_groups_digest": {
+    "message": "每週一 9:00，Ava 會傳給你她已開啟的群組本週統計。"
   }
 }

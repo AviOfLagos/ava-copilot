@@ -24,6 +24,7 @@ import { PICTURE_PROMPT, sendPictureAction, sendPictureActionSchema } from './pi
 import { FILE_PROMPT, sendFileAction, sendFileActionSchema } from './file';
 import {
   whatsappFoldersRequestSchema,
+  whatsappGroupAdminRequestSchema,
   whatsappGroupsRequestSchema,
   whatsappGuestsRequestSchema,
   whatsappJoinCodesRequestSchema,
@@ -31,6 +32,7 @@ import {
 import { GUESTS_PROMPT, guestsAction, guestsActionSchema } from './guest-action';
 import { guestDesk } from './guests';
 import { groupDesk } from './groups';
+import { digestWeek, GROUP_DIGEST_CRON, GROUP_DIGEST_JOB, GROUP_DIGEST_KEY, groupDigest } from './group-digest';
 import { GROUPS_PROMPT, groupsAction, groupsActionSchema } from './group-action';
 import { photoAttachment } from './media';
 import { HHMM, whatsappRemoteSettingsStore, whatsappRemoteStateStore } from './state';
@@ -232,6 +234,12 @@ registerJobHandler(POLL_JOB, async () => {
 
 registerRecovery('whatsapp-remote', async () => {
   await jobs.schedule({ kind: POLL_JOB, key: POLL_KEY, cron: POLL_CRON, catchUpMs: 60_000 });
+  await jobs.schedule({
+    kind: GROUP_DIGEST_JOB,
+    key: GROUP_DIGEST_KEY,
+    cron: GROUP_DIGEST_CRON,
+    catchUpMs: 6 * 3600_000,
+  });
   void taskListStore.prune().catch(() => {});
   if ((await brainSettingsStore.getSettings()).paired) {
     void pushQuietHours().catch(() => {});
@@ -398,6 +406,24 @@ command('wava_groups', whatsappGroupsRequestSchema, async request => {
   const { groups } = await companionClient.whatsappGroups(request);
   if (request.groupId && request.action === 'off') groupDesk.forget(request.groupId);
   return { groups };
+});
+
+// His click in the Groups settings only: no agent action reaches these
+const groupAdminCommandSchema = whatsappGroupAdminRequestSchema.omit({ requestId: true });
+command('wava_group_admin', groupAdminCommandSchema, async request => {
+  const reply = await companionClient.whatsappGroupAdmin({ requestId: crypto.randomUUID(), ...request });
+  if (request.groupId && request.action === 'leave') groupDesk.forget(request.groupId);
+  return { groups: reply.groups, ...(reply.members ? { members: reply.members } : {}) };
+});
+
+// Monday's digest of the groups Ava is on in: counts only
+registerJobHandler(GROUP_DIGEST_JOB, async () => {
+  if (!(await brainSettingsStore.getSettings()).paired) return;
+  if ((await whatsappRemoteStateStore.getState()).status?.state !== 'linked') return;
+  const now = Date.now();
+  const text = groupDigest((await companionClient.whatsappGroups({ action: 'list' })).groups, now);
+  // One id per week: a retry after a send that timed out is the same send, never a second digest
+  if (text) await companionClient.whatsappSend({ requestId: `group-digest-${digestWeek(now)}`, text, kind: 'brief' });
 });
 
 command('wava_join_codes', whatsappJoinCodesRequestSchema, async request => ({

@@ -109,7 +109,19 @@ export interface WaEvents {
   // A linked session lost its line and is retrying: which try, and when the next starts (null: running now)
   reconnecting?: (info: { attempt: number; nextAt: number | null }) => void;
   message: (message: WaIncoming) => void;
+  // People added to or leaving a group (#20): which group, how many, and which way (ids only, never kept)
+  groupMembers?: (update: { chatId: string; count: number; action: 'add' | 'remove' | 'promote' | 'demote' }) => void;
 }
+
+export interface WaMember {
+  // The member's id in the service's form (a phone id or a @lid id)
+  id: string;
+  // The phone id beside a @lid id, when WhatsApp gives one
+  phone?: string | null;
+  admin: boolean;
+}
+
+export type WaMemberChange = 'add' | 'remove' | 'promote' | 'demote';
 
 export interface WaDriver {
   /** Starts the session and returns; what happens next arrives as events. */
@@ -118,6 +130,13 @@ export interface WaDriver {
   sendText(chatId: string, text: string, options?: { quote?: WaQuote }): Promise<string | null>;
   /** The groups this number is in (#20): ids and names, and how many people each has. */
   groups?(): Promise<WaGroup[]>;
+  /** Group management (#20, his click only): join by invite code, leave, members, and changes. */
+  joinGroup?(inviteCode: string): Promise<string | null>;
+  leaveGroup?(chatId: string): Promise<void>;
+  members?(chatId: string): Promise<WaMember[]>;
+  changeMembers?(chatId: string, ids: string[], change: WaMemberChange): Promise<void>;
+  renameGroup?(chatId: string, name: string): Promise<void>;
+  describeGroup?(chatId: string, description: string): Promise<void>;
   /** Sends a voice note (push to talk). */
   sendVoice?(chatId: string, voice: WaVoice, options?: { quote?: WaQuote }): Promise<string | null>;
   /** Sends a picture, a short video or a file (#204). */
