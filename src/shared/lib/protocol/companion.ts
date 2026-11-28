@@ -825,6 +825,10 @@ export const WHATSAPP_ROUTES = {
   voice: '/v1/whatsapp/voice',
   // A picture, a short video or a file she made or found, to him (#204)
   sendMedia: '/v1/whatsapp/send-media',
+  // Files from his Mac: the folders he shares, finding a file in them, and sending one
+  folders: '/v1/whatsapp/folders',
+  files: '/v1/whatsapp/files',
+  sendFile: '/v1/whatsapp/send-file',
   revise: '/v1/whatsapp/revise',
 } as const;
 
@@ -1115,6 +1119,49 @@ export const whatsappSendMediaRequestSchema = z.object({
 });
 export type WhatsAppSendMediaRequest = z.infer<typeof whatsappSendMediaRequestSchema>;
 
+// A folder of his Mac whose files Ava may send him (#204): shown as "~/Downloads"; `confirmed` once he said yes to
+// the first file from it
+export const whatsappFolderSchema = z.object({ path: z.string().max(1000), confirmed: z.boolean() });
+export type WhatsAppFolder = z.infer<typeof whatsappFolderSchema>;
+export const whatsappFoldersRequestSchema = z.object({
+  action: z.enum(['list', 'add', 'remove']),
+  path: z.string().trim().min(1).max(1000).optional(),
+});
+export type WhatsAppFoldersRequest = z.infer<typeof whatsappFoldersRequestSchema>;
+export const whatsappFoldersReplySchema = z.object({ ok: z.literal(true), folders: z.array(whatsappFolderSchema) });
+
+// A file found in his folders: an id, never its path
+export const whatsappPcFileSchema = z.object({
+  id: z.string().regex(/^f_[0-9a-f]{20}$/),
+  name: z.string().max(500),
+  folder: z.string().max(1000),
+  size: z.number().int().nonnegative(),
+  modifiedAt: z.number().int().nonnegative(),
+});
+export type WhatsAppPcFile = z.infer<typeof whatsappPcFileSchema>;
+export const whatsappFilesRequestSchema = z.object({
+  // Words the file's name holds; empty: the newest files
+  query: z.string().trim().max(200).default(''),
+  sinceHours: z
+    .number()
+    .int()
+    .positive()
+    .max(24 * 366)
+    .nullable()
+    .optional(),
+});
+export type WhatsAppFilesRequest = z.infer<typeof whatsappFilesRequestSchema>;
+export const whatsappFilesReplySchema = z.object({ ok: z.literal(true), files: z.array(whatsappPcFileSchema) });
+
+export const whatsappSendFileRequestSchema = z.object({
+  requestId: requestIdSchema,
+  fileId: whatsappPcFileSchema.shape.id,
+  caption: z.string().max(WHATSAPP_CAPTION_MAX).optional(),
+  kind: z.enum(WHATSAPP_NOTICE_KINDS),
+  replyTo: z.string().min(1).max(200).optional(),
+});
+export type WhatsAppSendFileRequest = z.infer<typeof whatsappSendFileRequestSchema>;
+
 // Her own last message (or the one of hers he quoted), changed when he says so ("delete that", "change that to…")
 export const whatsappReviseRequestSchema = z
   .object({
@@ -1133,6 +1180,14 @@ export const whatsappSendReplySchema = z.object({
   // The id of the message that went out, when the client gave one (older Ava Brain: absent), so a task list's
   // numbers and a reaction on it can be matched later
   messageId: z.string().max(200).nullable().default(null),
+});
+
+// `asked`: it was the first file from its folder, so he was asked in the chat and it goes when he says yes
+export const whatsappSendFileReplySchema = z.object({
+  ok: z.literal(true),
+  status: whatsappStatusSchema,
+  sent: z.boolean(),
+  asked: z.boolean(),
 });
 
 // A queued message's media: a voice note or picture as base64 bytes, a document as its text. Only for a message

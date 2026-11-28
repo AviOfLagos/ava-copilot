@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getContentType, isPnUser, jidNormalizedUser, normalizeMessageContent } from 'baileys';
 import { memoryLogger } from '../log';
 import { baileysDriver, incomingOfBaileys, quotedOf, VOICE_MIMETYPE } from '../whatsapp/baileys';
@@ -10,12 +10,15 @@ import {
   EDIT_VOICE_TEXT,
   EDIT_WINDOW_MS,
   bytesAre,
+  FILE_DECLINED_TEXT,
   isOggOpus,
   NOTHING_TO_CHANGE_TEXT,
   OWN_MARK,
   REACTIONS_PER_HOUR,
   WhatsAppService,
 } from '../whatsapp/service';
+import { mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { tempDir } from './helpers';
 
 // Ava answering like a person (#19): voice notes, quotes, reactions, typing, and her last message changed. Nothing
@@ -97,7 +100,7 @@ afterEach(() => {
   while (dirs.length) dirs.pop()!.remove();
 });
 
-async function linked(options: { limit?: number; phone?: boolean } = {}) {
+async function linked(options: { limit?: number; phone?: boolean; home?: string } = {}) {
   const dir = tempDir();
   dirs.push(dir);
   let now = 1_000_000;
@@ -109,6 +112,7 @@ async function linked(options: { limit?: number; phone?: boolean } = {}) {
     findBrowser: () => null,
     now: () => now,
     limitPerHour: options.limit,
+    home: options.home,
   });
   await service.init();
   service.setQuietHours('00:00', '00:00');
@@ -233,6 +237,120 @@ describe('Ava answering like a person', () => {
       const { service } = await linked();
       service.setQuietHours('00:00', '23:59');
       await expect(service.sendMedia(media({ kind: 'brief' }))).rejects.toMatchObject({ kind: 'forbidden' });
+    });
+  });
+
+  describe('files from his Mac (#204)', () => {
+    const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(40)]);
+
+    function home() {
+      const dir = tempDir();
+      dirs.push(dir);
+      const downloads = join(dir.path, 'Downloads');
+      mkdirSync(join(downloads, 'old'), { recursive: true });
+      mkdirSync(join(dir.path, '.ssh'));
+      mkdirSync(join(dir.path, 'Library'));
+      writeFileSync(join(downloads, 'Invoice March.pdf'), PDF);
+      writeFileSync(join(downloads, 'old', 'Invoice January.pdf'), PDF);
+      writeFileSync(join(downloads, 'notes.exe'), 'MZ');
+      writeFileSync(join(downloads, 'fake.pdf'), 'not a pdf');
+      writeFileSync(join(dir.path, '.ssh', 'id_ed25519'), 'secret');
+      writeFileSync(join(dir.path, 'outside.pdf'), PDF);
+      symlinkSync(join(dir.path, 'outside.pdf'), join(downloads, 'link.pdf'));
+      // January is older
+      utimesSync(join(downloads, 'old', 'Invoice January.pdf'), 1_000, 1_000);
+      return dir.path;
+    }
+
+    it('shares only plain folders inside his home', async () => {
+      const path = home();
+      const { service } = await linked({ home: path });
+      expect(service.folders({ action: 'add', path: join(path, 'Downloads') })).toEqual([
+        { path: '~/Downloads', confirmed: false },
+      ]);
+      expect(() => service.folders({ action: 'add', path: join(path, '.ssh') })).toThrow(/Hidden/);
+      expect(() => service.folders({ action: 'add', path: join(path, 'Library') })).toThrow(/Hidden/);
+      expect(() => service.folders({ action: 'add', path })).toThrow(/home folder itself/);
+      expect(() => service.folders({ action: 'add', path: '/etc' })).toThrow(/home folder/);
+      expect(() => service.folders({ action: 'add', path: 'Downloads' })).toThrow(/whole path/);
+      expect(service.folders({ action: 'remove', path: '~/Downloads' })).toEqual([]);
+    });
+
+    it('finds files by the words of their name, newest first, never links, hidden files or other types', async () => {
+      const path = home();
+      const { service } = await linked({ home: path });
+      expect(service.findFiles({ query: 'invoice' })).toEqual([]);
+      service.folders({ action: 'add', path: join(path, 'Downloads') });
+      const found = service.findFiles({ query: 'invoice' });
+      expect(found.map(file => file.name)).toEqual(['Invoice March.pdf', 'Invoice January.pdf']);
+      expect(found[0]).toMatchObject({ folder: '~/Downloads', id: expect.stringMatching(/^f_[0-9a-f]{20}$/) });
+      expect(JSON.stringify(found)).not.toContain(path);
+      const all = service.findFiles({ query: '' }).map(file => file.name);
+      expect(all).not.toContain('link.pdf');
+      expect(all).not.toContain('notes.exe');
+      expect(service.findFiles({ query: 'invoice', sinceHours: 24 }).map(file => file.name)).toEqual([
+        'Invoice March.pdf',
+      ]);
+    });
+
+    it('asks before the first file from a folder, and sends it on his typed yes', async () => {
+      const path = home();
+      const { driver, service, settle } = await linked({ home: path });
+      service.folders({ action: 'add', path: join(path, 'Downloads') });
+      const [file] = service.findFiles({ query: 'march' });
+      const first = await service.sendFile({ fileId: file.id, kind: 'reply', caption: 'Here it is' });
+      expect(first).toMatchObject({ sent: false, asked: true });
+      expect(driver.media).toEqual([]);
+      expect(driver.sent.at(-1)?.text).toContain('"Invoice March.pdf" from ~/Downloads');
+
+      driver.deliver({ id: 'yes-1', body: 'Yes' });
+      await settle();
+      // The file is read from disk before it goes
+      await vi.waitFor(() => expect(driver.media).toHaveLength(1));
+      expect(driver.media[0]).toMatchObject({
+        how: 'document',
+        media: { fileName: 'Invoice March.pdf', mimetype: 'application/pdf', caption: 'Here it is' },
+      });
+      // His "yes" was an answer, not something for a model
+      expect(service.pull()).toEqual([]);
+      expect(service.folders({ action: 'list' })).toEqual([{ path: '~/Downloads', confirmed: true }]);
+
+      // From then on, files from that folder go at once
+      const [january] = service.findFiles({ query: 'january' });
+      expect(await service.sendFile({ fileId: january.id, kind: 'reply' })).toMatchObject({ sent: true, asked: false });
+      expect(driver.media).toHaveLength(2);
+    });
+
+    it('sends nothing on his no, and lets other words through to the chat', async () => {
+      const path = home();
+      const { driver, service, settle } = await linked({ home: path });
+      service.folders({ action: 'add', path: join(path, 'Downloads') });
+      const [file] = service.findFiles({ query: 'march' });
+      await service.sendFile({ fileId: file.id, kind: 'reply' });
+      driver.deliver({ id: 'other', body: 'what else is on today?' });
+      driver.deliver({ id: 'no-1', body: 'no' });
+      await settle();
+      expect(driver.media).toEqual([]);
+      expect(driver.sent.at(-1)?.text).toBe(FILE_DECLINED_TEXT);
+      expect(service.pull().map(item => item.id)).toEqual(['other']);
+      expect(service.folders({ action: 'list' })).toEqual([{ path: '~/Downloads', confirmed: false }]);
+    });
+
+    it('refuses an id it did not give, a file whose folder was removed, and bytes that are not what the name says', async () => {
+      const path = home();
+      const { service } = await linked({ home: path });
+      service.folders({ action: 'add', path: join(path, 'Downloads') });
+      await expect(service.sendFile({ fileId: 'f_00000000000000000000', kind: 'reply' })).rejects.toMatchObject({
+        kind: 'not_found',
+      });
+      const [fake] = service.findFiles({ query: 'fake' });
+      const [march] = service.findFiles({ query: 'march' });
+      service.folders({ action: 'remove', path: '~/Downloads' });
+      await expect(service.sendFile({ fileId: march.id, kind: 'reply' })).rejects.toMatchObject({ kind: 'forbidden' });
+      service.folders({ action: 'add', path: join(path, 'Downloads') });
+      // Confirm the folder first, then the fake PDF is refused when it is read
+      await service.sendFile({ fileId: march.id, kind: 'reply' });
+      await expect(service.sendFile({ fileId: fake.id, kind: 'reply' })).resolves.toMatchObject({ asked: true });
     });
   });
 

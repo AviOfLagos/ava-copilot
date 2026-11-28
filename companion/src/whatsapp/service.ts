@@ -21,6 +21,11 @@ import type {
   WhatsAppReactRequest,
   WhatsAppReviseRequest,
   WhatsAppSendMediaRequest,
+  WhatsAppFilesRequest,
+  WhatsAppFolder,
+  WhatsAppFoldersRequest,
+  WhatsAppPcFile,
+  WhatsAppSendFileRequest,
   WhatsAppState,
   WhatsAppAbility,
   WhatsAppStatus,
@@ -32,6 +37,8 @@ import type { Logger } from '../log';
 import { runProcess } from '../sandbox/process';
 import type { ProcessRunner } from '../sandbox/process';
 import { documentText } from './documents';
+import { PcFiles } from './files';
+import type { PendingFile } from './files';
 import { numberOfJid } from './driver';
 import type { WaAccount, WaDriver, WaDriverFactory, WaIncoming, WaQuote, WaRef } from './driver';
 
@@ -101,6 +108,10 @@ export const NOT_YET_TEXT: Record<string, string> = {
 export const DOWNLOAD_FAILED_TEXT = "I couldn't download that from WhatsApp. Try sending it again.";
 const NOUNS: Record<WhatsAppMediaKind, string> = { voice: 'voice note', image: 'photo', document: 'file' };
 const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+export const firstFromFolderText = (name: string, folder: string) =>
+  `I'd like to send you "${name}" from ${folder}. It is the first file from that folder: reply YES to allow files from ${folder}, or NO.`;
+export const FILE_DECLINED_TEXT = 'OK, not sent.';
+
 const MEDIA_NOUN = { image: 'picture', video: 'video', document: 'file' } as const;
 
 /** Whether the first bytes are what the type says (for the types that have a mark); text has none to check. */
@@ -237,6 +248,8 @@ export interface WhatsAppServiceDeps {
   awayAfterMs?: number;
   // Runs the Mac's own tools that read a document (see ./documents.ts)
   run?: ProcessRunner;
+  // His home folder, where the folders he shares must be (tests give their own)
+  home?: string;
 }
 
 const hashOf = (text: string) =>
@@ -301,6 +314,8 @@ export class WhatsAppService {
   private readyAt: number | null = null;
   // His recent messages, to quote above an answer: in memory only, gone on a restart (the answer is then unquoted)
   private readonly quotable = new Map<string, { text: string; voiceSeconds: number | null }>();
+  // Files from his folders (#204); made in init, where the folder exists
+  private files: PcFiles | null = null;
 
   constructor(private readonly deps: WhatsAppServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -318,6 +333,7 @@ export class WhatsAppService {
   /** Loads what was kept and, when a session was linked before, restores it in the background. */
   async init(): Promise<void> {
     privateDir(this.dir);
+    this.files = new PcFiles(this.dir, this.now, this.deps.home);
     try {
       if (existsSync(this.file)) this.saved = { ...EMPTY, ...JSON.parse(readFileSync(this.file, 'utf8')) };
     } catch {
@@ -626,6 +642,86 @@ export class WhatsAppService {
     return this.status();
   }
 
+  // ── Files from his folders (#204) ──
+
+  private pcFiles(): PcFiles {
+    if (!this.files) fail('unavailable', 'Ava Brain is still starting.');
+    return this.files;
+  }
+
+  folders(request: WhatsAppFoldersRequest): WhatsAppFolder[] {
+    const files = this.pcFiles();
+    if (request.action === 'add') return files.add(request.path ?? '');
+    if (request.action === 'remove') return files.remove(request.path ?? '');
+    return files.list();
+  }
+
+  findFiles(request: WhatsAppFilesRequest): WhatsAppPcFile[] {
+    return this.pcFiles().find(request.query, request.sinceHours ?? null);
+  }
+
+  /**
+   * A file Ava found in his folders, to his chat. The first from a folder is not sent: he is asked in the chat, and
+   * his typed "yes" sends it (see `onMessage`); `asked` says so.
+   */
+  async sendFile(
+    request: Omit<WhatsAppSendFileRequest, 'requestId'>,
+  ): Promise<{ status: WhatsAppStatus; sent: boolean; asked: boolean }> {
+    const chatId = this.answerChat(request);
+    this.ready(chatId);
+    const files = this.pcFiles();
+    const file = files.resolve(request.fileId);
+    if (!file.confirmed) {
+      files.hold({
+        fileId: request.fileId,
+        folder: file.folder,
+        name: file.name,
+        chatId,
+        ...(request.caption ? { caption: request.caption } : {}),
+        ...(request.replyTo ? { replyTo: request.replyTo } : {}),
+      });
+      await this.sendTo(chatId, firstFromFolderText(file.name, files.shownFolder(file.folder)));
+      return { status: this.status(), sent: false, asked: true };
+    }
+    await this.sendFileNow({ fileId: request.fileId, chatId, caption: request.caption, replyTo: request.replyTo });
+    return { status: this.status(), sent: true, asked: false };
+  }
+
+  private async sendFileNow(pending: Pick<PendingFile, 'fileId' | 'chatId' | 'caption' | 'replyTo'>): Promise<void> {
+    const driver = this.ready(pending.chatId);
+    const file = this.pcFiles().resolve(pending.fileId);
+    // A picture or a video the client cannot send as one still goes as a file
+    let media = file.media;
+    if ((media === 'image' && !driver.sendImage) || (media === 'video' && !driver.sendVideo)) media = 'document';
+    const send = media === 'image' ? driver.sendImage : media === 'video' ? driver.sendVideo : driver.sendDocument;
+    if (!send) fail('unavailable', 'This WhatsApp client cannot send files.');
+    const data = await readFile(file.path);
+    if (data.length > WHATSAPP_SEND_MEDIA_MAX_BYTES[media])
+      fail('invalid', 'That file is too big to send on WhatsApp.');
+    if (!bytesAre(file.mimetype, data)) fail('invalid', 'That file is not what its name says.');
+    const quote = this.quoteOf({ replyTo: pending.replyTo, quote: true }, pending.chatId);
+    const caption = pending.caption?.trim() || undefined;
+    await this.deliver(pending.chatId, null, () =>
+      send.call(driver, pending.chatId, { data, mimetype: file.mimetype, caption, fileName: file.name }, { quote }),
+    );
+  }
+
+  /** His typed answer to "may I send files from …?": true when it was one, and it is handled here. */
+  private async fileAnswer(text: string, chatId: string): Promise<boolean> {
+    const answer = this.files?.answer(text, chatId) ?? null;
+    if (!answer) return false;
+    if (answer === 'declined') {
+      await this.sendTo(chatId, FILE_DECLINED_TEXT).catch(() => {});
+      return true;
+    }
+    try {
+      await this.sendFileNow(answer);
+    } catch (error) {
+      await this.sendTo(chatId, `The file could not be sent: ${(error as Error).message}`).catch(() => {});
+    }
+    return true;
+  }
+
   /**
    * Shows "typing…" or "recording…" in the chat an answer goes to, or stops. Not in the self chat (WhatsApp shows it
    * to no one there), and never to any chat but his.
@@ -821,6 +917,8 @@ export class WhatsAppService {
     }
     this.saved.lastInAt = this.now();
     this.save();
+    // "yes" to a file waiting for his folder: answered here, never queued for a model
+    if (message.type === 'chat' && (await this.fileAnswer(message.body, chatId))) return;
     const item = await this.itemOf(message, chatId);
     if (!item) return;
     this.quotable.set(item.id, {
