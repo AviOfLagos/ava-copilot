@@ -274,5 +274,7 @@ when asked about them. With Chrome open, nothing he uses today stops working.
 - The tray: Ava Brain's state in a line, Open Ava, Restart Ava Brain, "Give Ava Brain back to the LaunchAgent"
   (the plist goes back and is loaded; the app stops taking it over until "Run Ava Brain in the app"; if the LaunchAgent
   does not start, Ava Brain stays in the app), and Quit.
+- If the app itself crashes or is force-quit, Ava Brain (its own process group) runs on; the next start sees it
+  answer and leaves it be ("running outside the app"). Quit from the tray is the clean stop.
 - Not yet: Ava Brain bundled inside the app (it still runs from the companion folder the LaunchAgent pointed at;
   D8 with signing), and a Node of the app's own.

@@ -296,5 +296,5 @@ app.on('before-quit', event => {
   if (quitting || !host) return;
   event.preventDefault();
   quitting = true;
-  void host.stop().finally(() => app.quit());
+  void host.close().finally(() => app.quit());
 });

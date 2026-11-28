@@ -36,7 +36,8 @@ export interface HostRecord {
 
 export type HostState =
   | { kind: 'starting' }
-  | { kind: 'running'; pid: number }
+  // `notice`: something he asked for did not happen, said beside it
+  | { kind: 'running'; pid: number; notice?: string }
   | { kind: 'restarting'; inMs: number }
   | { kind: 'failed'; message: string }
   // Another Ava Brain answers (the LaunchAgent, or one started by hand): the app leaves it be
@@ -101,6 +102,8 @@ export function commandFromPlist(json: string): BrainCommand | null {
 export class BrainHost {
   private child: ChildLike | null = null;
   private stopping = false;
+  // The app is quitting: nothing starts again, whatever was waiting
+  private closed = false;
   private crashes: number[] = [];
   private timer: unknown = null;
   private record: HostRecord | null = null;
@@ -163,6 +166,7 @@ export class BrainHost {
 
   /** At the app's start: take Ava Brain over from the LaunchAgent the first time, then run it. */
   async start(): Promise<void> {
+    if (this.closed) return;
     this.stopping = false;
     const record = await this.load();
     if (record?.mode === 'launchagent') {
@@ -222,14 +226,14 @@ export class BrainHost {
 
   private async launch(): Promise<void> {
     const command = this.record?.command;
-    if (!command || this.stopping || this.child) return;
+    if (!command || this.closed || this.stopping || this.child) return;
     this.clearPending();
     const generation = ++this.generation;
     this.set({ kind: 'starting' });
     // One Ava Brain per Mac: one already answering is left be
     const elsewhere = await this.deps.answers();
     // Stopped, restarted or launched again while it looked: this launch is no longer the one
-    if (generation !== this.generation || this.stopping || this.child) return;
+    if (generation !== this.generation || this.closed || this.stopping || this.child) return;
     if (elsewhere) {
       this.set({ kind: 'elsewhere' });
       // Looked at again now and then: when that one stops, the app runs it
@@ -244,7 +248,8 @@ export class BrainHost {
       return;
     }
     this.child = child;
-    this.set({ kind: 'running', pid: child.pid ?? 0 });
+    // No pid: it did not start, and its 'error' says why in a moment
+    if (child.pid) this.set({ kind: 'running', pid: child.pid });
     const ended = (error?: Error) => {
       if (this.child !== child) return;
       this.child = null;
@@ -281,14 +286,24 @@ export class BrainHost {
 
   /** His click: start it again now (after it failed, or to pick up a new build). */
   async restart(): Promise<void> {
-    if (this.record?.mode !== 'app') return;
+    if (this.record?.mode !== 'app' || this.closed) return;
     await this.stop();
+    if (this.closed) return;
     this.stopping = false;
     this.crashes = [];
     await this.launch();
   }
 
-  /** The app quits: Ava Brain stops with it (SIGTERM to its process group, SIGKILL after twenty seconds). */
+  /** The app quits: Ava Brain stops with it, and nothing starts it again. */
+  async close(): Promise<void> {
+    this.closed = true;
+    await this.stop();
+  }
+
+  /**
+   * Stops the child: SIGTERM to its process group, then waits for the launcher to exit and the port to go quiet (its
+   * node may outlive the launcher a moment); SIGKILL to the group after twenty seconds.
+   */
   async stop(): Promise<void> {
     this.stopping = true;
     this.generation += 1;
@@ -297,9 +312,18 @@ export class BrainHost {
     if (!child) return;
     const exited = new Promise<void>(resolve => child.on('exit', () => resolve()));
     child.kill('SIGTERM');
+    const until = this.now() + STOP_GRACE_MS;
     const done = await Promise.race([exited.then(() => true), this.sleep(STOP_GRACE_MS).then(() => false)]);
-    if (!done) child.kill('SIGKILL');
-    this.child = null;
+    let quiet = done;
+    while (quiet && (await this.deps.answers())) {
+      if (this.now() >= until) {
+        quiet = false;
+        break;
+      }
+      await this.sleep(500);
+    }
+    if (!quiet) child.kill('SIGKILL');
+    if (this.child === child) this.child = null;
   }
 
   /** His click: the LaunchAgent runs Ava Brain again, as before the app; the app stops taking it over. */
@@ -311,6 +335,7 @@ export class BrainHost {
       });
       return;
     }
+    if (this.closed) return;
     await this.stop();
     if ((await this.deps.readFile(this.kept)) !== null) await this.deps.rename(this.kept, this.plist);
     const result = await this.deps.exec('/bin/launchctl', ['bootstrap', this.domain, this.plist]).catch(() => ({
@@ -320,9 +345,12 @@ export class BrainHost {
     if (result.code !== 0 && !(await this.loaded())) {
       // It did not take: the app keeps running Ava Brain, rather than leaving none
       await this.releaseLaunchAgent();
+      if (this.closed) return;
       this.stopping = false;
       await this.launch();
-      this.set({ kind: 'failed', message: 'The LaunchAgent did not start, so Ava Brain stays in the app.' });
+      const now = this.state;
+      const notice = 'The LaunchAgent did not start, so Ava Brain stays in the app.';
+      this.set(now.kind === 'running' ? { ...now, notice } : { kind: 'failed', message: notice });
       return;
     }
     await this.save({ mode: 'launchagent', command: this.record?.command ?? null });
@@ -343,7 +371,7 @@ export function hostLine(state: HostState): string {
     case 'starting':
       return 'Ava Brain: starting…';
     case 'running':
-      return 'Ava Brain: running';
+      return state.notice ? `Ava Brain: running. ${state.notice}` : 'Ava Brain: running';
     case 'restarting':
       return `Ava Brain stopped; starting again in ${Math.round(state.inMs / 1000)} s`;
     case 'failed':

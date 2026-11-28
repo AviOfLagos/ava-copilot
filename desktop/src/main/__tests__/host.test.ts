@@ -265,8 +265,23 @@ describe('BrainHost', () => {
     const test = setup({ bootstrapFails: true });
     await test.host.start();
     await test.host.giveBack();
-    expect(test.host.current()).toMatchObject({ kind: 'failed' });
     expect(test.spawned).toHaveLength(2);
     expect(JSON.parse(test.files.get(`${APP}/brain-host.json`)!).mode).toBe('app');
+  });
+
+  it('starts nothing again when the app quits during a Restart', async () => {
+    const test = setup();
+    await test.host.start();
+    const restart = test.host.restart();
+    await test.host.close();
+    await restart;
+    expect(test.spawned).toHaveLength(1);
+  });
+
+  it('says the LaunchAgent did not start while Ava Brain runs on in the app', async () => {
+    const test = setup({ bootstrapFails: true });
+    await test.host.start();
+    await test.host.giveBack();
+    expect(test.host.current()).toMatchObject({ kind: 'running', notice: expect.stringContaining('LaunchAgent') });
   });
 });
