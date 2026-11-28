@@ -116,6 +116,8 @@ export interface WaEvents {
 export interface WaMember {
   // The member's id in the service's form (a phone id or a @lid id)
   id: string;
+  // The phone id beside a @lid id, when WhatsApp gives one
+  phone?: string | null;
   admin: boolean;
 }
 

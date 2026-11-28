@@ -12,10 +12,25 @@ export const GROUP_DIGEST_CRON = '0 9 * * 1';
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
-/** The digest's words, or null when no group that is on had anything this week. */
-export function groupDigest(groups: WhatsAppGroup[]): string | null {
+const pad = (n: number) => String(n).padStart(2, '0');
+const dayOf = (at: number) => {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
+/** The week a digest is for, by the day it runs ("2026-11-30"): one digest per week, whatever retries. */
+export const digestWeek = (now: number) => dayOf(now);
+
+/**
+ * The digest's words, or null when no group that is on had anything in the 7 days before `now` (days kept from
+ * longer ago are never reported again).
+ */
+export function groupDigest(groups: WhatsAppGroup[], now: number): string | null {
+  const since = dayOf(now - 7 * 24 * 3600_000);
   const blocks = groups
-    .filter(group => group.on && group.days.length)
+    .filter(group => group.on)
+    .map(group => ({ ...group, days: group.days.filter(day => day.day >= since) }))
+    .filter(group => group.days.some(day => day.messages || day.joins || day.leaves))
     .map(group => {
       const sum = (pick: (day: WhatsAppGroup['days'][number]) => number) =>
         group.days.reduce((total, day) => total + pick(day), 0);

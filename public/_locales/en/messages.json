@@ -13294,6 +13294,9 @@
   "wava_settings_groups_leave": {
     "message": "Leave the group"
   },
+  "wava_settings_groups_you": {
+    "message": "You"
+  },
   "wava_settings_groups_ava": {
     "message": "Ava (this number)"
   },

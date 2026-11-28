@@ -32,7 +32,7 @@ import {
 import { GUESTS_PROMPT, guestsAction, guestsActionSchema } from './guest-action';
 import { guestDesk } from './guests';
 import { groupDesk } from './groups';
-import { GROUP_DIGEST_CRON, GROUP_DIGEST_JOB, GROUP_DIGEST_KEY, groupDigest } from './group-digest';
+import { digestWeek, GROUP_DIGEST_CRON, GROUP_DIGEST_JOB, GROUP_DIGEST_KEY, groupDigest } from './group-digest';
 import { GROUPS_PROMPT, groupsAction, groupsActionSchema } from './group-action';
 import { photoAttachment } from './media';
 import { HHMM, whatsappRemoteSettingsStore, whatsappRemoteStateStore } from './state';
@@ -420,8 +420,10 @@ command('wava_group_admin', groupAdminCommandSchema, async request => {
 registerJobHandler(GROUP_DIGEST_JOB, async () => {
   if (!(await brainSettingsStore.getSettings()).paired) return;
   if ((await whatsappRemoteStateStore.getState()).status?.state !== 'linked') return;
-  const text = groupDigest((await companionClient.whatsappGroups({ action: 'list' })).groups);
-  if (text) await companionClient.whatsappSend({ requestId: crypto.randomUUID(), text, kind: 'brief' });
+  const now = Date.now();
+  const text = groupDigest((await companionClient.whatsappGroups({ action: 'list' })).groups, now);
+  // One id per week: a retry after a send that timed out is the same send, never a second digest
+  if (text) await companionClient.whatsappSend({ requestId: `group-digest-${digestWeek(now)}`, text, kind: 'brief' });
 });
 
 command('wava_join_codes', whatsappJoinCodesRequestSchema, async request => ({

@@ -284,6 +284,23 @@ describe('WhatsApp groups', () => {
     expect(driver.admin).toEqual([`remove:${CLUB}:31313@lid`, `rename:${CLUB}:Book club 2027`]);
   });
 
+  it('knows him by the phone id beside a @lid one, and never offers to change him', async () => {
+    const { driver, service, club } = await withGroups();
+    driver.memberList = [
+      { id: '50505@lid', phone: `${PHONE}@c.us`, admin: false },
+      { id: '60606@lid', phone: '2348055556666@c.us', admin: false },
+    ];
+    const { members = [] } = await service.groupAdmin({ action: 'members', groupId: club.id });
+    expect(members.map(member => [member.label, member.owner])).toEqual([
+      [`+${PHONE}`, true],
+      ['+2348055556666', false],
+    ]);
+    await expect(
+      service.groupAdmin({ action: 'remove', groupId: club.id, memberIds: [members[0].id] }),
+    ).rejects.toThrow(/or yours/);
+    expect(driver.admin).toEqual([]);
+  });
+
   it('counts people joining and leaving a group that is on', async () => {
     const { driver, service, club } = await withGroups();
     driver.events!.groupMembers?.({ chatId: CLUB, count: 2, action: 'add' });

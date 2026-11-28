@@ -1345,6 +1345,8 @@ export const whatsappGroupMemberSchema = z.object({
   label: z.string().max(40),
   admin: z.boolean(),
   ava: z.boolean(),
+  // The owner himself: never changed from here
+  owner: z.boolean().default(false),
 });
 export type WhatsAppGroupMember = z.infer<typeof whatsappGroupMemberSchema>;
 

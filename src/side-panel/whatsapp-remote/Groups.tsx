@@ -82,10 +82,14 @@ function Manage({
           {members.map(member => (
             <li key={member.id} className="flex items-center justify-between gap-2 text-[12px]">
               <span className="min-w-0 truncate font-mono">
-                {member.ava ? t('wava_settings_groups_ava') : member.label}
+                {member.ava
+                  ? t('wava_settings_groups_ava')
+                  : member.owner
+                    ? t('wava_settings_groups_you')
+                    : member.label}
                 {member.admin ? ` · ${t('wava_settings_groups_admin')}` : ''}
               </span>
-              {member.ava ? null : (
+              {member.ava || member.owner ? null : (
                 <span className="flex shrink-0 gap-1">
                   <Button
                     variant="ghost"
@@ -209,7 +213,7 @@ export default function Groups({ api }: { api: PanelApi }) {
                   {t('wava_settings_groups_manage')}
                 </Button>
               </div>
-              {open === group.id ? <Manage key={group.name} group={group} busy={busy} admin={admin} /> : null}
+              {open === group.id ? <Manage key={group.id} group={group} busy={busy} admin={admin} /> : null}
             </li>
           ))}
         </ul>
@@ -220,7 +224,8 @@ export default function Groups({ api }: { api: PanelApi }) {
         className="flex items-center gap-2"
         onSubmit={event => {
           event.preventDefault();
-          if (invite.trim()) void admin({ action: 'join', invite: invite.trim() }).then(() => setInvite(''));
+          if (invite.trim())
+            void admin({ action: 'join', invite: invite.trim() }).then(joined => joined && setInvite(''));
         }}>
         <input
           className={inputClass}

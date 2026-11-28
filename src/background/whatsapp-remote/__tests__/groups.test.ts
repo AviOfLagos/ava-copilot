@@ -99,10 +99,14 @@ describe('groups on WhatsApp (#20)', () => {
       lastInAt: 1,
       days,
     });
-    expect(groupDigest([group(false, []), group(true, [])])).toBeNull();
-    const text = groupDigest([
-      group(true, [day('2026-11-23', 4), day('2026-11-24', 9, { mentions: 2, answered: 2, joins: 1 })]),
-    ])!;
+    const now = Date.UTC(2026, 10, 30, 9);
+    expect(groupDigest([group(false, []), group(true, [])], now)).toBeNull();
+    // A week already reported is not reported again
+    expect(groupDigest([group(true, [day('2026-11-10', 30)])], now)).toBeNull();
+    const text = groupDigest(
+      [group(true, [day('2026-11-23', 4), day('2026-11-24', 9, { mentions: 2, answered: 2, joins: 1 })])],
+      now,
+    )!;
     expect(text).toContain('*Book club*: 13 messages, up to 3 people a day');
     expect(text).toContain('Joined 1, left 0. 2 questions asked.');
     expect(text).toContain('Busiest: 2026-11-24, around 19:00.');

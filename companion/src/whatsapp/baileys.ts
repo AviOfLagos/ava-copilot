@@ -60,7 +60,9 @@ interface BaileysSocket {
   groupFetchAllParticipating?(): Promise<Record<string, { id: string; subject?: string; participants?: unknown[] }>>;
   groupAcceptInvite?(code: string): Promise<string | undefined>;
   groupLeave?(jid: string): Promise<void>;
-  groupMetadata?(jid: string): Promise<{ participants?: { id?: string; admin?: string | null }[] }>;
+  groupMetadata?(
+    jid: string,
+  ): Promise<{ participants?: { id?: string; phoneNumber?: string; lid?: string; admin?: string | null }[] }>;
   groupParticipantsUpdate?(jid: string, ids: string[], action: string): Promise<unknown>;
   groupUpdateSubject?(jid: string, subject: string): Promise<void>;
   groupUpdateDescription?(jid: string, description?: string): Promise<void>;
@@ -527,13 +529,20 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
           .map(member => ({
             // A device part (":12") never belongs in a member's id
             id: toServiceJid(member.id!.replace(/:\d+(?=@)/, '')),
+            phone:
+              typeof member.phoneNumber === 'string' ? toServiceJid(member.phoneNumber.replace(/:\d+(?=@)/, '')) : null,
             admin: member.admin === 'admin' || member.admin === 'superadmin',
           }));
       },
       async changeMembers(chatId, ids, change) {
         const socket = connected();
         if (!socket.groupParticipantsUpdate) throw new Error('This WhatsApp client cannot change members.');
-        await socket.groupParticipantsUpdate(chatId, ids.map(toBaileysJid), change);
+        const results = await socket.groupParticipantsUpdate(chatId, ids.map(toBaileysJid), change);
+        // WhatsApp answers per person: anything but 200 means it did not happen (Ava is not an admin, say)
+        const refused = Array.isArray(results)
+          ? results.filter(item => String((item as { status?: unknown })?.status ?? '200') !== '200')
+          : [];
+        if (refused.length) throw new Error('WhatsApp refused the change: Ava may need to be an admin of the group.');
       },
       async renameGroup(chatId, name) {
         const socket = connected();

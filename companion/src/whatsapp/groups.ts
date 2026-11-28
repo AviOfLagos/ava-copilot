@@ -98,6 +98,8 @@ export class GroupBook {
   private readonly people = new Map<string, { day: string; seen: Set<string> }>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private listedAt = 0;
+  // Groups just left: WhatsApp may still list one for a moment, and it must not come back
+  private readonly left = new Map<string, number>();
 
   constructor(
     private readonly dataDir: string,
@@ -174,6 +176,8 @@ export class GroupBook {
     if (!groups.length && this.stored.groups.length) return;
     this.listedAt = this.now();
     const known = new Map(this.stored.groups.map(group => [group.chatId, group]));
+    for (const [chatId, at] of this.left) if (at < this.now() - 10 * 60_000) this.left.delete(chatId);
+    groups = groups.filter(group => !this.left.has(group.chatId));
     // Groups that are on come first, so one is never dropped past the cap and comes back off
     const ordered = [...groups].sort(
       (a, b) => Number(known.get(b.chatId)?.on ?? false) - Number(known.get(a.chatId)?.on ?? false),
@@ -265,6 +269,7 @@ export class GroupBook {
     const group = this.stored.groups.find(item => item.chatId === chatId);
     if (!group) return;
     this.stored.groups = this.stored.groups.filter(item => item !== group);
+    this.left.set(chatId, this.now());
     this.stored.queue = this.stored.queue.filter(item => item.chatId !== chatId);
     this.people.delete(group.id);
     this.save();

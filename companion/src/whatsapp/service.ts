@@ -1120,15 +1120,20 @@ export class WhatsAppService {
       case 'remove':
       case 'promote':
       case 'demote': {
-        const ids = (request.memberIds ?? []).map(id => this.memberIds.get(`${request.groupId}:${id}`));
-        if (!ids.length || ids.some(id => !id)) fail('not_found', 'Look at the members again: that list is old.');
-        const mine = this.mine();
-        const owner = this.saved.ownerNumber ? cUs(this.saved.ownerNumber) : null;
-        if (ids.some(id => mine.has(id!) || id === owner || this.saved.ownerAliases.includes(id!))) {
+        const found = (request.memberIds ?? []).map(id => this.memberIds.get(`${request.groupId}:${id}`));
+        if (!found.length || found.some(member => !member)) {
+          fail('not_found', 'Look at the members again: that list is old.');
+        }
+        const members = found as { id: string; phone: string | null }[];
+        if (members.some(member => this.isAvaOrOwner(member))) {
           fail('invalid', 'Ava does not change her own place in a group, or yours.');
         }
         if (!driver.changeMembers) fail('unavailable', 'This WhatsApp client cannot change members.');
-        await driver.changeMembers(chatId, ids as string[], request.action);
+        await driver.changeMembers(
+          chatId,
+          members.map(member => member.id),
+          request.action,
+        );
         return { groups: groups.list(), members: await this.membersOf(request.groupId, chatId) };
       }
       default:
@@ -1136,8 +1141,21 @@ export class WhatsAppService {
     }
   }
 
-  // "<groupId>:m_…" → the member's WhatsApp id, from the last members list he looked at
-  private readonly memberIds = new Map<string, string>();
+  // "<groupId>:m_…" → the member's WhatsApp ids, from the last members list he looked at
+  private readonly memberIds = new Map<string, { id: string; phone: string | null }>();
+
+  /** Ava herself, or him: by either id WhatsApp gives (a @lid one, or the phone one beside it). */
+  private isAvaOrOwner(member: { id: string; phone?: string | null }): boolean {
+    const mine = this.mine();
+    const owner = this.saved.ownerNumber;
+    return [member.id, member.phone].some(
+      id =>
+        Boolean(id) &&
+        (mine.has(id!) ||
+          this.saved.ownerAliases.includes(id!) ||
+          (owner !== null && (id === cUs(owner) || numberOfJid(id) === owner))),
+    );
+  }
 
   private mine(): Set<string> {
     return new Set([...this.saved.selfIds, ...(this.saved.number ? [cUs(this.saved.number)] : [])]);
@@ -1150,13 +1168,15 @@ export class WhatsAppService {
     for (const key of [...this.memberIds.keys()]) if (key.startsWith(`${groupId}:`)) this.memberIds.delete(key);
     return (await driver.members(chatId)).slice(0, 1100).map(member => {
       const id = `m_${createHash('sha256').update(`${groupId}:${member.id}:${MEMBER_SALT}`).digest('hex').slice(0, 16)}`;
-      this.memberIds.set(`${groupId}:${id}`, member.id);
-      const number = numberOfJid(member.id);
+      this.memberIds.set(`${groupId}:${id}`, { id: member.id, phone: member.phone ?? null });
+      const number = numberOfJid(member.id) ?? numberOfJid(member.phone);
+      const ava = mine.has(member.id) || Boolean(member.phone && mine.has(member.phone));
       return {
         id,
         label: number ? `+${number}` : `Member …${id.slice(-4)}`,
         admin: member.admin,
-        ava: mine.has(member.id),
+        ava,
+        owner: !ava && this.isAvaOrOwner(member),
       };
     });
   }
