@@ -16,7 +16,8 @@ const KEPT_PLIST = `${LAUNCH_AGENT_LABEL}.plist.kept-by-ava`;
 const RESTART_DELAYS_MS = [1000, 2000, 5000, 10_000, 30_000];
 export const CRASHES_MAX = 5;
 export const CRASH_WINDOW_MS = 2 * 60_000;
-const STOP_GRACE_MS = 10_000;
+// launchd's own default before SIGKILL
+const STOP_GRACE_MS = 20_000;
 export const ELSEWHERE_CHECK_MS = 30_000;
 
 export interface BrainCommand {
@@ -45,8 +46,10 @@ export type HostState =
 
 export interface ChildLike {
   pid?: number;
+  // Signals the whole process group: the launcher and the node it runs
   kill(signal: NodeJS.Signals): boolean;
   on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  on(event: 'error', listener: (error: Error) => void): unknown;
 }
 
 export interface HostDeps {
@@ -101,6 +104,8 @@ export class BrainHost {
   private crashes: number[] = [];
   private timer: unknown = null;
   private record: HostRecord | null = null;
+  // Each stop or new launch moves this on: a launch that waited on the port check and is no longer current does nothing
+  private generation = 0;
   private state: HostState = { kind: 'starting' };
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -165,53 +170,70 @@ export class BrainHost {
       this.set({ kind: 'launchagent' });
       return;
     }
-    if (!record?.command) {
-      const command = await this.readPlist(this.plist);
-      if (!command) {
-        this.set({
-          kind: 'missing',
-          message:
-            'Ava Brain is not installed on this Mac yet: run companion/scripts/install-launchagent.sh once, then open Ava again.',
-        });
-        return;
-      }
-      await this.save({ mode: 'app', command });
-    } else this.record = record;
+    // A plist there now wins over the command kept before (he ran the installer again: a new node or folder)
+    const fresh = await this.readPlist(this.plist);
+    if (fresh) await this.save({ mode: 'app', command: fresh });
+    else if (record?.command) this.record = record;
+    else {
+      this.set({
+        kind: 'missing',
+        message:
+          'Ava Brain is not installed on this Mac yet: run companion/scripts/install-launchagent.sh once, then open Ava again.',
+      });
+      return;
+    }
     await this.releaseLaunchAgent();
     this.deps.loginItem(true);
     await this.launch();
   }
 
+  private async loaded(): Promise<boolean> {
+    const result = await this.deps
+      .exec('/bin/launchctl', ['print', `${this.domain}/${LAUNCH_AGENT_LABEL}`])
+      .catch(() => ({ code: 1, stdout: '' }));
+    return result.code === 0;
+  }
+
   /** Stops the LaunchAgent's Ava Brain and keeps its plist aside, so it does not come back at login. */
   private async releaseLaunchAgent(): Promise<void> {
-    const loaded = async () =>
-      (
-        await this.deps
-          .exec('/bin/launchctl', ['print', `${this.domain}/${LAUNCH_AGENT_LABEL}`])
-          .catch(() => ({ code: 1 }))
-      ).code === 0;
-    if (await loaded()) {
+    if (await this.loaded()) {
       await this.deps
         .exec('/bin/launchctl', ['bootout', `${this.domain}/${LAUNCH_AGENT_LABEL}`])
         .catch(() => undefined);
       // bootout returns before the job is gone
-      for (let tries = 0; tries < 20 && (await loaded()); tries += 1) await this.sleep(500);
+      for (let tries = 0; tries < 20 && (await this.loaded()); tries += 1) await this.sleep(500);
     }
     if ((await this.deps.readFile(this.plist)) !== null) await this.deps.rename(this.plist, this.kept);
   }
 
+  private clearPending(): void {
+    if (this.timer !== null) this.clearTimer(this.timer);
+    this.timer = null;
+  }
+
+  private later(ms: number): void {
+    this.clearPending();
+    const generation = this.generation;
+    this.timer = this.setTimer(() => {
+      this.timer = null;
+      if (generation === this.generation) void this.launch();
+    }, ms);
+  }
+
   private async launch(): Promise<void> {
     const command = this.record?.command;
-    if (!command || this.stopping) return;
+    if (!command || this.stopping || this.child) return;
+    this.clearPending();
+    const generation = ++this.generation;
     this.set({ kind: 'starting' });
     // One Ava Brain per Mac: one already answering is left be
-    if (await this.deps.answers()) {
+    const elsewhere = await this.deps.answers();
+    // Stopped, restarted or launched again while it looked: this launch is no longer the one
+    if (generation !== this.generation || this.stopping || this.child) return;
+    if (elsewhere) {
       this.set({ kind: 'elsewhere' });
       // Looked at again now and then: when that one stops, the app runs it
-      this.timer = this.setTimer(() => {
-        this.timer = null;
-        void this.launch();
-      }, ELSEWHERE_CHECK_MS);
+      this.later(ELSEWHERE_CHECK_MS);
       return;
     }
     let child: ChildLike;
@@ -223,17 +245,28 @@ export class BrainHost {
     }
     this.child = child;
     this.set({ kind: 'running', pid: child.pid ?? 0 });
-    child.on('exit', () => {
+    const ended = (error?: Error) => {
       if (this.child !== child) return;
       this.child = null;
       if (this.stopping) return;
-      this.crashed();
-    });
+      this.crashed(error);
+    };
+    child.on('exit', () => ended());
+    // A program or folder that is not there any more: Node says so here, not with 'exit'
+    child.on('error', error => ended(error));
   }
 
-  private crashed(): void {
+  private crashed(error?: Error): void {
     const now = this.now();
     this.crashes = [...this.crashes.filter(at => now - at < CRASH_WINDOW_MS), now];
+    if (error && /ENOENT|EACCES/.test(error.message)) {
+      this.set({
+        kind: 'failed',
+        message:
+          'Ava Brain’s program or folder is not there any more: run companion/scripts/install-launchagent.sh again.',
+      });
+      return;
+    }
     if (this.crashes.length >= CRASHES_MAX) {
       this.set({
         kind: 'failed',
@@ -243,10 +276,7 @@ export class BrainHost {
     }
     const inMs = RESTART_DELAYS_MS[Math.min(this.crashes.length - 1, RESTART_DELAYS_MS.length - 1)];
     this.set({ kind: 'restarting', inMs });
-    this.timer = this.setTimer(() => {
-      this.timer = null;
-      void this.launch();
-    }, inMs);
+    this.later(inMs);
   }
 
   /** His click: start it again now (after it failed, or to pick up a new build). */
@@ -258,11 +288,11 @@ export class BrainHost {
     await this.launch();
   }
 
-  /** The app quits: Ava Brain stops with it (SIGTERM, then SIGKILL after ten seconds). */
+  /** The app quits: Ava Brain stops with it (SIGTERM to its process group, SIGKILL after twenty seconds). */
   async stop(): Promise<void> {
     this.stopping = true;
-    if (this.timer !== null) this.clearTimer(this.timer);
-    this.timer = null;
+    this.generation += 1;
+    this.clearPending();
     const child = this.child;
     if (!child) return;
     const exited = new Promise<void>(resolve => child.on('exit', () => resolve()));
@@ -274,10 +304,29 @@ export class BrainHost {
 
   /** His click: the LaunchAgent runs Ava Brain again, as before the app; the app stops taking it over. */
   async giveBack(): Promise<void> {
+    if ((await this.deps.readFile(this.kept)) === null && (await this.deps.readFile(this.plist)) === null) {
+      this.set({
+        kind: 'failed',
+        message: 'The LaunchAgent’s file is not here any more, so Ava Brain stays in the app.',
+      });
+      return;
+    }
     await this.stop();
     if ((await this.deps.readFile(this.kept)) !== null) await this.deps.rename(this.kept, this.plist);
-    await this.deps.exec('/bin/launchctl', ['bootstrap', this.domain, this.plist]).catch(() => undefined);
+    const result = await this.deps.exec('/bin/launchctl', ['bootstrap', this.domain, this.plist]).catch(() => ({
+      code: 1,
+      stdout: '',
+    }));
+    if (result.code !== 0 && !(await this.loaded())) {
+      // It did not take: the app keeps running Ava Brain, rather than leaving none
+      await this.releaseLaunchAgent();
+      this.stopping = false;
+      await this.launch();
+      this.set({ kind: 'failed', message: 'The LaunchAgent did not start, so Ava Brain stays in the app.' });
+      return;
+    }
     await this.save({ mode: 'launchagent', command: this.record?.command ?? null });
+    this.deps.loginItem(false);
     this.set({ kind: 'launchagent' });
   }
 

@@ -23,22 +23,29 @@ class FakeChild implements ChildLike {
   static next = 100;
   pid = FakeChild.next++;
   killed: NodeJS.Signals[] = [];
-  private listeners: ((code: number | null, signal: NodeJS.Signals | null) => void)[] = [];
+  private exits: (() => void)[] = [];
+  private errors: ((error: Error) => void)[] = [];
   kill(signal: NodeJS.Signals) {
     this.killed.push(signal);
     if (signal === 'SIGTERM') this.exit();
     return true;
   }
-  on(_event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void) {
-    this.listeners.push(listener);
+  on(event: 'exit' | 'error', listener: (...args: never[]) => void) {
+    if (event === 'exit') this.exits.push(listener as () => void);
+    else this.errors.push(listener as (error: Error) => void);
     return this;
   }
   exit() {
-    for (const listener of [...this.listeners]) listener(0, null);
+    for (const listener of [...this.exits]) listener();
+  }
+  fail(error: Error) {
+    for (const listener of [...this.errors]) listener(error);
   }
 }
 
-function setup(options: { plist?: boolean; loaded?: boolean; answers?: boolean; record?: string } = {}) {
+function setup(
+  options: { plist?: boolean; loaded?: boolean; answers?: boolean; record?: string; bootstrapFails?: boolean } = {},
+) {
   const files = new Map<string, string>();
   if (options.plist ?? true) files.set(PLIST, '<plist/>');
   if (options.record) files.set(`${APP}/brain-host.json`, options.record);
@@ -51,6 +58,7 @@ function setup(options: { plist?: boolean; loaded?: boolean; answers?: boolean; 
   const timers: (() => void)[] = [];
   const login: boolean[] = [];
   let now = 0;
+  let gate: Promise<void> = Promise.resolve();
   const host = new BrainHost({
     home: HOME,
     uid: 501,
@@ -61,7 +69,10 @@ function setup(options: { plist?: boolean; loaded?: boolean; answers?: boolean; 
         return files.has(args.at(-1)!) ? { code: 0, stdout: PLIST_JSON } : { code: 1, stdout: '' };
       if (args[0] === 'print') return { code: loaded ? 0 : 1, stdout: '' };
       if (args[0] === 'bootout') loaded = false;
-      if (args[0] === 'bootstrap') loaded = true;
+      if (args[0] === 'bootstrap') {
+        if (options.bootstrapFails) return { code: 5, stdout: '' };
+        loaded = true;
+      }
       return { code: 0, stdout: '' };
     },
     spawn: command => {
@@ -76,7 +87,10 @@ function setup(options: { plist?: boolean; loaded?: boolean; answers?: boolean; 
       files.set(to, files.get(from)!);
       files.delete(from);
     },
-    answers: async () => answers,
+    answers: async () => {
+      await gate;
+      return answers;
+    },
     loginItem: open => login.push(open),
     onState: state => states.push(state),
     now: () => now,
@@ -94,6 +108,15 @@ function setup(options: { plist?: boolean; loaded?: boolean; answers?: boolean; 
     timers,
     login,
     setAnswers: (value: boolean) => (answers = value),
+    // Holds the port check open until the returned function is called
+    holdCheck: () => {
+      let open: () => void = () => undefined;
+      gate = new Promise(resolve => (open = resolve));
+      return () => {
+        gate = Promise.resolve();
+        open();
+      };
+    },
     tick: (ms: number) => (now += ms),
   };
 }
@@ -192,5 +215,58 @@ describe('BrainHost', () => {
     expect(test.host.current()).toMatchObject({ kind: 'missing' });
     expect(test.spawned).toEqual([]);
     expect(test.login).toEqual([]);
+  });
+
+  it('starts one Ava Brain when a launch and his Restart overlap', async () => {
+    const test = setup();
+    await test.host.start();
+    test.children[0].exit();
+    // The backoff's launch is looking at the port when he clicks Restart
+    const open = test.holdCheck();
+    test.timers.shift()!();
+    const restart = test.host.restart();
+    open();
+    await restart;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(test.spawned).toHaveLength(2);
+  });
+
+  it('starts nothing after the app quits while it looked at the port', async () => {
+    const test = setup();
+    const open = test.holdCheck();
+    const starting = test.host.start();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await test.host.stop();
+    open();
+    await starting;
+    expect(test.spawned).toEqual([]);
+  });
+
+  it('says so when its program is gone, rather than showing it running', async () => {
+    const test = setup();
+    await test.host.start();
+    test.children[0].fail(new Error('spawn /brain/ava-brain ENOENT'));
+    expect(test.host.current()).toMatchObject({ kind: 'failed' });
+    expect(test.timers).toEqual([]);
+  });
+
+  it('uses a plist installed again over the command kept before', async () => {
+    const test = setup();
+    await test.host.start();
+    await test.host.stop();
+    // He ran the installer again: a new plist is there
+    test.files.set(PLIST, '<plist/>');
+    await test.host.start();
+    expect(test.files.has(PLIST)).toBe(false);
+    expect(test.spawned).toHaveLength(2);
+  });
+
+  it('keeps Ava Brain in the app when the LaunchAgent does not start', async () => {
+    const test = setup({ bootstrapFails: true });
+    await test.host.start();
+    await test.host.giveBack();
+    expect(test.host.current()).toMatchObject({ kind: 'failed' });
+    expect(test.spawned).toHaveLength(2);
+    expect(JSON.parse(test.files.get(`${APP}/brain-host.json`)!).mode).toBe('app');
   });
 });

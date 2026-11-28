@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, openSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -10,7 +10,7 @@ import type { BrainView } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation } from './brain';
 import { BrainHost, hostLine } from './host';
-import type { BrainCommand, HostState } from './host';
+import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 
 /**
@@ -29,18 +29,44 @@ function spawnBrain(command: BrainCommand) {
   mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
   const fd = openSync(log, 'a', 0o600);
   const user = userInfo();
-  return spawn(command.program, command.args, {
-    cwd: command.cwd ?? undefined,
-    // Only what launchd gave it, plus who he is: nothing of the app's own environment
-    env: {
-      ...command.env,
-      HOME: user.homedir,
-      USER: user.username,
-      LOGNAME: user.username,
-      TMPDIR: process.env.TMPDIR ?? '/tmp',
-    },
-    stdio: ['ignore', fd, fd],
-  });
+  // The port and data folder the app looks at, when he set them, so both look at the same Ava Brain
+  const where = Object.fromEntries(
+    ['AVI_BRAIN_PORT', 'AVI_BRAIN_HOME'].flatMap(key => (process.env[key] ? [[key, process.env[key]!]] : [])),
+  );
+  try {
+    const child = spawn(command.program, command.args, {
+      cwd: command.cwd ?? undefined,
+      // Only what launchd gave it, plus who he is: nothing else of the app's own environment
+      env: {
+        ...command.env,
+        ...where,
+        HOME: user.homedir,
+        USER: user.username,
+        LOGNAME: user.username,
+        TMPDIR: process.env.TMPDIR ?? '/tmp',
+      },
+      stdio: ['ignore', fd, fd],
+      // Its own process group: a stop reaches the launcher and the node it runs
+      detached: true,
+    });
+    return {
+      get pid() {
+        return child.pid;
+      },
+      kill: (signal: NodeJS.Signals) => {
+        try {
+          if (child.pid) process.kill(-child.pid, signal);
+          return true;
+        } catch {
+          return child.kill(signal);
+        }
+      },
+      on: (event: 'exit' | 'error', listener: (...args: unknown[]) => void) => child.on(event, listener),
+    } as ChildLike;
+  } finally {
+    // The child has its own copy
+    closeSync(fd);
+  }
 }
 
 function refreshTray(state: HostState): void {
