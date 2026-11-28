@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { rulesMayAnswer } from '../origins';
+import { alwaysAsks, configRefusal, rulesMayAnswer, runRefusal, UNATTENDED_ORIGINS, userAtComputer } from '../origins';
 
-type Origin = 'user' | 'voice' | 'agent' | 'workflow' | 'brief' | 'whatsapp';
+type Origin = 'user' | 'voice' | 'agent' | 'workflow' | 'brief' | 'whatsapp' | 'brain';
 const KINDS = [
   'click',
   'fill',
@@ -38,15 +38,30 @@ describe('rulesMayAnswer', () => {
   });
 
   // Agent, routine, brief, WhatsApp: only when the starter said clean, and never once tainted
-  it.each(['agent', 'workflow', 'brief', 'whatsapp'] as Origin[])('%s chat: no rule unless known clean', origin => {
-    for (const kind of KINDS) {
-      expect(rulesMayAnswer({ origin }, kind)).toBe(false);
-      expect(rulesMayAnswer({ origin, tainted: true }, kind)).toBe(false);
-      expect(rulesMayAnswer({ origin, tainted: false }, kind)).toBe(true);
-    }
-  });
+  it.each(['agent', 'workflow', 'brief', 'whatsapp', 'brain'] as Origin[])(
+    '%s chat: no rule unless known clean',
+    origin => {
+      for (const kind of KINDS) {
+        expect(rulesMayAnswer({ origin }, kind)).toBe(false);
+        expect(rulesMayAnswer({ origin, tainted: true }, kind)).toBe(false);
+        expect(rulesMayAnswer({ origin, tainted: false }, kind)).toBe(true);
+      }
+    },
+  );
 
   it('fails closed for a chat that cannot be read', () => {
     for (const kind of KINDS) expect(rulesMayAnswer(undefined, kind)).toBe(false);
+  });
+});
+
+// A task Ava Brain's model handed the browser (D7a): the model's words, so it runs like an agent's
+describe("a 'brain' chat", () => {
+  it('always asks, is not him at the computer, and cannot run or change agents', () => {
+    const chat = { origin: 'brain' as const };
+    expect(alwaysAsks(chat)).toBe(true);
+    expect(userAtComputer(chat)).toBe(false);
+    expect(runRefusal(chat, 'An agent')).not.toBeNull();
+    expect(configRefusal(chat, 'An agent')).not.toBeNull();
+    expect(UNATTENDED_ORIGINS.has('brain')).toBe(true);
   });
 });

@@ -341,7 +341,11 @@ export class ThreadManager {
     const pick = picked ? workspaces.find(item => item.id === picked) : undefined;
     let workspace = pick ?? routeWorkspace(text, workspaces);
     // Who placed it: the user's own pick is theirs (an agent or routine that picked is not); the rest is a rule's
-    const setBy = pick ? (thread.origin === 'agent' || thread.origin === 'workflow' ? 'ava' : 'avi') : 'rule';
+    const setBy = pick
+      ? thread.origin === 'agent' || thread.origin === 'workflow' || thread.origin === 'brain'
+        ? 'ava'
+        : 'avi'
+      : 'rule';
     if (!workspace) {
       const fallback = await workspaceStore.getDefaultWorkspaceId().catch(() => null);
       workspace = workspaces.find(item => item.id === fallback) ?? null;

@@ -49,6 +49,21 @@ D1 (the window and its chat relayed to the extension) is built. From D7a the win
 own loop; the relay stays only as the fallback while no model is set on the Mac. Until D3, Ava Brain is the
 LaunchAgent; nothing in D7a needs D3.
 
+D7a is built (#214). Where things live:
+
+- The loop is `companion/src/assistant/loop.ts`. It runs the AI SDK `generateText` with `stepCountIs(10)` against any
+  OpenAI-compatible endpoint, and its key is in the Keychain under `ava-model`.
+- The page-less tools are in `tools.ts`. The store is `store.ts`: `ava.db` on `node:sqlite`, holding messages,
+  memory and settings.
+- The seam is `capabilities/capability.ts`. The browser is `capabilities/browser.ts`, with its routes at
+  `/v1/capabilities/browser/{pull,done}` (auth `api`).
+- The window's model routes are `/desktop/v1/model{,/set}`.
+- The extension's side is `src/background/desktop-remote/hands.ts`. Each task becomes a chat with origin `desktop`,
+  so `reviewAction` still asks in the panel. A 30-second alarm wakes the service worker so that Ava Brain finds the
+  browser again.
+- The app's Settings screen is `desktop/src/renderer/Settings.tsx`. A new capability is one file registered in
+  `companion/src/app.ts`, and the loop and the window list it with its status.
+
 - **Auth.** Ava Brain writes a random token to `desktop.token` in its data folder (mode 0600) at every start. The
   app's main process reads it and sends it as a bearer with no `Origin` header. Web pages always send an `Origin`,
   so they cannot use these routes, and a process running as the user can already read Ava Brain's folder (its

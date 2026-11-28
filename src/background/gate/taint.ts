@@ -80,7 +80,7 @@ export const textCarriesOutsideContent = (text: string | undefined | null): bool
   !!text && text.includes(UNTRUSTED_CONTENT_TAG_START);
 
 // Chats someone other than him started: a rule never answers for them
-const NOT_HIS: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief', 'desktop']);
+const NOT_HIS: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief', 'desktop', 'brain']);
 
 /**
  * Whether a rule for one recipient (#206, "tell Tunde…") may answer, by the narrower policy `rulesMayAnswer` leaves

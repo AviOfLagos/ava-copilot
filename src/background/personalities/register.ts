@@ -13,9 +13,10 @@ import { registerAgentAction, registerVoiceTool } from '../registry';
 import { services } from '../registry/services';
 import { switchedGreeting, switchedRestartNote, switchedVoiceNote } from './prompt';
 import './preview';
+import { UNATTENDED_ORIGINS } from '../gate/origins';
 
 // Runs nobody is watching (an agent, a routine, the brief) never switch: a page could have asked for it
-const UNATTENDED = new Set(['agent', 'workflow', 'brief']);
+const UNATTENDED = UNATTENDED_ORIGINS;
 
 const namesOf = (state: PersonalitiesState) =>
   allPersonalities(state)

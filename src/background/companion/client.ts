@@ -52,6 +52,9 @@ import {
   workflowSyncReplySchema,
   WHATSAPP_ROUTES,
   DESKTOP_ROUTES,
+  CAPABILITY_ROUTES,
+  browserPullReplySchema,
+  browserDoneReplySchema,
   desktopInboxReplySchema,
   desktopAgentsPushReplySchema,
   whatsappInboxReplySchema,
@@ -71,6 +74,7 @@ import {
   whatsappGroupAdminReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  BrowserDoneRequest,
   WhatsAppGroupAdminRequest,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
@@ -830,6 +834,29 @@ export class CompanionClient {
       path: DESKTOP_ROUTES.reply,
       body: request,
       schema: okReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** Page tasks Ava Brain's own loop hands to this browser (docs/desktop-app.md §7.3). Pulling marks it connected. */
+  browserPull() {
+    return this.call({
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserPull,
+      body: {},
+      schema: browserPullReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The answer to one page task. */
+  browserDone(request: BrowserDoneRequest) {
+    return this.call({
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserDone,
+      body: request,
+      schema: browserDoneReplySchema,
       idempotent: true,
       timeoutMs: 8000,
     });

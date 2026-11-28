@@ -57,7 +57,7 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-async function readCapped(response: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
+export async function readCapped(response: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
   if (!response.body) return { text: '', cut: false };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];

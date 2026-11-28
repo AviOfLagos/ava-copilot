@@ -15,9 +15,10 @@ import { services } from '../registry/services';
 import { resolveModels } from '../threads/factory';
 import { SUMMARY_INSTRUCTIONS } from '../threads/memory';
 import { describeHits, queryWords, rankChats, readChatText, READ_LAST } from './search';
+import { UNATTENDED_ORIGINS } from '../gate/origins';
 
 // Chats nobody is watching: an agent or a routine, maybe steered by a page, never reads other chats
-const UNATTENDED = new Set(['agent', 'workflow', 'brief']);
+const UNATTENDED = UNATTENDED_ORIGINS;
 
 /**
  * What the chat asking may see, decided from that chat alone (never from the model's arguments): inside a

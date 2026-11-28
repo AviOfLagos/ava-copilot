@@ -1,0 +1,84 @@
+import { browserDoneRequestSchema, CAPABILITY_ROUTES, DESKTOP_ROUTES, modelSetRequestSchema } from '@protocol';
+import type { z } from 'zod';
+import { fail } from '../errors';
+import { json } from '../http/server';
+import type { Route } from '../http/server';
+import type { BrowserHands } from './capabilities/browser';
+import type { Capabilities } from './capabilities/capability';
+import type { Assistant } from './loop';
+
+function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) fail('invalid', 'The request is not valid.');
+  return parsed.data;
+}
+
+/**
+ * Ava's own loop (D7a): the window reads and sets the model (auth 'desktop'; the key goes to the Keychain and is never
+ * sent back), and the paired extension pulls browser tasks and answers them (auth 'api').
+ */
+export function assistantRoutes(deps: {
+  assistant: Assistant;
+  capabilities: Capabilities;
+  browser: BrowserHands;
+}): Route[] {
+  const status = () => ({
+    ok: true,
+    ...deps.assistant.model(),
+    ready: deps.assistant.ready(),
+    capabilities: deps.capabilities.list().map(item => ({ id: item.id, label: item.label, ...item.status() })),
+  });
+  return [
+    {
+      method: 'POST',
+      path: DESKTOP_ROUTES.model,
+      name: 'desktop.model',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler() {
+        return json(status());
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_ROUTES.modelSet,
+      name: 'desktop.modelSet',
+      auth: 'desktop',
+      rate: 'desktop',
+      dedupe: true,
+      async handler({ body }) {
+        const request = parse(modelSetRequestSchema, body);
+        if (request.model) await deps.assistant.setModel(request.model, request.key?.trim() || null);
+        else await deps.assistant.clearModel();
+        return json(status());
+      },
+    },
+    {
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserPull,
+      name: 'capabilities.browserPull',
+      auth: 'api',
+      rate: 'desktop',
+      async handler() {
+        return json({ ok: true, ...deps.browser.pull() });
+      },
+    },
+    {
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserDone,
+      name: 'capabilities.browserDone',
+      auth: 'api',
+      rate: 'desktop',
+      dedupe: false,
+      // 20,000 characters may be 4 bytes each, and JSON escapes make some 6
+      maxBodyBytes: 130_000,
+      async handler({ body }) {
+        const request = parse(browserDoneRequestSchema, body);
+        return json({
+          ok: true,
+          kept: deps.browser.done(request.id, { ok: request.ok, answer: request.answer, waiting: request.waiting }),
+        });
+      },
+    },
+  ];
+}

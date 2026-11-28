@@ -11,13 +11,20 @@ import type { ThreadRecord } from '@extension/storage';
 type Origin = NonNullable<ThreadRecord['origin']>;
 type Chat = Pick<ThreadRecord, 'origin'> | undefined;
 
+/**
+ * Chats nobody is watching, whose words a page could have steered: an agent's, a routine's, the brief's, and a task
+ * Ava Brain's model handed the browser (D7a). Every "unattended" list uses this one, so a new origin is added once.
+ */
+export const UNATTENDED_ORIGINS: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief', 'brain']);
+
 // Started by something other than the user
-const NOT_THE_USER: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'brief']);
+// 'brain': a page task Ava Brain's model wrote (D7a), possibly after reading outside content
+const NOT_THE_USER: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'brief', 'brain']);
 // The user, but not at the computer
 const REMOTE: ReadonlySet<Origin> = new Set(['whatsapp']);
 // Every commit waits for the click, whatever the confirm settings say. The desktop app's chat too, for now: its words
 // come through Ava Brain's queue from any process holding the desktop token, not from the panel itself
-export const ALWAYS_ASK_ORIGINS: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'whatsapp', 'desktop']);
+export const ALWAYS_ASK_ORIGINS: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'whatsapp', 'desktop', 'brain']);
 
 const has = (set: ReadonlySet<Origin>, chat: Chat) => Boolean(chat?.origin && set.has(chat.origin));
 
@@ -29,7 +36,7 @@ export function alwaysAsks(chat: Chat): boolean {
 // Chats that are not the user typing at the computer. Whether they read outside content is only known when the code
 // that started them said so (`tainted: false`); when it did not, they count as having read some.
 // The desktop app's chat counts too, for now (D1): its words come through Ava Brain's queue, not the panel itself
-const MAY_READ_OUTSIDE: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'brief', 'whatsapp', 'desktop']);
+const MAY_READ_OUTSIDE: ReadonlySet<Origin> = new Set(['agent', 'workflow', 'brief', 'whatsapp', 'desktop', 'brain']);
 
 /**
  * Whether a saved "Allow every time" rule of `kind` may answer for a chat, and whether its card may offer one. The one
@@ -68,7 +75,7 @@ export function userAtComputer(chat: Chat): boolean {
  * confirms every draft anyway).
  */
 export function configRefusal(chat: Chat, what: string): string | null {
-  if (chat?.origin === 'agent' || chat?.origin === 'workflow') {
+  if (chat?.origin === 'agent' || chat?.origin === 'workflow' || chat?.origin === 'brain') {
     return `${what} can only be created, changed or run from a chat with the user, not by a routine or an agent.`;
   }
   if (isRemoteChat(chat)) return `${what} can only be created or changed from the browser, not from WhatsApp.`;
@@ -81,7 +88,7 @@ export function configRefusal(chat: Chat, what: string): string | null {
 
 /** Why a chat may not run an existing agent or routine, or null when it may (their commits wait for the click). */
 export function runRefusal(chat: Chat, what: string): string | null {
-  if (chat?.origin === 'agent' || chat?.origin === 'workflow') {
+  if (chat?.origin === 'agent' || chat?.origin === 'workflow' || chat?.origin === 'brain') {
     return `${what} can only be created, changed or run from a chat with the user, not by a routine or an agent.`;
   }
   return null;

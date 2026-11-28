@@ -1,5 +1,12 @@
 import type { AppearanceSettingsConfig } from '@appearance';
-import type { DesktopAgentCommandRequest, DesktopAgentsView, DesktopReply, KeysView } from '@protocol';
+import type {
+  AssistantModel,
+  DesktopAgentCommandRequest,
+  DesktopAgentsView,
+  DesktopReply,
+  KeysView,
+  ModelStatusReply,
+} from '@protocol';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
 
@@ -11,6 +18,8 @@ export type BrainView =
       browserOpen: boolean;
       whatsapp: string;
       queued: number;
+      // Ava Brain answers the chat itself (a model is set on this Mac): the browser is needed only for pages
+      assistantReady: boolean;
     };
 
 export interface AvaBridge {
@@ -36,6 +45,12 @@ export interface AvaBridge {
   agentCommand: (
     command: Omit<DesktopAgentCommandRequest, 'requestId'>,
   ) => Promise<{ ok: boolean; id?: string; message?: string }>;
+  // Ava's model on this Mac (D7a): null while Ava Brain cannot be asked. The key goes to the Keychain, never back
+  model: () => Promise<ModelStatusReply | null>;
+  setModel: (
+    model: AssistantModel | null,
+    key?: string,
+  ) => Promise<{ ok: boolean; status?: ModelStatusReply; message?: string }>;
 }
 
 export const IPC = {
@@ -52,4 +67,6 @@ export const IPC = {
   keysAgent: 'ava:keys-agent',
   agents: 'ava:agents',
   agentCommand: 'ava:agent-command',
+  model: 'ava:model',
+  setModel: 'ava:set-model',
 } as const;
