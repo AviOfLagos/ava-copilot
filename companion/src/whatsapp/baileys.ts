@@ -385,6 +385,23 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
             if (action !== 'add' && action !== 'remove' && action !== 'promote' && action !== 'demote') return;
             events.groupMembers?.({ chatId: update.id, count: update.participants.length, action });
           }) as never);
+          // The phonebook's names, for "tell Tunde…" (#206): only `name` (what the phone saved), never `notify`
+          const phonebook = (list: unknown) => {
+            if (!mine() || !Array.isArray(list)) return;
+            const contacts = list.flatMap(item => {
+              const contact = (item ?? {}) as { id?: unknown; phoneNumber?: unknown; name?: unknown };
+              const jid = typeof contact.phoneNumber === 'string' ? contact.phoneNumber : contact.id;
+              const number = typeof jid === 'string' ? numberOfJid(toServiceJid(jid.replace(/:\d+(?=@)/, ''))) : null;
+              return number && typeof contact.name === 'string' && contact.name.trim()
+                ? [{ number, name: contact.name }]
+                : [];
+            });
+            if (contacts.length) events.contacts?.(contacts);
+          };
+          current.ev.on('contacts.upsert', phonebook as never);
+          current.ev.on('contacts.update', phonebook as never);
+          current.ev.on('messaging-history.set', ((history: { contacts?: unknown }) =>
+            phonebook(history?.contacts)) as never);
           current.ev.on('messages.upsert', ((upsert: { messages: BaileysMessage[]; type: string }) => {
             // 'notify' is what just arrived. 'append' is history, her own sends coming back, and also what others
             // sent while the line was down (delivered on reconnect): only the last counts, and the service still

@@ -842,6 +842,10 @@ export const WHATSAPP_ROUTES = {
   groupReply: '/v1/whatsapp/group-reply',
   // Joining, leaving and running a group: from his click in the settings only (#20)
   groupAdmin: '/v1/whatsapp/group-admin',
+  // Messages to people other than him, on his say-so (#206), and what they write back
+  outreach: '/v1/whatsapp/outreach',
+  outreachInbox: '/v1/whatsapp/outreach-inbox',
+  outreachAck: '/v1/whatsapp/outreach-ack',
   revise: '/v1/whatsapp/revise',
 } as const;
 
@@ -1367,6 +1371,47 @@ export const whatsappGroupAdminReplySchema = z.object({
   ok: z.literal(true),
   groups: z.array(whatsappGroupSchema),
   members: z.array(whatsappGroupMemberSchema).optional(),
+});
+
+// ── Messaging others on his say-so (#206) ──
+export const WHATSAPP_CONTACT_QUERY_MAX = 80;
+// Someone Ava may write to: a name from his phonebook (or People) and their number, digits only
+export const whatsappContactSchema = z.object({
+  name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
+  number: z.string().regex(/^\d{8,15}$/),
+  // They asked Ava to stop: she never writes to them again
+  stopped: z.boolean(),
+  // When Ava last wrote to them, if she has
+  lastSentAt: z.number().nullable(),
+});
+export type WhatsAppContact = z.infer<typeof whatsappContactSchema>;
+export const whatsappOutreachRequestSchema = z.object({
+  requestId: requestIdSchema,
+  action: z.enum(['find', 'send']),
+  // find: a name, or a number
+  query: z.string().max(WHATSAPP_CONTACT_QUERY_MAX).optional(),
+  // send: after his OK only (the extension's gate)
+  number: z
+    .string()
+    .regex(/^\d{8,15}$/)
+    .optional(),
+  name: z.string().max(WHATSAPP_GUEST_NAME_MAX).optional(),
+  text: z.string().min(1).max(WHATSAPP_TEXT_MAX).optional(),
+});
+export type WhatsAppOutreachRequest = z.infer<typeof whatsappOutreachRequestSchema>;
+export const whatsappOutreachReplySchema = z.object({ ok: z.literal(true), contacts: z.array(whatsappContactSchema) });
+// What someone Ava wrote to wrote back: relayed to him, never answered by her
+export const whatsappOutreachMessageSchema = z.object({
+  id: z.string().max(200),
+  number: z.string().max(15),
+  name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
+  text: z.string().max(WHATSAPP_TEXT_MAX),
+  at: z.number(),
+});
+export type WhatsAppOutreachMessage = z.infer<typeof whatsappOutreachMessageSchema>;
+export const whatsappOutreachInboxReplySchema = z.object({
+  ok: z.literal(true),
+  messages: z.array(whatsappOutreachMessageSchema),
 });
 
 // A queued message's media: a voice note or picture as base64 bytes, a document as its text. Only for a message

@@ -8,7 +8,7 @@ when a tool has no row, or when a tool has no group in `TOOL_GROUPS`. Which chan
 and are offered the growth team's tools only when the chat's workspace has a product (the channels below show the
 case with a product).
 
-125 tools. Per channel: panel 94, voice 67, whatsapp 94, agent 90, routine 90.
+126 tools. Per channel: panel 95, voice 67, whatsapp 95, agent 91, routine 91.
 
 "In" says where the tool is defined (chat action, voice tool, or both under one name). "Chars" is the size of its
 definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an agent or a routine.
@@ -135,6 +135,7 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `whatsapp_draft_reply` (whatsapp draft reply) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 363 / - | Type a reply into a WhatsApp Web chat; sending waits for the user to confirm. |
 | `whatsapp_groups` (whatsapp groups) | chat | Conversation | whatsapp | 596 / - | In a WhatsApp chat only: the WhatsApp groups Ava's number is in. |
 | `whatsapp_guests` (whatsapp guests) | chat | Conversation | whatsapp | 543 / - | In a WhatsApp chat only: the people the owner let talk to Ava with a join code. |
+| `whatsapp_message` (whatsapp message) | chat | Conversation | panel, whatsapp, agent, routine | 600 / - | Send a WhatsApp message to someone other than the owner, only because his own message asks for it ("tell Tunde…"). |
 | `whatsapp_read_chat` (whatsapp read chat) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 259 / - | Open one WhatsApp Web chat by its name and read its last messages (opening marks it read) |
 | `whatsapp_unread` (whatsapp unread) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 191 / - | List the unread chats in the user's open WhatsApp Web tab (name, last message, count) without opening them |
 | `where_are_we` (where are we) | voice | Memory and knowledge | voice | - / 339 | Says where a workspace is at: recent work, decisions, open threads and next actions. |

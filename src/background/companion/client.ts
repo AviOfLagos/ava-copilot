@@ -63,6 +63,8 @@ import {
   whatsappGuestsReplySchema,
   whatsappJoinCodesReplySchema,
   whatsappGuestInboxReplySchema,
+  whatsappOutreachInboxReplySchema,
+  whatsappOutreachReplySchema,
   whatsappGroupsReplySchema,
   whatsappGroupInboxReplySchema,
   whatsappGroupAdminReplySchema,
@@ -73,6 +75,7 @@ import type {
   WhatsAppGroupsRequest,
   WhatsAppGuestReplyRequest,
   WhatsAppGuestsRequest,
+  WhatsAppOutreachRequest,
   WhatsAppJoinCodesRequest,
   ArtifactCreateRequest,
   DesktopReplyRequest,
@@ -982,6 +985,40 @@ export class CompanionClient {
       body: request,
       schema: whatsappStatusReplySchema,
       timeoutMs: 30_000,
+    });
+  }
+
+  // ── Messaging others on his say-so (#206) ──
+  whatsappOutreach(request: WhatsAppOutreachRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.outreach,
+      body: request,
+      schema: whatsappOutreachReplySchema,
+      idempotent: request.action === 'find',
+      timeoutMs: request.action === 'find' ? 8000 : 30_000,
+    });
+  }
+
+  whatsappOutreachInbox() {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.outreachInbox,
+      body: {},
+      schema: whatsappOutreachInboxReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappOutreachAck(ids: string[]) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.outreachAck,
+      body: { ids },
+      schema: okReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
     });
   }
 

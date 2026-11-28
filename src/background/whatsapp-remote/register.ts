@@ -32,6 +32,7 @@ import {
 import { GUESTS_PROMPT, guestsAction, guestsActionSchema } from './guest-action';
 import { guestDesk } from './guests';
 import { groupDesk } from './groups';
+import { OUTREACH_PROMPT, outreachAction, outreachActionSchema, outreachRelay } from './outreach';
 import { digestWeek, GROUP_DIGEST_CRON, GROUP_DIGEST_JOB, GROUP_DIGEST_KEY, groupDigest } from './group-digest';
 import { GROUPS_PROMPT, groupsAction, groupsActionSchema } from './group-action';
 import { photoAttachment } from './media';
@@ -222,6 +223,11 @@ async function tick(fromJob: boolean): Promise<void> {
       const kind = toAppError(error).kind;
       if (kind !== 'network' && kind !== 'not_found') logger.warning(`WhatsApp groups not answered (${kind})`);
     });
+    // What people Ava wrote to for him wrote back (#206): passed on to him, never answered
+    await outreachRelay.poll().catch(error => {
+      const kind = toAppError(error).kind;
+      if (kind !== 'network' && kind !== 'not_found') logger.warning(`WhatsApp replies not passed on (${kind})`);
+    });
     await taskDesk.flush().catch(error => logger.warning(`WhatsApp task lists not sent (${toAppError(error).kind})`));
   }
 }
@@ -406,6 +412,16 @@ command('wava_groups', whatsappGroupsRequestSchema, async request => {
   const { groups } = await companionClient.whatsappGroups(request);
   if (request.groupId && request.action === 'off') groupDesk.forget(request.groupId);
   return { groups };
+});
+
+// Someone else, on his say-so (#206): his click on the card, or a rule he made for that person on one
+registerAgentAction({
+  prompt: OUTREACH_PROMPT,
+  create: context =>
+    new Action(
+      (input: z.infer<typeof outreachActionSchema.schema>) => outreachAction(context, input),
+      outreachActionSchema,
+    ),
 });
 
 // His click in the Groups settings only: no agent action reaches these

@@ -78,3 +78,22 @@ export const carriesOutsideContent = (result: { outside?: boolean; extractedCont
 /** Whether a string answer (a voice tool's) carries content marked as untrusted. */
 export const textCarriesOutsideContent = (text: string | undefined | null): boolean =>
   !!text && text.includes(UNTRUSTED_CONTENT_TAG_START);
+
+// Chats someone other than him started: a rule never answers for them
+const NOT_HIS: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief', 'desktop']);
+
+/**
+ * Whether a rule for one recipient (#206, "tell Tunde…") may answer, by the narrower policy `rulesMayAnswer` leaves
+ * room for. His own chats only, the panel's or his WhatsApp's (its words are his, checked by Ava Brain), and only
+ * while the chat has read nothing from outside: a message, a page or an email can never get a person messaged.
+ */
+export async function recipientRuleMayAnswer(context: Pick<AgentContext, 'taskId'> & { tainted?: boolean }) {
+  const thread = await threadStore.get(context.taskId).catch(() => undefined);
+  if (!thread || (thread.origin && NOT_HIS.has(thread.origin))) return false;
+  if (context.tainted || withTaint(thread).tainted === true) return false;
+  if (thread.voiceThreadId) {
+    const voice = await threadStore.get(thread.voiceThreadId).catch(() => undefined);
+    return Boolean(voice) && withTaint(voice!).tainted !== true;
+  }
+  return true;
+}

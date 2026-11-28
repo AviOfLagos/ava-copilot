@@ -13294,6 +13294,55 @@
   "wava_settings_groups_leave": {
     "message": "離開群組"
   },
+  "wava_outreach_intent": {
+    "message": "傳送 WhatsApp 訊息"
+  },
+  "wava_outreach_to": {
+    "message": "收件人"
+  },
+  "wava_outreach_message": {
+    "message": "訊息"
+  },
+  "wava_outreach_target": {
+    "message": "WhatsApp 給 $WHO$",
+    "placeholders": {
+      "who": {
+        "content": "$1",
+        "example": "Tunde (+2348012345678)"
+      }
+    }
+  },
+  "wava_outreach_rule": {
+    "message": "給 $WHO$ 的 WhatsApp 訊息",
+    "placeholders": {
+      "who": {
+        "content": "$1",
+        "example": "Tunde (+2348012345678)"
+      }
+    }
+  },
+  "wava_outreach_sent": {
+    "message": "已在 WhatsApp 傳送給 $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Tunde"
+      }
+    }
+  },
+  "wava_outreach_replied": {
+    "message": "$NAME$ 回覆：$WHAT$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Tunde"
+      },
+      "what": {
+        "content": "$2",
+        "example": "“Fine, see you at 4”"
+      }
+    }
+  },
   "wava_settings_groups_you": {
     "message": "你"
   },
