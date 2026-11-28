@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WHATSAPP_GROUP_NAME_MAX, WHATSAPP_TEXT_MAX } from '@protocol';
@@ -29,10 +29,8 @@ const OWN_MAX = 50;
 const SEEN_MAX = 500;
 const GROUPS_MAX = 200;
 
-interface SavedDay extends Omit<WhatsAppGroupDay, 'active'> {
-  // Short hashes of who wrote, only to count them
-  active: string[];
-}
+// A day's counts; who wrote is only ever a number here (the people themselves are held in memory, today only)
+type SavedDay = WhatsAppGroupDay;
 
 interface SavedGroup {
   id: string;
@@ -46,6 +44,8 @@ interface SavedGroup {
   own: string[];
   mentionsAt: number[];
   repliedAt: number[];
+  // Messages that asked her, by id: an answer goes only to one of these
+  asked: { id: string; at: number }[];
 }
 
 interface Stored {
@@ -59,7 +59,23 @@ const empty = (): Stored => ({ groups: [], queue: [], seen: [], sentAt: [] });
 const nums = (value: unknown) => (Array.isArray(value) ? value.filter(item => typeof item === 'number') : []);
 const strings = (value: unknown) => (Array.isArray(value) ? value.filter(item => typeof item === 'string') : []);
 const idOf = (chatId: string) => `w_${createHash('sha256').update(chatId).digest('hex').slice(0, 16)}`;
-const short = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 12);
+// Who wrote today, salted afresh each time Ava Brain starts and never written down: only counted
+const SALT = randomBytes(16);
+const short = (value: string) => createHash('sha256').update(SALT).update(value).digest('hex').slice(0, 16);
+const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0);
+const dayFrom = (value: Partial<SavedDay> & { active?: unknown }): SavedDay => ({
+  day: String(value.day),
+  messages: count(value.messages),
+  // Older files kept a list: only its length is kept now
+  active: Array.isArray(value.active) ? value.active.length : count(value.active),
+  questions: count(value.questions),
+  mentions: count(value.mentions),
+  answered: count(value.answered),
+  hours: Array.isArray(value.hours) && value.hours.length === 24 ? value.hours.map(count) : Array<number>(24).fill(0),
+});
+const SAVE_AFTER_MS = 2000;
+const ASKED_MAX = 50;
+const LIST_FOR_MS = 60_000;
 const pad = (n: number) => String(n).padStart(2, '0');
 const dayOf = (at: number) => {
   const date = new Date(at);
@@ -77,6 +93,9 @@ export function withoutMentions(text: string): string {
 
 export class GroupBook {
   private stored: Stored = empty();
+  private readonly people = new Map<string, { day: string; seen: Set<string> }>();
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private listedAt = 0;
 
   constructor(
     private readonly dataDir: string,
@@ -103,10 +122,13 @@ export class GroupBook {
             size: typeof item.size === 'number' ? item.size : 0,
             on: item.on === true,
             lastInAt: typeof item.lastInAt === 'number' ? item.lastInAt : null,
-            days: Array.isArray(item.days) ? item.days.filter(day => typeof day?.day === 'string') : [],
+            days: Array.isArray(item.days) ? item.days.filter(day => typeof day?.day === 'string').map(dayFrom) : [],
             own: strings(item.own),
             mentionsAt: nums(item.mentionsAt),
             repliedAt: nums(item.repliedAt),
+            asked: Array.isArray(item.asked)
+              ? item.asked.filter(entry => typeof entry?.id === 'string' && typeof entry.at === 'number')
+              : [],
           })),
         queue: Array.isArray(parsed.queue) ? parsed.queue.filter(item => typeof item?.chatId === 'string') : [],
         seen: strings(parsed.seen),
@@ -117,7 +139,21 @@ export class GroupBook {
     }
   }
 
+  /** Counting a message saves a moment later, so a busy group is not a write per message. */
+  private saveSoon(): void {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.save();
+    }, SAVE_AFTER_MS);
+    this.saveTimer.unref?.();
+  }
+
   private save(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
     const temp = `${this.file()}.${process.pid}.tmp`;
     writeFileSync(temp, JSON.stringify(this.stored), { mode: 0o600 });
     renameSync(temp, this.file());
@@ -125,13 +161,22 @@ export class GroupBook {
 
   clear(): void {
     this.stored = empty();
+    this.people.clear();
+    this.listedAt = 0;
     this.save();
   }
 
   /** The groups WhatsApp says this number is in now; a group it left is forgotten with its counts. */
   sync(groups: { chatId: string; name: string; size: number }[]): void {
+    // An empty answer is more likely WhatsApp not ready than every group left at once
+    if (!groups.length && this.stored.groups.length) return;
+    this.listedAt = this.now();
     const known = new Map(this.stored.groups.map(group => [group.chatId, group]));
-    this.stored.groups = groups.slice(0, GROUPS_MAX).map(group => {
+    // Groups that are on come first, so one is never dropped past the cap and comes back off
+    const ordered = [...groups].sort(
+      (a, b) => Number(known.get(b.chatId)?.on ?? false) - Number(known.get(a.chatId)?.on ?? false),
+    );
+    this.stored.groups = ordered.slice(0, GROUPS_MAX).map(group => {
       const kept = known.get(group.chatId);
       const name = nameOf(group.name) || kept?.name || 'Group';
       return kept
@@ -147,11 +192,17 @@ export class GroupBook {
             own: [],
             mentionsAt: [],
             repliedAt: [],
+            asked: [],
           };
     });
     const live = new Set(this.stored.groups.map(group => group.chatId));
     this.stored.queue = this.stored.queue.filter(item => live.has(item.chatId));
     this.save();
+  }
+
+  /** Whether the list was fetched from WhatsApp in the last minute. */
+  fresh(): boolean {
+    return this.now() - this.listedAt < LIST_FOR_MS;
   }
 
   list(): WhatsAppGroup[] {
@@ -160,10 +211,8 @@ export class GroupBook {
       name: group.name,
       size: group.size,
       on: group.on,
-      lastInAt: group.lastInAt,
-      days: group.on
-        ? group.days.slice(-DAYS_SHOWN).map(({ active, ...day }) => ({ ...day, active: active.length }))
-        : [],
+      lastInAt: group.on ? group.lastInAt : null,
+      days: group.on ? group.days.slice(-DAYS_SHOWN).map(day => ({ ...day, hours: [...day.hours] })) : [],
     }));
   }
 
@@ -174,6 +223,12 @@ export class GroupBook {
     group.on = on;
     if (!on) {
       group.days = [];
+      group.own = [];
+      group.mentionsAt = [];
+      group.repliedAt = [];
+      group.asked = [];
+      group.lastInAt = null;
+      this.people.delete(group.id);
       this.stored.queue = this.stored.queue.filter(item => item.groupId !== groupId);
     }
     this.save();
@@ -208,8 +263,16 @@ export class GroupBook {
     const day = this.today(group, at);
     day.messages += 1;
     day.hours[new Date(at).getHours()] += 1;
+    let people = this.people.get(group.id);
+    if (people?.day !== day.day) {
+      people = { day: day.day, seen: new Set() };
+      this.people.set(group.id, people);
+    }
     const who = short(message.sender);
-    if (!day.active.includes(who) && day.active.length < ACTIVE_MAX) day.active.push(who);
+    if (!people.seen.has(who) && people.seen.size < ACTIVE_MAX) {
+      people.seen.add(who);
+      day.active += 1;
+    }
     if (message.text.trim().endsWith('?')) day.questions += 1;
     const asked = toAva || (message.quotedId !== null && group.own.includes(message.quotedId));
     let kept = false;
@@ -226,16 +289,20 @@ export class GroupBook {
             id: message.id.slice(0, 200),
             groupId: group.id,
             group: group.name,
-            name: guestName(message.senderName, message.sender),
+            name: guestName(message.senderName, message.sender, 'Someone'),
             text: words,
             at,
             chatId: group.chatId,
           },
         ].slice(-QUEUE_MAX);
+        group.asked = [...group.asked.filter(item => item.at > at - QUEUE_TTL_MS), { id: message.id, at }].slice(
+          -ASKED_MAX,
+        );
         kept = true;
       }
     }
-    this.save();
+    if (kept) this.save();
+    else this.saveSoon();
     return kept;
   }
 
@@ -243,7 +310,7 @@ export class GroupBook {
     const key = dayOf(at);
     let day = group.days.at(-1);
     if (day?.day !== key) {
-      day = { day: key, messages: 0, active: [], questions: 0, mentions: 0, answered: 0, hours: Array(24).fill(0) };
+      day = { day: key, messages: 0, active: 0, questions: 0, mentions: 0, answered: 0, hours: Array(24).fill(0) };
       group.days = [...group.days, day].slice(-DAYS_KEPT);
     }
     return day;
@@ -261,10 +328,17 @@ export class GroupBook {
     this.save();
   }
 
-  /** The group an answer may go to now; throws when it is off, gone, or had its answers this hour. */
-  replyChat(groupId: string): string {
+  /**
+   * The group an answer may go to now, its slot this hour taken at once (so answers at the same moment cannot pass
+   * the limit together; `release` gives it back when the send fails). Throws when the group is off or gone, when
+   * `replyTo` is no message there that asked her lately, or when its answers this hour are used up.
+   */
+  replyChat(groupId: string, replyTo: string): string {
     const group = this.stored.groups.find(item => item.id === groupId);
     if (!group?.on) fail('forbidden', 'That group is off, or Ava is no longer in it.');
+    if (!group.asked.some(item => item.id === replyTo && item.at > this.now() - QUEUE_TTL_MS)) {
+      fail('forbidden', 'Ava answers in a group only a message that asked her.');
+    }
     const since = this.now() - HOUR_MS;
     group.repliedAt = group.repliedAt.filter(at => at > since);
     this.stored.sentAt = this.stored.sentAt.filter(at => at > since);
@@ -274,15 +348,24 @@ export class GroupBook {
         retryAfterMs: oldest + HOUR_MS - this.now(),
       });
     }
+    group.repliedAt.push(this.now());
+    this.stored.sentAt.push(this.now());
+    this.save();
     return group.chatId;
   }
 
-  /** Her answer went out: counted, and kept by id so a reply to it reaches her. */
+  /** A send that did not go out gives its slot back. */
+  release(groupId: string): void {
+    const group = this.stored.groups.find(item => item.id === groupId);
+    group?.repliedAt.pop();
+    this.stored.sentAt.pop();
+    this.save();
+  }
+
+  /** Her answer went out: kept by id so a reply to it reaches her, and counted for the day. */
   sent(groupId: string, messageId: string | null): void {
     const group = this.stored.groups.find(item => item.id === groupId);
     if (!group) return;
-    group.repliedAt = [...group.repliedAt, this.now()];
-    this.stored.sentAt = [...this.stored.sentAt, this.now()];
     if (messageId) group.own = [...group.own, messageId].slice(-OWN_MAX);
     this.today(group, this.now()).answered += 1;
     this.save();

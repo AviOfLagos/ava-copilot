@@ -31,10 +31,10 @@ describe('groups on WhatsApp (#20)', () => {
       },
     });
     await desk.poll();
-    expect(String(calls[0][0].content)).toContain('"Book club"');
+    expect(String(calls[0][0].content)).not.toContain('Book club');
     expect(String(calls[0][0].content)).toContain('no tools');
     expect(String(calls[0][1].content)).toMatch(/untrusted/i);
-    expect(String(calls[0][1].content)).toContain('Ada: what is chapter 3 about?');
+    expect(String(calls[0][1].content)).toContain('[Book club] Ada: what is chapter 3 about?');
     expect(String(calls[0][1].content)).toContain('Bo: ');
     expect(replies).toEqual(['w_0123456789abcdef|b|It is about the storm.']);
   });

@@ -185,21 +185,39 @@ describe('WhatsApp groups', () => {
     expect(day.hours.reduce((a, b) => a + b, 0)).toBe(3);
   });
 
-  it('answers in the group with words only, within its hour, and hears a reply to her answer', async () => {
+  it('answers in the group only a message that asked her, within its hour, and hears a reply to her', async () => {
     const { driver, service, settle, club } = await withGroups();
     await service.groupList({ action: 'on', groupId: club.id });
-    await service.groupReply({ groupId: club.id, replyTo: 'x', text: 'Chapter 3 is about the storm.' });
-    const mine = driver.sent.at(-1)!;
-    expect(mine.chatId).toBe(CLUB);
-    driver.deliver(said(CLUB, 'and chapter 4?', { quotedId: `sent-${driver.next}` }));
+    driver.deliver(said(CLUB, '@424242 what is chapter 3 about?', { id: 'ask-1', mentions: [AVA_LID] }));
     await settle();
-    expect(service.groupPull().map(item => item.text)).toEqual(['and chapter 4?']);
-    for (let n = 1; n < GROUP_REPLIES_PER_HOUR; n++) {
-      await service.groupReply({ groupId: club.id, replyTo: 'x', text: `answer ${n}` });
-    }
-    await expect(service.groupReply({ groupId: club.id, replyTo: 'x', text: 'more' })).rejects.toThrow(/this hour/);
+    // No message to answer: refused, whoever holds the token
+    await expect(service.groupReply({ groupId: club.id, replyTo: 'made-up', text: 'spam' })).rejects.toThrow(
+      /asked her/,
+    );
+    await service.groupReply({ groupId: club.id, replyTo: 'ask-1', text: 'Chapter 3 is about the storm.' });
+    expect(driver.sent.at(-1)?.chatId).toBe(CLUB);
+    driver.deliver(said(CLUB, 'and chapter 4?', { id: 'ask-2', quotedId: `sent-${driver.next}` }));
+    // A reply to anyone else's message is not to her, even when it quotes her number
+    driver.deliver(said(CLUB, 'nice', { quotedId: 'someone-else', quotedParticipant: AVA_LID }));
+    await settle();
+    expect(service.groupPull().map(item => item.text)).toEqual(['what is chapter 3 about?', 'and chapter 4?']);
+    // Answers at the same moment cannot pass the hour together
+    const many = Array.from({ length: GROUP_REPLIES_PER_HOUR + 3 }, (_, n) =>
+      service.groupReply({ groupId: club.id, replyTo: 'ask-2', text: `answer ${n}` }).then(
+        () => true,
+        () => false,
+      ),
+    );
+    expect((await Promise.all(many)).filter(Boolean)).toHaveLength(GROUP_REPLIES_PER_HOUR - 1);
     // His own sends are untouched by the group's hour
     await expect(service.send({ text: 'for him', kind: 'reply' } as never)).resolves.toBeDefined();
+  });
+
+  it('stays out of groups when Ava is on his own account: she would answer as him', async () => {
+    const setup = await linked();
+    setup.driver.groupList = [{ chatId: CLUB, name: 'Book club', size: 12 }];
+    const [club] = await setup.service.groupList({ action: 'list' });
+    await expect(setup.service.groupList({ action: 'on', groupId: club.id })).rejects.toThrow(/number of her own/);
   });
 
   it('turning a group off forgets its counts and what waited; a group off takes no answer', async () => {
@@ -210,6 +228,7 @@ describe('WhatsApp groups', () => {
     await service.groupList({ action: 'off', groupId: club.id });
     expect(service.groupPull()).toEqual([]);
     await expect(service.groupReply({ groupId: club.id, replyTo: 'x', text: 'hi' })).rejects.toThrow(/off/);
+    expect((await service.groupList({ action: 'list' }))[0]).toMatchObject({ on: false, lastInAt: null, days: [] });
   });
 
   it('takes the @mentions out of their words', () => {

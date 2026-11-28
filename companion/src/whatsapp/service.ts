@@ -1009,13 +1009,13 @@ export class WhatsAppService {
   private fromGroup(message: WaIncoming): void {
     const groups = this.groups;
     const group = groups?.onOf(message.chatId);
-    if (!groups || !group || message.fromMe) return;
+    // Ava on his own account would answer as him: groups need a number of her own (a phone of his set)
+    if (!groups || !group || message.fromMe || !this.saved.ownerNumber) return;
     if (message.type === 'reaction' || message.type === 'system') return;
     if (!this.isNew(millisOf(message.at))) return;
     const mine = new Set([...this.saved.selfIds, ...(this.saved.number ? [cUs(this.saved.number)] : [])]);
-    const toAva =
-      (message.mentions ?? []).some(id => mine.has(id)) ||
-      Boolean(message.quotedParticipant && mine.has(message.quotedParticipant));
+    // A reply to her counts only when it quotes one of her own messages there (see GroupBook.take)
+    const toAva = (message.mentions ?? []).some(id => mine.has(id));
     groups.take(
       group,
       {
@@ -1039,7 +1039,7 @@ export class WhatsAppService {
     const groups = this.groupBook();
     if (request.action === 'list') {
       const driver = this.driver;
-      if (driver?.groups && this.state === 'linked') {
+      if (driver?.groups && this.state === 'linked' && !groups.fresh()) {
         try {
           groups.sync(await driver.groups());
         } catch (error) {
@@ -1049,6 +1049,12 @@ export class WhatsAppService {
       return groups.list();
     }
     if (!request.groupId) fail('invalid', 'Say which group.');
+    if (request.action === 'on' && !this.saved.ownerNumber) {
+      fail(
+        'invalid',
+        'Ava needs a WhatsApp number of her own for groups: on your own account she would answer as you.',
+      );
+    }
     return groups.set(request.groupId, request.action === 'on');
   }
 
@@ -1063,15 +1069,16 @@ export class WhatsAppService {
   /** Ava's answer in a group: words only, to a group he turned on, within its limits (never his hour). */
   async groupReply(request: Omit<WhatsAppGroupReplyRequest, 'requestId'>): Promise<WhatsAppStatus> {
     const groups = this.groupBook();
-    const chatId = groups.replyChat(request.groupId);
     const driver = this.driver;
     if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
     const body = bodyOf(request.text);
     if (!body) fail('invalid', 'There is nothing to send.');
+    const chatId = groups.replyChat(request.groupId, request.replyTo);
     let id: string | null;
     try {
       id = await driver.sendText(chatId, `${body}${OWN_MARK}`, {});
     } catch (error) {
+      groups.release(request.groupId);
       this.deps.log.warn('WhatsApp group send failed', { error: (error as Error).name });
       throw error;
     }
