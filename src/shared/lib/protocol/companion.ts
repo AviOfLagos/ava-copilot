@@ -1926,6 +1926,9 @@ export const DESKTOP_ROUTES = {
   // The extension: sends the agents and takes his clicks in one call, then says how each went
   agentsPush: '/v1/desktop/agents',
   agentsDone: '/v1/desktop/agents/done',
+  // Ava's own loop in Ava Brain (D7a): the model he set on the Mac, and setting it
+  model: '/desktop/v1/model',
+  modelSet: '/desktop/v1/model/set',
 } as const;
 
 // The file in Ava Brain's data folder that holds the desktop token
@@ -1994,6 +1997,8 @@ export const desktopStatusSchema = z.object({
   queued: z.number().int().nonnegative(),
   // The newest answer's number: a window that opens starts reading after it
   lastSeq: z.number().int().nonnegative(),
+  // Ava Brain answers the window's chat itself (a model is set on the Mac); an older Ava Brain leaves it out
+  assistant: z.object({ ready: z.boolean() }).optional(),
 });
 export type DesktopStatus = z.infer<typeof desktopStatusSchema>;
 
@@ -2211,3 +2216,59 @@ export const desktopAgentsViewReplySchema = z.object({
 });
 export type DesktopAgentsView = z.infer<typeof desktopAgentsViewReplySchema>;
 export const desktopAgentCommandReplySchema = z.object({ ok: z.literal(true), id: z.string() });
+
+// ── Ava without the browser (docs/desktop-app.md §7, D7a) ──────────────────────────────────────────────────────────
+// The model Ava Brain's own loop uses. Its key is never here: it goes to the Keychain on his click and stays there.
+export const assistantModelSchema = z.object({
+  // A label: openai, anthropic, openrouter, gemini, ollama, lmstudio, custom
+  provider: z.string().trim().min(1).max(40),
+  // Any OpenAI-compatible endpoint
+  baseUrl: z.url().max(500),
+  model: z.string().trim().min(1).max(200),
+});
+export type AssistantModel = z.infer<typeof assistantModelSchema>;
+
+export const capabilityStatusSchema = z.object({
+  id: z.string().max(40),
+  label: z.string().max(80),
+  connected: z.boolean(),
+  detail: z.string().max(300),
+});
+export const modelStatusReplySchema = z.object({
+  ok: z.literal(true),
+  model: assistantModelSchema.nullable(),
+  keySet: z.boolean(),
+  ready: z.boolean(),
+  capabilities: z.array(capabilityStatusSchema),
+});
+export type ModelStatusReply = z.infer<typeof modelStatusReplySchema>;
+export const modelSetRequestSchema = z.object({
+  requestId: requestIdSchema,
+  // null: forget the model and its key
+  model: assistantModelSchema.nullable(),
+  // Empty or absent: keep the key set before
+  key: z.string().max(500).optional(),
+});
+export type ModelSetRequest = z.infer<typeof modelSetRequestSchema>;
+
+// The browser capability: tasks Ava Brain's loop hands to the paired extension, and its answers
+export const CAPABILITY_ROUTES = {
+  browserPull: '/v1/capabilities/browser/pull',
+  browserDone: '/v1/capabilities/browser/done',
+} as const;
+export const browserTaskSchema = z.object({
+  id: z.string().regex(/^bt_[A-Za-z0-9_-]{8,40}$/),
+  task: z.string().max(2000),
+  conversation: z.string().max(100),
+  at: z.number(),
+});
+export type BrowserTask = z.infer<typeof browserTaskSchema>;
+export const browserPullReplySchema = z.object({ ok: z.literal(true), tasks: z.array(browserTaskSchema) });
+export const browserDoneRequestSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  ok: z.boolean(),
+  answer: z.string().max(20_000),
+});
+export type BrowserDoneRequest = z.infer<typeof browserDoneRequestSchema>;
+// kept: false when no task waits under that id any more (it ended, or Ava Brain restarted)
+export const browserDoneReplySchema = z.object({ ok: z.literal(true), kept: z.boolean() });

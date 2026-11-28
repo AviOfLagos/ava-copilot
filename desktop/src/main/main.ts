@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc';
 import type { BrainView } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation } from './brain';
-import { checkAgentClick, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
+import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -25,6 +25,7 @@ async function brainView(): Promise<BrainView> {
       browserOpen: status.browserOpen,
       whatsapp: status.whatsapp,
       queued: status.queued,
+      assistantReady: status.assistant?.ready ?? false,
     };
   } catch (error) {
     return { state: 'off', message: error instanceof BrainError ? error.message : 'Ava Brain did not answer.' };
@@ -104,6 +105,23 @@ function registerIpc(): void {
     try {
       const reply = await brain.agentCommand(click);
       return { ok: true, id: reply.id };
+    } catch (error) {
+      return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not take it.' };
+    }
+  });
+  // Ava's model (D7a): the key passes through here to Ava Brain and the Keychain, and is never kept or logged
+  ipcMain.handle(IPC.model, async () => {
+    try {
+      return await brain.model();
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle(IPC.setModel, async (_event, model: unknown, key: unknown) => {
+    const request = checkModelSet(model, key);
+    if (!request) return { ok: false, message: 'That model is not one Ava can use: check the address and the key.' };
+    try {
+      return { ok: true, status: await brain.setModel(request.model, request.key) };
     } catch (error) {
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not take it.' };
     }

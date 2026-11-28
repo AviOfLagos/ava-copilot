@@ -1,5 +1,6 @@
 import {
   DESKTOP_ROUTES,
+  DESKTOP_TEXT_MAX,
   desktopAckRequestSchema,
   desktopMessagesRequestSchema,
   desktopReplyRequestSchema,
@@ -27,8 +28,19 @@ export function desktopRoutes(deps: {
   version: string;
   startedAt: number;
   now: () => number;
+  // Ava's own loop (D7a): when it is ready the window's words are answered here, browser open or not
+  assistant?: { ready(): boolean; answer(conversation: string, text: string): Promise<string> };
 }): Route[] {
   const { channel } = deps;
+  const answerHere = (chatId: string, text: string) => {
+    channel.reply(chatId, 'working', '');
+    deps
+      .assistant!.answer(chatId, text)
+      .then(answer => channel.reply(chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX)))
+      .catch(error =>
+        channel.reply(chatId, 'error', ((error as Error).message || 'Ava could not answer.').slice(0, 500)),
+      );
+  };
   return [
     {
       method: 'POST',
@@ -45,6 +57,7 @@ export function desktopRoutes(deps: {
           whatsapp: deps.whatsapp.status().state,
           queued: channel.queued,
           lastSeq: channel.lastSeq,
+          assistant: deps.assistant ? { ready: deps.assistant.ready() } : undefined,
         });
       },
     },
@@ -57,6 +70,10 @@ export function desktopRoutes(deps: {
       dedupe: true,
       async handler({ body }) {
         const request = parse(desktopSendRequestSchema, body);
+        if (deps.assistant?.ready()) {
+          answerHere(request.chatId, request.text);
+          return json({ ok: true, id: `dm_here_${deps.now()}`, browserOpen: channel.browserOpen() });
+        }
         const message = channel.send(request.chatId, request.text);
         return json({ ok: true, id: message.id, browserOpen: channel.browserOpen() });
       },

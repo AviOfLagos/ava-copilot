@@ -1,5 +1,10 @@
-import { DESKTOP_TEXT_MAX, desktopAgentCommandRequestSchema, desktopChatIdSchema } from '@protocol';
-import type { DesktopAgentCommandRequest } from '@protocol';
+import {
+  assistantModelSchema,
+  DESKTOP_TEXT_MAX,
+  desktopAgentCommandRequestSchema,
+  desktopChatIdSchema,
+} from '@protocol';
+import type { AssistantModel, DesktopAgentCommandRequest } from '@protocol';
 
 /** What the window sends is checked here too: the main process trusts nothing from a page. */
 export function isChatId(value: unknown): value is string {
@@ -25,4 +30,17 @@ export const isAgentName = (value: unknown): value is string =>
 export function checkAgentClick(value: unknown): Omit<DesktopAgentCommandRequest, 'requestId'> | null {
   const parsed = desktopAgentCommandRequestSchema.omit({ requestId: true }).strict().safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+/** Ava's model as he set it in Settings, or null when it is not one; `undefined` model means "forget it". */
+export function checkModelSet(model: unknown, key: unknown): { model: AssistantModel | null; key?: string } | null {
+  if (key !== undefined && (typeof key !== 'string' || key.length > 500 || /[\s\u0000-\u001f]/.test(key.trim()))) {
+    return null;
+  }
+  const words = typeof key === 'string' && key.trim() ? key.trim() : undefined;
+  if (model === null) return { model: null };
+  const parsed = assistantModelSchema.strict().safeParse(model);
+  if (!parsed.success) return null;
+  if (!/^https?:$/.test(new URL(parsed.data.baseUrl).protocol)) return null;
+  return { model: parsed.data, key: words };
 }

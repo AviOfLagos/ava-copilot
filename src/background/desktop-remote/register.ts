@@ -16,6 +16,8 @@ import { allPersonalities } from '@extension/storage';
 import { AgentsRelay, buildAgentsSnapshot } from './agents';
 import { DEFAULT_DESKTOP_REMOTE_STATE, DesktopBridge } from './bridge';
 import type { DesktopRemoteState } from './bridge';
+import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
+import type { HandsState } from './hands';
 
 const logger = createLogger('DesktopRemote');
 
@@ -54,6 +56,22 @@ export const desktopBridge = new DesktopBridge({
 });
 
 // The Agents screen of the desktop app (#38): the picture of the agents, and his clicks from the window
+const handsStorage = createStorage<HandsState>('browser-hands-state', DEFAULT_HANDS_STATE, {
+  storageEnum: StorageEnum.Local,
+  liveUpdate: false,
+});
+
+export const browserHands = new BrowserHandsWorker({
+  pull: async () => (await companionClient.browserPull()).tasks,
+  done: request => companionClient.browserDone(request),
+  startTask: text => services().threads.send({ threadId: null, text, origin: 'desktop' }),
+  messages: id => threadStore.messages(id),
+  getState: async () => ({ ...DEFAULT_HANDS_STATE, ...(await handsStorage.get()) }),
+  setState: state => handsStorage.set(state),
+  now: Date.now,
+  warn: (message, error) => logger.warning(message, toAppError(error).kind),
+});
+
 const RECENT_RUNS_MS = 14 * 86_400_000;
 async function agentsSnapshot() {
   const agents = await db.agents.toArray();
@@ -137,6 +155,13 @@ async function tick(): Promise<void> {
       logger.warning(`Desktop poll failed (${appError.kind})`);
     }
   });
+  // Ava Brain's own loop asks for a page only through this; an older Ava Brain answers not_found
+  await browserHands.poll().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Browser tasks failed (${appError.kind})`);
+    }
+  });
   await agentsRelay.tick().catch(error => {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
@@ -146,10 +171,19 @@ async function tick(): Promise<void> {
 }
 
 setInterval(() => void tick(), POLL_MS);
+// Wakes the service worker after Chrome put it to sleep, so Ava Brain finds the browser again without a click
+const KEEPALIVE_ALARM = 'desktop-remote-keepalive';
+void chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === KEEPALIVE_ALARM) void tick();
+});
 
 db.threads.hook('updating', (changes: Partial<ThreadRecord>, _key, before: ThreadRecord) => {
   if (!changes.status || before.origin !== 'desktop') return;
   setTimeout(() => {
     void desktopBridge.onThreadUpdate(before, changes).catch(error => logger.warning('Desktop answer not sent', error));
+    void browserHands
+      .onThreadUpdate(before, changes)
+      .catch(error => logger.warning('Browser task answer not sent', error));
   });
 });

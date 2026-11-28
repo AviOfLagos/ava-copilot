@@ -48,6 +48,13 @@ import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
 import { keysRoutes } from './keys/routes';
 import type { MacWorkflowsDeps } from './workflows/service';
+import { publicOnlyFetch } from './workflows/publicFetch';
+import { AvaStore } from './assistant/store';
+import { BrowserHands } from './assistant/capabilities/browser';
+import { Capabilities } from './assistant/capabilities/capability';
+import { Assistant } from './assistant/loop';
+import type { AssistantDeps } from './assistant/loop';
+import { assistantRoutes } from './assistant/routes';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -73,6 +80,8 @@ export interface BrainDeps {
   obsidianSystemRoots?: string[];
   // The platform the Mac's Calendar is read on (tests pass 'darwin' with a fake runner)
   platform?: NodeJS.Platform;
+  // Ava's own loop: tests give a scripted model instead of the one set in Settings
+  assistantModelFor?: AssistantDeps['modelFor'];
 }
 
 export type Brain = Awaited<ReturnType<typeof createBrain>>;
@@ -179,7 +188,20 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     enabled: process.env.AVA_TRACES !== 'off',
   });
   server.add(...traceRoutes({ traces }));
-  server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now }));
+  const avaStore = new AvaStore(config.dataDir);
+  const browserHands = new BrowserHands(now);
+  const capabilities = new Capabilities();
+  capabilities.register(browserHands.capability());
+  const assistant = new Assistant({
+    store: avaStore,
+    keys,
+    capabilities,
+    fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
+    now,
+    modelFor: deps.assistantModelFor,
+  });
+  server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
+  server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
@@ -243,6 +265,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await engine?.stop();
       await mcp.stop();
       await server.close();
+      avaStore.close();
     },
   };
 }

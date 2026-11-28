@@ -1,7 +1,7 @@
 import { stepTextScale, THEME_CHOICES } from '@appearance';
 import type { AppearanceSettingsConfig, Density } from '@appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopAgentsView, KeysView } from '@protocol';
+import type { DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { addSent, applyReplies, emptyChat, markFailed, newChatId, restoreChat } from './chat';
@@ -9,6 +9,7 @@ import type { ChatLine, ChatState } from './chat';
 import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
+import { Settings } from './Settings';
 
 declare global {
   interface Window {
@@ -57,7 +58,10 @@ function StatusChips({ brain }: { brain: BrainView | null }) {
   return (
     <>
       <Chip tone="ok">Ava Brain {brain.version}</Chip>
-      <Chip tone={brain.browserOpen ? 'ok' : 'hold'}>{brain.browserOpen ? 'Browser connected' : 'Browser closed'}</Chip>
+      {/* With Ava's own model the browser is a plug-in, not a wait: closed is not a warning */}
+      <Chip tone={brain.browserOpen ? 'ok' : brain.assistantReady ? 'off' : 'hold'}>
+        {brain.browserOpen ? 'Browser connected' : 'Browser closed'}
+      </Chip>
       <Chip tone={brain.whatsapp === 'linked' ? 'ok' : 'off'}>
         WhatsApp {brain.whatsapp === 'linked' ? 'linked' : brain.whatsapp.replace('_', ' ')}
       </Chip>
@@ -131,7 +135,8 @@ export function App() {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
-  const [tab, setTab] = useState<'chat' | 'keys' | 'agents'>('chat');
+  const [tab, setTab] = useState<'chat' | 'keys' | 'agents' | 'settings'>('chat');
+  const [model, setModel] = useState<ModelStatusReply | null>(null);
   const [agents, setAgents] = useState<DesktopAgentsView | null>(null);
   const [keys, setKeys] = useState<KeysView | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -196,6 +201,13 @@ export function App() {
   }, [tab, readAgents]);
   const agentsWaiting = waitingFirst(agents?.snapshot?.agents ?? []).length;
 
+  // Ava's model (D7a): read when Settings is shown, and when Ava Brain says whether it is ready
+  const readModel = useCallback(() => void window.ava.model().then(setModel), []);
+  const assistantReady = brain?.state === 'on' && brain.assistantReady;
+  useEffect(() => {
+    if (tab === 'settings') readModel();
+  }, [tab, readModel, assistantReady]);
+
   // Answers: from now on when the window opens, then every second and a half
   useEffect(() => {
     let stopped = false;
@@ -232,7 +244,9 @@ export function App() {
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
   };
 
-  const browserClosed = brain?.state === 'on' && !brain.browserOpen;
+  // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
+  const browserClosed = brain?.state === 'on' && !brain.browserOpen && !brain.assistantReady;
+  const needsModel = brain?.state === 'on' && !brain.assistantReady;
 
   return (
     <div className="app aura">
@@ -261,6 +275,9 @@ export function App() {
               </span>
             ) : null}
           </button>
+          <button type="button" aria-pressed={tab === 'settings'} onClick={() => setTab('settings')}>
+            Settings
+          </button>
         </nav>
         <div className="chips">
           <StatusChips brain={brain} />
@@ -283,11 +300,20 @@ export function App() {
           }}
         />
       ) : null}
+      {tab === 'settings' ? <Settings status={model} onChanged={readModel} /> : null}
       <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
         {chat.lines.length === 0 ? (
           <div className="empty">
             <h1>What can I do for you?</h1>
-            <p>Ask anything. I work in your browser and on this Mac, with everything I can do in the side panel.</p>
+            <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
+            {needsModel ? (
+              <div className="card setup">
+                <span>Set the model I think with, and I answer here even with the browser closed.</span>
+                <button type="button" className="primary" onClick={() => setTab('settings')}>
+                  Set Ava’s model
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           chat.lines.map(line => <Line key={line.id} line={line} />)

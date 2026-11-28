@@ -11,8 +11,9 @@ import {
   keysViewReplySchema,
   desktopAgentsViewReplySchema,
   desktopAgentCommandReplySchema,
+  modelStatusReplySchema,
 } from '@protocol';
-import type { DesktopAgentCommandRequest, DesktopReply, DesktopStatus } from '@protocol';
+import type { AssistantModel, DesktopAgentCommandRequest, DesktopReply, DesktopStatus } from '@protocol';
 import { z } from 'zod';
 
 /**
@@ -118,6 +119,16 @@ export class BrainClient {
       { requestId: this.newRequestId(), ...command },
       desktopAgentCommandReplySchema,
     );
+  }
+
+  /** Ava's model on this Mac (D7a), with the capabilities and whether each is connected. Never the key. */
+  model() {
+    return this.call(DESKTOP_ROUTES.model, {}, modelStatusReplySchema);
+  }
+
+  /** His click in Settings; the key goes on to the Keychain. null forgets the model and its key. */
+  setModel(model: AssistantModel | null, key?: string) {
+    return this.call(DESKTOP_ROUTES.modelSet, { requestId: this.newRequestId(), model, key }, modelStatusReplySchema);
   }
 
   private async call<S extends z.ZodType>(path: string, body: unknown, schema: S, again = true): Promise<z.infer<S>> {
