@@ -137,7 +137,7 @@ D2's WhatsApp work lives in Ava Brain (`companion/src/whatsapp`) and the extensi
 
 ## 6. The Agents screen (D6, #38)
 
-The agents stay in the extension (its database runs them) until D7c moves them to Ava Brain. Until then:
+The extension is still where agents are made and changed; since D7c their schedules run from Ava Brain (§7.6). The screen:
 
 - The extension sends Ava Brain a picture of them (`src/background/desktop-remote/agents.ts`, `buildAgentsSnapshot`):
   state, last and next run, what waits for Avi, the areas each owns and any clash, personality and voice, and the
@@ -149,6 +149,9 @@ The agents stay in the extension (its database runs them) until D7c moves them t
   minutes is dropped and says so.
 - A new agent starts from his words: the screen sends them to Ava in the chat, `create_agent` drafts it, and the draft
   shows on the screen to keep or discard. The editor is the second step.
+- Since D7c Ava Brain puts its own runs over the picture (next and last run, running) for the agents it holds, and
+  shows those agents from its store when the browser is closed. Run now on one of them runs in Ava Brain at once;
+  every other click still waits for the browser.
 - The team is drawn as a structure: the lead, the agents that own an area (Ava hands them work in it), the ones that
   work when woken, and who hands work to whom (one agent posts a topic another listens for).
 
@@ -229,3 +232,22 @@ With Chrome quit: the window's chat answers (D7a); a WhatsApp message to Ava is 
 runs (D7c); a task that needs a page answers "your browser is not connected" and works as soon as Chrome is open.
 Until D7d, Ava Brain's loop does not have the extension's knowledge, people and tasks with Chrome quit, and says so
 when asked about them. With Chrome open, nothing he uses today stops working.
+
+### 7.6 Agents from Ava Brain (D7c)
+
+- The extension sends Ava Brain its created browser agents (name, instructions, on or off, schedules, steps and runs
+  a day) when one changes and every minute (`src/background/desktop-remote/brain-agents.ts`, `/v1/agents/sync`).
+  Ava Brain keeps them in `ava.db` (`companion/src/agents/store.ts`) with each schedule's next time and its runs.
+- Ava Brain runs their schedules on its own clock (`companion/src/agents/runner.ts`, croner, checked every 30 s):
+  one run per agent at a time, two at once, its runs a day kept, a time missed by more than two hours skipped, and
+  nothing missed while Ava Brain itself was stopped run late (the extension ran it then).
+- A run is one turn of Ava's loop with the agent's instructions (`Assistant.runAgent`): no history, counted as outside
+  content from the start, and no tool that sends (no WhatsApp to others). A page goes through `use_browser`, whose
+  steps that send, post or delete wait for his click in the panel (`reviewAction`); with Chrome closed it ends the run
+  saying the browser is not connected. The answer is kept with the run and shown on the Agents screen.
+- Ava Brain answers with the agents it holds (none while it has no model). The extension's schedule jobs leave those
+  to it while it keeps answering; after 3 minutes without an answer (Ava Brain closed) they run in the extension
+  again, as before. Pages, Inbox items, topics and meetings still wake agents in the extension.
+- Not yet: making and changing agents in Ava Brain (the extension stays the editor until D6), cost caps per agent in
+  Ava Brain (it keeps runs a day and steps, not dollars), agents sending WhatsApp messages, and the agents' memory.
+

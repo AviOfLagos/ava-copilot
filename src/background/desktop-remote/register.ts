@@ -17,6 +17,7 @@ import { AgentsRelay, buildAgentsSnapshot } from './agents';
 import { DEFAULT_DESKTOP_REMOTE_STATE, DesktopBridge } from './bridge';
 import type { DesktopRemoteState } from './bridge';
 import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
+import { brainAgentsSync } from './brain-sync';
 import type { HandsState } from './hands';
 
 const logger = createLogger('DesktopRemote');
@@ -165,6 +166,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`Browser tasks failed (${appError.kind})`);
+    }
+  });
+  // The agents' schedules run from Ava Brain (D7c); an older Ava Brain answers not_found and they stay here
+  await brainAgentsSync.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Agents not sent to Ava Brain (${appError.kind})`);
     }
   });
   await agentsRelay.tick().catch(error => {

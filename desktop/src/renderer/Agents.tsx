@@ -401,9 +401,11 @@ export function Agents({ view, now, onChanged, onDescribe }: Props) {
     <main className="agents">
       {old ? (
         <div className="note note-hold">
-          {view.at
-            ? `Open your browser: the agents live in Ava there. This is how they stood ${when(view.at, now)}.`
-            : 'Open your browser: the agents live in Ava there, and show here once it is open.'}
+          {view.brainHeld?.length
+            ? 'Chrome is closed. Scheduled agents still run from Ava Brain, and Run now works; other changes wait for the browser.'
+            : view.at
+              ? `Open your browser: the agents live in Ava there. This is how they stood ${when(view.at, now)}.`
+              : 'Open your browser: the agents live in Ava there, and show here once it is open.'}
         </div>
       ) : null}
       {error ? <div className="note note-error">{error}</div> : null}

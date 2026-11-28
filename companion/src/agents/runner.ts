@@ -1,0 +1,221 @@
+import { Cron } from 'croner';
+import type { BrainAgent } from '@protocol';
+import { fail } from '../errors';
+import type { Logger } from '../log';
+import type { AgentTurn } from '../assistant/loop';
+import type { AgentStore } from './store';
+
+/**
+ * Agents' schedules on Ava Brain's clock (docs/desktop-app.md §7, D7c), so a scheduled agent runs with Chrome quit.
+ * Each run is one turn of Ava's own loop with the agent's instructions (`Assistant.runAgent`); a page goes through
+ * the browser capability, which says plainly when Chrome is not open. Checked every 30 s against a kept next time;
+ * a time missed by more than two hours (the Mac slept) is skipped, not run late, as the extension's routines do.
+ * One run per agent at a time, two at once in all; more wait their turn.
+ */
+
+export const AGENT_TICK_MS = 30_000;
+export const AGENT_CATCH_UP_MS = 2 * 60 * 60_000;
+export const AGENT_CONCURRENCY = 2;
+const QUEUE_MAX = 20;
+
+export interface AgentRunnerDeps {
+  store: AgentStore;
+  assistant: { ready(): boolean; runAgent(turn: AgentTurn): Promise<string> };
+  // A failed run in plain words (never a provider's raw message)
+  plainError: (error: unknown) => string;
+  log: Logger;
+  now?: () => number;
+  timeZone?: string;
+}
+
+interface Waiting {
+  agentId: string;
+  occasion: string;
+  dueAt: number | null;
+}
+
+export class AgentRunner {
+  private readonly now: () => number;
+  private readonly timeZone: string;
+  private readonly running = new Map<string, AbortController>();
+  private readonly waiting: Waiting[] = [];
+  private timer: NodeJS.Timeout | null = null;
+  // Runs going, for tests and stop()
+  private readonly inFlight = new Set<Promise<void>>();
+
+  constructor(private readonly deps: AgentRunnerDeps) {
+    this.now = deps.now ?? Date.now;
+    this.timeZone = deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  }
+
+  start(): void {
+    this.deps.store.endInterrupted(this.now());
+    // While Ava Brain was stopped the extension ran these schedules itself: nothing missed then is run late here
+    for (const agent of this.deps.store.list()) {
+      agent.schedules.forEach((schedule, idx) =>
+        this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, this.now())),
+      );
+    }
+    this.timer = setInterval(() => this.tick(), AGENT_TICK_MS);
+    this.timer.unref?.();
+  }
+
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    this.waiting.length = 0;
+    for (const controller of this.running.values()) controller.abort();
+    await Promise.allSettled([...this.inFlight]);
+  }
+
+  /** The extension's agents as they are now; the ids whose schedules run here from now on. */
+  sync(agents: readonly BrainAgent[]): string[] {
+    this.deps.store.replace(agents, this.now());
+    for (const agent of agents) this.deps.store.trimNext(agent.id, agent.schedules.length);
+    this.tick();
+    return this.held();
+  }
+
+  /** Agents whose schedules Ava Brain runs: switched on, with a schedule that reads, once it has a model. */
+  held(): string[] {
+    if (!this.deps.assistant.ready()) return [];
+    return this.deps.store
+      .list()
+      .filter(agent => agent.enabled && agent.schedules.some(schedule => this.nextAfter(schedule, this.now()) !== null))
+      .map(agent => agent.id);
+  }
+
+  /** The next time any of its schedules fires, or null. */
+  nextRunAt(agentId: string): number | null {
+    const agent = this.deps.store.get(agentId);
+    if (!agent?.enabled) return null;
+    const times = agent.schedules
+      .map((schedule, idx) => {
+        const kept = this.deps.store.next(agentId, idx);
+        return kept && kept.cron === schedule.cron ? kept.nextAt : this.nextAfter(schedule, this.now());
+      })
+      .filter((at): at is number => at !== null);
+    return times.length ? Math.min(...times) : null;
+  }
+
+  isRunning(agentId: string): boolean {
+    return this.running.has(agentId);
+  }
+
+  /** His click: run it now, here. Throws, in plain words, when it cannot. */
+  runNow(agentId: string): void {
+    const agent = this.deps.store.get(agentId);
+    if (!agent) fail('not_found', 'Ava Brain does not have this agent yet. Open Chrome once so it is sent over.');
+    if (!this.deps.assistant.ready()) fail('invalid', 'Set Ava’s model in the app’s Settings first.');
+    if (this.running.has(agentId)) fail('invalid', `"${agent.name}" is running already.`);
+    this.enqueue({ agentId, occasion: 'Avi asked for a run now', dueAt: null });
+  }
+
+  /** Fires what is due. Public for tests; the timer calls it every 30 s. */
+  tick(): void {
+    if (!this.deps.assistant.ready()) return;
+    const now = this.now();
+    for (const agent of this.deps.store.list()) {
+      agent.schedules.forEach((schedule, idx) => {
+        const kept = this.deps.store.next(agent.id, idx);
+        // New or changed: work out its next time from now, never fire for the past
+        if (!kept || kept.cron !== schedule.cron) {
+          this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, now));
+          return;
+        }
+        if (kept.nextAt === null || kept.nextAt > now) return;
+        this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, now));
+        if (!agent.enabled) return;
+        if (now - kept.nextAt > AGENT_CATCH_UP_MS) {
+          this.deps.log.info('An agent’s scheduled time was missed (the Mac was asleep or off); skipped', {
+            agent: agent.id,
+          });
+          return;
+        }
+        this.enqueue({ agentId: agent.id, occasion: `Its schedule (${this.when(kept.nextAt)})`, dueAt: kept.nextAt });
+      });
+    }
+    this.drain();
+  }
+
+  private enqueue(item: Waiting): void {
+    if (this.waiting.some(other => other.agentId === item.agentId)) return;
+    if (this.waiting.length >= QUEUE_MAX) {
+      this.deps.log.warn('Too many agent runs waiting; one was dropped', { agent: item.agentId });
+      return;
+    }
+    this.waiting.push(item);
+    this.drain();
+  }
+
+  private drain(): void {
+    while (this.running.size < AGENT_CONCURRENCY) {
+      const index = this.waiting.findIndex(item => !this.running.has(item.agentId));
+      if (index < 0) return;
+      const [item] = this.waiting.splice(index, 1);
+      const agent = this.deps.store.get(item.agentId);
+      if (!agent) continue;
+      if (item.dueAt !== null && this.deps.store.runsSince(agent.id, this.startOfDay()) >= agent.runsPerDay) {
+        this.deps.log.info('An agent reached its runs for today; its schedule waits for tomorrow', { agent: agent.id });
+        continue;
+      }
+      const controller = new AbortController();
+      this.running.set(agent.id, controller);
+      const run = this.run(agent, item, controller.signal).finally(() => {
+        this.running.delete(agent.id);
+        this.inFlight.delete(run);
+        this.drain();
+      });
+      this.inFlight.add(run);
+    }
+  }
+
+  private async run(agent: BrainAgent, item: Waiting, signal: AbortSignal): Promise<void> {
+    const { store } = this.deps;
+    const id = store.startRun(agent.id, item.occasion, item.dueAt, this.now());
+    try {
+      const answer = await this.deps.assistant.runAgent({
+        conversation: `ag:${agent.id}`,
+        name: agent.name,
+        instructions: agent.instructions,
+        occasion: item.occasion,
+        steps: agent.maxStepsPerRun,
+        signal,
+      });
+      store.endRun(id, 'ok', answer, this.now());
+    } catch (error) {
+      store.endRun(id, 'error', this.deps.plainError(error).slice(0, 300), this.now());
+    }
+  }
+
+  /** Waits for the runs going now (tests). */
+  async settled(): Promise<void> {
+    while (this.inFlight.size) await Promise.allSettled([...this.inFlight]);
+  }
+
+  private nextAfter(schedule: BrainAgent['schedules'][number], after: number): number | null {
+    try {
+      const next = new Cron(schedule.cron, { timezone: schedule.timezone ?? this.timeZone, paused: true }).nextRun(
+        new Date(after),
+      );
+      return next ? next.getTime() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private startOfDay(): number {
+    const date = new Date(this.now());
+    date.setHours(0, 0, 0, 0);
+    return date.getTime();
+  }
+
+  private when(at: number): string {
+    return new Date(at).toLocaleString('en-GB', {
+      timeZone: this.timeZone,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+}

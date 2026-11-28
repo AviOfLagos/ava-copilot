@@ -56,6 +56,9 @@ import { Assistant, plainTurnError } from './assistant/loop';
 import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
 import { assistantRoutes } from './assistant/routes';
+import { AgentStore } from './agents/store';
+import { AgentRunner } from './agents/runner';
+import { agentRoutes, brainAgentsSource } from './agents/routes';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -228,7 +231,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
-  server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now) }));
+  // Agents' schedules run here, with the browser closed (D7c)
+  const agentStore = new AgentStore(avaStore.database);
+  const agentRunner = new AgentRunner({
+    store: agentStore,
+    assistant,
+    plainError: plainTurnError,
+    log: log.child({ part: 'agents' }),
+    now,
+  });
+  server.add(...agentRoutes({ runner: agentRunner }));
+  server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
     ...brainRoutes({
@@ -275,6 +288,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     async start(): Promise<number> {
       const port = await server.listen();
       await workflows.start();
+      agentRunner.start();
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -286,6 +300,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     async stop(): Promise<void> {
       workflows.stop();
+      await agentRunner.stop();
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();

@@ -2215,6 +2215,8 @@ export const desktopAgentsViewReplySchema = z.object({
   // His clicks not yet taken, and how the last ones went
   pending: z.array(z.string()),
   results: z.array(desktopAgentResultSchema),
+  // Agents whose schedules Ava Brain runs itself (D7c): they run with the browser closed, and Run now runs there
+  brainHeld: z.array(z.string()).default([]),
 });
 export type DesktopAgentsView = z.infer<typeof desktopAgentsViewReplySchema>;
 export const desktopAgentCommandReplySchema = z.object({ ok: z.literal(true), id: z.string() });
@@ -2282,3 +2284,36 @@ export const browserDoneRequestSchema = z.object({
 export type BrowserDoneRequest = z.infer<typeof browserDoneRequestSchema>;
 // kept: false when no task waits under that id any more (it ended, or Ava Brain restarted)
 export const browserDoneReplySchema = z.object({ ok: z.literal(true), kept: z.boolean() });
+
+// ── Agents run from Ava Brain (docs/desktop-app.md §7, D7c) ────────────────────────────────────────────────────────
+// The extension sends Ava Brain its created agents (it is still where they are made and changed); Ava Brain keeps them
+// in ava.db and runs their schedules on its own clock, so they run with Chrome quit. It answers with the agents whose
+// schedules it now holds; the extension leaves those schedules to it while it keeps answering.
+export const BRAIN_AGENT_ROUTES = { sync: '/v1/agents/sync' } as const;
+export const BRAIN_AGENTS_MAX = 60;
+// The extension runs a schedule itself again when Ava Brain has not answered a sync in this long
+export const BRAIN_AGENTS_HOLD_MS = 3 * 60_000;
+export const brainAgentScheduleSchema = z.object({
+  cron: z.string().min(1).max(100),
+  timezone: z.string().max(64).optional(),
+});
+export const brainAgentSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().min(1).max(60),
+  avatar: z.string().max(8),
+  instructions: z.string().max(8000),
+  charter: z.string().max(200).nullable(),
+  enabled: z.boolean(),
+  schedules: z.array(brainAgentScheduleSchema).max(10),
+  maxStepsPerRun: z.number().int().min(1).max(100),
+  runsPerDay: z.number().int().min(0).max(500),
+  updatedAt: z.number(),
+});
+export type BrainAgent = z.infer<typeof brainAgentSchema>;
+export const brainAgentsSyncRequestSchema = z.object({ agents: z.array(brainAgentSchema).max(BRAIN_AGENTS_MAX) });
+export const brainAgentsSyncReplySchema = z.object({
+  ok: z.literal(true),
+  // The agents whose schedules Ava Brain runs now (none while it has no model)
+  held: z.array(z.string()),
+});
+export type BrainAgentsSyncReply = z.infer<typeof brainAgentsSyncReplySchema>;
