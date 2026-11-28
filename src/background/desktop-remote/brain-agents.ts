@@ -16,9 +16,11 @@ export const BRAIN_AGENTS_SYNC_MS = 60_000;
 export interface BrainHeld {
   ids: string[];
   at: number;
+  // Schedule times Ava Brain ran lately
+  ran?: { agentId: string; dueAt: number }[];
 }
 
-export const DEFAULT_BRAIN_HELD: BrainHeld = { ids: [], at: 0 };
+export const DEFAULT_BRAIN_HELD: BrainHeld = { ids: [], at: 0, ran: [] };
 
 /** The agents Ava Brain is sent: created ones that run in the browser, as Ava Brain needs them. */
 export function toBrainAgents(agents: readonly AgentProfile[]): BrainAgent[] {
@@ -50,7 +52,7 @@ export function heldByBrain(held: BrainHeld, agentId: string, now: number): bool
 
 export interface BrainAgentsSyncDeps {
   agents: () => Promise<AgentProfile[]>;
-  sync: (agents: BrainAgent[]) => Promise<{ held: string[] }>;
+  sync: (agents: BrainAgent[]) => Promise<{ held: string[]; ran?: { agentId: string; dueAt: number }[] }>;
   getHeld: () => Promise<BrainHeld>;
   setHeld: (held: BrainHeld) => Promise<unknown>;
   now: () => number;
@@ -62,19 +64,29 @@ export class BrainAgentsSync {
 
   constructor(private readonly deps: BrainAgentsSyncDeps) {}
 
-  /** Sends the agents when they changed or a minute went by. Throws when Ava Brain did not answer. */
-  async tick(): Promise<void> {
+  /** Sends the agents when they changed or a minute went by (`force`: now). Throws when Ava Brain did not answer. */
+  async tick(force = false): Promise<void> {
     const agents = toBrainAgents(await this.deps.agents());
     const key = JSON.stringify(agents);
     const now = this.deps.now();
-    if (key === this.sentKey && now - this.sentAt < BRAIN_AGENTS_SYNC_MS) return;
+    if (!force && key === this.sentKey && now - this.sentAt < BRAIN_AGENTS_SYNC_MS) return;
     const reply = await this.deps.sync(agents);
     this.sentKey = key;
     this.sentAt = now;
-    await this.deps.setHeld({ ids: reply.held, at: now });
+    await this.deps.setHeld({ ids: reply.held, at: now, ran: reply.ran ?? [] });
   }
 
-  async holds(agentId: string): Promise<boolean> {
-    return heldByBrain(await this.deps.getHeld(), agentId, this.deps.now());
+  /**
+   * Whether a schedule firing here is Ava Brain's: asked fresh first (Chrome may just have started, or the model was
+   * removed a moment ago). Ava Brain holds it, or already ran that time: yes. Ava Brain not answering: its last word,
+   * while it is recent; after that the extension runs it.
+   */
+  async holds(agentId: string, dueAt?: number): Promise<boolean> {
+    await this.tick(true).catch(() => undefined);
+    const held = await this.deps.getHeld();
+    if (dueAt !== undefined && (held.ran ?? []).some(item => item.agentId === agentId && item.dueAt === dueAt)) {
+      return true;
+    }
+    return heldByBrain(held, agentId, this.deps.now());
   }
 }

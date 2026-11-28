@@ -197,6 +197,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const tell = async (conversation: string, text: string) => {
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'ask', text);
     else if (conversation === WhatsAppService.CONVERSATION) await whatsapp.sendToOwner(text);
+    // An agent's run (ag:…): he is told on WhatsApp when it is linked; the panel shows it in Chrome anyway
+    else if (/^ag:/.test(conversation)) await whatsapp.sendToOwner(text).catch(() => undefined);
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   const browserHands = new BrowserHands(now, (conversation, what) => {
@@ -300,12 +302,13 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     async stop(): Promise<void> {
       workflows.stop();
-      await agentRunner.stop();
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();
       await mcp.stop();
       await server.close();
+      // After the server: no sync or click can start a run on a closed database
+      await agentRunner.stop();
       avaStore.close();
     },
   };

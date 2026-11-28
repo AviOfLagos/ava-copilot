@@ -63,7 +63,7 @@ describe('AgentRunner', () => {
   it('holds the schedules of switched-on agents once a model is set', () => {
     const test = setup({ ready: false });
     expect(
-      test.runner.sync([agent(), agent({ id: 'off', enabled: false }), agent({ id: 'none', schedules: [] })]),
+      test.runner.sync([agent(), agent({ id: 'off', enabled: false }), agent({ id: 'none', schedules: [] })]).held,
     ).toEqual([]);
     test.setReady(true);
     expect(test.runner.held()).toEqual(['agent-mentions']);
@@ -93,21 +93,91 @@ describe('AgentRunner', () => {
     expect(test.runner.nextRunAt('agent-mentions')).toBe(START + 25 * 60 * MINUTE);
   });
 
-  it('skips a time missed by more than two hours, and nothing missed while Ava Brain was stopped', async () => {
+  it('skips a time missed by more than two hours', async () => {
     const test = setup();
     test.runner.sync([agent()]);
     test.at(START + 60 * MINUTE + AGENT_CATCH_UP_MS + MINUTE);
     test.runner.tick();
     await test.runner.settled();
     expect(test.turns).toEqual([]);
+  });
 
-    const restarted = setup();
-    restarted.runner.sync([agent()]);
-    restarted.at(START + 90 * MINUTE);
-    restarted.runner.start();
-    restarted.runner.tick();
-    await restarted.runner.stop();
-    expect(restarted.turns).toEqual([]);
+  it('after a restart, runs only what the extension left to it', async () => {
+    const avaStore = new AvaStore(':memory:');
+    const make = (now: number) => {
+      const turns: AgentTurn[] = [];
+      const runner = new AgentRunner({
+        store: new AgentStore(avaStore.database),
+        assistant: { ready: () => true, runAgent: async turn => (turns.push(turn), 'ok') },
+        plainError: error => String(error),
+        log: memoryLogger(),
+        now: () => now,
+        timeZone: 'UTC',
+      });
+      return { runner, turns };
+    };
+    // Last synced at 08:59; stopped; back at 09:01: the extension still left 09:00 to it, so it runs here
+    const before = make(START + 59 * MINUTE);
+    before.runner.sync([agent()]);
+    await before.runner.stop();
+    const soon = make(START + 61 * MINUTE);
+    soon.runner.start();
+    soon.runner.tick();
+    await soon.runner.stop();
+    expect(soon.turns).toHaveLength(1);
+
+    // Back at 09:30, past the hold: the extension ran 09:00 itself, so nothing runs late here
+    const avaStore2 = new AvaStore(':memory:');
+    const late = new AgentStore(avaStore2.database);
+    const lateTurns: AgentTurn[] = [];
+    const first = new AgentRunner({
+      store: late,
+      assistant: { ready: () => true, runAgent: async turn => (lateTurns.push(turn), 'ok') },
+      plainError: String,
+      log: memoryLogger(),
+      now: () => START + 50 * MINUTE,
+      timeZone: 'UTC',
+    });
+    first.sync([agent()]);
+    await first.stop();
+    const second = new AgentRunner({
+      store: late,
+      assistant: { ready: () => true, runAgent: async turn => (lateTurns.push(turn), 'ok') },
+      plainError: String,
+      log: memoryLogger(),
+      now: () => START + 90 * MINUTE,
+      timeZone: 'UTC',
+    });
+    second.start();
+    second.tick();
+    await second.stop();
+    expect(lateTurns).toEqual([]);
+  });
+
+  it('lets times pass without a run while it has no model (the extension ran them)', async () => {
+    const test = setup({ ready: false });
+    test.runner.sync([agent()]);
+    test.at(START + 61 * MINUTE);
+    test.runner.tick();
+    test.setReady(true);
+    test.at(START + 62 * MINUTE);
+    test.runner.tick();
+    await test.runner.settled();
+    expect(test.turns).toEqual([]);
+    expect(test.runner.nextRunAt('agent-mentions')).toBe(START + 25 * 60 * MINUTE);
+  });
+
+  it('starts nothing once stopped, and says which times it ran', async () => {
+    const test = setup();
+    test.runner.sync([agent()]);
+    test.at(START + 60 * MINUTE + 1000);
+    // The run is recorded as it starts, so its time is never run twice
+    test.runner.sync([agent()]);
+    await test.runner.settled();
+    expect(test.runner.sync([agent()]).ran).toEqual([{ agentId: 'agent-mentions', dueAt: START + 60 * MINUTE }]);
+    await test.runner.stop();
+    expect(() => test.runner.runNow('agent-mentions')).toThrow(/stopping/);
+    expect(() => test.runner.sync([agent()])).toThrow(/stopping/);
   });
 
   it('keeps to its runs a day, runs on his click, and never twice at once', async () => {
@@ -177,6 +247,7 @@ describe('Assistant.runAgent', () => {
     const tools = (call.tools ?? []).map(item => item.name);
     expect(tools).not.toContain('send_whatsapp');
     expect(tools).not.toContain('find_contact');
+    expect(tools).not.toContain('forget');
     expect(JSON.stringify(call.prompt)).toContain('You are \\"Mentions\\"');
     expect(store.history('ag:agent-mentions')).toEqual([]);
   });

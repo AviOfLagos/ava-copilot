@@ -58,7 +58,9 @@ function fromBrain(agent: BrainAgent, brain: BrainAgentsSource): DesktopAgent {
     instructions: agent.instructions.slice(0, 4000),
     nextRunAt: brain.nextRunAt(agent.id),
     wakesOn: agent.schedules.length ? 'Its schedule, from Ava Brain' : 'When asked',
-    lastRun: null,
+    lastRun: (last => (last ? { at: last.at, status: last.status, costUsd: 0, error: last.error } : null))(
+      brain.lastRun(agent.id),
+    ),
     waiting: null,
     changeWaiting: false,
     request: null,

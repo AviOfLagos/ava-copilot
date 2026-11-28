@@ -248,6 +248,7 @@ export class Assistant {
           now: this.now,
           timeZone: this.timeZone,
           turn: state,
+          unattended: Boolean(agent),
         }),
         stopWhen: stepCountIs(agent ? Math.min(agent.steps, AGENT_STEPS_MAX) : TURN_STEPS),
         abortSignal: signal,

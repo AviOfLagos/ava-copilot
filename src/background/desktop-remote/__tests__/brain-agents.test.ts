@@ -63,13 +63,16 @@ describe('BrainAgentsSync', () => {
     expect(sync).toHaveBeenCalledTimes(1);
     expect(await worker.holds('agent-a')).toBe(true);
     expect(await worker.holds('other')).toBe(false);
+    // Asking is fresh each time (a schedule may fire just after Chrome started)
+    expect(sync).toHaveBeenCalledTimes(3);
+    sync.mockClear();
 
     agents = [profile({ instructions: 'Changed.' })];
     await worker.tick();
-    expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledTimes(1);
     now += BRAIN_AGENTS_SYNC_MS;
     await worker.tick();
-    expect(sync).toHaveBeenCalledTimes(3);
+    expect(sync).toHaveBeenCalledTimes(2);
 
     // Ava Brain stops answering: after a while the schedules run here again
     sync.mockRejectedValue(new Error('offline'));
@@ -77,6 +80,10 @@ describe('BrainAgentsSync', () => {
     await expect(worker.tick()).rejects.toThrow('offline');
     now += BRAIN_AGENTS_HOLD_MS;
     expect(await worker.holds('agent-a')).toBe(false);
+    // A time Ava Brain said it ran is never run here, even when it no longer holds the agent
+    held = { ids: [], at: now, ran: [{ agentId: 'agent-a', dueAt: 900 }] };
+    expect(await worker.holds('agent-a', 900)).toBe(true);
+    expect(await worker.holds('agent-a', 901)).toBe(false);
     expect(heldByBrain({ ids: ['agent-a'], at: now }, 'agent-a', now)).toBe(true);
   });
 });

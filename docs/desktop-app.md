@@ -239,14 +239,17 @@ when asked about them. With Chrome open, nothing he uses today stops working.
   a day) when one changes and every minute (`src/background/desktop-remote/brain-agents.ts`, `/v1/agents/sync`).
   Ava Brain keeps them in `ava.db` (`companion/src/agents/store.ts`) with each schedule's next time and its runs.
 - Ava Brain runs their schedules on its own clock (`companion/src/agents/runner.ts`, croner, checked every 30 s):
-  one run per agent at a time, two at once, its runs a day kept, a time missed by more than two hours skipped, and
-  nothing missed while Ava Brain itself was stopped run late (the extension ran it then).
+  one run per agent at a time, two at once, its runs a day kept, and a time missed by more than two hours skipped.
+  While it has no model its times pass without a run (the extension runs them). After a restart it runs only the
+  missed times the extension still left to it (until 3 minutes after the last sync); later ones the extension ran.
 - A run is one turn of Ava's loop with the agent's instructions (`Assistant.runAgent`): no history, counted as outside
-  content from the start, and no tool that sends (no WhatsApp to others). A page goes through `use_browser`, whose
+  content from the start, and no tool that sends or deletes (no WhatsApp to others, no `forget`). A page goes through `use_browser`, whose
   steps that send, post or delete wait for his click in the panel (`reviewAction`); with Chrome closed it ends the run
-  saying the browser is not connected. The answer is kept with the run and shown on the Agents screen.
-- Ava Brain answers with the agents it holds (none while it has no model). The extension's schedule jobs leave those
-  to it while it keeps answering; after 3 minutes without an answer (Ava Brain closed) they run in the extension
+  saying the browser is not connected; a step waiting for his click is also said on WhatsApp when it is linked. The
+  answer is kept with the run and shown, in a line, as its last run on the Agents screen.
+- Ava Brain answers with the agents it holds (none while it has no model) and the schedule times it ran lately. Each
+  schedule firing in the extension asks Ava Brain fresh first and leaves the run to it when it holds the agent or
+  already ran that time; after 3 minutes without an answer (Ava Brain closed) they run in the extension
   again, as before. Pages, Inbox items, topics and meetings still wake agents in the extension.
 - Not yet: making and changing agents in Ava Brain (the extension stays the editor until D6), cost caps per agent in
   Ava Brain (it keeps runs a day and steps, not dollars), agents sending WhatsApp messages, and the agents' memory.

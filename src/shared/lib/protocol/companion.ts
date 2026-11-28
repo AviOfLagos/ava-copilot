@@ -2315,5 +2315,10 @@ export const brainAgentsSyncReplySchema = z.object({
   ok: z.literal(true),
   // The agents whose schedules Ava Brain runs now (none while it has no model)
   held: z.array(z.string()),
+  // Schedule times Ava Brain ran lately: the extension never runs those again
+  ran: z
+    .array(z.object({ agentId: z.string(), dueAt: z.number() }))
+    .max(200)
+    .default([]),
 });
 export type BrainAgentsSyncReply = z.infer<typeof brainAgentsSyncReplySchema>;

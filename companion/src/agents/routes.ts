@@ -18,7 +18,7 @@ export function agentRoutes(deps: { runner: AgentRunner }): Route[] {
       async handler({ body }) {
         const parsed = brainAgentsSyncRequestSchema.safeParse(body);
         if (!parsed.success) fail('invalid', 'The request is not valid.');
-        return json({ ok: true, held: deps.runner.sync(parsed.data.agents) });
+        return json({ ok: true, ...deps.runner.sync(parsed.data.agents) });
       },
     },
   ];
@@ -34,7 +34,12 @@ export function brainAgentsSource(runner: AgentRunner, store: AgentStore) {
     lastRun: (id: string) => {
       const run = store.runs(id, 1)[0];
       if (!run || run.status === 'running') return null;
-      return { at: run.endedAt ?? run.startedAt, status: run.status === 'ok' ? 'done' : 'failed', error: run.error };
+      // His answer is shown in a line: what it found, or why it failed
+      return {
+        at: run.endedAt ?? run.startedAt,
+        status: run.status === 'ok' ? 'done' : 'failed',
+        error: run.status === 'ok' ? (run.answer ?? '').slice(0, 300) || null : run.error,
+      };
     },
     runNow: (id: string) => runner.runNow(id),
   };

@@ -1,5 +1,6 @@
 import { Cron } from 'croner';
 import type { BrainAgent } from '@protocol';
+import { BRAIN_AGENTS_HOLD_MS } from '@protocol';
 import { fail } from '../errors';
 import type { Logger } from '../log';
 import type { AgentTurn } from '../assistant/loop';
@@ -40,6 +41,7 @@ export class AgentRunner {
   private readonly running = new Map<string, AbortController>();
   private readonly waiting: Waiting[] = [];
   private timer: NodeJS.Timeout | null = null;
+  private stopped = false;
   // Runs going, for tests and stop()
   private readonly inFlight = new Set<Promise<void>>();
 
@@ -49,18 +51,31 @@ export class AgentRunner {
   }
 
   start(): void {
-    this.deps.store.endInterrupted(this.now());
-    // While Ava Brain was stopped the extension ran these schedules itself: nothing missed then is run late here
+    const now = this.now();
+    this.deps.store.endInterrupted(now);
+    // Times missed while Ava Brain was stopped: the extension left them to it until its hold ran out
+    // (BRAIN_AGENTS_HOLD_MS after the last sync), and ran the later ones itself. Only the first are run here.
+    const heldUntil = this.deps.store.lastSyncAt() + BRAIN_AGENTS_HOLD_MS;
     for (const agent of this.deps.store.list()) {
-      agent.schedules.forEach((schedule, idx) =>
-        this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, this.now())),
-      );
+      agent.schedules.forEach((schedule, idx) => {
+        const kept = this.deps.store.next(agent.id, idx);
+        if (
+          kept &&
+          kept.cron === schedule.cron &&
+          kept.nextAt !== null &&
+          kept.nextAt <= now &&
+          kept.nextAt < heldUntil
+        )
+          return;
+        this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, now));
+      });
     }
     this.timer = setInterval(() => this.tick(), AGENT_TICK_MS);
     this.timer.unref?.();
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.waiting.length = 0;
@@ -69,11 +84,12 @@ export class AgentRunner {
   }
 
   /** The extension's agents as they are now; the ids whose schedules run here from now on. */
-  sync(agents: readonly BrainAgent[]): string[] {
+  sync(agents: readonly BrainAgent[]): { held: string[]; ran: { agentId: string; dueAt: number }[] } {
+    if (this.stopped) fail('unavailable', 'Ava Brain is stopping.');
     this.deps.store.replace(agents, this.now());
     for (const agent of agents) this.deps.store.trimNext(agent.id, agent.schedules.length);
     this.tick();
-    return this.held();
+    return { held: this.held(), ran: this.deps.store.ranSince(this.now() - AGENT_CATCH_UP_MS - BRAIN_AGENTS_HOLD_MS) };
   }
 
   /** Agents whose schedules Ava Brain runs: switched on, with a schedule that reads, once it has a model. */
@@ -104,17 +120,32 @@ export class AgentRunner {
 
   /** His click: run it now, here. Throws, in plain words, when it cannot. */
   runNow(agentId: string): void {
+    if (this.stopped) fail('unavailable', 'Ava Brain is stopping.');
     const agent = this.deps.store.get(agentId);
     if (!agent) fail('not_found', 'Ava Brain does not have this agent yet. Open Chrome once so it is sent over.');
     if (!this.deps.assistant.ready()) fail('invalid', 'Set Ava’s model in the app’s Settings first.');
     if (this.running.has(agentId)) fail('invalid', `"${agent.name}" is running already.`);
-    this.enqueue({ agentId, occasion: 'Avi asked for a run now', dueAt: null });
+    if (!this.enqueue({ agentId, occasion: 'Avi asked for a run now', dueAt: null })) {
+      fail('invalid', `"${agent.name}" is waiting to run already, or too many runs are waiting. Try again soon.`);
+    }
   }
 
   /** Fires what is due. Public for tests; the timer calls it every 30 s. */
   tick(): void {
-    if (!this.deps.assistant.ready()) return;
+    if (this.stopped) return;
     const now = this.now();
+    // No model: the extension runs these schedules (nothing is held), so their times pass here without a run
+    if (!this.deps.assistant.ready()) {
+      for (const agent of this.deps.store.list()) {
+        agent.schedules.forEach((schedule, idx) => {
+          const kept = this.deps.store.next(agent.id, idx);
+          if (!kept || kept.cron !== schedule.cron || kept.nextAt === null || kept.nextAt <= now) {
+            this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, now));
+          }
+        });
+      }
+      return;
+    }
     for (const agent of this.deps.store.list()) {
       agent.schedules.forEach((schedule, idx) => {
         const kept = this.deps.store.next(agent.id, idx);
@@ -138,18 +169,19 @@ export class AgentRunner {
     this.drain();
   }
 
-  private enqueue(item: Waiting): void {
-    if (this.waiting.some(other => other.agentId === item.agentId)) return;
+  private enqueue(item: Waiting): boolean {
+    if (this.stopped || this.waiting.some(other => other.agentId === item.agentId)) return false;
     if (this.waiting.length >= QUEUE_MAX) {
       this.deps.log.warn('Too many agent runs waiting; one was dropped', { agent: item.agentId });
-      return;
+      return false;
     }
     this.waiting.push(item);
     this.drain();
+    return true;
   }
 
   private drain(): void {
-    while (this.running.size < AGENT_CONCURRENCY) {
+    while (!this.stopped && this.running.size < AGENT_CONCURRENCY) {
       const index = this.waiting.findIndex(item => !this.running.has(item.agentId));
       if (index < 0) return;
       const [item] = this.waiting.splice(index, 1);
@@ -161,11 +193,13 @@ export class AgentRunner {
       }
       const controller = new AbortController();
       this.running.set(agent.id, controller);
-      const run = this.run(agent, item, controller.signal).finally(() => {
-        this.running.delete(agent.id);
-        this.inFlight.delete(run);
-        this.drain();
-      });
+      const run = this.run(agent, item, controller.signal)
+        .catch(error => this.deps.log.warn('An agent run could not be recorded', { error: (error as Error).message }))
+        .finally(() => {
+          this.running.delete(agent.id);
+          this.inFlight.delete(run);
+          this.drain();
+        });
       this.inFlight.add(run);
     }
   }

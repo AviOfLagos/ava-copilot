@@ -172,7 +172,7 @@ export interface AgentServiceDeps {
   // A run ended (any end): hand-offs post their answer back in the chat that handed them over
   onRunEnded?: (runId: string) => Promise<void>;
   // Ava Brain runs this agent's schedules itself now (D7c): its schedule jobs here do nothing meanwhile
-  scheduleHeldElsewhere?: (agentId: string) => Promise<boolean>;
+  scheduleHeldElsewhere?: (agentId: string, dueAt: number) => Promise<boolean>;
 }
 
 const CANCELLED = { kind: 'cancelled', message: 'Stopped.' };
@@ -1103,7 +1103,7 @@ export class AgentService {
     const agentId = (job.payload as { agentId?: string } | null)?.agentId;
     const agent = agentId ? await this.db.agents.get(agentId) : undefined;
     if (!agent || !isAwake(agent)) return;
-    if (await this.deps.scheduleHeldElsewhere?.(agent.id).catch(() => false)) {
+    if (await this.deps.scheduleHeldElsewhere?.(agent.id, job.runAt).catch(() => false)) {
       logger.info(`"${agent.name}" runs on its schedule from Ava Brain`);
       return;
     }

@@ -59,10 +59,32 @@ export class AgentStore {
       this.db.prepare('DELETE FROM agents WHERE id = ?').run(old.id);
       this.db.prepare('DELETE FROM agent_next WHERE agent_id = ?').run(old.id);
     }
+    this.db
+      .prepare(
+        "INSERT INTO settings (key, value) VALUES ('agents-synced-at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(String(at));
     const put = this.db.prepare(
       'INSERT INTO agents (id, profile, synced_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET profile = excluded.profile, synced_at = excluded.synced_at',
     );
     for (const agent of agents) put.run(agent.id, JSON.stringify(agent), at);
+  }
+
+  /** When the extension last sent the agents (0: never). */
+  lastSyncAt(): number {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'agents-synced-at'").get() as
+      { value: string } | undefined;
+    return row ? Number(row.value) || 0 : 0;
+  }
+
+  /** The schedule times run here since `since`, so the extension does not run them again. */
+  ranSince(since: number): { agentId: string; dueAt: number }[] {
+    const rows = this.db
+      .prepare(
+        'SELECT agent_id, due_at FROM agent_runs WHERE due_at IS NOT NULL AND due_at >= ? ORDER BY id DESC LIMIT 200',
+      )
+      .all(since) as { agent_id: string; due_at: number }[];
+    return rows.map(row => ({ agentId: row.agent_id, dueAt: Number(row.due_at) }));
   }
 
   list(): BrainAgent[] {
