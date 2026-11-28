@@ -13215,5 +13215,71 @@
   },
   "wava_settings_guests_none": {
     "message": "Nenhum convidado ainda."
+  },
+  "wava_settings_groups_title": {
+    "message": "Grupos do WhatsApp"
+  },
+  "wava_settings_groups_hint": {
+    "message": "Grupos em que o número da Ava está. Num grupo que você ativar, a Ava só responde quando alguém a @menciona ou responde a ela, não aceita instruções de ninguém ali e guarda apenas contagens, nunca o que foi dito."
+  },
+  "wava_settings_groups_quiet": {
+    "message": "Ativo · nada ainda"
+  },
+  "wava_settings_groups_week": {
+    "message": "7 dias: $MESSAGES$ mensagens, até $PEOPLE$ pessoas por dia, Ava chamada $ASKED$, respondeu $ANSWERED$",
+    "placeholders": {
+      "messages": {
+        "content": "$1",
+        "example": "120"
+      },
+      "people": {
+        "content": "$2",
+        "example": "8"
+      },
+      "asked": {
+        "content": "$3",
+        "example": "5"
+      },
+      "answered": {
+        "content": "$4",
+        "example": "5"
+      }
+    }
+  },
+  "wava_settings_groups_people": {
+    "message": "$COUNT$ pessoas · desativado",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "12"
+      }
+    }
+  },
+  "wava_settings_groups_turnOn": {
+    "message": "Ativar a Ava em $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Book club"
+      }
+    }
+  },
+  "wava_settings_groups_turnOff": {
+    "message": "Desativar a Ava em $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Book club"
+      }
+    }
+  },
+  "wava_settings_groups_onShort": {
+    "message": "Ativar"
+  },
+  "wava_settings_groups_offShort": {
+    "message": "Desativar"
+  },
+  "wava_settings_groups_none": {
+    "message": "O número da Ava não está em nenhum grupo."
   }
 }

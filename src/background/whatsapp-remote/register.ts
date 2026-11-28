@@ -24,11 +24,14 @@ import { PICTURE_PROMPT, sendPictureAction, sendPictureActionSchema } from './pi
 import { FILE_PROMPT, sendFileAction, sendFileActionSchema } from './file';
 import {
   whatsappFoldersRequestSchema,
+  whatsappGroupsRequestSchema,
   whatsappGuestsRequestSchema,
   whatsappJoinCodesRequestSchema,
 } from '@src/shared/lib/protocol/companion';
 import { GUESTS_PROMPT, guestsAction, guestsActionSchema } from './guest-action';
 import { guestDesk } from './guests';
+import { groupDesk } from './groups';
+import { GROUPS_PROMPT, groupsAction, groupsActionSchema } from './group-action';
 import { photoAttachment } from './media';
 import { HHMM, whatsappRemoteSettingsStore, whatsappRemoteStateStore } from './state';
 import { TaskDesk } from './task-desk';
@@ -213,6 +216,10 @@ async function tick(fromJob: boolean): Promise<void> {
       const kind = toAppError(error).kind;
       if (kind !== 'network' && kind !== 'not_found') logger.warning(`WhatsApp guests not answered (${kind})`);
     });
+    await groupDesk.poll().catch(error => {
+      const kind = toAppError(error).kind;
+      if (kind !== 'network' && kind !== 'not_found') logger.warning(`WhatsApp groups not answered (${kind})`);
+    });
     await taskDesk.flush().catch(error => logger.warning(`WhatsApp task lists not sent (${toAppError(error).kind})`));
   }
 }
@@ -378,6 +385,19 @@ command('wava_guests', whatsappGuestsRequestSchema, async request => {
   const { guests } = await companionClient.whatsappGuests(request);
   if (request.guestId && request.action !== 'list' && request.action !== 'resume') guestDesk.forget(request.guestId);
   return { guests };
+});
+
+// Groups (#20): turned on only from the WhatsApp settings; his chat can list them and turn one off
+registerAgentAction({
+  prompt: GROUPS_PROMPT,
+  create: context =>
+    new Action((input: z.infer<typeof groupsActionSchema.schema>) => groupsAction(context, input), groupsActionSchema),
+});
+
+command('wava_groups', whatsappGroupsRequestSchema, async request => {
+  const { groups } = await companionClient.whatsappGroups(request);
+  if (request.groupId && request.action === 'off') groupDesk.forget(request.groupId);
+  return { groups };
 });
 
 command('wava_join_codes', whatsappJoinCodesRequestSchema, async request => ({

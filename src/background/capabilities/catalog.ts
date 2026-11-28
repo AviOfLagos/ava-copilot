@@ -75,6 +75,7 @@ export const TOOL_GROUPS: Record<string, CapabilityGroupId> = {
   send_whatsapp_picture: 'conversation',
   send_whatsapp_file: 'conversation',
   whatsapp_guests: 'conversation',
+  whatsapp_groups: 'conversation',
   list_tabs: 'screen',
   read_page: 'screen',
   open_tab: 'screen',

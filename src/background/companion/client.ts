@@ -63,8 +63,12 @@ import {
   whatsappGuestsReplySchema,
   whatsappJoinCodesReplySchema,
   whatsappGuestInboxReplySchema,
+  whatsappGroupsReplySchema,
+  whatsappGroupInboxReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  WhatsAppGroupReplyRequest,
+  WhatsAppGroupsRequest,
   WhatsAppGuestReplyRequest,
   WhatsAppGuestsRequest,
   WhatsAppJoinCodesRequest,
@@ -869,6 +873,50 @@ export class CompanionClient {
   }
 
   /** The folders of his Mac whose files Ava may send him (#204): listed, added or removed. */
+  // ── Groups (#20) ──
+  whatsappGroups(request: WhatsAppGroupsRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groups,
+      body: request,
+      schema: whatsappGroupsReplySchema,
+      idempotent: request.action === 'list',
+      timeoutMs: 20_000,
+    });
+  }
+
+  whatsappGroupInbox() {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupInbox,
+      body: {},
+      schema: whatsappGroupInboxReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappGroupAck(ids: string[]) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupAck,
+      body: { ids },
+      schema: okReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  whatsappGroupReply(request: WhatsAppGroupReplyRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.groupReply,
+      body: request,
+      schema: whatsappStatusReplySchema,
+      timeoutMs: 30_000,
+    });
+  }
+
   // ── Guests (#205) ──
   whatsappGuests(request: WhatsAppGuestsRequest) {
     return this.call({

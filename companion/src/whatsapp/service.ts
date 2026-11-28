@@ -24,6 +24,10 @@ import type {
   WhatsAppFilesRequest,
   WhatsAppFolder,
   WhatsAppFoldersRequest,
+  WhatsAppGroup,
+  WhatsAppGroupMessage,
+  WhatsAppGroupReplyRequest,
+  WhatsAppGroupsRequest,
   WhatsAppGuest,
   WhatsAppGuestMessage,
   WhatsAppGuestReplyRequest,
@@ -45,6 +49,7 @@ import type { ProcessRunner } from '../sandbox/process';
 import { documentText } from './documents';
 import { PcFiles } from './files';
 import { Guests } from './guests';
+import { GroupBook } from './groups';
 import type { PendingFile } from './files';
 import { numberOfJid } from './driver';
 import type { WaAccount, WaDriver, WaDriverFactory, WaIncoming, WaQuote, WaRef } from './driver';
@@ -328,6 +333,7 @@ export class WhatsAppService {
   // Files from his folders (#204); made in init, where the folder exists
   private files: PcFiles | null = null;
   private guests: Guests | null = null;
+  private groups: GroupBook | null = null;
 
   constructor(private readonly deps: WhatsAppServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -347,6 +353,7 @@ export class WhatsAppService {
     privateDir(this.dir);
     this.files = new PcFiles(this.dir, this.now, this.deps.home);
     this.guests = new Guests(this.dir, this.now);
+    this.groups = new GroupBook(this.dir, this.now);
     try {
       if (existsSync(this.file)) this.saved = { ...EMPTY, ...JSON.parse(readFileSync(this.file, 'utf8')) };
     } catch {
@@ -904,6 +911,7 @@ export class WhatsAppService {
     if (this.saved.number && this.saved.number !== number) {
       this.saved = { ...EMPTY };
       this.guests?.clear();
+      this.groups?.clear();
     }
     this.saved.linked = true;
     this.saved.number = number || null;
@@ -923,7 +931,9 @@ export class WhatsAppService {
     // A reaction goes through the same owner check as words: one from anyone else, or in any other chat, is
     // dropped here before anything about it is kept
     const chatId = this.ownerChatFor(message);
-    if (!chatId) return this.fromOthers(message);
+    if (!chatId) {
+      return message.isGroup || message.chatId.endsWith('@g.us') ? this.fromGroup(message) : this.fromOthers(message);
+    }
     if (message.type === 'reaction') return this.takeReaction(message, chatId);
     if (this.isEcho(message)) return;
     // History synced at link or after a restart is not something he just said
@@ -990,6 +1000,83 @@ export class WhatsAppService {
     }
     const owner = this.defaultChat();
     if (owner) await this.sendTo(owner, guestJoinedText(joined.name)).catch(() => {});
+  }
+
+  /**
+   * A message in a group (#20): nothing at all unless he turned the group on. Then it is counted, and kept for an
+   * answer only when it @mentions Ava or replies to her; no one there instructs her, him included.
+   */
+  private fromGroup(message: WaIncoming): void {
+    const groups = this.groups;
+    const group = groups?.onOf(message.chatId);
+    if (!groups || !group || message.fromMe) return;
+    if (message.type === 'reaction' || message.type === 'system') return;
+    if (!this.isNew(millisOf(message.at))) return;
+    const mine = new Set([...this.saved.selfIds, ...(this.saved.number ? [cUs(this.saved.number)] : [])]);
+    const toAva =
+      (message.mentions ?? []).some(id => mine.has(id)) ||
+      Boolean(message.quotedParticipant && mine.has(message.quotedParticipant));
+    groups.take(
+      group,
+      {
+        id: message.id,
+        text: message.type === 'chat' ? message.body : '',
+        sender: message.participant ?? message.senderNumber ?? message.chatId,
+        senderName: message.senderName,
+        quotedId: message.quotedId ?? null,
+      },
+      toAva && message.type === 'chat',
+    );
+  }
+
+  private groupBook(): GroupBook {
+    if (!this.groups) fail('unavailable', 'WhatsApp is still starting.');
+    return this.groups;
+  }
+
+  /** The groups Ava's number is in, fresh from WhatsApp when it is linked; one turned on or off. */
+  async groupList(request: WhatsAppGroupsRequest): Promise<WhatsAppGroup[]> {
+    const groups = this.groupBook();
+    if (request.action === 'list') {
+      const driver = this.driver;
+      if (driver?.groups && this.state === 'linked') {
+        try {
+          groups.sync(await driver.groups());
+        } catch (error) {
+          this.deps.log.warn('WhatsApp groups could not be listed', { error: (error as Error).name });
+        }
+      }
+      return groups.list();
+    }
+    if (!request.groupId) fail('invalid', 'Say which group.');
+    return groups.set(request.groupId, request.action === 'on');
+  }
+
+  groupPull(): WhatsAppGroupMessage[] {
+    return this.groups?.pull() ?? [];
+  }
+
+  groupAck(ids: string[]): void {
+    this.groups?.ack(ids);
+  }
+
+  /** Ava's answer in a group: words only, to a group he turned on, within its limits (never his hour). */
+  async groupReply(request: Omit<WhatsAppGroupReplyRequest, 'requestId'>): Promise<WhatsAppStatus> {
+    const groups = this.groupBook();
+    const chatId = groups.replyChat(request.groupId);
+    const driver = this.driver;
+    if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
+    const body = bodyOf(request.text);
+    if (!body) fail('invalid', 'There is nothing to send.');
+    let id: string | null;
+    try {
+      id = await driver.sendText(chatId, `${body}${OWN_MARK}`, {});
+    } catch (error) {
+      this.deps.log.warn('WhatsApp group send failed', { error: (error as Error).name });
+      throw error;
+    }
+    groups.sent(request.groupId, id);
+    return this.status();
   }
 
   /**

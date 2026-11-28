@@ -443,6 +443,25 @@ const fromBaileys = (key: Record<string, unknown>, message: Record<string, unkno
   incomingOfBaileys({ key, message, messageTimestamp }, lib);
 
 describe('reading Baileys', () => {
+  it('reads who wrote in a group, whom it @mentions and whose message it quotes (#20)', () => {
+    const incoming = fromBaileys(
+      { id: 'G1', remoteJid: '120363000000000001@g.us', participant: '31313@lid', fromMe: false },
+      {
+        extendedTextMessage: {
+          text: '@424242 hi',
+          contextInfo: { mentionedJid: ['424242@lid', 42], participant: '424242@lid', stanzaId: 'S1' },
+        },
+      },
+    );
+    expect(incoming).toMatchObject({
+      isGroup: true,
+      participant: '31313@lid',
+      mentions: ['424242@lid'],
+      quotedParticipant: '424242@lid',
+      quotedId: 'S1',
+    });
+  });
+
   it('turns its messages into what the service reads, in the service’s chat id form', () => {
     expect(fromBaileys({ id: 'ABC', remoteJid: `${ME}@s.whatsapp.net`, fromMe: true }, { conversation: 'hi' })).toEqual(
       {

@@ -26,20 +26,36 @@ export const GUEST_SYSTEM_PROMPT = `You are Ava, an assistant, chatting on Whats
 const HISTORY_TURNS = 6;
 const HISTORY_GUESTS = 50;
 
-export interface GuestDeps {
-  pull: () => Promise<WhatsAppGuestMessage[]>;
+export interface WordsDeps<M> {
+  pull: () => Promise<M[]>;
   ack: (ids: string[]) => Promise<void>;
-  reply: (guestId: string, replyTo: string, text: string) => Promise<void>;
+  reply: (key: string, replyTo: string, text: string) => Promise<void>;
   answer: (messages: ModelMessage[]) => Promise<string>;
 }
+export type GuestDeps = WordsDeps<WhatsAppGuestMessage>;
 
-export class GuestDesk {
+/** How one kind of outside chat is answered: whose conversation a message is, its line, and the rules. */
+export interface WordsKind<M> {
+  label: string;
+  keyOf: (message: M) => string;
+  lineOf: (message: M) => string;
+  systemPrompt: (message: M) => string;
+}
+
+/**
+ * Answers people who are not the owner (guests, groups) with one plain model call per conversation: their words as
+ * untrusted content, a few turns kept in memory, nothing else.
+ */
+export class WordsDesk<M extends { id: string }> {
   private running: Promise<void> | null = null;
   private readonly history = new Map<string, ModelMessage[]>();
 
-  constructor(private readonly deps: GuestDeps) {}
+  constructor(
+    private readonly deps: WordsDeps<M>,
+    private readonly kind: WordsKind<M>,
+  ) {}
 
-  /** One pass at a time: what guests wrote since the last one, answered guest by guest. */
+  /** One pass at a time: what came in since the last one, answered conversation by conversation. */
   poll(): Promise<void> {
     this.running ??= this.once().finally(() => {
       this.running = null;
@@ -50,44 +66,65 @@ export class GuestDesk {
   private async once(): Promise<void> {
     const messages = await this.deps.pull();
     if (!messages.length) return;
-    const byGuest = new Map<string, WhatsAppGuestMessage[]>();
-    for (const message of messages) byGuest.set(message.guestId, [...(byGuest.get(message.guestId) ?? []), message]);
-    for (const [guestId, theirs] of byGuest) {
+    const byKey = new Map<string, M[]>();
+    for (const message of messages) {
+      const key = this.kind.keyOf(message);
+      byKey.set(key, [...(byKey.get(key) ?? []), message]);
+    }
+    for (const [key, theirs] of byKey) {
       // Taken first: a model that fails is not asked again and again for the same words
       await this.deps.ack(theirs.map(message => message.id));
-      const said = theirs.map(message => message.text).join('\n');
-      const past = this.history.get(guestId) ?? [];
+      const said = theirs.map(this.kind.lineOf).join('\n');
+      const past = this.history.get(key) ?? [];
       const turn: ModelMessage = { role: 'user', content: wrapUntrustedContent(said) };
+      const system: ModelMessage = { role: 'system', content: this.kind.systemPrompt(theirs[theirs.length - 1]) };
       let answer: string;
       try {
-        answer = (await this.deps.answer([{ role: 'system', content: GUEST_SYSTEM_PROMPT }, ...past, turn])).trim();
+        answer = (await this.deps.answer([system, ...past, turn])).trim();
       } catch (error) {
-        logger.warning(`A guest's message was not answered (${toAppError(error).kind})`);
+        logger.warning(`A ${this.kind.label} message was not answered (${toAppError(error).kind})`);
         continue;
       }
       if (!answer) continue;
       answer = answer.slice(0, WHATSAPP_TEXT_MAX);
       try {
-        await this.deps.reply(guestId, theirs[theirs.length - 1].id, answer);
+        await this.deps.reply(key, theirs[theirs.length - 1].id, answer);
       } catch (error) {
-        logger.warning(`A guest's answer was not sent (${toAppError(error).kind})`);
+        logger.warning(`A ${this.kind.label} answer was not sent (${toAppError(error).kind})`);
         continue;
       }
-      this.remember(guestId, [...past, turn, { role: 'assistant', content: answer }]);
+      this.remember(key, [...past, turn, { role: 'assistant', content: answer }]);
     }
   }
 
-  private remember(guestId: string, turns: ModelMessage[]): void {
-    this.history.delete(guestId);
-    this.history.set(guestId, turns.slice(-HISTORY_TURNS * 2));
+  private remember(key: string, turns: ModelMessage[]): void {
+    this.history.delete(key);
+    this.history.set(key, turns.slice(-HISTORY_TURNS * 2));
     while (this.history.size > HISTORY_GUESTS) this.history.delete(this.history.keys().next().value!);
   }
 
-  /** A guest removed or paused: what they said is forgotten here too. */
-  forget(guestId: string): void {
-    this.history.delete(guestId);
+  /** A guest removed or a group turned off: what was said is forgotten here too. */
+  forget(key: string): void {
+    this.history.delete(key);
   }
 }
+
+export class GuestDesk extends WordsDesk<WhatsAppGuestMessage> {
+  constructor(deps: GuestDeps) {
+    super(deps, {
+      label: 'guest',
+      keyOf: message => message.guestId,
+      lineOf: message => message.text,
+      systemPrompt: () => GUEST_SYSTEM_PROMPT,
+    });
+  }
+}
+
+/** The light model, metered under a session of its own so his chats' usage stays his. */
+export const lightAnswer = (sessionId: string) => async (messages: ModelMessage[]) => {
+  const { chatModel } = await lightModel('draft', { sessionId, notify: () => {} });
+  return generatePlainText({ chatModel, messages });
+};
 
 export const guestDesk = new GuestDesk({
   pull: async () => (await companionClient.whatsappGuestInbox()).messages,
@@ -97,9 +134,5 @@ export const guestDesk = new GuestDesk({
   reply: async (guestId, replyTo, text) => {
     await companionClient.whatsappGuestReply({ requestId: crypto.randomUUID(), guestId, replyTo, text });
   },
-  answer: async messages => {
-    // Light work, metered under its own session so his chats' usage stays his
-    const { chatModel } = await lightModel('draft', { sessionId: 'whatsapp-guests', notify: () => {} });
-    return generatePlainText({ chatModel, messages });
-  },
+  answer: lightAnswer('whatsapp-guests'),
 });
