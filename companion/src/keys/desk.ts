@@ -5,11 +5,13 @@ import type { KeysAsk, KeysAskRequest, KeysEventRequest, KeysRun } from '@protoc
 /**
  * Ava Keys' live side in Ava Brain (#61): what agents ask Avi to do by hand, waiting for Done or "I can't" from the
  * app's Keys view, and the runs in progress. In memory only: a restart of Ava Brain drops an ask, and the Keys
- * process then falls back to its own dialog.
+ * process then falls back to its own dialog, as it does when the window stops asking while an ask waits.
  */
 
 const ASKS_MAX = 20;
 const RUNS_MAX = 30;
+// One agent cannot push the others' runs out of the list
+const RUNS_PER_AGENT = 5;
 // A finished run stays in "live" this long, then only the log has it
 const RUN_SHOWN_MS = 10 * 60_000;
 // An answer is kept this long for a Keys process that asks again late
@@ -77,6 +79,11 @@ export class KeysDesk {
     this.tidy();
     const ask = this.asks.get(id);
     if (!ask) return 'gone';
+    if (ask.answer === null && !this.appOpen()) {
+      // The window closed or was hidden: nobody sees it here, so the Keys process shows the dialog
+      this.asks.delete(id);
+      return 'gone';
+    }
     return ask.answer ?? 'pending';
   }
 
@@ -95,6 +102,8 @@ export class KeysDesk {
     this.tidy();
     this.runs.delete(event.id);
     this.runs.set(event.id, { ...event, at: this.now() });
+    const own = [...this.runs.values()].filter(run => run.agent === event.agent);
+    for (const run of own.slice(0, Math.max(0, own.length - RUNS_PER_AGENT))) this.runs.delete(run.id);
     while (this.runs.size > RUNS_MAX) this.runs.delete(this.runs.keys().next().value!);
   }
 

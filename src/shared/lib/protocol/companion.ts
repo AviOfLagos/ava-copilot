@@ -2008,12 +2008,16 @@ export const KEYS_ROUTES = {
 export const KEYS_APP_SEEN_MS = 15_000;
 
 const keysAgentNameSchema = z.string().regex(/^[a-z0-9._-]{1,24}$/);
-const keysTextSchema = z.string().trim().min(1).max(140);
+// Control and invisible characters (bidi overrides, zero-width) are refused, as the dialog refuses them
+const KEYS_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const keysPlain = (schema: z.ZodString) =>
+  schema.refine(text => !KEYS_UNSAFE.test(text), 'contains control or invisible characters');
+const keysTextSchema = keysPlain(z.string().trim().min(1).max(140));
 
 export const keysAskRequestSchema = z.object({
   requestId: requestIdSchema,
   agent: keysAgentNameSchema,
-  purpose: z.string().trim().min(3).max(120),
+  purpose: keysPlain(z.string().trim().min(3).max(120)),
   steps: z
     .array(z.object({ text: keysTextSchema }))
     .min(1)
@@ -2036,8 +2040,8 @@ export const keysEventRequestSchema = z.object({
   requestId: requestIdSchema,
   id: z.string().min(1).max(60),
   agent: keysAgentNameSchema,
-  tool: z.string().max(40),
-  label: z.string().max(200),
+  tool: keysPlain(z.string().max(40)),
+  label: keysPlain(z.string().max(200)),
   state: z.enum(KEYS_RUN_STATES),
 });
 export type KeysEventRequest = z.infer<typeof keysEventRequestSchema>;

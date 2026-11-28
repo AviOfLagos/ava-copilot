@@ -84,8 +84,8 @@ export class KeysBridge {
         answer = (await this.post(KEYS_ROUTES.wait, { id }, keysWaitReplySchema)).answer;
         misses = 0;
       } catch {
-        // Ava Brain gone for good: say so rather than wait out the whole time
-        if (++misses >= 5) return { answer: 'timeout', seconds: seconds(), message: 'Ava Brain stopped while waiting' };
+        // Ava Brain gone for good: the dialog, rather than wait out the whole time
+        if (++misses >= 5) return null;
         continue;
       }
       if (answer === 'done') return { answer: 'done', seconds: seconds(), message: 'Avi pressed Done in Ava' };
@@ -93,7 +93,8 @@ export class KeysBridge {
       if (answer === 'timeout') {
         return { answer: 'timeout', seconds: seconds(), message: `no answer in ${request.timeoutSeconds} seconds` };
       }
-      if (answer === 'gone') return { answer: 'timeout', seconds: seconds(), message: 'Ava Brain restarted' };
+      // Ava Brain restarted, or the window went away before he answered: the caller shows the dialog
+      if (answer === 'gone') return null;
     }
     return { answer: 'timeout', seconds: seconds(), message: `no answer in ${request.timeoutSeconds} seconds` };
   }

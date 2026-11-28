@@ -196,6 +196,15 @@ browser's hands. Ava Keys fits without moving:
 - `~/.ava-keys/agents-seen.json` and `activity.jsonl` are written by the Keys process; `agents-off.json` only by Ava
   Brain, on his switch in the app. An agent that is off is refused before any tool runs.
 - The activity list merges Ava Keys' log with `offboard vault log` (which never decrypts). Names only.
+- An ask goes back to the dialog (for the time left) when Ava Brain restarts or the window stops reading the Keys
+  view. The window reads it only while it can be seen, so a minimised window leaves the dialog to show.
+- Text with control or invisible characters (bidi overrides, zero-width) is refused on the app path as in the dialog.
+  One agent keeps at most 5 runs in Live, so it cannot push the others out.
+- **What the off switch is and is not.** It stops an agent that plays by the rules (it is checked before every tool,
+  and an off list that is there but broken counts every agent as off). It does not stop an agent with a shell running
+  as Avi: such an agent can rewrite `~/.ava-keys`, read `desktop.token`, answer its own ask or switch itself on. That is
+  the same user boundary as the rest of Ava Brain's folder. Secrets stay behind offboard's Touch ID, which no file or
+  token here can answer.
 
 ## 10. Build order
 

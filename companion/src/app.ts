@@ -178,7 +178,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     enabled: process.env.AVA_TRACES !== 'off',
   });
   server.add(...traceRoutes({ traces }));
-  server.add(...desktopRoutes({ channel: desktop, whatsapp, keys: keysDesk, version: config.version, startedAt, now }));
+  server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
     ...brainRoutes({

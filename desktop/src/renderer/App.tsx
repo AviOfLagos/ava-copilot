@@ -154,7 +154,10 @@ export function App() {
   }, []);
 
   // Ava Keys (#61): what agents ask of him, so the tab can say how many wait even while he chats
+  // Read only while the window can be seen: Ava Brain hands asks to the window only while it reads them, so a hidden
+  // or minimised window lets the agent's dialog show instead
   const readKeys = useCallback(() => {
+    if (document.visibilityState !== 'visible') return;
     void window.ava.keys().then(view => {
       setKeys(view);
       setNow(Date.now());
@@ -163,7 +166,11 @@ export function App() {
   useEffect(() => {
     readKeys();
     const timer = setInterval(readKeys, tab === 'keys' ? KEYS_SHOWN_MS : KEYS_HIDDEN_MS);
-    return () => clearInterval(timer);
+    document.addEventListener('visibilitychange', readKeys);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', readKeys);
+    };
   }, [tab, readKeys]);
   const waiting = keys?.asks.length ?? 0;
 

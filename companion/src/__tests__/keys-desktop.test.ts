@@ -1,5 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DESKTOP_ROUTES, KEYS_ROUTES, keysViewReplySchema } from '@protocol';
 import { KeysBridge } from '../keys/bridge';
@@ -49,6 +51,16 @@ describe('Keys registry', () => {
     expect(log[0].what).toBe('Enter  the code');
   });
 
+  it('counts every agent as off when the off list is there but broken', () => {
+    const h = home();
+    expect(isAgentOff(h, 'cursor')).toBe(false);
+    setAgentOff(h, 'claude-code', true);
+    writeFileSync(join(h, '.ava-keys', 'agents-off.json'), '{not json');
+    expect(isAgentOff(h, 'cursor')).toBe(true);
+    writeFileSync(join(h, '.ava-keys', 'agents-off.json'), '[1]');
+    expect(isAgentOff(h, 'cursor')).toBe(true);
+  });
+
   it("reads offboard's own log and skips what does not read as one", () => {
     const entries = parseVaultLog(VAULT_LOG);
     expect(entries.map(entry => [entry.outcome, entry.what, entry.names])).toEqual([
@@ -85,6 +97,27 @@ describe('KeysDesk', () => {
     now += 61_000;
     expect(desk.wait(late)).toBe('timeout');
     expect(desk.wait('ka_unknown')).toBe('gone');
+  });
+
+  it('hands an ask back to the dialog when the window stops reading', () => {
+    let now = 1_000_000;
+    const desk = new KeysDesk(() => now);
+    desk.appSeen();
+    const { id } = desk.ask({ ...ask, timeoutSeconds: 600 });
+    now += 16_000;
+    expect(desk.wait(id)).toBe('gone');
+    expect(desk.view().asks).toEqual([]);
+  });
+
+  it('keeps one agent from pushing the others out of the live list', () => {
+    const desk = new KeysDesk(() => 0);
+    desk.event({ id: 'mine', agent: 'cursor', tool: 'run_with_secrets', label: 'p/local: seed', state: 'waiting' });
+    for (let i = 0; i < 40; i++) {
+      desk.event({ id: `x${i}`, agent: 'noisy', tool: 'run_with_secrets', label: 'p/local: x', state: 'waiting' });
+    }
+    const runs = desk.view().runs;
+    expect(runs.filter(run => run.agent === 'noisy')).toHaveLength(5);
+    expect(runs.some(run => run.id === 'mine')).toBe(true);
   });
 
   it('keeps runs live while waiting, and for a while after they end', () => {
@@ -246,5 +279,40 @@ describe('Keys routes', () => {
       timeoutSeconds: 60,
     });
     expect(result).toMatchObject({ answer: 'done' });
+  });
+
+  it('hands the ask back (null, so the dialog shows) when Ava Brain loses it, and refuses hidden characters', async () => {
+    const h = home();
+    test = await startTestBrain({ home: h });
+    await test.api(DESKTOP_ROUTES.keys, { method: 'POST', origin: null, token: test.brain.desktopToken, body: '{}' });
+    const ask = { agent: 'claude-code', purpose: 'Enter the code', steps: [{ text: 'Type it' }], timeoutSeconds: 60 };
+    let clock = Date.now();
+    const bridge = new KeysBridge({
+      base: test.base,
+      dataDir: test.brain.config.dataDir,
+      now: () => clock,
+      sleep: async () => {
+        clock += 2000;
+      },
+    });
+    const gone = new KeysBridge({
+      base: test.base,
+      dataDir: test.brain.config.dataDir,
+      fetch: async (url, init) =>
+        String(url).endsWith(KEYS_ROUTES.wait)
+          ? new Response(JSON.stringify({ ok: true, answer: 'gone' }), { status: 200 })
+          : fetch(url, init),
+      sleep: async () => {},
+    });
+    expect(await gone.ask(ask)).toBeNull();
+    expect(await bridge.ask({ ...ask, purpose: 'Enter the \u202ecode' })).toBeNull();
+    const view = await test.api(DESKTOP_ROUTES.keys, {
+      method: 'POST',
+      origin: null,
+      token: test.brain.desktopToken,
+      body: '{}',
+    });
+    // The one with a bidi override was refused before it was shown; the other stays for the window
+    expect(keysViewReplySchema.parse(await view.json()).asks.map(item => item.purpose)).toEqual(['Enter the code']);
   });
 });

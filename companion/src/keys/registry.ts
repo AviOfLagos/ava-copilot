@@ -55,10 +55,22 @@ const seenOf = (home: string): Seen => {
   return seen;
 };
 
-const offOf = (home: string): string[] => {
-  const raw = readJson<unknown>(join(keysDirOf(home), OFF_FILE), []);
-  return Array.isArray(raw) ? raw.filter((name): name is string => typeof name === 'string') : [];
+// The off list; null when the file is there but cannot be read as one (then every agent counts as off)
+const offOrNull = (home: string): string[] | null => {
+  let text: string;
+  try {
+    text = readFileSync(join(keysDirOf(home), OFF_FILE), 'utf8');
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
+  }
+  try {
+    const raw: unknown = JSON.parse(text);
+    return Array.isArray(raw) && raw.every(name => typeof name === 'string') ? raw : null;
+  } catch {
+    return null;
+  }
 };
+const offOf = (home: string): string[] => offOrNull(home) ?? [];
 
 /** The Keys process: an agent called a tool. Kept to the most recent AGENTS_MAX. */
 export function seeAgent(home: string, name: string, now: number): void {
@@ -71,8 +83,11 @@ export function seeAgent(home: string, name: string, now: number): void {
   writeJson(join(dir, SEEN_FILE), Object.fromEntries(kept));
 }
 
-/** Whether Avi switched this agent off. Read on every call, so his click counts at once. */
-export const isAgentOff = (home: string, name: string): boolean => offOf(home).includes(name);
+/**
+ * Whether Avi switched this agent off. Read on every call, so his click counts at once. A list that is there but
+ * cannot be read refuses every agent: a broken file never switches them all on.
+ */
+export const isAgentOff = (home: string, name: string): boolean => offOrNull(home)?.includes(name) ?? true;
 
 /** Ava Brain, on his click: an agent off (refused everything) or on again. */
 export function setAgentOff(home: string, name: string, off: boolean): void {
@@ -123,8 +138,9 @@ export function logActivity(home: string, entry: KeysLogEntry): void {
   try {
     if (statSync(path).size > LOG_MAX_BYTES) {
       const lines = readFileSync(path, 'utf8').trim().split('\n').slice(-LOG_KEEP_LINES);
-      writeFileSync(`${path}.tmp`, `${lines.join('\n')}\n`, { mode: 0o600 });
-      renameSync(`${path}.tmp`, path);
+      const tmp = `${path}.${process.pid}.tmp`;
+      writeFileSync(tmp, `${lines.join('\n')}\n`, { mode: 0o600 });
+      renameSync(tmp, path);
     }
   } catch {
     // A log that cannot be trimmed is still a log

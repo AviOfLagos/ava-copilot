@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { COMPANION_DEFAULT_PORT } from '@protocol';
 import type { ProcessRunner } from '../sandbox/process';
 import { switchAccount } from './accounts';
-import { askHuman, notifyAvi } from './ask';
+import { askHuman, notifyAvi, validateAsk } from './ask';
 import type { KeysBridge } from './bridge';
 import { isAgentOff, logActivity, seeAgent } from './registry';
 import { ensureMasker } from './install';
@@ -179,12 +179,16 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
       if (off) return text({ answer: 'error', message: off }, true);
       try {
         const ask = { purpose: input.purpose, steps: input.steps, agent: agent() };
+        const invalid = validateAsk(ask);
+        if (invalid) throw new Error(invalid);
+        const timeoutSeconds = input.timeout_seconds ?? 600;
+        const started = now();
         // In the app's Keys view when it is open, with a notification so he looks; otherwise the dialog
-        const shown = deps.bridge
-          ? await deps.bridge.ask({ ...ask, timeoutSeconds: input.timeout_seconds ?? 600 })
-          : null;
+        const shown = deps.bridge ? await deps.bridge.ask({ ...ask, timeoutSeconds }) : null;
         if (shown) void notifyAvi(`Ava: ${ask.agent} needs you`, ask.purpose, deps.runner).catch(() => {});
-        const result = shown ?? (await askHuman({ ...ask, timeoutSeconds: input.timeout_seconds }, deps.runner));
+        // Handed back (Ava Brain or the window went away): the dialog, for the time left
+        const left = Math.max(15, timeoutSeconds - Math.round((now() - started) / 1000));
+        const result = shown ?? (await askHuman({ ...ask, timeoutSeconds: left }, deps.runner));
         record('ask_human', result.answer, input.purpose);
         return text(result);
       } catch (error) {
@@ -249,8 +253,8 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
       const off = refusal();
       if (off) return text({ projects: {}, message: off }, true);
       try {
-        record('list_secrets', 'ok', 'names only');
         const result = await listSecrets({ runner: deps.runner, home: deps.home, vaultBin: deps.vaultBin });
+        record('list_secrets', result.message ? 'failed' : 'ok', 'names only');
         return text(result, Boolean(result.message));
       } catch (error) {
         return text({ projects: {}, message: (error as Error).message }, true);
