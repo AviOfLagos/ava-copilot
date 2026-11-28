@@ -100,7 +100,7 @@ export async function sendFileAction(
       ...(replyTo ? { replyTo } : {}),
     });
     const done = result.asked
-      ? 'Not sent yet: it is the first file from that folder, so he was asked on WhatsApp; it goes when he replies yes. Say so in one line.'
+      ? 'Not sent yet: it is the first file from that folder, so he was asked on WhatsApp; it goes when he replies YES with the code in that message. Say so in one line.'
       : 'File sent on WhatsApp.';
     context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, done);
     return new ActionResult({ extractedContent: done, includeInMemory: true });

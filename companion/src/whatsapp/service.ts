@@ -1,6 +1,6 @@
 import { createHash, randomInt } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { constants, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   WHATSAPP_MEDIA_MAX_BYTES,
@@ -108,8 +108,8 @@ export const NOT_YET_TEXT: Record<string, string> = {
 export const DOWNLOAD_FAILED_TEXT = "I couldn't download that from WhatsApp. Try sending it again.";
 const NOUNS: Record<WhatsAppMediaKind, string> = { voice: 'voice note', image: 'photo', document: 'file' };
 const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-export const firstFromFolderText = (name: string, folder: string) =>
-  `I'd like to send you "${name}" from ${folder}. It is the first file from that folder: reply YES to allow files from ${folder}, or NO.`;
+export const firstFromFolderText = (name: string, folder: string, code: string) =>
+  `I'd like to send you "${name}" from ${folder}. It is the first file from that folder: reply YES ${code} to allow files from ${folder}, or NO ${code}.`;
 export const FILE_DECLINED_TEXT = 'OK, not sent.';
 
 const MEDIA_NOUN = { image: 'picture', video: 'video', document: 'file' } as const;
@@ -672,7 +672,11 @@ export class WhatsAppService {
     const files = this.pcFiles();
     const file = files.resolve(request.fileId);
     if (!file.confirmed) {
+      const code = files.newCode();
+      // Asked first: a file is held only once the question reached him
+      await this.sendTo(chatId, firstFromFolderText(file.name, files.shownFolder(file.folder), code));
       files.hold({
+        code,
         fileId: request.fileId,
         folder: file.folder,
         name: file.name,
@@ -680,7 +684,6 @@ export class WhatsAppService {
         ...(request.caption ? { caption: request.caption } : {}),
         ...(request.replyTo ? { replyTo: request.replyTo } : {}),
       });
-      await this.sendTo(chatId, firstFromFolderText(file.name, files.shownFolder(file.folder)));
       return { status: this.status(), sent: false, asked: true };
     }
     await this.sendFileNow({ fileId: request.fileId, chatId, caption: request.caption, replyTo: request.replyTo });
@@ -695,7 +698,15 @@ export class WhatsAppService {
     if ((media === 'image' && !driver.sendImage) || (media === 'video' && !driver.sendVideo)) media = 'document';
     const send = media === 'image' ? driver.sendImage : media === 'video' ? driver.sendVideo : driver.sendDocument;
     if (!send) fail('unavailable', 'This WhatsApp client cannot send files.');
-    const data = await readFile(file.path);
+    // Opened without following a link swapped in since it was checked
+    const handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    let data: Buffer;
+    try {
+      if (!(await handle.stat()).isFile()) fail('invalid', 'That is not a file.');
+      data = await handle.readFile();
+    } finally {
+      await handle.close();
+    }
     if (data.length > WHATSAPP_SEND_MEDIA_MAX_BYTES[media])
       fail('invalid', 'That file is too big to send on WhatsApp.');
     if (!bytesAre(file.mimetype, data)) fail('invalid', 'That file is not what its name says.');

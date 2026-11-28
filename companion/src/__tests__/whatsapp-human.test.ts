@@ -270,6 +270,8 @@ describe('Ava answering like a person', () => {
       ]);
       expect(() => service.folders({ action: 'add', path: join(path, '.ssh') })).toThrow(/Hidden/);
       expect(() => service.folders({ action: 'add', path: join(path, 'Library') })).toThrow(/Hidden/);
+      // The Mac's disk ignores case
+      expect(() => service.folders({ action: 'add', path: join(path, 'library') })).toThrow(/Hidden/);
       expect(() => service.folders({ action: 'add', path })).toThrow(/home folder itself/);
       expect(() => service.folders({ action: 'add', path: '/etc' })).toThrow(/home folder/);
       expect(() => service.folders({ action: 'add', path: 'Downloads' })).toThrow(/whole path/);
@@ -301,9 +303,17 @@ describe('Ava answering like a person', () => {
       const first = await service.sendFile({ fileId: file.id, kind: 'reply', caption: 'Here it is' });
       expect(first).toMatchObject({ sent: false, asked: true });
       expect(driver.media).toEqual([]);
-      expect(driver.sent.at(-1)?.text).toContain('"Invoice March.pdf" from ~/Downloads');
+      const question = driver.sent.at(-1)?.text ?? '';
+      expect(question).toContain('"Invoice March.pdf" from ~/Downloads');
+      const code = /YES (\d{4})/.exec(question)![1];
 
-      driver.deliver({ id: 'yes-1', body: 'Yes' });
+      // A plain "yes" answers nothing waiting: it goes on to the chat like any message
+      driver.deliver({ id: 'plain-yes', body: 'yes' });
+      await settle();
+      expect(service.pull().map(item => item.id)).toEqual(['plain-yes']);
+      service.ack(['plain-yes']);
+
+      driver.deliver({ id: 'yes-1', body: `Yes ${code}` });
       await settle();
       // The file is read from disk before it goes
       await vi.waitFor(() => expect(driver.media).toHaveLength(1));
@@ -314,6 +324,10 @@ describe('Ava answering like a person', () => {
       // His "yes" was an answer, not something for a model
       expect(service.pull()).toEqual([]);
       expect(service.folders({ action: 'list' })).toEqual([{ path: '~/Downloads', confirmed: true }]);
+      // The same code again sends nothing more
+      driver.deliver({ id: 'yes-again', body: `yes ${code}` });
+      await settle();
+      expect(driver.media).toHaveLength(1);
 
       // From then on, files from that folder go at once
       const [january] = service.findFiles({ query: 'january' });
@@ -327,13 +341,31 @@ describe('Ava answering like a person', () => {
       service.folders({ action: 'add', path: join(path, 'Downloads') });
       const [file] = service.findFiles({ query: 'march' });
       await service.sendFile({ fileId: file.id, kind: 'reply' });
+      const code = /NO (\d{4})/.exec(driver.sent.at(-1)?.text ?? '')![1];
       driver.deliver({ id: 'other', body: 'what else is on today?' });
-      driver.deliver({ id: 'no-1', body: 'no' });
+      driver.deliver({ id: 'stop', body: 'stop' });
+      driver.deliver({ id: 'no-1', body: `no ${code}` });
       await settle();
       expect(driver.media).toEqual([]);
       expect(driver.sent.at(-1)?.text).toBe(FILE_DECLINED_TEXT);
-      expect(service.pull().map(item => item.id)).toEqual(['other']);
+      // "stop" is his, for the chat: only the coded answer is taken here
+      expect(service.pull().map(item => item.id)).toEqual(['other', 'stop']);
       expect(service.folders({ action: 'list' })).toEqual([{ path: '~/Downloads', confirmed: false }]);
+    });
+
+    it('asks again for a folder inside one already allowed', async () => {
+      const path = home();
+      const { driver, service } = await linked({ home: path });
+      service.folders({ action: 'add', path: join(path, 'Downloads') });
+      const [march] = service.findFiles({ query: 'march' });
+      await service.sendFile({ fileId: march.id, kind: 'reply' });
+      const code = /YES (\d{4})/.exec(driver.sent.at(-1)?.text ?? '')![1];
+      driver.deliver({ id: 'y', body: `yes ${code}` });
+      await vi.waitFor(() => expect(driver.media).toHaveLength(1));
+      service.folders({ action: 'add', path: join(path, 'Downloads', 'old') });
+      const [january] = service.findFiles({ query: 'january' });
+      expect(await service.sendFile({ fileId: january.id, kind: 'reply' })).toMatchObject({ asked: true });
+      expect(driver.sent.at(-1)?.text).toContain('~/Downloads/old');
     });
 
     it('refuses an id it did not give, a file whose folder was removed, and bytes that are not what the name says', async () => {

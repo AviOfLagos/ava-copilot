@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, join, relative, resolve, sep } from 'node:path';
@@ -50,6 +50,8 @@ interface SavedFolder {
 }
 
 export interface PendingFile {
+  // The four digits his answer must carry
+  code: string;
   fileId: string;
   folder: string;
   name: string;
@@ -69,16 +71,22 @@ export interface FileToSend {
 
 const isHidden = (segment: string) => segment.startsWith('.');
 // Folders of the Mac itself or of apps: never offered, whatever he types
-const NEVER = new Set(['Library', 'Applications']);
+// The Mac's disk ignores case, so neither does this
+const NEVER = new Set(['library', 'applications']);
+// Files waiting for his yes at once; the oldest goes first
+const PENDING_MAX = 5;
 
-const yes = /^\s*(yes|y|yeah|yep|ok|okay|allow|sure|go ahead|send it)\s*[.!]*\s*$/iu;
-const no = /^\s*(no|nope|n|don'?t|cancel|stop)\s*[.!]*\s*$/iu;
+// "YES 4821" / "no 4821": the code ties his answer to one question, so a "yes" meant for anything else passes on
+const answerOf = (text: string): { yes: boolean; code: string } | null => {
+  const match = /^\s*(yes|y|ok|allow|no|n)\s+(\d{4})\s*[.!]*\s*$/iu.exec(text);
+  return match ? { yes: !/^n/i.test(match[1]), code: match[2] } : null;
+};
 
 export class PcFiles {
   private folders: SavedFolder[] = [];
   // Ids of files found since Ava Brain started: an id is all the extension ever holds
   private readonly found = new Map<string, string>();
-  private pending: PendingFile | null = null;
+  private pending: PendingFile[] = [];
 
   constructor(
     private readonly dataDir: string,
@@ -115,7 +123,7 @@ export class PcFiles {
 
   private realHome(): string {
     try {
-      return realpathSync(this.home);
+      return realpathSync.native(this.home);
     } catch {
       return this.home;
     }
@@ -132,7 +140,7 @@ export class PcFiles {
     if (!expanded.startsWith('/')) fail('invalid', 'Give the whole path, like ~/Downloads.');
     let path: string;
     try {
-      path = realpathSync(resolve(expanded));
+      path = realpathSync.native(resolve(expanded));
     } catch {
       fail('not_found', 'There is no folder there.');
     }
@@ -142,7 +150,7 @@ export class PcFiles {
       fail('invalid', 'Only folders inside your home folder, and not the home folder itself.');
     }
     const segments = inside.split(sep);
-    if (segments.some(isHidden) || NEVER.has(segments[0])) {
+    if (segments.some(isHidden) || NEVER.has(segments[0].toLowerCase())) {
       fail('invalid', 'Hidden folders and the Mac’s own folders cannot be shared.');
     }
     if (!this.folders.some(folder => folder.path === path)) {
@@ -157,7 +165,7 @@ export class PcFiles {
     this.folders = this.folders.filter(folder => this.shown(folder.path) !== shown);
     if (this.folders.length !== before) {
       this.save();
-      if (this.pending && this.shown(this.pending.folder) === shown) this.pending = null;
+      this.pending = this.pending.filter(item => this.shown(item.folder) !== shown);
     }
     return this.list();
   }
@@ -223,11 +231,14 @@ export class PcFiles {
     let path: string;
     try {
       if (lstatSync(found).isSymbolicLink()) throw new Error('link');
-      path = realpathSync(found);
+      path = realpathSync.native(found);
     } catch {
       fail('not_found', 'That file is gone.');
     }
-    const folder = this.folders.find(item => path.startsWith(item.path + sep));
+    // The innermost shared folder decides: a folder inside a confirmed one still asks for itself
+    const folder = this.folders
+      .filter(item => path.startsWith(item.path + sep))
+      .sort((a, b) => b.path.length - a.path.length)[0];
     if (!folder) fail('forbidden', 'That file is not in a folder you allowed.');
     const name = basename(path);
     const type = typeOfFile(name);
@@ -243,36 +254,36 @@ export class PcFiles {
     return this.shown(path);
   }
 
-  /** Holds a file until he says yes to its folder; one at a time, the newest wins. */
+  /** A code for the question about a file; hold the file with it once the question went out. */
+  newCode(): string {
+    let code: string;
+    do code = String(randomInt(1000, 10000));
+    while (this.pending.some(item => item.code === code));
+    return code;
+  }
+
+  /** Holds a file until he answers its code; at most PENDING_MAX wait at once. */
   hold(pending: Omit<PendingFile, 'expiresAt'>): void {
-    this.pending = { ...pending, expiresAt: this.now() + CONFIRM_WAIT_MS };
+    const live = this.pending.filter(item => item.expiresAt >= this.now() && item.code !== pending.code);
+    this.pending = [...live, { ...pending, expiresAt: this.now() + CONFIRM_WAIT_MS }].slice(-PENDING_MAX);
   }
 
   /**
-   * His answer to "may I send files from …?", when one is waiting in this chat: the file to send now on a yes,
-   * 'declined' on a no, null when his words are not an answer (they go on to the extension as usual).
+   * His answer to "may I send files from …? reply YES 1234": the file to send now on a yes, 'declined' on a no,
+   * null when his words answer no question waiting in this chat (they go on to the extension as usual).
    */
   answer(text: string, chatId: string): PendingFile | 'declined' | null {
-    const pending = this.pending;
-    if (!pending || pending.chatId !== chatId) return null;
-    if (pending.expiresAt < this.now()) {
-      this.pending = null;
-      return null;
-    }
-    if (no.test(text)) {
-      this.pending = null;
-      return 'declined';
-    }
-    if (!yes.test(text)) return null;
-    this.pending = null;
+    const said = answerOf(text);
+    if (!said) return null;
+    this.pending = this.pending.filter(item => item.expiresAt >= this.now());
+    const pending = this.pending.find(item => item.code === said.code && item.chatId === chatId);
+    if (!pending) return null;
+    this.pending = this.pending.filter(item => item !== pending);
+    if (!said.yes) return 'declined';
     const folder = this.folders.find(item => item.path === pending.folder);
-    if (!folder) return null;
+    if (!folder) return 'declined';
     folder.confirmed = true;
     this.save();
     return pending;
-  }
-
-  waiting(): PendingFile | null {
-    return this.pending && this.pending.expiresAt >= this.now() ? this.pending : null;
   }
 }

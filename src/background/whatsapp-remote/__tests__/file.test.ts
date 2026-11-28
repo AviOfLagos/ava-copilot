@@ -52,7 +52,7 @@ describe('send_whatsapp_file (#204)', () => {
   it('says the first file from a folder waits for his yes', async () => {
     const { all } = deps({ send: async () => ({ sent: false, asked: true }) });
     const result = await sendFileAction(context, input({ file_id: FILE.id }), all);
-    expect(result.extractedContent).toContain('when he replies yes');
+    expect(result.extractedContent).toContain('when he replies YES with the code');
   });
 
   it('says plainly when nothing matches, and refuses outside WhatsApp', async () => {
