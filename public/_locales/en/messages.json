@@ -13101,5 +13101,35 @@
   "wava_mode_text": {
     "message": "Okay, I'll answer in text from now on.",
     "description": "WhatsApp: the owner asked for text replies (#203)"
+  },
+  "wava_settings_folders_title": {
+    "message": "Files Ava may send you"
+  },
+  "wava_settings_folders_hint": {
+    "message": "Ava sends files only from these folders, and asks you on WhatsApp before the first one from each. Hidden folders and the Mac’s own are refused."
+  },
+  "wava_settings_folders_confirmed": {
+    "message": "Allowed"
+  },
+  "wava_settings_folders_firstAsks": {
+    "message": "Asks first"
+  },
+  "wava_settings_folders_remove": {
+    "message": "Stop sharing $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "~/Downloads"
+      }
+    }
+  },
+  "wava_settings_folders_removeShort": {
+    "message": "Remove"
+  },
+  "wava_settings_folders_add": {
+    "message": "Add folder"
+  },
+  "wava_settings_folders_none": {
+    "message": "No folders yet: Ava cannot send files from this Mac."
   }
 }

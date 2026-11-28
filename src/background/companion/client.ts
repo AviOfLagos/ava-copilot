@@ -56,6 +56,9 @@ import {
   whatsappInboxReplySchema,
   whatsappMediaReplySchema,
   whatsappSendReplySchema,
+  whatsappFilesReplySchema,
+  whatsappFoldersReplySchema,
+  whatsappSendFileReplySchema,
   whatsappStatusReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
@@ -82,6 +85,9 @@ import type {
   WhatsAppReviseRequest,
   WhatsAppSendRequest,
   WhatsAppSendMediaRequest,
+  WhatsAppFilesRequest,
+  WhatsAppFoldersRequest,
+  WhatsAppSendFileRequest,
   WhatsAppVoiceRequest,
 } from '@src/shared/lib/protocol/companion';
 import { BRAIN_TOKEN_REF, brainSettingsStore } from './state';
@@ -852,6 +858,32 @@ export class CompanionClient {
       path: WHATSAPP_ROUTES.sendMedia,
       body: request,
       schema: whatsappSendReplySchema,
+      timeoutMs: 120_000,
+    });
+  }
+
+  /** The folders of his Mac whose files Ava may send him (#204): listed, added or removed. */
+  whatsappFolders(request: WhatsAppFoldersRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.folders,
+      body: request,
+      schema: whatsappFoldersReplySchema,
+    });
+  }
+
+  /** Files in those folders whose names hold the words asked for, newest first: ids, never paths. */
+  whatsappFiles(request: WhatsAppFilesRequest) {
+    return this.call({ method: 'POST', path: WHATSAPP_ROUTES.files, body: request, schema: whatsappFilesReplySchema });
+  }
+
+  /** A found file to him; the first from a folder waits for his yes in the chat (`asked`). */
+  whatsappSendFile(request: WhatsAppSendFileRequest) {
+    return this.call({
+      method: 'POST',
+      path: WHATSAPP_ROUTES.sendFile,
+      body: request,
+      schema: whatsappSendFileReplySchema,
       timeoutMs: 120_000,
     });
   }

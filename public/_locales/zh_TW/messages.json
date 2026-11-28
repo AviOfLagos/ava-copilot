@@ -13101,5 +13101,35 @@
   "wava_mode_text": {
     "message": "好的，之後我會用文字回覆。",
     "description": "WhatsApp: the owner asked for text replies (#203)"
+  },
+  "wava_settings_folders_title": {
+    "message": "Ava 可傳送給你的檔案"
+  },
+  "wava_settings_folders_hint": {
+    "message": "Ava 只從這些資料夾傳送檔案，且每個資料夾的第一個檔案會先在 WhatsApp 問你。隱藏資料夾和 Mac 自身的資料夾會被拒絕。"
+  },
+  "wava_settings_folders_confirmed": {
+    "message": "已允許"
+  },
+  "wava_settings_folders_firstAsks": {
+    "message": "先詢問"
+  },
+  "wava_settings_folders_remove": {
+    "message": "停止分享 $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "~/Downloads"
+      }
+    }
+  },
+  "wava_settings_folders_removeShort": {
+    "message": "移除"
+  },
+  "wava_settings_folders_add": {
+    "message": "新增資料夾"
+  },
+  "wava_settings_folders_none": {
+    "message": "尚無資料夾：Ava 無法從這台 Mac 傳送檔案。"
   }
 }

@@ -21,6 +21,8 @@ import { Action } from '../agent/actions/builder';
 import { services } from '../registry/services';
 import { WhatsAppBridge } from './bridge';
 import { PICTURE_PROMPT, sendPictureAction, sendPictureActionSchema } from './picture';
+import { FILE_PROMPT, sendFileAction, sendFileActionSchema } from './file';
+import { whatsappFoldersRequestSchema } from '@src/shared/lib/protocol/companion';
 import { photoAttachment } from './media';
 import { HHMM, whatsappRemoteSettingsStore, whatsappRemoteStateStore } from './state';
 import { TaskDesk } from './task-desk';
@@ -338,3 +340,18 @@ registerAgentAction({
       sendPictureActionSchema,
     ),
 });
+
+// A file from his Mac (#204): offered in WhatsApp chats only
+registerAgentAction({
+  prompt: FILE_PROMPT,
+  create: context =>
+    new Action(
+      (input: z.infer<typeof sendFileActionSchema.schema>) => sendFileAction(context, input),
+      sendFileActionSchema,
+    ),
+});
+
+// The folders he shares, from the WhatsApp settings only: no agent action can add one
+command('wava_folders', whatsappFoldersRequestSchema, async request => ({
+  folders: (await companionClient.whatsappFolders(request)).folders,
+}));

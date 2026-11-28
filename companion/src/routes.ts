@@ -43,6 +43,9 @@ import {
   WHATSAPP_VOICE_MAX_BODY_BYTES,
   WHATSAPP_SEND_MEDIA_MAX_BODY_BYTES,
   whatsappSendMediaRequestSchema,
+  whatsappFilesRequestSchema,
+  whatsappFoldersRequestSchema,
+  whatsappSendFileRequestSchema,
   whatsappVoiceRequestSchema,
 } from '@protocol';
 import type { HealthReply, MacApp } from '@protocol';
@@ -735,6 +738,45 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body }) {
         const request = parse(whatsappSendMediaRequestSchema, body);
         return json({ ok: true, status: await deps.whatsapp.sendMedia(request) });
+      },
+    },
+    {
+      // The folders of his Mac whose files Ava may send him: only the extension's settings change them
+      method: 'POST',
+      path: WHATSAPP_ROUTES.folders,
+      name: 'whatsapp.folders',
+      auth: 'api',
+      rate: 'read',
+      maxBodyBytes: 4000,
+      async handler({ body }) {
+        const request = parse(whatsappFoldersRequestSchema, body);
+        return json({ ok: true, folders: deps.whatsapp.folders(request) });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.files,
+      name: 'whatsapp.files',
+      auth: 'api',
+      rate: 'read',
+      maxBodyBytes: 2000,
+      async handler({ body }) {
+        const request = parse(whatsappFilesRequestSchema, body);
+        return json({ ok: true, files: deps.whatsapp.findFiles(request) });
+      },
+    },
+    {
+      // A file found in his folders, to him; the first from a folder waits for his yes in the chat
+      method: 'POST',
+      path: WHATSAPP_ROUTES.sendFile,
+      name: 'whatsapp.sendFile',
+      auth: 'api',
+      rate: 'run',
+      dedupe: true,
+      maxBodyBytes: 4000,
+      async handler({ body }) {
+        const request = parse(whatsappSendFileRequestSchema, body);
+        return json({ ok: true, ...(await deps.whatsapp.sendFile(request)) });
       },
     },
     {
