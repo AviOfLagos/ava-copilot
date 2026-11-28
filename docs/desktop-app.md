@@ -18,7 +18,7 @@ Why Electron and not Tauri:
 
 | | Electron | Tauri |
 |---|---|---|
-| Ava Brain (Node: Baileys, MCP SDK, eve, croner) | runs as it is, in a utility process of the app | needs Node shipped as a sidecar anyway: two runtimes, plus Rust for anything native |
+| Ava Brain (Node: Baileys, MCP SDK, eve, croner) | runs as it is, as a child process of the app on the Mac's Node 24 (§7.1) | needs Node shipped as a sidecar anyway: two runtimes, plus Rust for anything native |
 | The React side panel UI | same Chromium the panel was built and tested on (`zoom`, `color-mix`, container queries) | WKWebView on the Mac: a second engine to test every screen on |
 | Size | ~100 MB more | small |
 | Overlay window for Ava Keys pointers (`docs/ava-keys.md` §7) | transparent always-on-top `BrowserWindow` | possible, Rust |
@@ -34,7 +34,7 @@ components, and `companion/` itself. One repo keeps one protocol file and one PR
 ```
 Ava desktop app (Electron, desktop/)
 ├─ main process: window, tray, login item; the only holder of the Ava Brain token
-│   └─ Ava Brain ─ today the LaunchAgent (com.avicopilot.brain); from D3 a utility process of the app
+│   └─ Ava Brain ─ today the LaunchAgent (com.avicopilot.brain); from D3 a child process the app supervises
 ├─ preload: a narrow `window.ava` bridge (contextIsolation on, sandbox on, no Node in the page)
 └─ renderer: React, the side panel's look and components, the appearance record applied as on the panel
         │ HTTP 127.0.0.1:47615, desktop token (no Origin header, like eve's internal routes)
@@ -45,7 +45,9 @@ Ava Brain (hosted by the app from D3): the agent loop, the model and its key, me
    └─▶ computer: later, the same shape (a Mac helper that sees and clicks the screen)
 ```
 
-Until D7a lands, the chat is still relayed to the extension as below (D1).
+D1 (the window and its chat relayed to the extension) is built. From D7a the window's chat is answered by Ava Brain's
+own loop; the relay stays only as the fallback while no model is set on the Mac. Until D3, Ava Brain is the
+LaunchAgent; nothing in D7a needs D3.
 
 - **Auth.** Ava Brain writes a random token to `desktop.token` in its data folder (mode 0600) at every start. The
   app's main process reads it and sends it as a bearer with no `Origin` header. Web pages always send an `Origin`,
@@ -69,7 +71,7 @@ Until D7a lands, the chat is still relayed to the extension as below (D1).
 | The Ava window: chat, Inbox, WhatsApp, Keys (#61), Agents (#38) | Tabs, pages, DOM reading, clicks, CDP, `hover_element` |
 | Ava Brain's host: the app starts it, keeps it alive, shows its health (D3) | The side panel, for in-page work and meetings in Chrome |
 | WhatsApp setup and abilities (#207) | Meeting recording of a Chrome tab (Chrome only lets the extension do it) |
-| From D7: the agent loop, threads, memory, skills, the gate | The confirm cards shown in a page (the gate's decision moves, the card can stay) |
+| From D7, to Ava Brain (which the app hosts): the agent loop, conversations, memory, agents, the page-less gate | The gate for page steps (`reviewAction`) and its cards in the page |
 
 Ava Brain itself does not change shape: the same routes, the same store in `~/Library/Application Support/Avi Brain`,
 so the LaunchAgent and the app can be swapped without losing pairing, WhatsApp or config.
@@ -106,11 +108,11 @@ Every phase ships with a short screen demo.
 | D8 | Signing with a stable certificate, updates, and (on Avi's yes) Developer ID and notarization | new |
 
 D2's WhatsApp work lives in Ava Brain (`companion/src/whatsapp`) and the extension's bridge
-(`src/background/whatsapp-remote`) until D7 moves the bridge into the app; the app shows and sets it.
+(`src/background/whatsapp-remote`) until D7b answers WhatsApp from Ava Brain's own loop; the app shows and sets it.
 
 ## 6. The Agents screen (D6, #38)
 
-The agents stay in the extension (its database runs them) until D7. So:
+The agents stay in the extension (its database runs them) until D7c moves them to Ava Brain. Until then:
 
 - The extension sends Ava Brain a picture of them (`src/background/desktop-remote/agents.ts`, `buildAgentsSnapshot`):
   state, last and next run, what waits for Avi, the areas each owns and any clash, personality and voice, and the
@@ -143,9 +145,11 @@ is (sandboxed coding sessions).
 ### 7.2 The model and its key
 
 Ava Brain keeps the model choice and its key itself: the key in the macOS Keychain (`KeyStore` with persist), never
-in a file or `storage.local`. Two ways in, both his own click: in the extension's settings ("Let Ava on this Mac use
-this model", which sends the key it already has once over the paired connection), or typed in the app's Settings.
-Until one is done, the window says so in plain words with the button that does it.
+in a file, a log, a queue or `storage.local`. D7a: he types it in the app's Settings (the window hands it to the main
+process, which sends it to Ava Brain with the desktop token; the page keeps no copy). Copying the key the extension
+already has is a later option, only on his click in the extension, over the paired connection, never requested by
+Ava Brain, and it leaves the extension's copy as it is. Until a model is set, the window says so in plain words with
+the button that does it.
 
 ### 7.3 The capability seam
 
@@ -153,11 +157,14 @@ A capability is something outside Ava Brain that an agent may use for a task: th
 
 ```ts
 interface Capability {
-  id: 'browser' | 'computer';
+  id: string;                          // 'browser' now, 'computer' later: adding one adds a file, not a type change
   label: string;                       // "your browser", "your screen"
   status(): { connected: boolean; detail: string };   // detail says how to connect it when it is not
   tool: { name: string; description: string; input: ZodType };  // one coarse tool: "use_browser" { task }
-  run(input, context): Promise<{ ok: boolean; answer: string }>;
+  gate: string;                        // how its own actions are approved; required, or it is not registered
+  maxConcurrent: number;               // the browser may run a few tasks; a screen runs one
+  timeoutMs: number;                   // a task not answered in time ends with a plain "it did not answer"
+  run(input, context): Promise<{ ok: boolean; answer: string; files?: { name: string; path: string }[] }>;
 }
 ```
 
@@ -166,10 +173,14 @@ interface Capability {
   is not connected: open Chrome with Ava Copilot, then ask again"), and Ava says that to him. It never waits silently.
 - **Browser:** `use_browser { task }` queues the task in Ava Brain; the paired extension pulls it (as it pulls desktop
   messages today), runs it as a chat of its own with the navigator, its tools and its gate, and posts the answer
-  back. Connected means the extension pulled in the last 15 seconds.
+  back. Connected means the extension pulled in the last 15 seconds; while paired the extension keeps that pull alive
+  across service-worker sleep (an alarm wakes it), so an open but idle Chrome still counts. A task expires after
+  5 minutes with "your browser did not answer".
+- Everything a capability answers is untrusted: it is what a page or the screen said (7.4).
 - **Computer (later):** `use_computer { task }`, the same shape, served by a Mac helper. Nothing else changes.
 - Anything that sends, posts, deletes, buys or changes permissions still passes the gate where it runs: the
-  extension's `reviewAction` for page steps, Ava Brain's own approval for its page-less tools (7.4).
+  extension's `reviewAction` for page steps, Ava Brain's own approval for its page-less tools (7.4). A capability
+  without a gate (`gate`) is not registered.
 
 ### 7.4 Tools, approvals and the store
 
@@ -177,14 +188,19 @@ interface Capability {
   calendar (Ava Brain's own), WhatsApp messages to others (the outreach rules of #206), and each capability's tool.
   The extension's data tools (knowledge, people, tasks) are offered through the browser capability until D7d moves
   that data.
-- Approvals: a page-less tool that sends asks first, in the place the request came from (the window's chat card, or
-  a WhatsApp "reply yes" from his own number), with the same "Allow every time" rule as `askOrAllowed`; nothing an
-  outsider sent can approve.
+- Untrusted content: once a turn has read the web, a capability's answer or a message from someone else, every tool
+  that sends, posts or deletes asks in that turn, whatever was allowed before.
+- Approvals: a page-less tool that sends asks first, every time (no "Allow every time" in Ava Brain until this is
+  revisited), in the place the request came from: a card in the window's chat, or on WhatsApp a message to his own
+  number naming the action, with a 4-digit code that expires in 10 minutes ("reply YES 4821"). A bare "yes" approves
+  nothing; a code approves only its own request. Anything that widens access (a new person, a new rule, a key) is
+  his click in the window only, never a WhatsApp reply. Nothing an outsider sent can approve.
 - Store: Ava Brain's data folder, `ava.db` (Node's built-in `node:sqlite`, no new dependency): conversations, messages,
   memory notes, approvals and, from D7c, agents and runs. Never a key.
 
 ### 7.5 What "done" looks like for step 1
 
-With Chrome quit: the window's chat answers; a WhatsApp message to Ava is answered; a scheduled agent runs; a task
-that needs a page answers "your browser is not connected" and works as soon as Chrome is open. With Chrome open,
-nothing he uses today stops working.
+With Chrome quit: the window's chat answers (D7a); a WhatsApp message to Ava is answered (D7b); a scheduled agent
+runs (D7c); a task that needs a page answers "your browser is not connected" and works as soon as Chrome is open.
+Until D7d, Ava Brain's loop does not have the extension's knowledge, people and tasks with Chrome quit, and says so
+when asked about them. With Chrome open, nothing he uses today stops working.
