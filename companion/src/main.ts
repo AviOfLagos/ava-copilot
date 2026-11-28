@@ -6,6 +6,7 @@ import { loadConfig } from './config';
 import { probeDocker } from './sandbox/docker';
 import { hostToolEnv, runProcess } from './sandbox/process';
 import { ensureMasker, findClaude, registerClaude, serverCommand, stableNode, vaultInstalled } from './keys/install';
+import { KeysBridge } from './keys/bridge';
 import { serveKeys } from './keys/server';
 
 /**
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
         home: homedir(),
         version: config.version,
         brain: { host: config.host, port: config.port },
+        bridge: new KeysBridge({ base: `http://${config.host}:${config.port}`, dataDir: config.dataDir }),
       });
       return;
     }

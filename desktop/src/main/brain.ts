@@ -8,6 +8,7 @@ import {
   DESKTOP_TOKEN_FILE,
   desktopReplySchema,
   desktopStatusSchema,
+  keysViewReplySchema,
 } from '@protocol';
 import type { DesktopReply, DesktopStatus } from '@protocol';
 import { z } from 'zod';
@@ -42,6 +43,7 @@ export class BrainError extends Error {
   }
 }
 
+const okSchema = z.object({ ok: z.literal(true) });
 const sendReplySchema = z.object({ ok: z.literal(true), id: z.string(), browserOpen: z.boolean() });
 const messagesReplySchema = z.object({
   ok: z.literal(true),
@@ -86,6 +88,19 @@ export class BrainClient {
     if (reply.lastSeq >= after) return { replies: reply.replies, restarted: false };
     const again = await this.call(DESKTOP_ROUTES.messages, { after: 0 }, messagesReplySchema);
     return { replies: again.replies, restarted: true };
+  }
+
+  /** The Keys view (#61): asks waiting for him, live runs, the activity log, the agents and their switches. */
+  keys() {
+    return this.call(DESKTOP_ROUTES.keys, {}, keysViewReplySchema);
+  }
+
+  keysAnswer(id: string, answer: 'done' | 'cant') {
+    return this.call(DESKTOP_ROUTES.keysAnswer, { requestId: this.newRequestId(), id, answer }, okSchema);
+  }
+
+  keysAgent(name: string, off: boolean) {
+    return this.call(DESKTOP_ROUTES.keysAgent, { requestId: this.newRequestId(), name, off }, okSchema);
   }
 
   private async call<S extends z.ZodType>(path: string, body: unknown, schema: S, again = true): Promise<z.infer<S>> {

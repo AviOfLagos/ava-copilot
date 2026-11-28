@@ -1,10 +1,12 @@
 import { stepTextScale, THEME_CHOICES } from '@appearance';
 import type { AppearanceSettingsConfig, Density } from '@appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeysView } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { addSent, applyReplies, emptyChat, markFailed, newChatId, restoreChat } from './chat';
 import type { ChatLine, ChatState } from './chat';
+import { Keys } from './Keys';
 
 declare global {
   interface Window {
@@ -15,6 +17,9 @@ declare global {
 const CHAT_KEY = 'ava-desktop-chat';
 const READ_MS = 1500;
 const STATUS_MS = 5000;
+// The Keys view reads often while shown (an agent waits on him), and slowly for the tab's count otherwise
+const KEYS_SHOWN_MS = 2000;
+const KEYS_HIDDEN_MS = 5000;
 
 const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
   dark: 'Dark',
@@ -120,6 +125,9 @@ export function App() {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
+  const [tab, setTab] = useState<'chat' | 'keys'>('chat');
+  const [keys, setKeys] = useState<KeysView | null>(null);
+  const [now, setNow] = useState(Date.now());
   const chatRef = useRef(chat);
   chatRef.current = chat;
   const bottom = useRef<HTMLDivElement>(null);
@@ -144,6 +152,20 @@ export function App() {
     const timer = setInterval(read, STATUS_MS);
     return () => clearInterval(timer);
   }, []);
+
+  // Ava Keys (#61): what agents ask of him, so the tab can say how many wait even while he chats
+  const readKeys = useCallback(() => {
+    void window.ava.keys().then(view => {
+      setKeys(view);
+      setNow(Date.now());
+    });
+  }, []);
+  useEffect(() => {
+    readKeys();
+    const timer = setInterval(readKeys, tab === 'keys' ? KEYS_SHOWN_MS : KEYS_HIDDEN_MS);
+    return () => clearInterval(timer);
+  }, [tab, readKeys]);
+  const waiting = keys?.asks.length ?? 0;
 
   // Answers: from now on when the window opens, then every second and a half
   useEffect(() => {
@@ -190,6 +212,19 @@ export function App() {
           <span className="orb" aria-hidden />
           <span>Ava</span>
         </div>
+        <nav className="tabs" aria-label="Views">
+          <button type="button" aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>
+            Chat
+          </button>
+          <button type="button" aria-pressed={tab === 'keys'} onClick={() => setTab('keys')}>
+            Keys
+            {waiting ? (
+              <span className="badge" aria-label={`${waiting} waiting for you`}>
+                {waiting}
+              </span>
+            ) : null}
+          </button>
+        </nav>
         <div className="chips">
           <StatusChips brain={brain} />
         </div>
@@ -199,7 +234,8 @@ export function App() {
         </button>
       </header>
 
-      <main className="chat" aria-live="polite">
+      {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
+      <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
         {chat.lines.length === 0 ? (
           <div className="empty">
             <h1>What can I do for you?</h1>
@@ -212,9 +248,9 @@ export function App() {
         <div ref={bottom} />
       </main>
 
-      <footer className="composer glass">
+      <footer className="composer glass" hidden={tab !== 'chat'}>
         {browserClosed ? (
-          <div className="note note-hold">Your browser is closed. Open it and I'll answer; your message waits.</div>
+          <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
         ) : null}
         <form
           onSubmit={event => {

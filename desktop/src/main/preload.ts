@@ -11,6 +11,9 @@ const bridge: AvaBridge = {
   appearance: () => ipcRenderer.invoke(IPC.appearance),
   setAppearance: changes => ipcRenderer.invoke(IPC.setAppearance, changes),
   systemDark: () => ipcRenderer.invoke(IPC.systemDark),
+  keys: () => ipcRenderer.invoke(IPC.keys),
+  keysAnswer: (id, answer) => ipcRenderer.invoke(IPC.keysAnswer, id, answer),
+  keysAgent: (name, off) => ipcRenderer.invoke(IPC.keysAgent, name, off),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);

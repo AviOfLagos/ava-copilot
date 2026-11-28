@@ -21,7 +21,7 @@ import type { RateGroup } from './ratelimit';
  *   first answer instead of running twice.
  */
 
-export type RouteAuth = 'api' | 'pair' | 'internal' | 'desktop' | 'studio-page' | 'studio-session' | 'view';
+export type RouteAuth = 'api' | 'pair' | 'internal' | 'desktop' | 'keys' | 'studio-page' | 'studio-session' | 'view';
 
 export interface RouteContext {
   req: IncomingMessage;
@@ -58,6 +58,8 @@ export interface ServerOptions {
   internalSecretHash: string;
   // The desktop app's token (desktop/token.ts); without it the desktop routes refuse
   desktopSecretHash?: string;
+  // The Keys MCP processes' token (#61): only the keys routes, nothing of the app's or the extension's
+  keysSecretHash?: string;
   log: Logger;
   limiter?: RateLimiter;
   now?: () => number;
@@ -301,6 +303,14 @@ export class BrainServer {
         if (origin !== undefined) fail('forbidden', 'Not allowed.');
         const token = bearerToken(req.headers.authorization);
         const hash = this.options.desktopSecretHash;
+        if (!token || !hash || !sameSecret(token, hash)) fail('auth', 'Not allowed.');
+        return;
+      }
+      case 'keys': {
+        // An agent's Keys process on this Mac: the keys token from Ava Brain's data folder, and no Origin
+        if (origin !== undefined) fail('forbidden', 'Not allowed.');
+        const token = bearerToken(req.headers.authorization);
+        const hash = this.options.keysSecretHash;
         if (!token || !hash || !sameSecret(token, hash)) fail('auth', 'Not allowed.');
         return;
       }

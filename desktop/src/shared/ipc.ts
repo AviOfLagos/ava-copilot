@@ -1,5 +1,5 @@
 import type { AppearanceSettingsConfig } from '@appearance';
-import type { DesktopReply } from '@protocol';
+import type { DesktopReply, KeysView } from '@protocol';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
 
@@ -26,6 +26,10 @@ export interface AvaBridge {
   // Whether macOS is in dark mode now
   systemDark: () => Promise<boolean>;
   onSystemTheme: (listener: (dark: boolean) => void) => () => void;
+  // Ava Keys (#61): null while Ava Brain cannot be asked
+  keys: () => Promise<KeysView | null>;
+  keysAnswer: (id: string, answer: 'done' | 'cant') => Promise<{ ok: boolean; message?: string }>;
+  keysAgent: (name: string, off: boolean) => Promise<{ ok: boolean; message?: string }>;
 }
 
 export const IPC = {
@@ -37,4 +41,7 @@ export const IPC = {
   setAppearance: 'ava:set-appearance',
   systemDark: 'ava:system-dark',
   systemTheme: 'ava:system-theme',
+  keys: 'ava:keys',
+  keysAnswer: 'ava:keys-answer',
+  keysAgent: 'ava:keys-agent',
 } as const;

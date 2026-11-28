@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc';
 import type { BrainView } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation } from './brain';
-import { checkText, isChatId } from './validate';
+import { checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -28,6 +28,15 @@ async function brainView(): Promise<BrainView> {
     };
   } catch (error) {
     return { state: 'off', message: error instanceof BrainError ? error.message : 'Ava Brain did not answer.' };
+  }
+}
+
+async function outcome(run: () => Promise<unknown>): Promise<{ ok: boolean; message?: string }> {
+  try {
+    await run();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Ava Brain did not take it.' };
   }
 }
 
@@ -65,6 +74,22 @@ function registerIpc(): void {
     appearance.update((changes && typeof changes === 'object' ? changes : {}) as Partial<AppearanceSettingsConfig>),
   );
   ipcMain.handle(IPC.systemDark, () => nativeTheme.shouldUseDarkColors);
+  // Ava Keys (#61): what the window sends is checked here before it reaches Ava Brain
+  ipcMain.handle(IPC.keys, async () => {
+    try {
+      return await brain.keys();
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle(IPC.keysAnswer, async (_event, id: unknown, answer: unknown) => {
+    if (!isKeysAskId(id) || (answer !== 'done' && answer !== 'cant')) return { ok: false, message: 'Not a request.' };
+    return outcome(() => brain.keysAnswer(id, answer));
+  });
+  ipcMain.handle(IPC.keysAgent, async (_event, name: unknown, off: unknown) => {
+    if (!isAgentName(name) || typeof off !== 'boolean') return { ok: false, message: 'Not an agent.' };
+    return outcome(() => brain.keysAgent(name, off));
+  });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
 }
 

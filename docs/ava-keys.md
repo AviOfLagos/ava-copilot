@@ -187,6 +187,16 @@ browser's hands. Ava Keys fits without moving:
 - Touch ID stays offboard's root-owned helper. The app never holds the vault key; signing the app does not change
   that.
 
+**Built (#61).** `companion/src/keys/{registry,desk,bridge,routes}.ts` and the app's `desktop/src/renderer/Keys.tsx`:
+
+- The Keys process reads `keys.token` from Ava Brain's data folder (its own token: it opens `/keys/v1/*` only).
+  `ask_human` goes to the app when the window asked Ava Brain anything in the last 15 seconds, with a notification;
+  otherwise, or when Ava Brain is off, the dialog shows as before. The answer is waited for every 2 seconds.
+- `run_with_secrets` reports `waiting` before offboard's Touch ID prompt and `ok`/`denied`/`failed` after.
+- `~/.ava-keys/agents-seen.json` and `activity.jsonl` are written by the Keys process; `agents-off.json` only by Ava
+  Brain, on his switch in the app. An agent that is off is refused before any tool runs.
+- The activity list merges Ava Keys' log with `offboard vault log` (which never decrypts). Names only.
+
 ## 10. Build order
 
 1. **v0** (this PR): `run_with_secrets`, `ask_human` (dialog), `ava-brain keys-mcp`, `ava-brain keys install` for
