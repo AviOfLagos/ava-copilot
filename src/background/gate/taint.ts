@@ -84,8 +84,9 @@ const NOT_HIS: ReadonlySet<string> = new Set(['agent', 'workflow', 'brief', 'des
 
 /**
  * Whether a rule for one recipient (#206, "tell Tunde…") may answer, by the narrower policy `rulesMayAnswer` leaves
- * room for. His own chats only, the panel's or his WhatsApp's (its words are his, checked by Ava Brain), and only
- * while the chat has read nothing from outside: a message, a page or an email can never get a person messaged.
+ * room for. His own chats only, the panel's or his WhatsApp's, and only while the chat has read nothing from outside
+ * (a page, an email, or a photo, document or link preview he sent on WhatsApp: the bridge marks those). Only his own
+ * typed or spoken words can get a person messaged without a click.
  */
 export async function recipientRuleMayAnswer(context: Pick<AgentContext, 'taskId'> & { tainted?: boolean }) {
   const thread = await threadStore.get(context.taskId).catch(() => undefined);

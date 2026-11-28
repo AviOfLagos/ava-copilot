@@ -88,8 +88,12 @@ describe('Messaging others (#206)', () => {
 
   it('sends, then passes on what they write back for a few days, and never answers them', async () => {
     const { driver, service, settle, advance } = await linked();
+    // Ava on a number of her own (his phone set): on his own account their words are already in his WhatsApp
+    service.setOwner('2348022222222');
     await send(service, TUNDE);
     expect(driver.sent).toEqual([{ chatId: `${TUNDE}@c.us`, text: 'The meeting moved to 4' }]);
+    // Not one of her messages to him: "delete that" never reaches Tunde's chat
+    await expect(service.revise({ action: 'delete' })).rejects.toThrow();
     // Their reply comes from a @lid chat, with their number beside it
     driver.deliver({ id: 'r1', chatId: TUNDE_LID, fromMe: false, body: 'Fine, see you at 4', senderNumber: TUNDE });
     await settle();
@@ -104,6 +108,10 @@ describe('Messaging others (#206)', () => {
     driver.deliver({ id: 'r2', chatId: TUNDE_LID, fromMe: false, body: 'Hello?', senderNumber: TUNDE });
     await settle();
     expect(service.outreachPull()).toEqual([]);
+    // A "stop" still counts after the window
+    driver.deliver({ id: 'r3', chatId: TUNDE_LID, fromMe: false, body: 'Don’t message me again', senderNumber: TUNDE });
+    await settle();
+    await expect(send(service, TUNDE)).rejects.toThrow(/asked Ava to stop/);
   });
 
   it('never writes again to someone who asked her to stop, and tells him', async () => {
@@ -117,6 +125,16 @@ describe('Messaging others (#206)', () => {
     expect((await service.outreachRequest({ action: 'find', query: 'Tunde Bakare' }))[0].stopped).toBe(true);
   });
 
+  it('relays nothing on his own account, and forgets the phonebook when unlinked', async () => {
+    const { driver, service, settle } = await linked();
+    await send(service, TUNDE);
+    driver.deliver({ id: 'o1', chatId: `${TUNDE}@c.us`, fromMe: false, body: 'ok', senderNumber: TUNDE });
+    await settle();
+    expect(service.outreachPull()).toEqual([]);
+    await service.unlink();
+    expect(await service.outreachRequest({ action: 'find', query: 'Kemi' })).toEqual([]);
+  });
+
   it('refuses his own number and keeps to the hourly limit for others', async () => {
     const { service } = await linked();
     await expect(send(service, ME)).rejects.toThrow(/yours or Ava/);
@@ -127,8 +145,18 @@ describe('Messaging others (#206)', () => {
   it('reads a number and a request to stop', () => {
     expect(numberIn('+234 (803) 333-4444')).toBe(TUNDE);
     expect(numberIn('Tunde 0803')).toBeNull();
+    expect(numberIn('0803 333 4444')).toBeNull();
     expect(asksToStop('Stop.')).toBe(true);
     expect(asksToStop('please stop messaging me')).toBe(true);
+    for (const text of [
+      'stop please',
+      'Please stop',
+      'stop sending me messages',
+      'remove me',
+      'pare de me mandar mensagem',
+    ]) {
+      expect(asksToStop(text)).toBe(true);
+    }
     expect(asksToStop("I can't stop by today, sorry")).toBe(false);
   });
 });

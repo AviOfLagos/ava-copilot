@@ -32,6 +32,7 @@ import {
 import { GUESTS_PROMPT, guestsAction, guestsActionSchema } from './guest-action';
 import { guestDesk } from './guests';
 import { groupDesk } from './groups';
+import { markTainted } from '../gate/taint';
 import { OUTREACH_PROMPT, outreachAction, outreachActionSchema, outreachRelay } from './outreach';
 import { digestWeek, GROUP_DIGEST_CRON, GROUP_DIGEST_JOB, GROUP_DIGEST_KEY, groupDigest } from './group-digest';
 import { GROUPS_PROMPT, groupsAction, groupsActionSchema } from './group-action';
@@ -189,6 +190,7 @@ export const whatsappBridge = new WhatsAppBridge({
   media: request => companionClient.whatsappMedia(request),
   transcribe: (base64, mediaType) => transcribeSpeech(base64, mediaType),
   toAttachment: photo => photoAttachment(photo),
+  markOutside: (threadId, reason) => markTainted(threadId, reason),
   saveDocument: async doc => {
     await services().kb.saveDocument(doc);
   },

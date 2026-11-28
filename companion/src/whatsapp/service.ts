@@ -531,6 +531,9 @@ export class WhatsAppService {
     rmSync(this.mediaDir, { recursive: true, force: true });
     this.saved = { ...EMPTY };
     this.save();
+    this.guests?.clear();
+    this.groups?.clear();
+    this.outreach?.clear();
     this.qr = null;
     this.readyAt = null;
     this.setState('not_linked', null);
@@ -830,6 +833,7 @@ export class WhatsAppService {
   async revise(request: Omit<WhatsAppReviseRequest, 'requestId'>): Promise<WhatsAppStatus> {
     const last = request.messageId ? this.saved.own.find(item => item.id === request.messageId) : this.saved.own.at(-1);
     if (!last) fail('not_found', request.messageId ? NOT_MINE_TEXT : NOTHING_TO_CHANGE_TEXT);
+    if (!this.isOwnerChat(last.chatId)) fail('forbidden', 'Ava only changes her messages to you.');
     const driver = this.ready(last.chatId);
     const ref: WaRef = { chatId: last.chatId, id: last.id, fromMe: true };
     const age = this.now() - last.at;
@@ -1020,7 +1024,10 @@ export class WhatsAppService {
     // Someone Ava wrote to for him lately (#206): their words go to him, and "stop" means stop
     const person = this.outreach?.relayOf(message.senderNumber ?? numberOfJid(message.chatId));
     if (person) {
-      const taken = this.outreach!.take(person, message.id, message.body, millisOf(message.at));
+      // On his own account their words are already in his WhatsApp: only a "stop" is kept, nothing relayed
+      const taken = this.outreach!.take(person, message.id, message.body, millisOf(message.at), {
+        relay: Boolean(this.saved.ownerNumber),
+      });
       const owner = this.defaultChat();
       if (taken === 'stop' && owner) await this.sendTo(owner, stoppedText(person.name)).catch(() => {});
       return;
@@ -1317,7 +1324,8 @@ export class WhatsAppService {
     }
     const body = bodyOf(text);
     if (!body) fail('invalid', 'There is nothing to send.');
-    await this.deliver(chatId, 'text', () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
+    // Kind null: not one of her messages to him, so "change that" or "delete that" can never reach it
+    await this.deliver(chatId, null, () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
     return [book.sent(number, request.name ?? `+${number}`)];
   }
 

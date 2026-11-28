@@ -27,12 +27,18 @@ const HOUR_MS = 60 * 60_000;
 const FIND_MAX = 8;
 
 // "stop", "unsubscribe", "please stop messaging me", "pare", "停止": she writes to them no more
-const STOP_ALONE = /^[\s\p{P}]*(stop|stop it|unsubscribe|opt[\s-]?out|parar|pare|停止|退订)[\s\p{P}]*$/iu;
-const STOP_ASKED = /\b(stop|quit|don'?t|do not|never)\s+(messag|text|writ|contact|whatsapp)\w*\s+me\b/i;
+const STOP_ALONE =
+  /^[\s\p{P}]*(please\s+)?(stop|stop it|unsubscribe( me)?|opt[\s-]?out|remove me|leave me alone|parar|pare|chega|停止|退订|别发了|不要再发)(\s+please)?[\s\p{P}]*$/iu;
+const STOP_ASKED = [
+  /\b(stop|quit|don[’']?t|do not|never)\s+(messag|text|writ|contact|whatsapp|send|spam)\w*(\s+(me|us)\b|\s+\w+\s+me\b)/iu,
+  /\b(remove|unsubscribe)\s+me\b/i,
+  /\b(pare|para|parem)\s+de\s+(me\s+)?(mandar|enviar|escrever)/i,
+  /(不要|别|請勿|请勿)(再)?(給我|给我)?(發|发)(訊息|信息|消息)?/u,
+];
 
 /** Whether their words ask Ava to stop writing to them. Errs toward stopping. */
 export const asksToStop = (text: string) =>
-  text.length <= 200 && (STOP_ALONE.test(text.trim()) || STOP_ASKED.test(text));
+  STOP_ALONE.test(text.trim()) || STOP_ASKED.some(pattern => pattern.test(text.slice(0, 600)));
 
 interface SavedPerson {
   number: string;
@@ -54,12 +60,13 @@ interface Stored {
 const empty = (): Stored => ({ contacts: [], people: [], queue: [], seen: [], sentAt: [] });
 const nums = (value: unknown) => (Array.isArray(value) ? value.filter(item => typeof item === 'number') : []);
 const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
-const isNumber = (value: unknown): value is string => typeof value === 'string' && /^\d{8,15}$/.test(value);
+const isNumber = (value: unknown): value is string => typeof value === 'string' && /^[1-9]\d{7,14}$/.test(value);
 
 /** Digits of a number someone typed ("+234 801 234 5678"), or null when it is not one. */
 export function numberIn(text: string): string | null {
   if (!/^[\s+()\-.\d]+$/.test(text)) return null;
   const digits = text.replace(/\D/g, '');
+  // A local number ("0803…") has no country code: WhatsApp would read it as someone else's
   return isNumber(digits) ? digits : null;
 }
 
@@ -83,7 +90,10 @@ export class Outreach {
       const list = <T>(value: unknown, ok: (item: T) => boolean): T[] =>
         Array.isArray(value) ? (value as T[]).filter(item => item && ok(item)) : [];
       this.stored = {
-        contacts: list<Stored['contacts'][number]>(parsed.contacts, item => isNumber(item.number)),
+        contacts: list<Stored['contacts'][number]>(
+          parsed.contacts,
+          item => isNumber(item.number) && typeof item.name === 'string',
+        ),
         people: list<SavedPerson>(parsed.people, item => isNumber(item.number)).map(item => ({
           number: item.number,
           name: guestName(item.name, `${item.number}@c.us`),
@@ -91,7 +101,16 @@ export class Outreach {
           stopped: item.stopped === true,
           inAt: nums(item.inAt),
         })),
-        queue: list<WhatsAppOutreachMessage>(parsed.queue, item => isNumber(item.number)),
+        queue: list<WhatsAppOutreachMessage>(
+          parsed.queue,
+          item =>
+            isNumber(item.number) &&
+            typeof item.id === 'string' &&
+            item.id.length <= 200 &&
+            typeof item.name === 'string' &&
+            typeof item.text === 'string' &&
+            typeof item.at === 'number',
+        ),
         seen: list<string>(parsed.seen, item => typeof item === 'string'),
         sentAt: nums(parsed.sentAt),
       };
@@ -191,19 +210,27 @@ export class Outreach {
     return this.shown(number, person.name);
   }
 
-  /** Someone Ava wrote to lately, whose words go to him; null for anyone else. */
+  /**
+   * Someone Ava has written to and who has not asked her to stop; null for anyone else. Their "stop" counts whenever it
+   * comes; their other words reach him only within RELAY_MS of her last message (see `take`).
+   */
   relayOf(number: string | null): SavedPerson | null {
     if (!number) return null;
     const person = this.person(number);
-    if (!person || person.stopped || person.lastSentAt === null) return null;
-    return this.now() - person.lastSentAt <= RELAY_MS ? person : null;
+    return person && !person.stopped && person.lastSentAt !== null ? person : null;
   }
 
   /**
    * What they wrote: 'stop' when they asked her to stop (she never writes to them again), 'kept' when it waits for
    * him, 'dropped' for a repeat or past the hour's share.
    */
-  take(person: SavedPerson, id: string, text: string, at = this.now()): 'stop' | 'kept' | 'dropped' {
+  take(
+    person: SavedPerson,
+    id: string,
+    text: string,
+    at = this.now(),
+    options: { relay?: boolean } = {},
+  ): 'stop' | 'kept' | 'dropped' {
     if (this.stored.seen.includes(id)) return 'dropped';
     this.stored.seen = [...this.stored.seen, id].slice(-SEEN_KEPT);
     if (asksToStop(text)) {
@@ -213,7 +240,8 @@ export class Outreach {
       return 'stop';
     }
     person.inAt = this.recent(person.inAt);
-    if (person.inAt.length >= RELAY_PER_HOUR || !text.trim()) {
+    const late = person.lastSentAt === null || this.now() - person.lastSentAt > RELAY_MS;
+    if (options.relay === false || late || person.inAt.length >= RELAY_PER_HOUR || !text.trim()) {
       this.save();
       return 'dropped';
     }

@@ -42,7 +42,8 @@ export const OUTREACH_PROMPT = `- whatsapp_message: only when his own words ask 
 export interface OutreachDeps {
   find: (query: string) => Promise<WhatsAppContact[]>;
   people: (query: string) => Promise<{ name: string; number: string }[]>;
-  ask: (context: AgentContext, request: ConfirmRequest, rule: RuleCandidate) => Promise<GateAnswer>;
+  // `rule` null: the card is shown whatever rules he made (who he means was a guess)
+  ask: (context: AgentContext, request: ConfirmRequest, rule: RuleCandidate | null) => Promise<GateAnswer>;
   send: (contact: { name: string; number: string }, text: string, requestId: string) => Promise<void>;
 }
 
@@ -58,14 +59,14 @@ export async function peopleNamed(query: string): Promise<{ name: string; number
     if (!names.some(name => name === wanted || name.split(' ').includes(wanted))) return [];
     return person.phones
       .map(phone => phone.replace(/\D/g, ''))
-      .filter(number => /^\d{8,15}$/.test(number))
+      .filter(number => /^[1-9]\d{7,14}$/.test(number))
       .map(number => ({ name: person.name, number }));
   });
 }
 
-/** One stable id per message to one person in one chat: a retried step is the same send, never a second. */
-async function sendIdOf(taskId: string, number: string, text: string): Promise<string> {
-  const bytes = new TextEncoder().encode(`${taskId}\n${number}\n${text}`);
+/** One id per approved card: a retried send of it is the same send; a second card he approves is a second message. */
+async function sendIdOf(cardId: string, number: string, text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${cardId}\n${number}\n${text}`);
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return `outreach-${Array.from(hash.slice(0, 12), byte => byte.toString(16).padStart(2, '0')).join('')}`;
 }
@@ -74,6 +75,8 @@ function fail(context: AgentContext, error: string): ActionResult {
   context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, error);
   return new ActionResult({ error, includeInMemory: true });
 }
+
+const digitsOf = (text: string) => (/^[\s+()\-.\d]+$/.test(text) ? text.replace(/\D/g, '') : null);
 
 const line = (contact: { name: string; number: string }) => `${contact.name} (+${contact.number})`;
 
@@ -98,7 +101,7 @@ export async function outreachAction(
     }
   }
   const candidates = [...byNumber.values()];
-  const exact = candidates.filter(contact => fold(contact.name) === fold(query));
+  const exact = candidates.filter(contact => fold(contact.name) === fold(query) || contact.number === digitsOf(query));
   const matches = exact.length === 1 ? exact : candidates;
   if (!matches.length) {
     return fail(
@@ -136,14 +139,15 @@ export async function outreachAction(
     scope: `whatsapp:+${contact.number}`,
     label: t('wava_outreach_rule', [line(contact)]),
   };
-  const answer = await deps.ask(context, request, rule);
+  // A rule answers only for the person he named exactly (whole name or number), never for a near match
+  const answer = await deps.ask(context, request, exact.length === 1 ? rule : null);
   if (answer === 'cancelled') return fail(context, 'Stopped before the message was sent.');
   if (answer === 'declined') {
     context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, 'Not sent');
     return new ActionResult({ extractedContent: 'He said no: nothing was sent.', includeInMemory: true });
   }
   try {
-    await deps.send(contact, input.text, await sendIdOf(context.taskId, contact.number, input.text));
+    await deps.send(contact, input.text, await sendIdOf(request.id, contact.number, input.text));
   } catch (error) {
     return fail(context, `The message was not sent: ${toAppError(error).message}`);
   }
@@ -156,7 +160,14 @@ export const defaultOutreachDeps: OutreachDeps = {
   find: async query =>
     (await companionClient.whatsappOutreach({ requestId: crypto.randomUUID(), action: 'find', query })).contacts,
   people: peopleNamed,
-  ask: (context, request, rule) => askOrAllowed(context, request, rule, recipientRuleMayAnswer),
+  ask: (context, request, rule) =>
+    rule
+      ? askOrAllowed(context, request, rule, recipientRuleMayAnswer)
+      : context.confirmGate.ask(
+          request,
+          card => context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_CONFIRM, JSON.stringify(card)),
+          context.controller.signal,
+        ),
   send: async (contact, text, requestId) => {
     await companionClient.whatsappOutreach({
       requestId,
@@ -189,6 +200,8 @@ const quoted = (text: string) => `“${text.replace(/\s+/g, ' ').trim()}”`;
 /** Passes on what people Ava wrote to wrote back: quoted when short, summed up when long. Never answers them. */
 export class OutreachRelay {
   private running: Promise<void> | null = null;
+  // Summaries made but not yet passed on (his chat at its limit, say): not asked of the model again
+  private readonly made = new Map<string, string>();
 
   constructor(private readonly deps: RelayDeps) {}
 
@@ -205,11 +218,10 @@ export class OutreachRelay {
     const byNumber = new Map<string, WhatsAppOutreachMessage[]>();
     for (const message of messages) byNumber.set(message.number, [...(byNumber.get(message.number) ?? []), message]);
     for (const theirs of byNumber.values()) {
-      // Taken first: a model that fails is not asked again and again for the same words
-      await this.deps.ack(theirs.map(message => message.id));
+      const key = theirs.map(message => message.id).join(',');
       const said = theirs.map(message => message.text).join('\n');
       const name = theirs[theirs.length - 1].name;
-      let gist = said.length <= QUOTE_MAX ? quoted(said) : '';
+      let gist = this.made.get(key) ?? (said.length <= QUOTE_MAX ? quoted(said) : '');
       if (!gist) {
         try {
           gist = (
@@ -227,8 +239,15 @@ export class OutreachRelay {
       try {
         await this.deps.tell(text, `outreach-relay-${theirs[0].id}`.slice(0, 100));
       } catch (error) {
-        logger.warning(`A reply was not passed on (${toAppError(error).kind})`);
+        // Kept in Ava Brain's queue, and the summary here: the next pass tries again (for up to a day)
+        this.made.set(key, gist);
+        while (this.made.size > 50) this.made.delete(this.made.keys().next().value!);
+        logger.warning(`A reply was not passed on yet (${toAppError(error).kind})`);
+        continue;
       }
+      this.made.delete(key);
+      // Taken only once he has it
+      await this.deps.ack(theirs.map(message => message.id));
     }
   }
 }

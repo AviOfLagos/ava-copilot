@@ -1378,7 +1378,7 @@ export const WHATSAPP_CONTACT_QUERY_MAX = 80;
 // Someone Ava may write to: a name from his phonebook (or People) and their number, digits only
 export const whatsappContactSchema = z.object({
   name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
-  number: z.string().regex(/^\d{8,15}$/),
+  number: z.string().regex(/^[1-9]\d{7,14}$/),
   // They asked Ava to stop: she never writes to them again
   stopped: z.boolean(),
   // When Ava last wrote to them, if she has
@@ -1393,7 +1393,7 @@ export const whatsappOutreachRequestSchema = z.object({
   // send: after his OK only (the extension's gate)
   number: z
     .string()
-    .regex(/^\d{8,15}$/)
+    .regex(/^[1-9]\d{7,14}$/)
     .optional(),
   name: z.string().max(WHATSAPP_GUEST_NAME_MAX).optional(),
   text: z.string().min(1).max(WHATSAPP_TEXT_MAX).optional(),
