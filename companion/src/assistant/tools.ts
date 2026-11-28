@@ -56,10 +56,20 @@ export interface PeopleOnWhatsApp {
 const plainToolError = (error: unknown) =>
   AppError.isInstance(error) ? (error as Error).message.slice(0, 200) : 'It did not work this time.';
 
+/**
+ * The words as they are sent and shown: control characters, bidi controls, zero-width and tag characters taken out
+ * (the zero-width joiner stays, emoji need it), so what he approves reads the same as what goes.
+ */
+export function cleanWords(text: string): string {
+  return text
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u00ad\u200b\u200c\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[\u{e0000}-\u{e007f}]/gu, '')
+    .trim();
+}
+
 /** The words of a message he is asked about, each line quoted, so nothing in them can pass for Ava's own lines. */
 export function quoted(text: string): string {
-  return text
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2064]/g, ' ')
+  return cleanWords(text)
     .split('\n')
     .map(line => `> ${line}`)
     .join('\n');
@@ -172,7 +182,9 @@ export function assistantTools(deps: {
         name: z.string().trim().min(1).max(80),
         text: z.string().trim().min(1).max(2000),
       }),
-      execute: async ({ number, name, text }) => {
+      execute: async ({ number, name, text: written }) => {
+        const text = cleanWords(written);
+        if (!text) return { sent: false, answer: 'There is nothing to send.' };
         let known: { name: string; number: string; stopped: boolean } | undefined;
         try {
           known = people.find(number)[0];

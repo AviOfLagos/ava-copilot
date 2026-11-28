@@ -355,6 +355,8 @@ export class WhatsAppService {
   private generation = 0;
   private lastPullAt: number;
   private awayNoticeSent = false;
+  // When the extension last pulled his messages; 0 until it has, so a Mac that starts with Chrome closed is away at once
+  private extensionSeenAt = 0;
   private assistant: WhatsAppAssistant | null = null;
   // When this session first became ready: anything dated well before is synced history. Reconnects keep it, so
   // what arrived while the line was down is still new
@@ -586,6 +588,7 @@ export class WhatsAppService {
   /** The owner's messages waiting for the extension, oldest first. Pulling is how the browser says it is open. */
   pull(): WhatsAppMessage[] {
     this.lastPullAt = this.now();
+    this.extensionSeenAt = this.now();
     this.awayNoticeSent = false;
     this.dropExpired();
     return this.saved.queue.slice(0, PULL_MAX).map(({ id, text, at, kind, media, link, quotedId }) => ({
@@ -967,7 +970,6 @@ export class WhatsAppService {
     this.setState('linked', null);
   }
 
-  /** Keeps an owner's message (and its file); drops everything else without keeping a trace of it. */
   /** From D7b his written messages are answered by Ava Brain's own loop when it has a model; the rest still waits. */
   setAssistant(assistant: WhatsAppAssistant): void {
     this.assistant = assistant;
@@ -1000,7 +1002,15 @@ export class WhatsAppService {
       return true;
     }
     if (!this.assistant?.ready()) return false;
-    if (this.now() - this.lastPullAt <= this.awayAfterMs) return false;
+    // The extension pulled lately: it answers, as before
+    if (this.extensionSeenAt && this.now() - this.extensionSeenAt <= this.awayAfterMs) return false;
+    // Words that were left for the extension before it went away are answered now, with these
+    const left = this.saved.queue.filter(item => item.kind === 'text' || item.kind === 'link');
+    if (left.length) {
+      this.saved.queue = this.saved.queue.filter(item => !left.includes(item));
+      this.save();
+      words = [...left.map(item => item.text), words].join('\n\n').slice(0, WHATSAPP_TEXT_MAX);
+    }
     const assistant = this.assistant;
     // "typing…" while the model works, in his chat with Ava's number (not his note-to-self)
     if (!this.isSelfChat(chatId) && this.state === 'linked') {
@@ -1014,6 +1024,7 @@ export class WhatsAppService {
     return true;
   }
 
+  /** Keeps an owner's message (and its file); drops everything else without keeping a trace of it. */
   async onMessage(message: WaIncoming): Promise<void> {
     // WhatsApp's own bookkeeping (key shares, settings, receipts): never something he said, never answered
     if (message.type === 'system') return;
@@ -1384,7 +1395,7 @@ export class WhatsAppService {
   }
 
   /** Whether a message to `number` may go now (not his or Ava's number, not stopped, under both limits); the driver. */
-  outreachCheck(number: string): WaDriver {
+  outreachCheck(number: string, spare = 0): WaDriver {
     const book = this.outreachBook();
     if (this.isOwnerChat(cUs(number)) || number === this.saved.ownerNumber || number === this.saved.number) {
       fail('invalid', 'That number is yours or Ava’s: there is no one else to write to.');
@@ -1393,10 +1404,15 @@ export class WhatsAppService {
     const driver = this.driver;
     if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
     const recent = this.recentSends();
-    if (recent.length >= this.limit) {
-      fail('rate_limit', `Ava has sent ${this.limit} WhatsApp messages in the last hour.`, {
-        retryAfterMs: recent[0] + HOUR_MS - this.now(),
-      });
+    // `spare`: messages that go first (an ask and his "Allowed" reply), so the send itself still fits after his YES
+    if (recent.length + spare >= this.limit) {
+      fail(
+        'rate_limit',
+        `Ava has sent ${recent.length} of ${this.limit} WhatsApp messages this hour; try again later.`,
+        {
+          retryAfterMs: recent[0] !== undefined ? recent[0] + HOUR_MS - this.now() : HOUR_MS,
+        },
+      );
     }
     return driver;
   }

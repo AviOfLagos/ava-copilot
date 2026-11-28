@@ -37,6 +37,8 @@ const NO = /^\s*no[\s,.:!-]*(\d{4})\s*[.!]?\s*$/i;
 
 export class Approvals {
   private readonly waiting = new Map<string, Waiting>();
+  // Codes that ran out lately, by conversation, so "YES 4821" late is told so rather than taken as a new message
+  private expired: { conversation: string; code: string; at: number }[] = [];
   private readonly now: () => number;
   private readonly code: () => string;
 
@@ -95,9 +97,12 @@ export class Approvals {
     const match = YES.exec(text) ?? NO.exec(text);
     if (!match) return null;
     this.expire();
-    // Nothing waits in this conversation: "yes 1530" is an ordinary message
+    // Nothing waits in this conversation: "yes 1530" is an ordinary message, unless it is a code that just ran out
     const here = [...this.waiting.values()].filter(item => item.conversation === conversation);
-    if (!here.length) return null;
+    if (!here.length) {
+      const late = this.expired.find(item => item.conversation === conversation && item.code === match[1]);
+      return late ? 'That code has run out, so nothing was done. Ask again if you still want it.' : null;
+    }
     const item = here.find(candidate => candidate.code === match[1]);
     if (!item) {
       for (const open of here) open.wrong += 1;
@@ -115,10 +120,18 @@ export class Approvals {
     const item = this.waiting.get(code);
     if (!item) return;
     this.waiting.delete(code);
+    // A code that ran out (not one he answered) is remembered for a while
+    if (!approved && item.until <= this.now()) {
+      this.expired = [...this.expired, { conversation: item.conversation, code, at: this.now() }].slice(-20);
+    }
     item.resolve(approved);
   }
 
   private expire(): void {
-    for (const item of [...this.waiting.values()]) if (item.until <= this.now()) this.settle(item.code, false);
+    for (const item of [...this.waiting.values()]) {
+      if (item.until > this.now()) continue;
+      this.settle(item.code, false);
+    }
+    this.expired = this.expired.filter(item => this.now() - item.at < APPROVAL_MS);
   }
 }

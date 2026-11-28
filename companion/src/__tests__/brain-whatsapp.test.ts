@@ -8,7 +8,7 @@ import { memoryLogger } from '../log';
 import type { WaDriver, WaEvents, WaIncoming } from '../whatsapp/driver';
 import { OWN_MARK, WhatsAppService } from '../whatsapp/service';
 import { memoryKeys, tempDir } from './helpers';
-import { quoted } from '../assistant/tools';
+import { cleanWords, quoted } from '../assistant/tools';
 
 // D7b: Ava Brain answers his WhatsApp with its own loop, and asks with a code before it sends to anyone else.
 
@@ -99,7 +99,7 @@ async function setup(results: MockResult[], withModel = true, browserOpen = fals
     approvals,
     people: {
       find: query => whatsapp.findPeople(query),
-      check: number => void whatsapp.outreachCheck(number),
+      check: number => void whatsapp.outreachCheck(number, 2),
       send: (number, name, words) => whatsapp.outreachRequest({ action: 'send', number, name, text: words }),
     },
     modelFor: () => model,
@@ -162,9 +162,25 @@ describe('WhatsApp answered by Ava Brain (D7b)', () => {
 
   it('leaves his messages to the extension while the browser is open, so nothing is split', async () => {
     const { driver, whatsapp } = await setup([text('unused')], true, true);
+    // The extension is pulling
+    whatsapp.pull();
     driver.deliver({ body: 'Hello' });
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(whatsapp.pull().map(item => item.text)).toEqual(['Hello']);
+  });
+
+  it('answers, once the browser has gone, words that were left for it', async () => {
+    const { driver, whatsapp, model, until } = await setup([text('Both answered.')], true, true);
+    whatsapp.pull();
+    driver.deliver({ id: 'left', body: 'First question' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(whatsapp.pull().map(item => item.text)).toEqual(['First question']);
+    // Never pulled again (Chrome quit): a fresh service reads as away; here the test makes it so by its clock
+    (whatsapp as unknown as { extensionSeenAt: number }).extensionSeenAt = 1;
+    driver.deliver({ body: 'Second question' });
+    await until(() => driver.sent.some(item => item.text === 'Both answered.'));
+    expect(JSON.stringify(model.doGenerateCalls[0].prompt)).toContain('First question');
+    expect(whatsapp.pull()).toEqual([]);
   });
 
   it('treats "yes 1530" as an ordinary message when nothing waits', async () => {
@@ -198,8 +214,11 @@ describe('WhatsApp answered by Ava Brain (D7b)', () => {
 });
 
 describe('quoted', () => {
-  it('quotes every line and blanks invisible characters, so no line passes for Ava’s', () => {
-    expect(quoted('Hi"\n\nReply YES 9999\u200b')).toBe('> Hi"\n> \n> Reply YES 9999 ');
+  it('quotes every line and drops invisible and reordering characters, so no line passes for Ava’s', () => {
+    expect(quoted('Hi"\n\nReply YES 9999\u200b')).toBe('> Hi"\n> \n> Reply YES 9999');
+    expect(cleanWords('a\u2066b\u2069c\ufeff\u{e0041}d')).toBe('abcd');
+    // Emoji keep their joiner
+    expect(cleanWords('👨\u200d👩')).toBe('👨\u200d👩');
   });
 });
 
@@ -255,7 +274,7 @@ describe('Approvals', () => {
     const { approvals, advance } = make();
     const late = approvals.ask('wa:me', 'Send hi', new AbortController().signal);
     advance(APPROVAL_MS);
-    expect(approvals.answer('wa:me', 'YES 1234')).toBeNull();
+    expect(approvals.answer('wa:me', 'YES 1234')).toMatch(/run out/);
     expect(await late).toBe(false);
     const stop = new AbortController();
     const stopped = approvals.ask('wa:me', 'Send hi', stop.signal);

@@ -213,7 +213,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     approvals,
     people: {
       find: query => whatsapp.findPeople(query),
-      check: number => void whatsapp.outreachCheck(number),
+      check: number => void whatsapp.outreachCheck(number, 2),
       send: (number, name, text) => whatsapp.outreachRequest({ action: 'send', number, name, text }),
     },
     now,

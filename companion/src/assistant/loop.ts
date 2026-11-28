@@ -217,6 +217,8 @@ export class Assistant {
           at: this.now(),
           tainted: state.tainted,
         });
+        // He hears what was done, not only that it stopped
+        fail('timeout', `${plainTurnError(error)} Before it stopped: ${state.sent.join('; ')}`.slice(0, 600));
       }
       throw error;
     }
