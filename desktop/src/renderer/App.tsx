@@ -1,11 +1,13 @@
 import { stepTextScale, THEME_CHOICES } from '@appearance';
 import type { AppearanceSettingsConfig, Density } from '@appearance';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { KeysView } from '@protocol';
+import type { DesktopAgentsView, KeysView } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { addSent, applyReplies, emptyChat, markFailed, newChatId, restoreChat } from './chat';
 import type { ChatLine, ChatState } from './chat';
+import { Agents } from './Agents';
+import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
 
 declare global {
@@ -20,6 +22,9 @@ const STATUS_MS = 5000;
 // The Keys view reads often while shown (an agent waits on him), and slowly for the tab's count otherwise
 const KEYS_SHOWN_MS = 2000;
 const KEYS_HIDDEN_MS = 5000;
+// The Agents screen: often while shown, slowly for the tab's count otherwise
+const AGENTS_SHOWN_MS = 3000;
+const AGENTS_HIDDEN_MS = 10_000;
 
 const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
   dark: 'Dark',
@@ -125,7 +130,8 @@ export function App() {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
-  const [tab, setTab] = useState<'chat' | 'keys'>('chat');
+  const [tab, setTab] = useState<'chat' | 'keys' | 'agents'>('chat');
+  const [agents, setAgents] = useState<DesktopAgentsView | null>(null);
   const [keys, setKeys] = useState<KeysView | null>(null);
   const [now, setNow] = useState(Date.now());
   const chatRef = useRef(chat);
@@ -174,6 +180,21 @@ export function App() {
   }, [tab, readKeys]);
   const waiting = keys?.asks.length ?? 0;
 
+  // The Agents screen (#38)
+  const readAgents = useCallback(() => {
+    if (document.visibilityState !== 'visible') return;
+    void window.ava.agents().then(view => {
+      setAgents(view);
+      setNow(Date.now());
+    });
+  }, []);
+  useEffect(() => {
+    readAgents();
+    const timer = setInterval(readAgents, tab === 'agents' ? AGENTS_SHOWN_MS : AGENTS_HIDDEN_MS);
+    return () => clearInterval(timer);
+  }, [tab, readAgents]);
+  const agentsWaiting = waitingFirst(agents?.snapshot?.agents ?? []).length;
+
   // Answers: from now on when the window opens, then every second and a half
   useEffect(() => {
     let stopped = false;
@@ -200,11 +221,11 @@ export function App() {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [chat.chatId, chat.lines]);
 
-  const send = async () => {
-    const text = draft.trim();
+  const send = async (words?: string) => {
+    const text = (words ?? draft).trim();
     if (!text) return;
     const id = `m${Date.now()}`;
-    setDraft('');
+    if (words === undefined) setDraft('');
     setChat(current => addSent(current, text, Date.now(), id));
     const result = await window.ava.send(chatRef.current.chatId, text);
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
@@ -231,6 +252,14 @@ export function App() {
               </span>
             ) : null}
           </button>
+          <button type="button" aria-pressed={tab === 'agents'} onClick={() => setTab('agents')}>
+            Agents
+            {agentsWaiting ? (
+              <span className="badge" aria-label={`${agentsWaiting} waiting for you`}>
+                {agentsWaiting}
+              </span>
+            ) : null}
+          </button>
         </nav>
         <div className="chips">
           <StatusChips brain={brain} />
@@ -242,6 +271,17 @@ export function App() {
       </header>
 
       {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
+      {tab === 'agents' ? (
+        <Agents
+          view={agents}
+          now={now}
+          onChanged={readAgents}
+          onDescribe={words => {
+            setTab('chat');
+            void send(describeRequest(words));
+          }}
+        />
+      ) : null}
       <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
         {chat.lines.length === 0 ? (
           <div className="empty">

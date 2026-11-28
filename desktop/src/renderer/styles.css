@@ -361,3 +361,176 @@ button:disabled {
   gap: 6px;
   align-items: center;
 }
+
+/* The Agents screen (#38) */
+.agents {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+}
+.agents h2 {
+  font-size: 0.95em;
+  margin: 0 0 8px;
+  opacity: 0.8;
+}
+.agents h4 {
+  font-size: 0.85em;
+  margin: 14px 0 6px;
+  opacity: 0.7;
+}
+.agents .muted {
+  color: var(--color-muted-foreground);
+}
+.chip-live .dot {
+  background: rgb(var(--call-rgb));
+}
+.chip-muted {
+  opacity: 0.75;
+}
+.describe label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.describe .row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.describe textarea {
+  flex: 1;
+  resize: vertical;
+}
+.describe p {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.split {
+  display: grid;
+  grid-template-columns: minmax(280px, 2fr) minmax(320px, 3fr);
+  gap: 24px;
+  align-items: start;
+}
+@media (max-width: 760px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+}
+.members {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.member {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-card);
+}
+.member[aria-pressed='true'] {
+  border-color: rgb(var(--primary-rgb) / 0.7);
+}
+.member .who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.member .who .muted {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.avatar {
+  font-size: 1.4em;
+  line-height: 1;
+}
+.plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.detail {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--color-card);
+}
+.detail > header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+}
+.detail h3 {
+  margin: 0;
+}
+.detail header p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+.facts dt {
+  color: var(--color-muted-foreground);
+}
+.facts dd {
+  margin: 0;
+}
+.instructions {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.memory {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.pick {
+  padding: 24px 0;
+}

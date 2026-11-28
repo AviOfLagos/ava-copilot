@@ -9,8 +9,10 @@ import {
   desktopReplySchema,
   desktopStatusSchema,
   keysViewReplySchema,
+  desktopAgentsViewReplySchema,
+  desktopAgentCommandReplySchema,
 } from '@protocol';
-import type { DesktopReply, DesktopStatus } from '@protocol';
+import type { DesktopAgentCommandRequest, DesktopReply, DesktopStatus } from '@protocol';
 import { z } from 'zod';
 
 /**
@@ -59,6 +61,8 @@ export interface BrainClientDeps {
   newRequestId?: () => string;
 }
 
+export type AgentClick = Omit<DesktopAgentCommandRequest, 'requestId'>;
+
 export class BrainClient {
   private token: string | null = null;
   private readonly fetch: typeof fetch;
@@ -101,6 +105,19 @@ export class BrainClient {
 
   keysAgent(name: string, off: boolean) {
     return this.call(DESKTOP_ROUTES.keysAgent, { requestId: this.newRequestId(), name, off }, okSchema);
+  }
+
+  /** The Agents screen (#38): the extension's agents as it last sent them, and how his last clicks went. */
+  agents() {
+    return this.call(DESKTOP_ROUTES.agents, {}, desktopAgentsViewReplySchema);
+  }
+
+  agentCommand(command: AgentClick) {
+    return this.call(
+      DESKTOP_ROUTES.agentsCommand,
+      { requestId: this.newRequestId(), ...command },
+      desktopAgentCommandReplySchema,
+    );
   }
 
   private async call<S extends z.ZodType>(path: string, body: unknown, schema: S, again = true): Promise<z.infer<S>> {

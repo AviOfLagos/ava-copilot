@@ -53,6 +53,7 @@ import {
   WHATSAPP_ROUTES,
   DESKTOP_ROUTES,
   desktopInboxReplySchema,
+  desktopAgentsPushReplySchema,
   whatsappInboxReplySchema,
   whatsappMediaReplySchema,
   whatsappSendReplySchema,
@@ -79,6 +80,8 @@ import type {
   WhatsAppJoinCodesRequest,
   ArtifactCreateRequest,
   DesktopReplyRequest,
+  DesktopAgentResult,
+  DesktopAgentsSnapshot,
   BackupBeginRequest,
   RecordingBeginRequest,
   GhRequest,
@@ -798,6 +801,29 @@ export class CompanionClient {
   }
 
   /** "Working", an answer, a wait for a click or an error, for the desktop app's window. */
+  /** The agents, for the desktop app's Agents screen (#38); his clicks from the window come back. */
+  desktopAgentsPush(snapshot: DesktopAgentsSnapshot) {
+    return this.call({
+      method: 'POST',
+      path: DESKTOP_ROUTES.agentsPush,
+      body: { snapshot },
+      schema: desktopAgentsPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** How each of his clicks went. */
+  desktopAgentsDone(results: DesktopAgentResult[]) {
+    return this.call({
+      method: 'POST',
+      path: DESKTOP_ROUTES.agentsDone,
+      body: { results },
+      schema: okReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
   desktopReply(request: DesktopReplyRequest) {
     return this.call({
       method: 'POST',

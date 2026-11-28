@@ -1,5 +1,5 @@
 import type { AppearanceSettingsConfig } from '@appearance';
-import type { DesktopReply, KeysView } from '@protocol';
+import type { DesktopAgentCommandRequest, DesktopAgentsView, DesktopReply, KeysView } from '@protocol';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
 
@@ -30,6 +30,12 @@ export interface AvaBridge {
   keys: () => Promise<KeysView | null>;
   keysAnswer: (id: string, answer: 'done' | 'cant') => Promise<{ ok: boolean; message?: string }>;
   keysAgent: (name: string, off: boolean) => Promise<{ ok: boolean; message?: string }>;
+  // The Agents screen (#38): null while Ava Brain cannot be asked
+  agents: () => Promise<DesktopAgentsView | null>;
+  // His click; `id` is the click's, to find how it went in the next read
+  agentCommand: (
+    command: Omit<DesktopAgentCommandRequest, 'requestId'>,
+  ) => Promise<{ ok: boolean; id?: string; message?: string }>;
 }
 
 export const IPC = {
@@ -44,4 +50,6 @@ export const IPC = {
   keys: 'ava:keys',
   keysAnswer: 'ava:keys-answer',
   keysAgent: 'ava:keys-agent',
+  agents: 'ava:agents',
+  agentCommand: 'ava:agent-command',
 } as const;

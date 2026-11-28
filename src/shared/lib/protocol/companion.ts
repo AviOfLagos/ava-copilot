@@ -1920,6 +1920,12 @@ export const DESKTOP_ROUTES = {
   keys: '/desktop/v1/keys',
   keysAnswer: '/desktop/v1/keys/answer',
   keysAgent: '/desktop/v1/keys/agent',
+  // The Agents screen (#38): the extension's agents as it last sent them, and his clicks on them
+  agents: '/desktop/v1/agents',
+  agentsCommand: '/desktop/v1/agents/command',
+  // The extension: sends the agents and takes his clicks in one call, then says how each went
+  agentsPush: '/v1/desktop/agents',
+  agentsDone: '/v1/desktop/agents/done',
 } as const;
 
 // The file in Ava Brain's data folder that holds the desktop token
@@ -2102,3 +2108,102 @@ export const keysAgentRequestSchema = z.object({
   name: keysAgentNameSchema,
   off: z.boolean(),
 });
+
+// ── The Agents screen in the desktop app (#38) ─────────────────────────────────────────────────────────────────────
+// The extension owns the agents (its database); it sends Ava Brain a picture of them every few seconds, Ava Brain
+// keeps the newest in memory for the window, and his clicks in the window wait in Ava Brain until the extension takes
+// them. Nothing here is written to disk.
+
+export const DESKTOP_AGENTS_MAX = 60;
+// The window says "open your browser" when the picture is older than this
+export const DESKTOP_AGENTS_FRESH_MS = 20_000;
+const line = (max: number) => z.string().max(max);
+
+export const DESKTOP_AGENT_STATES = ['draft', 'paused', 'running', 'waiting', 'idle'] as const;
+export const desktopAgentSchema = z.object({
+  id: line(100),
+  name: line(60),
+  avatar: line(8),
+  state: z.enum(DESKTOP_AGENT_STATES),
+  pausedReason: line(200).nullable(),
+  // What it is for, in a line, and the areas Ava hands it work in
+  charter: line(200).nullable(),
+  owns: z.array(line(40)).max(6),
+  workspace: line(80).nullable(),
+  // A lead coordinates the others in its workspace
+  lead: z.boolean(),
+  instructions: line(4000),
+  // When it wakes: the next scheduled time, or what wakes it
+  nextRunAt: z.number().nullable(),
+  wakesOn: line(200),
+  lastRun: z.object({ at: z.number(), status: line(40), costUsd: z.number(), error: line(300).nullable() }).nullable(),
+  // What waits on him: a step in a run, or a change to apply
+  waiting: line(200).nullable(),
+  changeWaiting: z.boolean(),
+  // The words a draft was made from
+  request: line(2000).nullable(),
+  // Another agent already owns one of its areas (only checked for drafts and paused agents)
+  clash: z.object({ area: line(40), ownerId: line(100), owner: line(60) }).nullable(),
+  personality: z.object({ name: line(40), icon: line(8) }).nullable(),
+  voice: line(200).nullable(),
+  memory: z.object({ count: z.number().int().nonnegative(), recent: z.array(line(200)).max(5) }),
+  publishes: z.array(line(64)).max(10),
+  subscribes: z.array(line(64)).max(10),
+  spentTodayUsd: z.number(),
+});
+export type DesktopAgent = z.infer<typeof desktopAgentSchema>;
+
+export const desktopAgentsSnapshotSchema = z.object({
+  agents: z.array(desktopAgentSchema).max(DESKTOP_AGENTS_MAX),
+  // What every agent can read
+  teamMemory: z.object({ count: z.number().int().nonnegative(), recent: z.array(line(200)).max(5) }),
+});
+export type DesktopAgentsSnapshot = z.infer<typeof desktopAgentsSnapshotSchema>;
+
+export const DESKTOP_AGENT_COMMANDS = ['pause', 'resume', 'run', 'confirm', 'discard', 'drop_area', 'edit'] as const;
+export const desktopAgentCommandRequestSchema = z.object({
+  requestId: requestIdSchema,
+  kind: z.enum(DESKTOP_AGENT_COMMANDS),
+  agentId: line(100).min(1),
+  // drop_area: the area to give up
+  area: line(40).optional(),
+  // edit: the fields changed by hand (the extension checks the whole profile again)
+  fields: z
+    .object({ name: line(60).min(1), charter: line(200).nullable(), instructions: line(4000).min(1) })
+    .partial()
+    .strict()
+    .optional(),
+});
+export type DesktopAgentCommandRequest = z.infer<typeof desktopAgentCommandRequestSchema>;
+export const desktopAgentCommandSchema = desktopAgentCommandRequestSchema
+  .omit({ requestId: true })
+  .extend({ id: z.string().regex(/^ac_[A-Za-z0-9_-]{8,40}$/), at: z.number() });
+export type DesktopAgentCommand = z.infer<typeof desktopAgentCommandSchema>;
+
+export const desktopAgentResultSchema = z.object({
+  id: z.string().min(1).max(60),
+  ok: z.boolean(),
+  message: line(300).nullable(),
+});
+export type DesktopAgentResult = z.infer<typeof desktopAgentResultSchema>;
+
+export const desktopAgentsPushRequestSchema = z.object({ snapshot: desktopAgentsSnapshotSchema });
+export const desktopAgentsPushReplySchema = z.object({
+  ok: z.literal(true),
+  commands: z.array(desktopAgentCommandSchema),
+  // The window read the Agents screen lately: the extension sends often only then
+  watched: z.boolean(),
+});
+export const desktopAgentsDoneRequestSchema = z.object({ results: z.array(desktopAgentResultSchema).max(50) });
+
+export const desktopAgentsViewReplySchema = z.object({
+  ok: z.literal(true),
+  snapshot: desktopAgentsSnapshotSchema.nullable(),
+  // When the extension last sent it (0: never since Ava Brain started)
+  at: z.number(),
+  // His clicks not yet taken, and how the last ones went
+  pending: z.array(z.string()),
+  results: z.array(desktopAgentResultSchema),
+});
+export type DesktopAgentsView = z.infer<typeof desktopAgentsViewReplySchema>;
+export const desktopAgentCommandReplySchema = z.object({ ok: z.literal(true), id: z.string() });
