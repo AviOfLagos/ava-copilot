@@ -93,3 +93,20 @@ Every phase ships with a short screen demo.
 
 D2's WhatsApp work lives in Ava Brain (`companion/src/whatsapp`) and the extension's bridge
 (`src/background/whatsapp-remote`) until D7 moves the bridge into the app; the app shows and sets it.
+
+## 6. The Agents screen (D6, #38)
+
+The agents stay in the extension (its database runs them) until D7. So:
+
+- The extension sends Ava Brain a picture of them (`src/background/desktop-remote/agents.ts`, `buildAgentsSnapshot`):
+  state, last and next run, what waits for Avi, the areas each owns and any clash, personality and voice, and the
+  newest titles of its own and the team's memory. Every 4 seconds while the window shows the screen, every 20
+  otherwise. Ava Brain keeps only the newest, in memory (`companion/src/desktop/agents.ts`).
+- His clicks in the window (pause, resume, run now, keep or discard a draft, apply a change, leave an area to its
+  owner, a hand edit of name, line and instructions) wait in Ava Brain until the extension takes them, and run there
+  with the same service calls, and the same checks, as the panel's buttons. A click the browser has not taken in 10
+  minutes is dropped and says so.
+- A new agent starts from his words: the screen sends them to Ava in the chat, `create_agent` drafts it, and the draft
+  shows on the screen to keep or discard. The editor is the second step.
+- The team is drawn as a structure: the lead, the agents that own an area (Ava hands them work in it), the ones that
+  work when woken, and who hands work to whom (one agent posts a topic another listens for).

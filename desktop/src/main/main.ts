@@ -5,7 +5,7 @@ import { IPC } from '../shared/ipc';
 import type { BrainView } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation } from './brain';
-import { checkText, isAgentName, isChatId, isKeysAskId } from './validate';
+import { checkAgentClick, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -89,6 +89,24 @@ function registerIpc(): void {
   ipcMain.handle(IPC.keysAgent, async (_event, name: unknown, off: unknown) => {
     if (!isAgentName(name) || typeof off !== 'boolean') return { ok: false, message: 'Not an agent.' };
     return outcome(() => brain.keysAgent(name, off));
+  });
+  // The Agents screen (#38)
+  ipcMain.handle(IPC.agents, async () => {
+    try {
+      return await brain.agents();
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle(IPC.agentCommand, async (_event, command: unknown) => {
+    const click = checkAgentClick(command);
+    if (!click) return { ok: false, message: 'Not a click Ava knows.' };
+    try {
+      const reply = await brain.agentCommand(click);
+      return { ok: true, id: reply.id };
+    } catch (error) {
+      return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not take it.' };
+    }
   });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
 }

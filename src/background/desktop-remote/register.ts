@@ -1,6 +1,6 @@
 // The Ava desktop app's chat, relayed through Ava Brain (docs/desktop-app.md, D1): the poll, the chat hook.
-import { db, threadStore } from '@extension/storage';
-import type { ThreadRecord } from '@extension/storage';
+import { db, localDay, personalityStore, threadStore, workspaceStore } from '@extension/storage';
+import type { AgentTaskState, KnowledgeItem, RunRecord, ThreadRecord } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { toAppError } from '@extension/shared';
@@ -9,6 +9,11 @@ import { companionClient } from '../companion/client';
 import { brainSettingsStore } from '../companion/state';
 import { createLogger } from '../log';
 import { services } from '../registry/services';
+import { itemScope } from '../kb/scope';
+import { agentService } from '../agents/instance';
+import { waitsFor } from '../agents/service';
+import { allPersonalities } from '@extension/storage';
+import { AgentsRelay, buildAgentsSnapshot } from './agents';
 import { DEFAULT_DESKTOP_REMOTE_STATE, DesktopBridge } from './bridge';
 import type { DesktopRemoteState } from './bridge';
 
@@ -48,6 +53,81 @@ export const desktopBridge = new DesktopBridge({
   warn: (message, error) => logger.warning(message, toAppError(error).kind),
 });
 
+// The Agents screen of the desktop app (#38): the picture of the agents, and his clicks from the window
+const RECENT_RUNS_MS = 14 * 86_400_000;
+async function agentsSnapshot() {
+  const agents = await db.agents.toArray();
+  const openRuns = await db.runs.where('status').anyOf('queued', 'running', 'waiting_user').toArray();
+  // Read by index, never every run or usage event ever: the newest ended run of the last two weeks, today's usage
+  const lastRuns = new Map<string, RunRecord>();
+  const recent = await db.runs
+    .where('startedAt')
+    .above(Date.now() - RECENT_RUNS_MS)
+    .filter(run => run.kind === 'agent' && run.endedAt !== null)
+    .toArray();
+  for (const run of recent) {
+    const best = run.agentId ? lastRuns.get(run.agentId) : undefined;
+    if (run.agentId && (!best || run.startedAt > best.startedAt)) lastRuns.set(run.agentId, run);
+  }
+  const spentToday = new Map<string, number>();
+  for (const event of await db.usageEvents.where('day').equals(localDay()).toArray()) {
+    if (event.agentId) spentToday.set(event.agentId, (spentToday.get(event.agentId) ?? 0) + (event.costUsd ?? 0));
+  }
+  const waits = new Map<string, string>();
+  for (const run of openRuns.filter(item => item.status === 'waiting_user')) {
+    const steps = await db.runSteps.where('runId').equals(run.id).toArray();
+    const threadId = steps.map(step => (step.state as Partial<AgentTaskState> | undefined)?.threadId).find(Boolean);
+    const thread = threadId ? await threadStore.get(threadId).catch(() => undefined) : undefined;
+    if (thread) waits.set(run.id, waitsFor(thread.pendingRequest));
+  }
+  // Memory: each agent's own items by index, and only the newest team items (the count is counted, not loaded)
+  const kbItems: KnowledgeItem[] = [];
+  for (const agent of agents) {
+    kbItems.push(...((await db.kbItems.where('agentId').equals(agent.id).toArray()) as KnowledgeItem[]));
+  }
+  const isTeam = (item: KnowledgeItem) => itemScope(item) === 'team';
+  kbItems.push(
+    ...((await db.kbItems.orderBy('sourceDate').reverse().filter(isTeam).limit(5).toArray()) as KnowledgeItem[]),
+  );
+  const teamCount = await db.kbItems.filter(isTeam).count();
+  const workspaces = new Map((await workspaceStore.list()).map(item => [item.id, item.name]));
+  const personalities = new Map(
+    allPersonalities(await personalityStore.getState()).map(item => [item.id, { name: item.name, icon: item.icon }]),
+  );
+  return buildAgentsSnapshot({
+    agents,
+    openRuns,
+    lastRuns,
+    jobs: await db.jobs.where('status').equals('scheduled').toArray(),
+    waits,
+    kbItems,
+    teamCount,
+    workspaces,
+    personalities,
+    spentToday,
+  });
+}
+
+const agentsRelay = new AgentsRelay({
+  snapshot: agentsSnapshot,
+  push: snapshot => companionClient.desktopAgentsPush(snapshot),
+  done: async results => {
+    await companionClient.desktopAgentsDone(results);
+  },
+  now: Date.now,
+  // The same calls as the panel's buttons: his own click, in the app's window
+  clicks: {
+    setEnabled: (id, enabled) => agentService.setEnabled(id, enabled),
+    run: id =>
+      agentService.requestRun(id, { trigger: { type: 'manual', detail: 'desktop' }, attended: true, tainted: false }),
+    confirm: id => agentService.confirm(id),
+    discard: id => agentService.discard(id),
+    update: (id, fields) => agentService.update(id, fields),
+    saveDraft: args => agentService.saveDraft(args),
+    get: id => db.agents.get(id),
+  },
+});
+
 async function tick(): Promise<void> {
   if (!(await brainSettingsStore.getSettings()).paired) return;
   await desktopBridge.poll().catch(error => {
@@ -55,6 +135,12 @@ async function tick(): Promise<void> {
     // Ava Brain closed, or an older Ava Brain without the desktop routes: the next tick tries again
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`Desktop poll failed (${appError.kind})`);
+    }
+  });
+  await agentsRelay.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Desktop agents failed (${appError.kind})`);
     }
   });
 }

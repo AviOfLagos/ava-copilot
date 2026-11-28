@@ -42,6 +42,7 @@ import { MacWorkflows } from './workflows/service';
 import { traceRoutes } from './traces/routes';
 import { TraceStore } from './traces/store';
 import { DesktopChannel } from './desktop/channel';
+import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
@@ -179,6 +180,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...traceRoutes({ traces }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now }));
+  server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
     ...brainRoutes({

@@ -1,4 +1,5 @@
-import { DESKTOP_TEXT_MAX, desktopChatIdSchema } from '@protocol';
+import { DESKTOP_TEXT_MAX, desktopAgentCommandRequestSchema, desktopChatIdSchema } from '@protocol';
+import type { DesktopAgentCommandRequest } from '@protocol';
 
 /** What the window sends is checked here too: the main process trusts nothing from a page. */
 export function isChatId(value: unknown): value is string {
@@ -19,3 +20,9 @@ export const isKeysAskId = (value: unknown): value is string =>
 /** An agent's name as Ava Keys cleans it (lower case, digits, . _ -). */
 export const isAgentName = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-z0-9._-]{1,24}$/.test(value);
+
+/** His click on the Agents screen, as Ava Brain takes it (without the request id, added in main), or null. */
+export function checkAgentClick(value: unknown): Omit<DesktopAgentCommandRequest, 'requestId'> | null {
+  const parsed = desktopAgentCommandRequestSchema.omit({ requestId: true }).strict().safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
