@@ -136,10 +136,13 @@ export class AgentRunner {
     const now = this.now();
     // No model: the extension runs these schedules (nothing is held), so their times pass here without a run
     if (!this.deps.assistant.ready()) {
+      // A time the extension left to Ava Brain (before its hold ran out) waits for the model instead
+      const heldUntil = this.deps.store.lastSyncAt() + BRAIN_AGENTS_HOLD_MS;
       for (const agent of this.deps.store.list()) {
         agent.schedules.forEach((schedule, idx) => {
           const kept = this.deps.store.next(agent.id, idx);
-          if (!kept || kept.cron !== schedule.cron || kept.nextAt === null || kept.nextAt <= now) {
+          const leftHere = kept && kept.nextAt !== null && kept.nextAt <= now && kept.nextAt < heldUntil;
+          if (!kept || kept.cron !== schedule.cron || kept.nextAt === null || (kept.nextAt <= now && !leftHere)) {
             this.deps.store.setNext(agent.id, idx, schedule.cron, this.nextAfter(schedule, now));
           }
         });

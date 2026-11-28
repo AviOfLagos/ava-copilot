@@ -251,6 +251,8 @@ when asked about them. With Chrome open, nothing he uses today stops working.
   schedule firing in the extension asks Ava Brain fresh first and leaves the run to it when it holds the agent or
   already ran that time; after 3 minutes without an answer (Ava Brain closed) they run in the extension
   again, as before. Pages, Inbox items, topics and meetings still wake agents in the extension.
+- Known edges: if Ava Brain stops between syncs, a time in the next 3 minutes runs nowhere unless Ava Brain is back
+  within two hours; if the extension cannot reach a running Ava Brain for over 3 minutes, both may run one time.
 - Not yet: making and changing agents in Ava Brain (the extension stays the editor until D6), cost caps per agent in
   Ava Brain (it keeps runs a day and steps, not dollars), agents sending WhatsApp messages, and the agents' memory.
 
