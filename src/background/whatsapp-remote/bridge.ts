@@ -59,6 +59,8 @@ export interface BridgeDeps {
   transcribe: (base64: string, mediaType: string) => Promise<string>;
   // Makes a photo from WhatsApp into a chat attachment; throws when it is not a picture a chat takes
   toAttachment: (photo: { base64: string; mediaType: string; size: number }) => Promise<MessageAttachment>;
+  // The chat read something not his own words (a photo, a document, a link preview): no rule answers for it after
+  markOutside?: (threadId: string, reason: string) => Promise<void>;
   // Keeps a document's text in the knowledge base, in the chat's workspace
   saveDocument: (doc: {
     sourceId: string;
@@ -389,6 +391,8 @@ export class WhatsAppBridge {
     }
     const recent = await this.recentDocuments(messages);
     if (parts.length && recent) context.push(recent);
+    // His typed and spoken words are his; a photo, a document's text or a page's preview may say anything
+    if (attachments.length || context.length) await this.deps.markOutside?.(thread.id, 'whatsapp attachment');
     return { text: parts.join('\n\n'), attachments, context: context.join('\n\n') };
   }
 

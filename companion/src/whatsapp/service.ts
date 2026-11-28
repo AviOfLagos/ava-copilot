@@ -30,10 +30,13 @@ import type {
   WhatsAppGroupMessage,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
+  WhatsAppContact,
   WhatsAppGuest,
   WhatsAppGuestMessage,
   WhatsAppGuestReplyRequest,
   WhatsAppGuestsRequest,
+  WhatsAppOutreachMessage,
+  WhatsAppOutreachRequest,
   WhatsAppJoinCode,
   WhatsAppJoinCodesRequest,
   WhatsAppPcFile,
@@ -52,6 +55,7 @@ import { documentText } from './documents';
 import { PcFiles } from './files';
 import { Guests } from './guests';
 import { GroupBook } from './groups';
+import { Outreach } from './outreach';
 import type { PendingFile } from './files';
 import { numberOfJid } from './driver';
 import type { WaAccount, WaDriver, WaDriverFactory, WaIncoming, WaQuote, WaRef } from './driver';
@@ -127,6 +131,8 @@ export const firstFromFolderText = (name: string, folder: string, code: string) 
 export const FILE_DECLINED_TEXT = 'OK, not sent.';
 export const GUEST_WELCOME_TEXT =
   "Hi, I'm Ava. You can ask me things here and I'll answer in words. I can't do anything else for you from this chat.";
+export const stoppedText = (name: string) =>
+  `${name} asked Ava to stop writing to them, so she will not message them again.`;
 export const guestJoinedText = (name: string) =>
   `"${name}" (the name they gave WhatsApp) joined as a guest with one of your join codes. They can chat with me, nothing more. Pause or remove them in the WhatsApp settings.`;
 
@@ -347,6 +353,7 @@ export class WhatsAppService {
   private files: PcFiles | null = null;
   private guests: Guests | null = null;
   private groups: GroupBook | null = null;
+  private outreach: Outreach | null = null;
 
   constructor(private readonly deps: WhatsAppServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -367,6 +374,7 @@ export class WhatsAppService {
     this.files = new PcFiles(this.dir, this.now, this.deps.home);
     this.guests = new Guests(this.dir, this.now);
     this.groups = new GroupBook(this.dir, this.now);
+    this.outreach = new Outreach(this.dir, this.now);
     try {
       if (existsSync(this.file)) this.saved = { ...EMPTY, ...JSON.parse(readFileSync(this.file, 'utf8')) };
     } catch {
@@ -490,6 +498,9 @@ export class WhatsAppService {
         groupMembers: update => {
           if (current()) this.groups?.memberChange(update.chatId, update.action, update.count);
         },
+        contacts: contacts => {
+          if (current()) this.outreach?.learn(contacts);
+        },
         message: message => {
           if (!current()) return;
           void this.onMessage(message).catch(error =>
@@ -520,6 +531,9 @@ export class WhatsAppService {
     rmSync(this.mediaDir, { recursive: true, force: true });
     this.saved = { ...EMPTY };
     this.save();
+    this.guests?.clear();
+    this.groups?.clear();
+    this.outreach?.clear();
     this.qr = null;
     this.readyAt = null;
     this.setState('not_linked', null);
@@ -819,6 +833,7 @@ export class WhatsAppService {
   async revise(request: Omit<WhatsAppReviseRequest, 'requestId'>): Promise<WhatsAppStatus> {
     const last = request.messageId ? this.saved.own.find(item => item.id === request.messageId) : this.saved.own.at(-1);
     if (!last) fail('not_found', request.messageId ? NOT_MINE_TEXT : NOTHING_TO_CHANGE_TEXT);
+    if (!this.isOwnerChat(last.chatId)) fail('forbidden', 'Ava only changes her messages to you.');
     const driver = this.ready(last.chatId);
     const ref: WaRef = { chatId: last.chatId, id: last.id, fromMe: true };
     const age = this.now() - last.at;
@@ -928,6 +943,7 @@ export class WhatsAppService {
       this.saved = { ...EMPTY };
       this.guests?.clear();
       this.groups?.clear();
+      this.outreach?.clear();
     }
     this.saved.linked = true;
     this.saved.number = number || null;
@@ -1003,6 +1019,17 @@ export class WhatsAppService {
     const guest = guests.of(message.chatId);
     if (guest) {
       guests.take(guest, message.id, message.body);
+      return;
+    }
+    // Someone Ava wrote to for him lately (#206): their words go to him, and "stop" means stop
+    const person = this.outreach?.relayOf(message.senderNumber ?? numberOfJid(message.chatId));
+    if (person) {
+      // On his own account their words are already in his WhatsApp: only a "stop" is kept, nothing relayed
+      const taken = this.outreach!.take(person, message.id, message.body, millisOf(message.at), {
+        relay: Boolean(this.saved.ownerNumber),
+      });
+      const owner = this.defaultChat();
+      if (taken === 'stop' && owner) await this.sendTo(owner, stoppedText(person.name)).catch(() => {});
       return;
     }
     if (message.forwarded) return;
@@ -1266,6 +1293,48 @@ export class WhatsAppService {
     await this.sendToGuest(chatId, request.text);
     guests.sent(request.guestId);
     return this.status();
+  }
+
+  private outreachBook(): Outreach {
+    if (!this.outreach) fail('unavailable', 'WhatsApp is still starting.');
+    return this.outreach;
+  }
+
+  /**
+   * Finding someone in his phonebook, and a message to them (#206). A send comes only after the extension's gate
+   * (his click, or a rule he made for that person): here it is held to who asked to stop, and to both hourly limits.
+   */
+  async outreachRequest(request: Omit<WhatsAppOutreachRequest, 'requestId'>): Promise<WhatsAppContact[]> {
+    const book = this.outreachBook();
+    if (request.action === 'find') return book.find(request.query ?? '');
+    const { number, text } = request;
+    if (!number || !text) fail('invalid', 'Say who to write to, and what.');
+    const chatId = cUs(number);
+    if (this.isOwnerChat(chatId) || number === this.saved.ownerNumber || number === this.saved.number) {
+      fail('invalid', 'That number is yours or Ava’s: there is no one else to write to.');
+    }
+    book.check(number);
+    const driver = this.driver;
+    if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
+    const recent = this.recentSends();
+    if (recent.length >= this.limit) {
+      fail('rate_limit', `Ava has sent ${this.limit} WhatsApp messages in the last hour.`, {
+        retryAfterMs: recent[0] + HOUR_MS - this.now(),
+      });
+    }
+    const body = bodyOf(text);
+    if (!body) fail('invalid', 'There is nothing to send.');
+    // Kind null: not one of her messages to him, so "change that" or "delete that" can never reach it
+    await this.deliver(chatId, null, () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
+    return [book.sent(number, request.name ?? `+${number}`)];
+  }
+
+  outreachPull(): WhatsAppOutreachMessage[] {
+    return this.outreach?.pull() ?? [];
+  }
+
+  outreachAck(ids: string[]): void {
+    this.outreach?.ack(ids);
   }
 
   /**

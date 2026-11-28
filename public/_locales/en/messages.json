@@ -13294,6 +13294,55 @@
   "wava_settings_groups_leave": {
     "message": "Leave the group"
   },
+  "wava_outreach_intent": {
+    "message": "Send a WhatsApp message"
+  },
+  "wava_outreach_to": {
+    "message": "To"
+  },
+  "wava_outreach_message": {
+    "message": "Message"
+  },
+  "wava_outreach_target": {
+    "message": "WhatsApp to $WHO$",
+    "placeholders": {
+      "who": {
+        "content": "$1",
+        "example": "Tunde (+2348012345678)"
+      }
+    }
+  },
+  "wava_outreach_rule": {
+    "message": "WhatsApp messages to $WHO$",
+    "placeholders": {
+      "who": {
+        "content": "$1",
+        "example": "Tunde (+2348012345678)"
+      }
+    }
+  },
+  "wava_outreach_sent": {
+    "message": "Sent to $NAME$ on WhatsApp",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Tunde"
+      }
+    }
+  },
+  "wava_outreach_replied": {
+    "message": "$NAME$ replied: $WHAT$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Tunde"
+      },
+      "what": {
+        "content": "$2",
+        "example": "“Fine, see you at 4”"
+      }
+    }
+  },
   "wava_settings_groups_you": {
     "message": "You"
   },

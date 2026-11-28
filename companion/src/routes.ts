@@ -52,6 +52,7 @@ import {
   whatsappGroupsRequestSchema,
   whatsappGroupReplyRequestSchema,
   whatsappGroupAdminRequestSchema,
+  whatsappOutreachRequestSchema,
   whatsappVoiceRequestSchema,
 } from '@protocol';
 import type { HealthReply, MacApp } from '@protocol';
@@ -887,6 +888,42 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body }) {
         const request = parse(whatsappGroupAdminRequestSchema, body);
         return json({ ok: true, ...(await deps.whatsapp.groupAdmin(request)) });
+      },
+    },
+    {
+      // Someone else, on his say-so (#206): the extension sends this only after his click or his rule for them
+      method: 'POST',
+      path: WHATSAPP_ROUTES.outreach,
+      name: 'whatsapp.outreach',
+      auth: 'api',
+      rate: 'run',
+      dedupe: true,
+      maxBodyBytes: 40_000,
+      async handler({ body }) {
+        const request = parse(whatsappOutreachRequestSchema, body);
+        return json({ ok: true, contacts: await deps.whatsapp.outreachRequest(request) });
+      },
+    },
+    {
+      // What they wrote back: for him, never answered by Ava
+      method: 'POST',
+      path: WHATSAPP_ROUTES.outreachInbox,
+      name: 'whatsapp.outreachInbox',
+      auth: 'api',
+      rate: 'read',
+      async handler() {
+        return json({ ok: true, messages: deps.whatsapp.outreachPull() });
+      },
+    },
+    {
+      method: 'POST',
+      path: WHATSAPP_ROUTES.outreachAck,
+      name: 'whatsapp.outreachAck',
+      auth: 'api',
+      rate: 'read',
+      async handler({ body }) {
+        deps.whatsapp.outreachAck(parse(whatsappAckRequestSchema, body).ids);
+        return json({ ok: true });
       },
     },
     {

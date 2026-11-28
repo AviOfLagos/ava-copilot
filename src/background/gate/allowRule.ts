@@ -23,13 +23,13 @@ export async function askOrAllowed(
   context: AgentContext,
   request: ConfirmRequest,
   candidate: RuleCandidate,
+  // A narrower policy than the default for when a rule may answer (one recipient: see ./taint)
+  mayAnswer: (context: AgentContext, kind: string) => Promise<boolean> = ruleMayAnswer,
 ): Promise<GateAnswer> {
   // A repeat of a step (do once) is the user's call every time, so no rule answers it and none is offered
   // A run that read content from outside gets no rule, answering or offered: the card still shows
   const mayKeep =
-    !request.repeat &&
-    canAllowAlways(candidate.kind, candidate.scope) &&
-    (await ruleMayAnswer(context, candidate.kind));
+    !request.repeat && canAllowAlways(candidate.kind, candidate.scope) && (await mayAnswer(context, candidate.kind));
   const rule = mayKeep ? await permissionRulesStore.find(candidate.kind, candidate.scope).catch(() => null) : null;
   if (rule) {
     await permissionRulesStore.used(rule.id).catch(() => undefined);

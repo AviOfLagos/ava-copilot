@@ -111,6 +111,8 @@ export interface WaEvents {
   message: (message: WaIncoming) => void;
   // People added to or leaving a group (#20): which group, how many, and which way (ids only, never kept)
   groupMembers?: (update: { chatId: string; count: number; action: 'add' | 'remove' | 'promote' | 'demote' }) => void;
+  // Names from the phonebook of the account linked (#206): the name saved for a number, never one people chose
+  contacts?: (contacts: { number: string; name: string }[]) => void;
 }
 
 export interface WaMember {
