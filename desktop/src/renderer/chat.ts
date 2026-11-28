@@ -88,6 +88,12 @@ export function applyReplies(state: ChatState, replies: DesktopReply[], restarte
           ]),
         };
         break;
+      case 'ask':
+        next = {
+          ...next,
+          lines: keep([...next.lines, { id, role: 'note', tone: 'hold', text: reply.text, at: reply.at }]),
+        };
+        break;
       case 'error':
         next = {
           ...next,

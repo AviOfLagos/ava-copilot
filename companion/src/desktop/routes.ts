@@ -31,7 +31,11 @@ export function desktopRoutes(deps: {
   startedAt: number;
   now: () => number;
   // Ava's own loop (D7a): when it is ready the window's words are answered here, browser open or not
-  assistant?: { ready(): boolean; answer(conversation: string, text: string): Promise<string> };
+  assistant?: {
+    ready(): boolean;
+    approve(conversation: string, text: string): string | null;
+    answer(conversation: string, text: string): Promise<string>;
+  };
 }): Route[] {
   const { channel } = deps;
   const answerHere = (chatId: string, text: string) => {
@@ -72,6 +76,12 @@ export function desktopRoutes(deps: {
       dedupe: true,
       async handler({ body }) {
         const request = parse(desktopSendRequestSchema, body);
+        // His "YES <code>" for a waiting send: settled here, not in line behind the turn that asked
+        const approval = deps.assistant?.approve(request.chatId, request.text) ?? null;
+        if (approval) {
+          channel.reply(request.chatId, 'answer', approval);
+          return json({ ok: true, id: `dm_here_${randomUUID()}`, browserOpen: channel.browserOpen() });
+        }
         if (deps.assistant?.ready()) {
           answerHere(request.chatId, request.text);
           return json({ ok: true, id: `dm_here_${randomUUID()}`, browserOpen: channel.browserOpen() });

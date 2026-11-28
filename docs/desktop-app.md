@@ -61,6 +61,12 @@ D7a is built (#214). Where things live:
 - The extension's side is `src/background/desktop-remote/hands.ts`. Each task becomes a chat with origin `desktop`,
   so `reviewAction` still asks in the panel. A 30-second alarm wakes the service worker so that Ava Brain finds the
   browser again.
+- D7b (#229): his written WhatsApp messages are answered by the same loop (`WhatsAppService.setAssistant`, each
+  WhatsApp chat is the conversation `wa:<chat>`), with Chrome closed. Voice notes, pictures and files still wait for
+  the extension. Approvals are in `companion/src/assistant/approvals.ts`. `send_whatsapp` (with `find_contact`, under
+  #206's outreach rules) always asks, with the exact recipient and words and a 4-digit code that expires in 10
+  minutes. The ask goes to WhatsApp, or to the window as an `ask` reply. Only "YES <code>" in the same conversation
+  approves, checked before his words wait behind the turn that asked.
 - The app's Settings screen is `desktop/src/renderer/Settings.tsx`. A new capability is one file registered in
   `companion/src/app.ts`, and the loop and the window list it with its status.
 
