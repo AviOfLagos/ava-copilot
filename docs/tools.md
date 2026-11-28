@@ -8,7 +8,7 @@ when a tool has no row, or when a tool has no group in `TOOL_GROUPS`. Which chan
 and are offered the growth team's tools only when the chat's workspace has a product (the channels below show the
 case with a product).
 
-123 tools. Per channel: panel 94, voice 67, whatsapp 92, agent 90, routine 90.
+124 tools. Per channel: panel 94, voice 67, whatsapp 93, agent 90, routine 90.
 
 "In" says where the tool is defined (chat action, voice tool, or both under one name). "Chars" is the size of its
 definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an agent or a routine.
@@ -133,6 +133,7 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `wait` (wait) | chat | Screen and tabs | panel, whatsapp, agent, routine | 222 / - | Wait for x seconds default 3, do NOT use this action unless user asks to wait explicitly |
 | `what_can_you_do` (what can you do) | both | Settings and checks | panel, voice, whatsapp, agent, routine | 177 / 277 | List everything the assistant can do (tools, places, settings), to answer "what can you do?" |
 | `whatsapp_draft_reply` (whatsapp draft reply) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 363 / - | Type a reply into a WhatsApp Web chat; sending waits for the user to confirm. |
+| `whatsapp_guests` (whatsapp guests) | chat | Conversation | whatsapp | 543 / - | In a WhatsApp chat only: the people the owner let talk to Ava with a join code. |
 | `whatsapp_read_chat` (whatsapp read chat) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 259 / - | Open one WhatsApp Web chat by its name and read its last messages (opening marks it read) |
 | `whatsapp_unread` (whatsapp unread) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 191 / - | List the unread chats in the user's open WhatsApp Web tab (name, last message, count) without opening them |
 | `where_are_we` (where are we) | voice | Memory and knowledge | voice | - / 339 | Says where a workspace is at: recent work, decisions, open threads and next actions. |

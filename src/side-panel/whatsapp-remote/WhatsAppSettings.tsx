@@ -14,6 +14,7 @@ import { Switch } from '../components/ui/switch';
 import type { PanelApi } from '../registry';
 import { encodeQr, qrPath } from './qr';
 import SharedFolders from './SharedFolders';
+import Guests from './Guests';
 
 /**
  * Settings › Connections › WhatsApp (Ava messages you): link Ava Brain's own WhatsApp Web session by scanning a
@@ -396,6 +397,7 @@ export default function WhatsAppSettings({ api }: { api: PanelApi }) {
       </div>
 
       {state === 'linked' ? <SharedFolders api={api} /> : null}
+      {state === 'linked' ? <Guests api={api} /> : null}
 
       {state === 'linked' || state === 'disconnected' ? (
         <div className="flex items-center justify-between gap-3 px-3 py-2.5" data-wava-manage>

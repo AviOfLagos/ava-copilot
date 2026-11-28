@@ -13131,5 +13131,89 @@
   },
   "wava_settings_folders_none": {
     "message": "Nenhuma pasta ainda: a Ava não pode enviar arquivos deste Mac."
+  },
+  "wava_settings_guests_title": {
+    "message": "Outras pessoas que podem falar com a Ava"
+  },
+  "wava_settings_guests_hint": {
+    "message": "Quem enviar um destes códigos ao número da Ava vira convidado. Convidados só conversam: nenhuma tarefa neste computador, nada seu. Os demais não recebem resposta."
+  },
+  "wava_settings_guests_once": {
+    "message": "Uso único"
+  },
+  "wava_settings_guests_until": {
+    "message": "Até $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "5/12/2026"
+      }
+    }
+  },
+  "wava_settings_guests_noEnd": {
+    "message": "Até revogar"
+  },
+  "wava_settings_guests_revoke": {
+    "message": "Revogar $CODE$",
+    "placeholders": {
+      "code": {
+        "content": "$1",
+        "example": "JOIN-7K2MQX9P"
+      }
+    }
+  },
+  "wava_settings_guests_revokeShort": {
+    "message": "Revogar"
+  },
+  "wava_settings_guests_noCodes": {
+    "message": "Nenhum código de entrada."
+  },
+  "wava_settings_guests_codePlaceholder": {
+    "message": "Seu próprio código (opcional)"
+  },
+  "wava_settings_guests_lasts": {
+    "message": "Por quanto tempo o código vale"
+  },
+  "wava_settings_guests_day": {
+    "message": "1 dia"
+  },
+  "wava_settings_guests_week": {
+    "message": "1 semana"
+  },
+  "wava_settings_guests_make": {
+    "message": "Criar código"
+  },
+  "wava_settings_guests_paused": {
+    "message": "Pausado"
+  },
+  "wava_settings_guests_joined": {
+    "message": "Entrou em $DATE$",
+    "placeholders": {
+      "date": {
+        "content": "$1",
+        "example": "5/12/2026"
+      }
+    }
+  },
+  "wava_settings_guests_pause": {
+    "message": "Pausar"
+  },
+  "wava_settings_guests_resume": {
+    "message": "Liberar de novo"
+  },
+  "wava_settings_guests_remove": {
+    "message": "Remover $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ada"
+      }
+    }
+  },
+  "wava_settings_guests_removeShort": {
+    "message": "Remover"
+  },
+  "wava_settings_guests_none": {
+    "message": "Nenhum convidado ainda."
   }
 }

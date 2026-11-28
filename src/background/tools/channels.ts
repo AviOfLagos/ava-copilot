@@ -71,6 +71,7 @@ export const GROWTH_TOOLS: ReadonlySet<string> = new Set([
 export const ONLY_IN: ReadonlyMap<string, ToolChannel> = new Map([
   ['send_whatsapp_picture', 'whatsapp'],
   ['send_whatsapp_file', 'whatsapp'],
+  ['whatsapp_guests', 'whatsapp'],
 ]);
 
 const AWAY_FROM_THE_SCREEN: ReadonlySet<ToolChannel> = new Set(['whatsapp', 'agent', 'routine']);
