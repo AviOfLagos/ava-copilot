@@ -1,10 +1,16 @@
-import { join } from 'node:path';
-import { app, BrowserWindow, ipcMain, nativeTheme, session, shell } from 'electron';
+import { execFile, spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir, userInfo } from 'node:os';
+import { dirname, join } from 'node:path';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, session, shell, Tray } from 'electron';
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
 import type { BrainView } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation } from './brain';
+import { BrainHost, hostLine } from './host';
+import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 
 /**
@@ -12,7 +18,114 @@ import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKey
  * the appearance record. The window has no Node and no network of its own: it asks here, through the preload.
  */
 
-const brain = new BrainClient({ location: brainLocation() });
+const location = brainLocation();
+const brain = new BrainClient({ location });
+let tray: Tray | null = null;
+let host: BrainHost | null = null;
+
+/** Runs Ava Brain as the LaunchAgent did: the same program, arguments, folder and variables, its log appended to. */
+function spawnBrain(command: BrainCommand) {
+  const log = command.log ?? join(homedir(), 'Library', 'Logs', 'Avi Brain', 'brain.log');
+  mkdirSync(dirname(log), { recursive: true, mode: 0o700 });
+  const fd = openSync(log, 'a', 0o600);
+  const user = userInfo();
+  // The port and data folder the app looks at, when he set them, so both look at the same Ava Brain
+  const where = Object.fromEntries(
+    ['AVI_BRAIN_PORT', 'AVI_BRAIN_HOME'].flatMap(key => (process.env[key] ? [[key, process.env[key]!]] : [])),
+  );
+  try {
+    const child = spawn(command.program, command.args, {
+      cwd: command.cwd ?? undefined,
+      // Only what launchd gave it, plus who he is: nothing else of the app's own environment
+      env: {
+        ...command.env,
+        ...where,
+        HOME: user.homedir,
+        USER: user.username,
+        LOGNAME: user.username,
+        TMPDIR: process.env.TMPDIR ?? '/tmp',
+      },
+      stdio: ['ignore', fd, fd],
+      // Its own process group: a stop reaches the launcher and the node it runs
+      detached: true,
+    });
+    return {
+      get pid() {
+        return child.pid;
+      },
+      kill: (signal: NodeJS.Signals) => {
+        try {
+          if (child.pid) process.kill(-child.pid, signal);
+          return true;
+        } catch {
+          return child.kill(signal);
+        }
+      },
+      on: (event: 'exit' | 'error', listener: (...args: unknown[]) => void) => child.on(event, listener),
+    } as ChildLike;
+  } finally {
+    // The child has its own copy
+    closeSync(fd);
+  }
+}
+
+function refreshTray(state: HostState): void {
+  if (!tray) return;
+  const record = host;
+  tray.setTitle(
+    state.kind === 'running' || state.kind === 'elsewhere' || state.kind === 'launchagent' ? 'Ava' : 'Ava ·',
+  );
+  tray.setToolTip(hostLine(state));
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: hostLine(state), enabled: false },
+      ...(state.kind === 'failed' || state.kind === 'missing' ? [{ label: state.message, enabled: false }] : []),
+      { type: 'separator' },
+      { label: 'Open Ava', click: () => (window ? window.show() : createWindow()) },
+      ...(state.kind === 'launchagent'
+        ? [{ label: 'Run Ava Brain in the app', click: () => void record?.takeBack() }]
+        : state.kind === 'missing'
+          ? []
+          : [
+              { label: 'Restart Ava Brain', click: () => void record?.restart() },
+              { label: 'Give Ava Brain back to the LaunchAgent', click: () => void record?.giveBack() },
+            ]),
+      { type: 'separator' },
+      { label: 'Quit Ava (stops Ava Brain)', click: () => app.quit() },
+    ]),
+  );
+}
+
+function startHost(): void {
+  host = new BrainHost({
+    home: homedir(),
+    uid: process.getuid?.() ?? 501,
+    appData: app.getPath('userData'),
+    exec: (command, args) =>
+      new Promise(resolve =>
+        execFile(command, args, { timeout: 15_000 }, (error, stdout) =>
+          resolve({ code: error ? Number((error as { code?: number }).code ?? 1) || 1 : 0, stdout: String(stdout) }),
+        ),
+      ),
+    spawn: spawnBrain,
+    readFile: path => readFile(path, 'utf8').catch(() => null),
+    writeFile: (path, text) => writeFile(path, text, { mode: 0o600 }),
+    rename,
+    answers: async () => {
+      try {
+        await fetch(`${location.base}/v1/health`, { method: 'POST', signal: AbortSignal.timeout(2000) });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    loginItem: open => app.setLoginItemSettings({ openAtLogin: open }),
+    onState: refreshTray,
+  });
+  tray = new Tray(nativeImage.createEmpty());
+  refreshTray(host.current());
+  void host.start().catch(error => refreshTray({ kind: 'failed', message: (error as Error).message.slice(0, 200) }));
+}
 let appearance: AppearanceStore;
 let window: BrowserWindow | null = null;
 
@@ -167,12 +280,21 @@ app.whenReady().then(() => {
   // No camera, microphone, notifications or anything else for the page until a feature asks for it on purpose
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   registerIpc();
+  startHost();
   createWindow();
   app.on('activate', () => {
     if (!window) createWindow();
   });
 });
 
+// The window closing leaves Ava in the tray, with Ava Brain running; Quit stops both
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+let quitting = false;
+app.on('before-quit', event => {
+  if (quitting || !host) return;
+  event.preventDefault();
+  quitting = true;
+  void host.close().finally(() => app.quit());
 });

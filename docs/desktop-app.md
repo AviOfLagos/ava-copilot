@@ -256,3 +256,25 @@ when asked about them. With Chrome open, nothing he uses today stops working.
 - Not yet: making and changing agents in Ava Brain (the extension stays the editor until D6), cost caps per agent in
   Ava Brain (it keeps runs a day and steps, not dollars), agents sending WhatsApp messages, and the agents' memory.
 
+
+### 7.7 The app hosts Ava Brain (D3)
+
+- `desktop/src/main/host.ts` (`BrainHost`) runs Ava Brain as a child of the app, with the program, arguments,
+  folder, variables and log the LaunchAgent used: it reads them from `com.avicopilot.brain.plist` (`plutil`) once
+  and remembers them in the app's data folder (`brain-host.json`); a plist installed again later wins over that. Same Node, same "Ava Brain.app" launcher (so
+  macOS keeps Calendar permission), same data folder, so pairing and WhatsApp carry on.
+- First run: the LaunchAgent's Ava Brain is stopped (`launchctl bootout`, waiting until it is gone) and its plist is
+  moved into the app's data folder, so it does not start at login; the app itself opens at login instead.
+- One Ava Brain per Mac: the app never starts one while something answers on the port, and looks again every
+  30 s. A second Ava Brain could not listen anyway, and fails before WhatsApp starts.
+- A child that stops is started again after 1, 2, 5, 10, then 30 s; five stops in two minutes and the tray says it
+  stopped, with Restart. Closing the window keeps Ava in the tray; Quit stops Ava Brain (SIGTERM to its process
+  group, so the launcher and its node both get it; SIGKILL after 20 s, as launchd does). A program or folder that is
+  not there any more says so, rather than counting as a stop.
+- The tray: Ava Brain's state in a line, Open Ava, Restart Ava Brain, "Give Ava Brain back to the LaunchAgent"
+  (the plist goes back and is loaded; the app stops taking it over until "Run Ava Brain in the app"; if the LaunchAgent
+  does not start, Ava Brain stays in the app), and Quit.
+- If the app itself crashes or is force-quit, Ava Brain (its own process group) runs on; the next start sees it
+  answer and leaves it be ("running outside the app"). Quit from the tray is the clean stop.
+- Not yet: Ava Brain bundled inside the app (it still runs from the companion folder the LaunchAgent pointed at;
+  D8 with signing), and a Node of the app's own.
