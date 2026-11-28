@@ -112,6 +112,17 @@ const REACTION_ECHO_MS = 10 * 60_000;
 export const OWN_MARK = '\u2063\u200b\u2063';
 
 export const AWAY_TEXT = "Your browser is closed, I'll answer when it opens.";
+// With Ava's own model on the Mac (D7b) words are answered at once; only voice notes, pictures and files wait
+export const AWAY_MEDIA_TEXT =
+  "Your browser is closed, so I'll open that when it is. Written messages I can answer now.";
+
+/** Ava Brain's own loop, when it answers his WhatsApp (D7b). */
+export interface WhatsAppAssistant {
+  ready(): boolean;
+  approve(conversation: string, text: string): string | null;
+  answer(conversation: string, text: string): Promise<string>;
+  plainError(error: unknown): string;
+}
 // Something WhatsApp sent that Ava has no reading for at all
 export const TEXT_ONLY_TEXT = 'I can only read words, voice notes, photos, documents and links for now.';
 // What she has no use for yet: said in plain words, and nothing of it kept
@@ -344,6 +355,9 @@ export class WhatsAppService {
   private generation = 0;
   private lastPullAt: number;
   private awayNoticeSent = false;
+  // When the extension last pulled his messages; 0 until it has, so a Mac that starts with Chrome closed is away at once
+  private extensionSeenAt = 0;
+  private assistant: WhatsAppAssistant | null = null;
   // When this session first became ready: anything dated well before is synced history. Reconnects keep it, so
   // what arrived while the line was down is still new
   private readyAt: number | null = null;
@@ -574,6 +588,7 @@ export class WhatsAppService {
   /** The owner's messages waiting for the extension, oldest first. Pulling is how the browser says it is open. */
   pull(): WhatsAppMessage[] {
     this.lastPullAt = this.now();
+    this.extensionSeenAt = this.now();
     this.awayNoticeSent = false;
     this.dropExpired();
     return this.saved.queue.slice(0, PULL_MAX).map(({ id, text, at, kind, media, link, quotedId }) => ({
@@ -955,6 +970,60 @@ export class WhatsAppService {
     this.setState('linked', null);
   }
 
+  /** From D7b his written messages are answered by Ava Brain's own loop when it has a model; the rest still waits. */
+  setAssistant(assistant: WhatsAppAssistant): void {
+    this.assistant = assistant;
+  }
+
+  /** The words people other than him are written with, for Ava Brain's own send tool (always after his code). */
+  findPeople(query: string): WhatsAppContact[] {
+    return this.outreachBook().find(query);
+  }
+
+  /** His WhatsApp in Ava Brain's own loop: one conversation, whichever of his chat ids a message came on. */
+  static readonly CONVERSATION = 'wa:owner';
+
+  /** A message to him, in the chat he last wrote from (Ava Brain's asks and notices). */
+  async sendToOwner(text: string): Promise<void> {
+    const chatId = this.defaultChat();
+    if (!chatId) fail('unavailable', 'WhatsApp has no chat with you yet.');
+    await this.sendTo(chatId, text);
+  }
+
+  /**
+   * His written words, answered here while the browser is away (with it open, the extension answers as before, with
+   * its voice, files, edits and quotes). Not awaited, so his "YES <code>" can come in while a turn waits for it.
+   */
+  private answerHere(chatId: string, words: string): boolean {
+    const conversation = WhatsAppService.CONVERSATION;
+    const approval = this.assistant?.approve(conversation, words) ?? null;
+    if (approval) {
+      void this.sendTo(chatId, approval).catch(() => {});
+      return true;
+    }
+    if (!this.assistant?.ready()) return false;
+    // The extension pulled lately: it answers, as before
+    if (this.extensionSeenAt && this.now() - this.extensionSeenAt <= this.awayAfterMs) return false;
+    // Words that were left for the extension before it went away are answered now, with these
+    const left = this.saved.queue.filter(item => item.kind === 'text' || item.kind === 'link');
+    if (left.length) {
+      this.saved.queue = this.saved.queue.filter(item => !left.includes(item));
+      this.save();
+      words = [...left.map(item => item.text), words].join('\n\n').slice(0, WHATSAPP_TEXT_MAX);
+    }
+    const assistant = this.assistant;
+    // "typing…" while the model works, in his chat with Ava's number (not his note-to-self)
+    if (!this.isSelfChat(chatId) && this.state === 'linked') {
+      void this.driver?.presence?.(chatId, 'composing').catch(() => {});
+    }
+    void assistant
+      .answer(conversation, words)
+      .then(answer => this.sendTo(chatId, answer))
+      .catch(error => this.sendTo(chatId, assistant.plainError(error)))
+      .catch(() => {});
+    return true;
+  }
+
   /** Keeps an owner's message (and its file); drops everything else without keeping a trace of it. */
   async onMessage(message: WaIncoming): Promise<void> {
     // WhatsApp's own bookkeeping (key shares, settings, receipts): never something he said, never answered
@@ -988,6 +1057,13 @@ export class WhatsAppService {
     this.save();
     // "yes" to a file waiting for his folder: answered here, never queued for a model
     if (message.type === 'chat' && (await this.fileAnswer(message.body, chatId))) return;
+    if (
+      message.type === 'chat' &&
+      message.body.trim() &&
+      this.answerHere(chatId, message.body.trim().slice(0, WHATSAPP_TEXT_MAX))
+    ) {
+      return;
+    }
     const item = await this.itemOf(message, chatId);
     if (!item) return;
     this.quotable.set(item.id, {
@@ -1002,7 +1078,7 @@ export class WhatsAppService {
     this.save();
     if (this.now() - this.lastPullAt > this.awayAfterMs && !this.awayNoticeSent) {
       this.awayNoticeSent = true;
-      await this.sendTo(chatId, AWAY_TEXT).catch(() => {});
+      await this.sendTo(chatId, this.assistant?.ready() ? AWAY_MEDIA_TEXT : AWAY_TEXT).catch(() => {});
     }
   }
 
@@ -1310,23 +1386,35 @@ export class WhatsAppService {
     const { number, text } = request;
     if (!number || !text) fail('invalid', 'Say who to write to, and what.');
     const chatId = cUs(number);
-    if (this.isOwnerChat(chatId) || number === this.saved.ownerNumber || number === this.saved.number) {
+    const driver = this.outreachCheck(number);
+    const body = bodyOf(text);
+    if (!body) fail('invalid', 'There is nothing to send.');
+    // Kind null: not one of her messages to him, so "change that" or "delete that" can never reach it
+    await this.deliver(chatId, null, () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
+    return [book.sent(number, request.name ?? `+${number}`)];
+  }
+
+  /** Whether a message to `number` may go now (not his or Ava's number, not stopped, under both limits); the driver. */
+  outreachCheck(number: string, spare = 0): WaDriver {
+    const book = this.outreachBook();
+    if (this.isOwnerChat(cUs(number)) || number === this.saved.ownerNumber || number === this.saved.number) {
       fail('invalid', 'That number is yours or Ava’s: there is no one else to write to.');
     }
     book.check(number);
     const driver = this.driver;
     if (!driver || this.state !== 'linked') fail('unavailable', 'WhatsApp is not linked on your Mac.');
     const recent = this.recentSends();
-    if (recent.length >= this.limit) {
-      fail('rate_limit', `Ava has sent ${this.limit} WhatsApp messages in the last hour.`, {
-        retryAfterMs: recent[0] + HOUR_MS - this.now(),
-      });
+    // `spare`: messages that go first (an ask and his "Allowed" reply), so the send itself still fits after his YES
+    if (recent.length + spare >= this.limit) {
+      fail(
+        'rate_limit',
+        `Ava has sent ${recent.length} of ${this.limit} WhatsApp messages this hour; try again later.`,
+        {
+          retryAfterMs: recent[0] !== undefined ? recent[0] + HOUR_MS - this.now() : HOUR_MS,
+        },
+      );
     }
-    const body = bodyOf(text);
-    if (!body) fail('invalid', 'There is nothing to send.');
-    // Kind null: not one of her messages to him, so "change that" or "delete that" can never reach it
-    await this.deliver(chatId, null, () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
-    return [book.sent(number, request.name ?? `+${number}`)];
+    return driver;
   }
 
   outreachPull(): WhatsAppOutreachMessage[] {

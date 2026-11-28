@@ -1964,6 +1964,8 @@ export const DESKTOP_REPLY_KINDS = [
   'needs_click',
   // The chat stopped with an error
   'error',
+  // Ava Brain asks him something, shown as it is (an approval code, a browser task waiting for his click)
+  'ask',
 ] as const;
 export type DesktopReplyKind = (typeof DESKTOP_REPLY_KINDS)[number];
 

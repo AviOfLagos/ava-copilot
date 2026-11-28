@@ -52,7 +52,8 @@ import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
 import { BrowserHands } from './assistant/capabilities/browser';
 import { Capabilities } from './assistant/capabilities/capability';
-import { Assistant } from './assistant/loop';
+import { Assistant, plainTurnError } from './assistant/loop';
+import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
 import { assistantRoutes } from './assistant/routes';
 
@@ -189,19 +190,41 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...traceRoutes({ traces }));
   const avaStore = new AvaStore(config.dataDir);
+  // Where a conversation of Ava's own loop is: the window's chat (dc_…) or his WhatsApp chat (wa:<chat>)
+  const tell = async (conversation: string, text: string) => {
+    if (/^dc_/.test(conversation)) desktop.reply(conversation, 'ask', text);
+    else if (conversation === WhatsAppService.CONVERSATION) await whatsapp.sendToOwner(text);
+  };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   const browserHands = new BrowserHands(now, (conversation, what) => {
+    // The window frames it itself; on WhatsApp it is said in full
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
+    else
+      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(() => undefined);
   });
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
+  const approvals = new Approvals({ tell, now });
   const assistant = new Assistant({
     store: avaStore,
     keys,
     capabilities,
     fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
+    approvals,
+    people: {
+      find: query => whatsapp.findPeople(query),
+      check: number => void whatsapp.outreachCheck(number, 2),
+      send: (number, name, text) => whatsapp.outreachRequest({ action: 'send', number, name, text }),
+    },
     now,
     modelFor: deps.assistantModelFor,
+  });
+  // His written WhatsApp messages are answered by this loop once it has a model (D7b)
+  whatsapp.setAssistant({
+    ready: () => assistant.ready(),
+    approve: (conversation, text) => assistant.approve(conversation, text),
+    answer: (conversation, text) => assistant.answer(conversation, text),
+    plainError: plainTurnError,
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
