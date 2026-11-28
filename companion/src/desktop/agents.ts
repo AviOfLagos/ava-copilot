@@ -6,6 +6,8 @@ import {
   desktopAgentsPushRequestSchema,
 } from '@protocol';
 import type {
+  BrainAgent,
+  DesktopAgent,
   DesktopAgentCommand,
   DesktopAgentCommandRequest,
   DesktopAgentResult,
@@ -31,6 +33,48 @@ const RESULTS_KEPT = 30;
 // The window counts as watching the Agents screen this long after it read it
 export const AGENTS_WATCHED_MS = 15_000;
 
+/** What Ava Brain itself knows of the agents whose schedules it runs (D7c). */
+export interface BrainAgentsSource {
+  held(): string[];
+  agents(): BrainAgent[];
+  nextRunAt(agentId: string): number | null;
+  isRunning(agentId: string): boolean;
+  lastRun(agentId: string): { at: number; status: string; error: string | null } | null;
+  runNow(agentId: string): void;
+}
+
+/** One of Ava Brain's agents drawn as the screen draws the extension's, from what Ava Brain has. */
+function fromBrain(agent: BrainAgent, brain: BrainAgentsSource): DesktopAgent {
+  return {
+    id: agent.id,
+    name: agent.name,
+    avatar: agent.avatar,
+    state: brain.isRunning(agent.id) ? 'running' : agent.enabled ? 'idle' : 'paused',
+    pausedReason: null,
+    charter: agent.charter,
+    owns: [],
+    workspace: null,
+    lead: false,
+    instructions: agent.instructions.slice(0, 4000),
+    nextRunAt: brain.nextRunAt(agent.id),
+    wakesOn: agent.schedules.length ? 'Its schedule, from Ava Brain' : 'When asked',
+    lastRun: (last => (last ? { at: last.at, status: last.status, costUsd: 0, error: last.error } : null))(
+      brain.lastRun(agent.id),
+    ),
+    waiting: null,
+    changeWaiting: false,
+    request: null,
+    draftAt: null,
+    clash: null,
+    personality: null,
+    voice: null,
+    memory: { count: 0, recent: [] },
+    publishes: [],
+    subscribes: [],
+    spentTodayUsd: 0,
+  };
+}
+
 export class DesktopAgents {
   private snapshot: DesktopAgentsSnapshot | null = null;
   private at = 0;
@@ -38,7 +82,50 @@ export class DesktopAgents {
   private results: DesktopAgentResult[] = [];
   private viewedAt = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly brain?: BrainAgentsSource,
+  ) {}
+
+  /** His click on an agent Ava Brain runs: Run now runs there at once, with the browser open or not. */
+  runHere(agentId: string): string | null {
+    if (!this.brain?.held().includes(agentId)) return null;
+    const id = `ac_${randomBytes(9).toString('base64url')}`;
+    try {
+      this.brain.runNow(agentId);
+      this.result({ id, ok: true, message: 'Started in Ava Brain.' });
+    } catch (error) {
+      this.result({ id, ok: false, message: (error as Error).message.slice(0, 300) });
+    }
+    return id;
+  }
+
+  /** The extension's picture with Ava Brain's own runs over it; Ava Brain's agents alone when there is none. */
+  private merged(): DesktopAgentsSnapshot | null {
+    const brain = this.brain;
+    if (!brain) return this.snapshot;
+    const held = new Set(brain.held());
+    const own = brain.agents();
+    if (!this.snapshot) {
+      return own.length
+        ? { agents: own.map(agent => fromBrain(agent, brain)), teamMemory: { count: 0, recent: [] } }
+        : null;
+    }
+    return {
+      ...this.snapshot,
+      agents: this.snapshot.agents.map(agent => {
+        if (!held.has(agent.id)) return agent;
+        const last = brain.lastRun(agent.id);
+        const newer = last && (!agent.lastRun || last.at >= agent.lastRun.at);
+        return {
+          ...agent,
+          state: brain.isRunning(agent.id) ? 'running' : agent.state,
+          nextRunAt: brain.nextRunAt(agent.id),
+          lastRun: newer ? { at: last.at, status: last.status, costUsd: 0, error: last.error } : agent.lastRun,
+        };
+      }),
+    };
+  }
 
   private tidy(): void {
     const oldest = this.now() - AGENT_COMMAND_MAX_AGE_MS;
@@ -85,10 +172,11 @@ export class DesktopAgents {
     this.tidy();
     this.viewedAt = this.now();
     return {
-      snapshot: this.snapshot,
+      snapshot: this.merged(),
       at: this.at,
       pending: this.commands.map(command => command.id),
       results: [...this.results],
+      brainHeld: this.brain?.held() ?? [],
     };
   }
 }
@@ -122,7 +210,9 @@ export function desktopAgentRoutes(deps: { agents: DesktopAgents }): Route[] {
       dedupe: true,
       async handler({ body }) {
         const { requestId: _requestId, ...request } = parse(desktopAgentCommandRequestSchema, body);
-        return json({ ok: true, id: agents.command(request) });
+        // Run now on an agent Ava Brain runs: there, at once; every other click is the extension's
+        const here = request.kind === 'run' ? agents.runHere(request.agentId) : null;
+        return json({ ok: true, id: here ?? agents.command(request) });
       },
     },
     {

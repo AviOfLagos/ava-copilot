@@ -10,6 +10,7 @@ import { HandoffService } from './handoff';
 import { AgentService } from './service';
 import { AgentWindow } from './window';
 import { WorkflowTabTriggers } from './workflow-tab';
+import { brainAgentsSync } from '../desktop-remote/brain-sync';
 
 /**
  * The background's one agent service and agents' window. Other streams reach agents through them, e.g. the
@@ -56,6 +57,7 @@ export const agentService: AgentService = new AgentService({
   },
   // A run handed over from a chat posts its answer back there
   onRunEnded: (runId: string): Promise<void> => handoffService.deliver(runId),
+  scheduleHeldElsewhere: (agentId, dueAt) => brainAgentsSync.holds(agentId, dueAt),
 });
 
 /** Ava's hand-offs to the agent that owns the work (hand_to_agent), and their answers back in the chat. */

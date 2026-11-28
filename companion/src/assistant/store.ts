@@ -65,6 +65,11 @@ export class AvaStore {
     }
   }
 
+  /** The same database, for the stores beside this one (agents and their runs, D7c). */
+  get database(): DatabaseSync {
+    return this.db;
+  }
+
   add(conversation: string, message: StoredMessage): void {
     this.db
       .prepare('INSERT INTO messages (conversation, role, text, at, tainted) VALUES (?, ?, ?, ?, ?)')

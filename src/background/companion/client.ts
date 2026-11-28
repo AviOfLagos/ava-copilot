@@ -55,6 +55,8 @@ import {
   CAPABILITY_ROUTES,
   browserPullReplySchema,
   browserDoneReplySchema,
+  BRAIN_AGENT_ROUTES,
+  brainAgentsSyncReplySchema,
   desktopInboxReplySchema,
   desktopAgentsPushReplySchema,
   whatsappInboxReplySchema,
@@ -75,6 +77,7 @@ import {
 } from '@src/shared/lib/protocol/companion';
 import type {
   BrowserDoneRequest,
+  BrainAgent,
   WhatsAppGroupAdminRequest,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
@@ -857,6 +860,18 @@ export class CompanionClient {
       path: CAPABILITY_ROUTES.browserDone,
       body: request,
       schema: browserDoneReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The created agents, for Ava Brain to run their schedules (D7c); the ones it holds come back. */
+  agentsSync(agents: BrainAgent[]) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_AGENT_ROUTES.sync,
+      body: { agents },
+      schema: brainAgentsSyncReplySchema,
       idempotent: true,
       timeoutMs: 8000,
     });

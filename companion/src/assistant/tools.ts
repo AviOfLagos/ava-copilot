@@ -84,6 +84,8 @@ export function assistantTools(deps: {
   now: () => number;
   timeZone: string;
   turn: TurnState;
+  // An agent's run, no one watching: nothing that deletes either (outside content could ask for it)
+  unattended?: boolean;
 }): ToolSet {
   const { store, turn } = deps;
   const tools: ToolSet = {
@@ -227,6 +229,7 @@ export function assistantTools(deps: {
       },
     });
   }
+  if (deps.unattended) delete tools.forget;
   for (const capability of deps.capabilities.list()) {
     tools[capability.tool.name] = tool({
       description: `${capability.tool.description} Now: ${

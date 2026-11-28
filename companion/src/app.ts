@@ -56,6 +56,9 @@ import { Assistant, plainTurnError } from './assistant/loop';
 import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
 import { assistantRoutes } from './assistant/routes';
+import { AgentStore } from './agents/store';
+import { AgentRunner } from './agents/runner';
+import { agentRoutes, brainAgentsSource } from './agents/routes';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -194,6 +197,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const tell = async (conversation: string, text: string) => {
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'ask', text);
     else if (conversation === WhatsAppService.CONVERSATION) await whatsapp.sendToOwner(text);
+    // An agent's run (ag:…): he is told on WhatsApp when it is linked; the panel shows it in Chrome anyway
+    else if (/^ag:/.test(conversation)) await whatsapp.sendToOwner(text).catch(() => undefined);
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   const browserHands = new BrowserHands(now, (conversation, what) => {
@@ -228,7 +233,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
-  server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now) }));
+  // Agents' schedules run here, with the browser closed (D7c)
+  const agentStore = new AgentStore(avaStore.database);
+  const agentRunner = new AgentRunner({
+    store: agentStore,
+    assistant,
+    plainError: plainTurnError,
+    log: log.child({ part: 'agents' }),
+    now,
+  });
+  server.add(...agentRoutes({ runner: agentRunner }));
+  server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
     ...brainRoutes({
@@ -275,6 +290,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     async start(): Promise<number> {
       const port = await server.listen();
       await workflows.start();
+      agentRunner.start();
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -291,6 +307,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await engine?.stop();
       await mcp.stop();
       await server.close();
+      // After the server: no sync or click can start a run on a closed database
+      await agentRunner.stop();
       avaStore.close();
     },
   };
