@@ -1916,6 +1916,10 @@ export const DESKTOP_ROUTES = {
   // Messages the extension has kept, by id: only then does Ava Brain forget them
   ack: '/v1/desktop/ack',
   reply: '/v1/desktop/reply',
+  // The Keys view (#61): what agents ask of him, live runs, the activity log, and each agent's off switch
+  keys: '/desktop/v1/keys',
+  keysAnswer: '/desktop/v1/keys/answer',
+  keysAgent: '/desktop/v1/keys/agent',
 } as const;
 
 // The file in Ava Brain's data folder that holds the desktop token
@@ -1990,3 +1994,111 @@ export type DesktopStatus = z.infer<typeof desktopStatusSchema>;
 export const desktopAckRequestSchema = z.object({ ids: z.array(z.string().min(1).max(100)).max(100) });
 
 export const desktopInboxReplySchema = z.object({ ok: z.literal(true), messages: z.array(desktopMessageSchema) });
+
+// ── Ava Keys in the desktop app (#61, docs/ava-keys.md §9) ──
+
+// The Keys MCP process's line to Ava Brain: a token of its own (not the app's), in Ava Brain's data folder
+export const KEYS_TOKEN_FILE = 'keys.token';
+export const KEYS_ROUTES = {
+  ask: '/keys/v1/ask',
+  wait: '/keys/v1/wait',
+  event: '/keys/v1/event',
+} as const;
+// The window counts as open when it asked Ava Brain anything this recently
+export const KEYS_APP_SEEN_MS = 15_000;
+
+const keysAgentNameSchema = z.string().regex(/^[a-z0-9._-]{1,24}$/);
+// Control and invisible characters (bidi overrides, zero-width) are refused, as the dialog refuses them
+const KEYS_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const keysPlain = (schema: z.ZodString) =>
+  schema.refine(text => !KEYS_UNSAFE.test(text), 'contains control or invisible characters');
+const keysTextSchema = keysPlain(z.string().trim().min(1).max(140));
+
+export const keysAskRequestSchema = z.object({
+  requestId: requestIdSchema,
+  agent: keysAgentNameSchema,
+  purpose: keysPlain(z.string().trim().min(3).max(120)),
+  steps: z
+    .array(z.object({ text: keysTextSchema }))
+    .min(1)
+    .max(10),
+  timeoutSeconds: z.number().int().min(15).max(1800),
+});
+export type KeysAskRequest = z.infer<typeof keysAskRequestSchema>;
+// `shown` false: the window is not open, so the Keys process shows its own dialog instead
+export const keysAskReplySchema = z.object({ ok: z.literal(true), id: z.string(), shown: z.boolean() });
+export const keysWaitRequestSchema = z.object({ id: z.string().min(1).max(60) });
+export const KEYS_ANSWERS = ['done', 'cant', 'timeout'] as const;
+export const keysWaitReplySchema = z.object({
+  ok: z.literal(true),
+  answer: z.enum([...KEYS_ANSWERS, 'pending', 'gone']),
+});
+
+export const KEYS_RUN_STATES = ['waiting', 'ok', 'denied', 'failed'] as const;
+// What a run is doing, for the window: names only, never a value or the command's output
+export const keysEventRequestSchema = z.object({
+  requestId: requestIdSchema,
+  id: z.string().min(1).max(60),
+  agent: keysAgentNameSchema,
+  tool: keysPlain(z.string().max(40)),
+  label: keysPlain(z.string().max(200)),
+  state: z.enum(KEYS_RUN_STATES),
+});
+export type KeysEventRequest = z.infer<typeof keysEventRequestSchema>;
+
+export const keysAskSchema = z.object({
+  id: z.string(),
+  agent: z.string(),
+  purpose: z.string(),
+  steps: z.array(z.string()),
+  at: z.number(),
+  until: z.number(),
+});
+export type KeysAsk = z.infer<typeof keysAskSchema>;
+export const keysRunSchema = z.object({
+  id: z.string(),
+  agent: z.string(),
+  tool: z.string(),
+  label: z.string(),
+  state: z.enum(KEYS_RUN_STATES),
+  at: z.number(),
+});
+export type KeysRun = z.infer<typeof keysRunSchema>;
+export const keysActivitySchema = z.object({
+  at: z.number(),
+  // 'vault': offboard's own log; 'keys': Ava Keys' (who asked, which tool)
+  source: z.enum(['vault', 'keys']),
+  agent: z.string().nullable(),
+  action: z.string(),
+  outcome: z.string(),
+  what: z.string(),
+  names: z.array(z.string()),
+});
+export type KeysActivity = z.infer<typeof keysActivitySchema>;
+export const keysAgentSchema = z.object({
+  name: z.string(),
+  firstSeen: z.number(),
+  lastSeen: z.number(),
+  off: z.boolean(),
+});
+export type KeysAgent = z.infer<typeof keysAgentSchema>;
+export const keysViewReplySchema = z.object({
+  ok: z.literal(true),
+  asks: z.array(keysAskSchema),
+  runs: z.array(keysRunSchema),
+  activity: z.array(keysActivitySchema),
+  agents: z.array(keysAgentSchema),
+  // Why the vault's own log could not be read, when it could not
+  vaultMessage: z.string().nullable(),
+});
+export type KeysView = z.infer<typeof keysViewReplySchema>;
+export const keysAnswerRequestSchema = z.object({
+  requestId: requestIdSchema,
+  id: z.string().min(1).max(60),
+  answer: z.enum(['done', 'cant']),
+});
+export const keysAgentRequestSchema = z.object({
+  requestId: requestIdSchema,
+  name: keysAgentNameSchema,
+  off: z.boolean(),
+});

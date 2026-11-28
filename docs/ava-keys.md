@@ -187,6 +187,25 @@ browser's hands. Ava Keys fits without moving:
 - Touch ID stays offboard's root-owned helper. The app never holds the vault key; signing the app does not change
   that.
 
+**Built (#61).** `companion/src/keys/{registry,desk,bridge,routes}.ts` and the app's `desktop/src/renderer/Keys.tsx`:
+
+- The Keys process reads `keys.token` from Ava Brain's data folder (its own token: it opens `/keys/v1/*` only).
+  `ask_human` goes to the app when the window asked Ava Brain anything in the last 15 seconds, with a notification;
+  otherwise, or when Ava Brain is off, the dialog shows as before. The answer is waited for every 2 seconds.
+- `run_with_secrets` reports `waiting` before offboard's Touch ID prompt and `ok`/`denied`/`failed` after.
+- `~/.ava-keys/agents-seen.json` and `activity.jsonl` are written by the Keys process; `agents-off.json` only by Ava
+  Brain, on his switch in the app. An agent that is off is refused before any tool runs.
+- The activity list merges Ava Keys' log with `offboard vault log` (which never decrypts). Names only.
+- An ask goes back to the dialog (for the time left) when Ava Brain restarts or the window stops reading the Keys
+  view. The window reads it only while it can be seen, so a minimised window leaves the dialog to show.
+- Text with control or invisible characters (bidi overrides, zero-width) is refused on the app path as in the dialog.
+  One agent keeps at most 5 runs in Live, so it cannot push the others out.
+- **What the off switch is and is not.** It stops an agent that plays by the rules (it is checked before every tool,
+  and an off list that is there but broken counts every agent as off). It does not stop an agent with a shell running
+  as Avi: such an agent can rewrite `~/.ava-keys`, read `desktop.token`, answer its own ask or switch itself on. That is
+  the same user boundary as the rest of Ava Brain's folder. Secrets stay behind offboard's Touch ID, which no file or
+  token here can answer.
+
 ## 10. Build order
 
 1. **v0** (this PR): `run_with_secrets`, `ask_human` (dialog), `ava-brain keys-mcp`, `ava-brain keys install` for

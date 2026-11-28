@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ArtifactStore, StudioKeys } from './artifacts/store';
 import { PairingStore } from './auth/pairing';
@@ -42,7 +43,9 @@ import { traceRoutes } from './traces/routes';
 import { TraceStore } from './traces/store';
 import { DesktopChannel } from './desktop/channel';
 import { desktopRoutes } from './desktop/routes';
-import { writeDesktopToken } from './desktop/token';
+import { writeDesktopToken, writeKeysToken } from './desktop/token';
+import { KeysDesk } from './keys/desk';
+import { keysRoutes } from './keys/routes';
 import type { MacWorkflowsDeps } from './workflows/service';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
@@ -82,13 +85,16 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const internalSecret = randomBytes(32).toString('base64url');
   const pairing = new PairingStore(config.dataDir, now);
   const desktopToken = await writeDesktopToken(config.dataDir);
+  const keysToken = await writeKeysToken(config.dataDir);
   const desktop = new DesktopChannel(now);
+  const keysDesk = new KeysDesk(now);
   const server = new BrainServer({
     host: config.host,
     port: config.port,
     pairing,
     internalSecretHash: createHash('sha256').update(internalSecret).digest('hex'),
     desktopSecretHash: desktopToken.hash,
+    keysSecretHash: keysToken.hash,
     log,
   });
   const keys = deps.keys ?? createKeyStore({ run });
@@ -173,6 +179,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...traceRoutes({ traces }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now }));
+  server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
     ...brainRoutes({
       config,
@@ -213,6 +220,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     calendar,
     desktop,
     desktopToken: desktopToken.token,
+    keysToken: keysToken.token,
     internalSecret,
     async start(): Promise<number> {
       const port = await server.listen();
