@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { memoryLogger } from '../log';
 import type { WaDriver, WaEvents, WaIncoming, WaMedia, WaPresence, WaQuote, WaRef, WaVoice } from '../whatsapp/driver';
 import { GUEST_WELCOME_TEXT, OWN_MARK, WhatsAppService } from '../whatsapp/service';
-import { GUEST_MESSAGES_PER_HOUR, GUEST_REPLIES_PER_HOUR, guestName } from '../whatsapp/guests';
+import {
+  GUEST_MESSAGES_PER_HOUR,
+  GUEST_REPLIES_PER_HOUR,
+  STRANGER_TRIES_PER_HOUR,
+  guestName,
+} from '../whatsapp/guests';
 import { tempDir } from './helpers';
 
 // Guests with a join code (#205): who becomes one, what they reach, and that everyone else gets nothing.
@@ -176,15 +181,15 @@ describe('WhatsApp guests', () => {
   it('a single-use code works once, an expired one never; pausing and removing hold', async () => {
     const { driver, service, settle, advance } = await linked({ phone: true });
     const [{ code: once }] = service.joinCodes({ action: 'create', singleUse: true });
-    const codes = service.joinCodes({ action: 'create', code: 'book club 2026', hours: 1 });
-    expect(codes.map(item => item.code)).toContain('BOOK CLUB 2026');
+    const codes = service.joinCodes({ action: 'create', code: 'book club 2026 river', hours: 1 });
+    expect(codes.map(item => item.code)).toContain('BOOK CLUB 2026 RIVER');
     driver.deliver(from(FRIEND, once));
     await settle();
     driver.deliver(from(STRANGER, once));
     await settle();
     expect(service.guestList({ action: 'list' })).toHaveLength(1);
     advance(2 * 60 * 60_000);
-    driver.deliver(from(STRANGER, 'Book Club 2026'));
+    driver.deliver(from(STRANGER, 'Book Club 2026 River'));
     await settle();
     expect(service.guestList({ action: 'list' })).toHaveLength(1);
     expect(service.joinCodes({ action: 'list' })).toEqual([]);
@@ -200,7 +205,7 @@ describe('WhatsApp guests', () => {
 
   it('refuses weak or look-alike codes, and caps what one guest may send in an hour', async () => {
     const { driver, service, settle } = await linked({ phone: true });
-    expect(() => service.joinCodes({ action: 'create', code: 'abc' })).toThrow(/6 to 40/);
+    expect(() => service.joinCodes({ action: 'create', code: 'abc' })).toThrow(/10 to 40/);
     expect(() => service.joinCodes({ action: 'create', code: 'AVA-123456' })).toThrow(/AVA-/);
     const [{ code }] = service.joinCodes({ action: 'create' });
     driver.deliver(from(FRIEND, code));
@@ -210,8 +215,41 @@ describe('WhatsApp guests', () => {
     expect(service.guestPull()).toHaveLength(GUEST_MESSAGES_PER_HOUR);
   });
 
+  it('gives a stranger only a few tries an hour, and keeps guests off his own send limit', async () => {
+    const { driver, service, settle } = await linked({ phone: true, limit: 3 });
+    const [{ code }] = service.joinCodes({ action: 'create' });
+    for (let n = 0; n < STRANGER_TRIES_PER_HOUR; n++) driver.deliver(from(STRANGER, `GUESS-${n}`));
+    driver.deliver(from(STRANGER, code));
+    await settle();
+    expect(service.guestList({ action: 'list' })).toEqual([]);
+    driver.deliver(from(FRIEND, code));
+    await settle();
+    const [guest] = service.guestList({ action: 'list' });
+    for (let n = 0; n < 5; n++) await service.guestReply({ guestId: guest.id, replyTo: 'x', text: `Sure ${n}` });
+    // His own sends still go: guests never used his hour
+    await expect(service.send({ text: 'for him', kind: 'reply' } as never)).resolves.toBeDefined();
+    // And words Ava said to a guest are never taken for her echo when he types them in his own chat
+    await service.guestReply({ guestId: guest.id, replyTo: 'x', text: 'OK' });
+    driver.deliver({ id: 'his-ok', chatId: SELF, fromMe: true, body: 'OK' });
+    await settle();
+    expect(service.pull().map(item => item.id)).toContain('his-ok');
+  });
+
+  it('a chat that turns out to be his is no guest', async () => {
+    const { driver, service, settle } = await linked({ phone: true });
+    const [{ code }] = service.joinCodes({ action: 'create' });
+    driver.deliver(from('88888@lid', code));
+    await settle();
+    expect(service.guestList({ action: 'list' })).toHaveLength(1);
+    // His number shows on that chat: it is his from now on
+    driver.deliver(from('88888@lid', 'hello', { senderNumber: PHONE }));
+    await settle();
+    expect(service.guestList({ action: 'list' })).toEqual([]);
+  });
+
   it('names a guest from what they chose, or their last digits', () => {
     expect(guestName('  Ada\u202e  Lovelace ', '1@lid')).toBe('Ada Lovelace');
     expect(guestName('', '2348033334444@c.us')).toBe('Guest …4444');
+    expect(guestName('😀'.repeat(70), '1@lid')).toBe('😀'.repeat(60));
   });
 });
