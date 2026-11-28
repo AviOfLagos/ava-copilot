@@ -10,13 +10,19 @@ import { randomInt } from 'node:crypto';
 
 export const APPROVAL_MS = 10 * 60_000;
 const WAITING_MAX = 10;
+// Wrong codes in the conversation before its ask is dropped: four digits are not guessed
+export const WRONG_CODES_MAX = 3;
 
 interface Waiting {
   code: string;
   conversation: string;
   until: number;
+  wrong: number;
   resolve: (approved: boolean) => void;
 }
+
+/** Why an ask could not be put to him (the hourly limit, WhatsApp not linked): not his "no". */
+export class AskFailed extends Error {}
 
 export interface ApprovalsDeps {
   // Puts the ask in front of him, where the conversation is
@@ -39,19 +45,26 @@ export class Approvals {
     this.code = deps.code ?? (() => String(randomInt(0, 10_000)).padStart(4, '0'));
   }
 
-  /** Asks him; true only on his "YES <code>" in this conversation before it expires or the turn stops. */
-  async ask(conversation: string, action: string, signal: AbortSignal): Promise<boolean> {
+  /**
+   * Asks him; true only on his "YES <code>" in this conversation before it expires (at `deadline` at the latest, the
+   * end of the turn that asked) or the turn stops. Throws AskFailed when the ask could not reach him.
+   */
+  async ask(conversation: string, action: string, signal: AbortSignal, deadline = Infinity): Promise<boolean> {
     this.expire();
-    if (this.waiting.size >= WAITING_MAX || signal.aborted) return false;
+    if (signal.aborted) return false;
+    if (this.waiting.size >= WAITING_MAX) throw new AskFailed('Too many asks are waiting for him already.');
     let code = this.code();
     while (this.waiting.has(code)) code = this.code();
-    const until = this.now() + APPROVAL_MS;
+    const until = Math.min(this.now() + APPROVAL_MS, deadline);
+    const minutes = Math.max(1, Math.floor((until - this.now()) / 60_000));
+    if (until - this.now() < 60_000) throw new AskFailed('Too little time is left in this turn to ask him.');
     const decided = new Promise<boolean>(resolve => {
       const stop = () => this.settle(code, false);
       this.waiting.set(code, {
         code,
         conversation,
         until,
+        wrong: 0,
         resolve: approved => {
           signal.removeEventListener('abort', stop);
           clearTimeout(timer);
@@ -59,16 +72,17 @@ export class Approvals {
         },
       });
       signal.addEventListener('abort', stop, { once: true });
-      const timer = setTimeout(() => this.settle(code, false), APPROVAL_MS);
+      const timer = setTimeout(() => this.settle(code, false), until - this.now());
       timer.unref?.();
     });
     try {
       await this.deps.tell(
         conversation,
-        `Ava asks before she does this:\n${action}\n\nReply YES ${code} to allow it, or NO ${code}. The code works once, for 10 minutes.`,
+        `Ava asks before she does this:\n${action}\n\nReply YES ${code} to allow it, or NO ${code}. The code works once, for ${minutes} minute${minutes === 1 ? '' : 's'}.`,
       );
-    } catch {
+    } catch (error) {
       this.settle(code, false);
+      throw new AskFailed(`The ask could not reach him: ${(error as Error).message}`.slice(0, 200));
     }
     return decided;
   }
@@ -81,9 +95,17 @@ export class Approvals {
     const match = YES.exec(text) ?? NO.exec(text);
     if (!match) return null;
     this.expire();
-    const item = this.waiting.get(match[1]);
-    // A code from another conversation, or none waiting: not an answer, and it says so rather than guessing
-    if (!item || item.conversation !== conversation) return 'That code is not waiting here (it may have expired).';
+    // Nothing waits in this conversation: "yes 1530" is an ordinary message
+    const here = [...this.waiting.values()].filter(item => item.conversation === conversation);
+    if (!here.length) return null;
+    const item = here.find(candidate => candidate.code === match[1]);
+    if (!item) {
+      for (const open of here) open.wrong += 1;
+      for (const open of here.filter(candidate => candidate.wrong >= WRONG_CODES_MAX)) this.settle(open.code, false);
+      return here.some(open => this.waiting.has(open.code))
+        ? 'That is not the code I sent. Check the last ask.'
+        : 'That is not the code I sent, three times: nothing was done. Ask again if you want it.';
+    }
     const approved = YES.test(text);
     this.settle(item.code, approved);
     return approved ? 'Allowed. Doing it now.' : 'OK, not done.';

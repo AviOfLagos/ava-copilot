@@ -978,15 +978,29 @@ export class WhatsAppService {
     return this.outreachBook().find(query);
   }
 
-  /** His written words, answered here; not awaited, so his "YES <code>" can come in while a turn waits for it. */
+  /** His WhatsApp in Ava Brain's own loop: one conversation, whichever of his chat ids a message came on. */
+  static readonly CONVERSATION = 'wa:owner';
+
+  /** A message to him, in the chat he last wrote from (Ava Brain's asks and notices). */
+  async sendToOwner(text: string): Promise<void> {
+    const chatId = this.defaultChat();
+    if (!chatId) fail('unavailable', 'WhatsApp has no chat with you yet.');
+    await this.sendTo(chatId, text);
+  }
+
+  /**
+   * His written words, answered here while the browser is away (with it open, the extension answers as before, with
+   * its voice, files, edits and quotes). Not awaited, so his "YES <code>" can come in while a turn waits for it.
+   */
   private answerHere(chatId: string, words: string): boolean {
-    const conversation = `wa:${chatId}`;
+    const conversation = WhatsAppService.CONVERSATION;
     const approval = this.assistant?.approve(conversation, words) ?? null;
     if (approval) {
       void this.sendTo(chatId, approval).catch(() => {});
       return true;
     }
     if (!this.assistant?.ready()) return false;
+    if (this.now() - this.lastPullAt <= this.awayAfterMs) return false;
     const assistant = this.assistant;
     // "typing…" while the model works, in his chat with Ava's number (not his note-to-self)
     if (!this.isSelfChat(chatId) && this.state === 'linked') {
@@ -1361,7 +1375,18 @@ export class WhatsAppService {
     const { number, text } = request;
     if (!number || !text) fail('invalid', 'Say who to write to, and what.');
     const chatId = cUs(number);
-    if (this.isOwnerChat(chatId) || number === this.saved.ownerNumber || number === this.saved.number) {
+    const driver = this.outreachCheck(number);
+    const body = bodyOf(text);
+    if (!body) fail('invalid', 'There is nothing to send.');
+    // Kind null: not one of her messages to him, so "change that" or "delete that" can never reach it
+    await this.deliver(chatId, null, () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
+    return [book.sent(number, request.name ?? `+${number}`)];
+  }
+
+  /** Whether a message to `number` may go now (not his or Ava's number, not stopped, under both limits); the driver. */
+  outreachCheck(number: string): WaDriver {
+    const book = this.outreachBook();
+    if (this.isOwnerChat(cUs(number)) || number === this.saved.ownerNumber || number === this.saved.number) {
       fail('invalid', 'That number is yours or Ava’s: there is no one else to write to.');
     }
     book.check(number);
@@ -1373,11 +1398,7 @@ export class WhatsAppService {
         retryAfterMs: recent[0] + HOUR_MS - this.now(),
       });
     }
-    const body = bodyOf(text);
-    if (!body) fail('invalid', 'There is nothing to send.');
-    // Kind null: not one of her messages to him, so "change that" or "delete that" can never reach it
-    await this.deliver(chatId, null, () => driver.sendText(chatId, `${body}${OWN_MARK}`, {}));
-    return [book.sent(number, request.name ?? `+${number}`)];
+    return driver;
   }
 
   outreachPull(): WhatsAppOutreachMessage[] {

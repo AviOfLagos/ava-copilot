@@ -156,6 +156,7 @@ export class Assistant {
 
   private async turn(conversation: string, text: string, caller?: AbortSignal): Promise<string> {
     const signal = caller ? AbortSignal.any([caller, AbortSignal.timeout(TURN_MS)]) : AbortSignal.timeout(TURN_MS);
+    const deadline = this.now() + TURN_MS;
     const model = await this.languageModel();
     const history = this.deps.store.history(conversation);
     const asked = this.now();
@@ -168,6 +169,8 @@ export class Assistant {
       // Earlier answers made from his notes or his browser are in the history: the same rule as reading them now
       readPrivate: history.some(message => message.tainted),
       signal,
+      deadline,
+      sent: [],
     };
     const capabilities = this.deps.capabilities.list().map(item => ({
       label: item.label,
@@ -178,30 +181,45 @@ export class Assistant {
       ...history.map(message => ({ role: message.role, content: message.text }) as ModelMessage),
       { role: 'user', content: text },
     ];
-    const result = await generateText({
-      model,
-      system: systemPrompt({
-        now: new Date(this.now()).toLocaleString('en-GB', {
-          timeZone: this.timeZone,
-          dateStyle: 'full',
-          timeStyle: 'short',
+    let result: Awaited<ReturnType<typeof generateText>>;
+    try {
+      result = await generateText({
+        model,
+        system: systemPrompt({
+          now: new Date(this.now()).toLocaleString('en-GB', {
+            timeZone: this.timeZone,
+            dateStyle: 'full',
+            timeStyle: 'short',
+          }),
+          capabilities,
         }),
-        capabilities,
-      }),
-      messages,
-      tools: assistantTools({
-        store: this.deps.store,
-        approvals: this.deps.approvals,
-        people: this.deps.people,
-        capabilities: this.deps.capabilities,
-        fetch: this.deps.fetch,
-        now: this.now,
-        timeZone: this.timeZone,
-        turn: state,
-      }),
-      stopWhen: stepCountIs(TURN_STEPS),
-      abortSignal: signal,
-    });
+        messages,
+        tools: assistantTools({
+          store: this.deps.store,
+          approvals: this.deps.approvals,
+          people: this.deps.people,
+          capabilities: this.deps.capabilities,
+          fetch: this.deps.fetch,
+          now: this.now,
+          timeZone: this.timeZone,
+          turn: state,
+        }),
+        stopWhen: stepCountIs(TURN_STEPS),
+        abortSignal: signal,
+      });
+    } catch (error) {
+      // What it already sent is kept, so a later "did you send it?" is answered from the record, not sent again
+      if (state.sent.length) {
+        this.deps.store.add(conversation, { role: 'user', text, at: asked });
+        this.deps.store.add(conversation, {
+          role: 'assistant',
+          text: `(The turn stopped after this was done) ${state.sent.join('; ')}`,
+          at: this.now(),
+          tainted: state.tainted,
+        });
+      }
+      throw error;
+    }
     const answer = result.text.trim() || 'I could not put an answer together. Try asking another way.';
     this.deps.store.add(conversation, { role: 'user', text, at: asked });
     this.deps.store.add(conversation, { role: 'assistant', text: answer, at: this.now(), tainted: state.tainted });

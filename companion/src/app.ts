@@ -193,11 +193,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // Where a conversation of Ava's own loop is: the window's chat (dc_…) or his WhatsApp chat (wa:<chat>)
   const tell = async (conversation: string, text: string) => {
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'ask', text);
-    else if (conversation.startsWith('wa:')) await whatsapp.sendTo(conversation.slice(3), text);
+    else if (conversation === WhatsAppService.CONVERSATION) await whatsapp.sendToOwner(text);
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   const browserHands = new BrowserHands(now, (conversation, what) => {
-    tell(conversation, what).catch(() => undefined);
+    // The window frames it itself; on WhatsApp it is said in full
+    if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
+    else
+      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(() => undefined);
   });
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
@@ -210,6 +213,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     approvals,
     people: {
       find: query => whatsapp.findPeople(query),
+      check: number => void whatsapp.outreachCheck(number),
       send: (number, name, text) => whatsapp.outreachRequest({ action: 'send', number, name, text }),
     },
     now,

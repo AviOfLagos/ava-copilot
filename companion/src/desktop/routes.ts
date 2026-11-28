@@ -43,9 +43,7 @@ export function desktopRoutes(deps: {
     deps
       .assistant!.answer(chatId, text)
       .then(answer => channel.reply(chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX)))
-      .catch(error =>
-        channel.reply(chatId, 'error', ((error as Error).message || 'Ava could not answer.').slice(0, 500)),
-      );
+      .catch(error => channel.reply(chatId, 'error', plainTurnError(error)));
   };
   return [
     {

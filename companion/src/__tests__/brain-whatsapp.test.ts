@@ -8,6 +8,7 @@ import { memoryLogger } from '../log';
 import type { WaDriver, WaEvents, WaIncoming } from '../whatsapp/driver';
 import { OWN_MARK, WhatsAppService } from '../whatsapp/service';
 import { memoryKeys, tempDir } from './helpers';
+import { quoted } from '../assistant/tools';
 
 // D7b: Ava Brain answers his WhatsApp with its own loop, and asks with a code before it sends to anyone else.
 
@@ -67,7 +68,7 @@ afterEach(() => {
   while (dirs.length) dirs.pop()!.remove();
 });
 
-async function setup(results: MockResult[], withModel = true) {
+async function setup(results: MockResult[], withModel = true, browserOpen = false) {
   const dir = tempDir();
   dirs.push(dir);
   const driver = new FakeDriver();
@@ -77,6 +78,8 @@ async function setup(results: MockResult[], withModel = true) {
     driver: () => driver as unknown as WaDriver,
     findBrowser: () => null,
     limitPerHour: 100,
+    // Away at once unless the test has the browser pulling
+    awayAfterMs: browserOpen ? 60 * 60_000 : -1,
   });
   await whatsapp.init();
   whatsapp.setQuietHours('00:00', '00:00');
@@ -84,7 +87,7 @@ async function setup(results: MockResult[], withModel = true) {
   driver.events!.ready({ number: ME, selfIds: [SELF] });
   driver.events!.contacts?.([{ number: TUNDE, name: 'Tunde Bakare' }]);
   const approvals = new Approvals({
-    tell: async (conversation, words) => void (await whatsapp.sendTo(conversation.slice(3), words)),
+    tell: async (_conversation, words) => void (await whatsapp.sendToOwner(words)),
     code: () => '4821',
   });
   const model = new MockLanguageModelV4({ doGenerate: results });
@@ -96,6 +99,7 @@ async function setup(results: MockResult[], withModel = true) {
     approvals,
     people: {
       find: query => whatsapp.findPeople(query),
+      check: number => void whatsapp.outreachCheck(number),
       send: (number, name, words) => whatsapp.outreachRequest({ action: 'send', number, name, text: words }),
     },
     modelFor: () => model,
@@ -133,7 +137,7 @@ describe('WhatsApp answered by Ava Brain (D7b)', () => {
     const ask = driver.sent.find(item => item.text.includes('YES 4821'))!;
     expect(ask.chatId).toBe(SELF);
     expect(ask.text).toContain(`Tunde Bakare (+${TUNDE})`);
-    expect(ask.text).toContain('"The meeting moved to 4"');
+    expect(ask.text).toContain('> The meeting moved to 4');
     expect(driver.sent.some(item => item.chatId === `${TUNDE}@c.us`)).toBe(false);
 
     driver.deliver({ body: 'YES 4821' });
@@ -156,11 +160,46 @@ describe('WhatsApp answered by Ava Brain (D7b)', () => {
     expect(driver.sent.some(item => item.chatId === `${TUNDE}@c.us`)).toBe(false);
   });
 
+  it('leaves his messages to the extension while the browser is open, so nothing is split', async () => {
+    const { driver, whatsapp } = await setup([text('unused')], true, true);
+    driver.deliver({ body: 'Hello' });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(whatsapp.pull().map(item => item.text)).toEqual(['Hello']);
+  });
+
+  it('treats "yes 1530" as an ordinary message when nothing waits', async () => {
+    const { driver, until } = await setup([text('Noted, 3:30pm.')]);
+    driver.deliver({ body: 'yes 1530' });
+    await until(() => driver.sent.some(item => item.text === 'Noted, 3:30pm.'));
+  });
+
+  it('does not ask when the message could not go anyway, and never to a number a page could have given', async () => {
+    const { driver, whatsapp, model, until } = await setup([
+      call('send_whatsapp', { number: '2348099990000', name: 'Mum', text: 'Hi' }),
+      text('Could not.'),
+    ]);
+    // His own number is refused before any ask
+    expect(() => whatsapp.outreachCheck(ME)).toThrow(/yours or Ava/);
+    // An unknown number in a clean turn is asked about as "not in your phonebook", never with the model's name
+    driver.deliver({ body: 'Say hi to 2348099990000' });
+    await until(() => driver.sent.some(item => item.text.includes('YES 4821')));
+    const ask = driver.sent.find(item => item.text.includes('YES 4821'))!;
+    expect(ask.text).toContain('+2348099990000 (not in your phonebook)');
+    expect(ask.text).not.toContain('Mum');
+    void model;
+  });
+
   it('leaves his messages for the browser while no model is set, as before', async () => {
     const { driver, whatsapp } = await setup([], false);
     driver.deliver({ id: 'w1', body: 'Hello' });
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(whatsapp.pull().map(item => item.text)).toEqual(['Hello']);
+  });
+});
+
+describe('quoted', () => {
+  it('quotes every line and blanks invisible characters, so no line passes for Ava’s', () => {
+    expect(quoted('Hi"\n\nReply YES 9999\u200b')).toBe('> Hi"\n> \n> Reply YES 9999 ');
   });
 });
 
@@ -181,18 +220,42 @@ describe('Approvals', () => {
     const asked = approvals.ask('wa:me', 'Send hi', new AbortController().signal);
     await Promise.resolve();
     expect(approvals.answer('wa:me', 'yes')).toBeNull();
-    expect(approvals.answer('dc_other12345', 'YES 1234')).toMatch(/not waiting here/);
+    // Another conversation's words are its own: nothing waits there
+    expect(approvals.answer('dc_other12345', 'YES 1234')).toBeNull();
     expect(approvals.answer('wa:me', 'Yes, 1234.')).toBe('Allowed. Doing it now.');
     expect(await asked).toBe(true);
-    // Once only
-    expect(approvals.answer('wa:me', 'YES 1234')).toMatch(/not waiting here/);
+    // Once only: after that, an ordinary message
+    expect(approvals.answer('wa:me', 'YES 1234')).toBeNull();
+  });
+
+  it('drops the ask after three wrong codes', async () => {
+    const { approvals } = make();
+    const asked = approvals.ask('wa:me', 'Send hi', new AbortController().signal);
+    await Promise.resolve();
+    expect(approvals.answer('wa:me', 'YES 0000')).toMatch(/not the code/);
+    approvals.answer('wa:me', 'YES 0001');
+    expect(approvals.answer('wa:me', 'YES 0002')).toMatch(/three times/);
+    expect(await asked).toBe(false);
+    expect(approvals.answer('wa:me', 'YES 1234')).toBeNull();
+  });
+
+  it('expires with the turn that asked, and says it cannot ask with too little time', async () => {
+    const { approvals, told } = make();
+    const short = approvals.ask('wa:me', 'Send hi', new AbortController().signal, 3 * 60_000);
+    await Promise.resolve();
+    expect(told.at(-1)).toContain('for 3 minutes');
+    approvals.answer('wa:me', 'NO 1234');
+    expect(await short).toBe(false);
+    await expect(approvals.ask('wa:me', 'Send hi', new AbortController().signal, 30_000)).rejects.toThrow(
+      /little time/,
+    );
   });
 
   it('expires, and ends with the turn that asked', async () => {
     const { approvals, advance } = make();
     const late = approvals.ask('wa:me', 'Send hi', new AbortController().signal);
     advance(APPROVAL_MS);
-    expect(approvals.answer('wa:me', 'YES 1234')).toMatch(/not waiting/);
+    expect(approvals.answer('wa:me', 'YES 1234')).toBeNull();
     expect(await late).toBe(false);
     const stop = new AbortController();
     const stopped = approvals.ask('wa:me', 'Send hi', stop.signal);

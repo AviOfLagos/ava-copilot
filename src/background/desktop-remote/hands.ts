@@ -123,7 +123,8 @@ export class BrowserHandsWorker {
     if (thread.status === 'waiting_confirm') {
       const id = this.idOf(await this.deps.getState(), thread.id);
       if (id) {
-        const what = `Waiting for your click in Chrome’s Ava panel: ${describeRequest(thread.pendingRequest)}`;
+        // Ava Brain frames it for where he is (the window, or WhatsApp)
+        const what = describeRequest(thread.pendingRequest);
         await this.deps.done({ id, ok: true, answer: plainOutside(what, 500), waiting: true }).catch(() => undefined);
       }
       return;
