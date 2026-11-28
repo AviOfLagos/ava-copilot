@@ -1326,8 +1326,8 @@ export const widgetCopy = {
   },
   update: {
     title: 'Update available',
-    version: 'Version 0.2.6',
-    notes: ['Voice lives in each chat', 'Voice uses the same brain as chat'],
+    version: 'Version 0.2.7',
+    notes: ['Ava in WhatsApp groups', 'Pictures, files and join codes on WhatsApp'],
     commandLabel: 'Run this, then reload:',
     reload: 'Reload',
     later: 'Later',

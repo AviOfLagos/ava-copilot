@@ -7,10 +7,29 @@ This file is also the source of the [changelog page](https://ava.nexprove.com/ch
 built from it, so the two cannot drift. To add an entry, write it here. The format is fixed so the site can read it:
 
 - `## <dates> · <label>` starts a week or a release. A label that starts with `next release` marks work that is
-  merged but not in the download yet (everything after 0.2.6, released 24 November).
+  merged but not in the download yet (everything after 0.2.7, released 28 November).
 - `### <theme>` groups the lines.
 - `- <what changed for the user>. ([#123](https://github.com/AviOfLagos/ava-copilot/pull/123))` is one line.
   Keep it to one line, no nested lists.
+
+## 24–28 November 2026 · release 0.2.7
+
+In the download from 0.2.7, released 28 November.
+
+### WhatsApp
+
+- Ask Ava on WhatsApp what she can do and she lists every tool she has there. ([#218](https://github.com/AviOfLagos/ava-copilot/pull/218))
+- Say "reply in voice" or "reply in text" and Ava answers that way from then on. ([#219](https://github.com/AviOfLagos/ava-copilot/pull/219))
+- Ava can make and send pictures on WhatsApp. ([#220](https://github.com/AviOfLagos/ava-copilot/pull/220))
+- Ava can send files from folders you share in WhatsApp settings, and nothing outside them. ([#221](https://github.com/AviOfLagos/ava-copilot/pull/221))
+- Other people can talk to your Ava by texting a join code you make; everyone else is ignored. Guests have their own hourly limit. ([#222](https://github.com/AviOfLagos/ava-copilot/pull/222))
+- Ava can be in WhatsApp groups. Every group starts off; in a group you turn on, she answers only when someone asks her. ([#223](https://github.com/AviOfLagos/ava-copilot/pull/223))
+- Join, leave and run groups with one click from you, plus a weekly digest of your groups. ([#224](https://github.com/AviOfLagos/ava-copilot/pull/224))
+- Tell Ava to message someone else and she does, then passes their reply back to you. Near-match names always ask first. ([#225](https://github.com/AviOfLagos/ava-copilot/pull/225))
+
+### Behind the scenes
+
+- Hosted tracing now goes to trysuture.com. ([#201](https://github.com/AviOfLagos/ava-copilot/pull/201))
 
 ## 23–24 November 2026 · release 0.2.6
 
