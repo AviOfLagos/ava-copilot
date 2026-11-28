@@ -41,8 +41,7 @@ describe('WhatsApp abilities (#202)', () => {
     const section = whatsappAbilitiesSection([...TODAY, 'send_image', 'send_video', 'send_document']);
     const [can, notYet] = section.split('Not possible on WhatsApp yet:');
     expect(can).toContain('send_whatsapp_picture');
-    expect(can).not.toContain('send files from this computer');
-    expect(notYet).toContain('send files from this computer (being built)');
+    expect(can).toContain('send_whatsapp_file');
     expect(notYet).toContain('send short videos (being built)');
   });
 

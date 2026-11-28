@@ -13,7 +13,8 @@ export const ABILITY_WORDS: Record<WhatsAppAbility, string> = {
   send_image:
     'send pictures with send_whatsapp_picture: a screenshot of the page you are on, or one made from a description (it says the price first)',
   send_video: 'send short videos',
-  send_document: 'send files from this computer',
+  send_document:
+    'send files from this computer with send_whatsapp_file (only from folders he shared in the WhatsApp settings)',
   react: 'react to their message with an emoji',
   edit: 'change your last message ("change that to …")',
   delete: 'delete your last message ("delete that")',
@@ -30,7 +31,6 @@ export const ABILITY_WORDS: Record<WhatsAppAbility, string> = {
 // What is being built, and where: said as "not yet, it's coming" when asked
 export const NOT_YET_ISSUE: Partial<Record<WhatsAppAbility, number>> = {
   send_video: 204,
-  send_document: 204,
   groups: 20,
   other_people: 205,
   message_others: 206,
@@ -41,7 +41,7 @@ export const NOT_YET_ISSUE: Partial<Record<WhatsAppAbility, number>> = {
 const TOOL_READY: Partial<Record<WhatsAppAbility, boolean>> = {
   send_image: true,
   send_video: false,
-  send_document: false,
+  send_document: true,
 };
 
 const ORDER = Object.keys(ABILITY_WORDS) as WhatsAppAbility[];

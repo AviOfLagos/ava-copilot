@@ -13101,5 +13101,35 @@
   "wava_mode_text": {
     "message": "Combinado, vou responder por texto a partir de agora.",
     "description": "WhatsApp: the owner asked for text replies (#203)"
+  },
+  "wava_settings_folders_title": {
+    "message": "Arquivos que a Ava pode enviar"
+  },
+  "wava_settings_folders_hint": {
+    "message": "A Ava envia arquivos só destas pastas e pergunta no WhatsApp antes do primeiro de cada uma. Pastas ocultas e as do próprio Mac são recusadas."
+  },
+  "wava_settings_folders_confirmed": {
+    "message": "Permitida"
+  },
+  "wava_settings_folders_firstAsks": {
+    "message": "Pergunta antes"
+  },
+  "wava_settings_folders_remove": {
+    "message": "Parar de compartilhar $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1",
+        "example": "~/Downloads"
+      }
+    }
+  },
+  "wava_settings_folders_removeShort": {
+    "message": "Remover"
+  },
+  "wava_settings_folders_add": {
+    "message": "Adicionar pasta"
+  },
+  "wava_settings_folders_none": {
+    "message": "Nenhuma pasta ainda: a Ava não pode enviar arquivos deste Mac."
   }
 }
