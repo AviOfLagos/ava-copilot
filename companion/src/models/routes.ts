@@ -1,0 +1,216 @@
+import {
+  brainAddressFor,
+  DESKTOP_MODELS_ROUTES,
+  desktopModelsUseRequestSchema,
+  MIRROR_SETTINGS,
+  MODELS_ROUTES,
+  mirrorTargetSchema,
+  modelsPushRequestSchema,
+  MIRROR_ROLES,
+} from '@protocol';
+import type { AssistantModel, BrainModelState, DesktopModelsCheckReply } from '@protocol';
+import { z } from 'zod';
+import { fail } from '../errors';
+import { json } from '../http/server';
+import type { Route } from '../http/server';
+import type { Assistant } from '../assistant/loop';
+import type { ModelsStore } from './store';
+
+type ModelsAssistant = Pick<Assistant, 'model' | 'ready' | 'setModel' | 'clearModel' | 'modelSetAt' | 'modelKey'>;
+
+function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) fail('invalid', 'The request is not valid.');
+  return parsed.data;
+}
+
+const sameModel = (a: AssistantModel | null, b: AssistantModel) =>
+  Boolean(a) && a!.provider === b.provider && a!.baseUrl === b.baseUrl && a!.model === b.model;
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+};
+
+const isLocal = (url: string) => {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Asks Ava's model's own address which models it lists (`GET …/models`): it says whether the address and key answer,
+ * and costs nothing. The key goes only to that address; the reply's body is never shown or kept.
+ */
+export async function checkModel(
+  model: AssistantModel | null,
+  key: string | null,
+  fetchFn: typeof fetch,
+): Promise<DesktopModelsCheckReply> {
+  if (!model) return { ok: true, answering: false, models: 0, message: 'No model is set for Ava on this Mac yet.' };
+  if (!key && !isLocal(model.baseUrl)) {
+    return { ok: true, answering: false, models: 0, message: 'Its key is not in the Keychain: type it again.' };
+  }
+  try {
+    const response = await fetchFn(`${model.baseUrl.replace(/\/+$/, '')}/models`, {
+      method: 'GET',
+      headers: key ? { Authorization: `Bearer ${key}`, 'x-api-key': key } : {},
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.status === 401 || response.status === 403) {
+      return { ok: true, answering: false, models: 0, message: 'The provider refused the key.' };
+    }
+    if (!response.ok) {
+      return { ok: true, answering: false, models: 0, message: `The provider answered ${response.status}.` };
+    }
+    const body = (await response.json().catch(() => null)) as { data?: unknown[]; models?: unknown[] } | null;
+    const count = Array.isArray(body?.data) ? body.data.length : Array.isArray(body?.models) ? body.models.length : 0;
+    return { ok: true, answering: true, models: count, message: 'Answering.' };
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === 'TimeoutError';
+    return {
+      ok: true,
+      answering: false,
+      models: 0,
+      message: timedOut ? 'No answer in 8 seconds.' : 'Nothing answered at its address.',
+    };
+  }
+}
+
+/**
+ * Models in the Ava app (docs/desktop-port.md §3, models). The paired extension sends its picture and takes his
+ * changes (auth 'api'); the window reads it, changes roles and settings, and sets Ava's model here (auth 'desktop').
+ */
+export function modelsRoutes(deps: {
+  store: ModelsStore;
+  assistant: ModelsAssistant;
+  now: () => number;
+  fetch: typeof fetch;
+}): Route[] {
+  const brainState = (): BrainModelState => ({
+    model: deps.assistant.model().model,
+    setAt: deps.assistant.modelSetAt(),
+  });
+  const providerOf = (providerId: string) => {
+    const provider = deps.store.mirror()?.mirror.providers.find(item => item.id === providerId);
+    if (!provider) fail('not_found', 'The browser has no such provider. Open Chrome so the list is current.');
+    return provider;
+  };
+  return [
+    {
+      method: 'POST',
+      path: MODELS_ROUTES.push,
+      name: 'models.push',
+      auth: 'api',
+      rate: 'desktop',
+      maxBodyBytes: 600_000,
+      async handler({ body }) {
+        const request = parse(modelsPushRequestSchema, body);
+        if (request.mirror) deps.store.putMirror(request.mirror, deps.now());
+        deps.store.ack(request.ack);
+        let tookChoice = false;
+        if (request.choice) {
+          const before = brainState();
+          // His later click in the app wins: the extension's change is taken only over the model it last saw
+          if (before.setAt === request.choice.seenSetAt) {
+            if (!sameModel(before.model, request.choice.model)) {
+              // No key comes from the browser: one kept for another address is forgotten by setModel
+              await deps.assistant.setModel(request.choice.model, null);
+            }
+            tookChoice = true;
+          }
+        }
+        return json({ ok: true, changes: deps.store.pending(), brain: brainState(), tookChoice });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_MODELS_ROUTES.read,
+      name: 'desktop.models',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler() {
+        const kept = deps.store.mirror();
+        return json({
+          ok: true,
+          mirror: kept?.mirror ?? null,
+          receivedAt: kept?.receivedAt ?? null,
+          pending: deps.store.pending(),
+          brain: { ...brainState(), keySet: deps.assistant.model().keySet, ready: deps.assistant.ready() },
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_MODELS_ROUTES.role,
+      name: 'desktop.models.role',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const request = parse(z.object({ role: z.enum(MIRROR_ROLES), target: mirrorTargetSchema.nullable() }), body);
+        if (request.target) {
+          const target = request.target;
+          const role = deps.store.mirror()?.mirror.roles.find(item => item.role === request.role);
+          if (!role?.options.includes(`${target.providerId}:${target.model}`)) {
+            fail('invalid', 'That model is not on, or cannot do this work.');
+          }
+        }
+        deps.store.queue({ kind: 'role', role: request.role, target: request.target }, deps.now());
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_MODELS_ROUTES.setting,
+      name: 'desktop.models.setting',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const request = parse(z.object({ key: z.enum(MIRROR_SETTINGS), value: z.boolean() }), body);
+        deps.store.queue({ kind: 'setting', key: request.key, value: request.value }, deps.now());
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_MODELS_ROUTES.use,
+      name: 'desktop.models.use',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        // His click: one of the browser's models becomes Ava's model here, with the key he typed for it
+        const request = parse(desktopModelsUseRequestSchema, body);
+        const provider = providerOf(request.providerId);
+        const address = brainAddressFor(provider.type, provider.baseUrl);
+        if (!address) fail('invalid', `Ava on this Mac cannot reach ${provider.name} yet. Choose another provider.`);
+        const model = { provider: address.provider, baseUrl: address.baseUrl, model: request.model };
+        const key = request.key?.trim() || null;
+        const current = deps.assistant.model();
+        const keptForIt =
+          current.keySet && current.model && originOf(current.model.baseUrl) === originOf(model.baseUrl);
+        if (!key && !keptForIt && !isLocal(model.baseUrl)) {
+          fail('invalid', `${provider.name} needs its key here: type it, and Ava Brain keeps it in the Keychain.`);
+        }
+        if (key || !sameModel(current.model, model)) await deps.assistant.setModel(model, key);
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_MODELS_ROUTES.check,
+      name: 'desktop.models.check',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler() {
+        const { model } = deps.assistant.model();
+        return json(await checkModel(model, model ? await deps.assistant.modelKey() : null, deps.fetch));
+      },
+    },
+  ];
+}

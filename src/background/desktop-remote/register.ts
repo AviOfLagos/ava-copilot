@@ -18,6 +18,7 @@ import { DEFAULT_DESKTOP_REMOTE_STATE, DesktopBridge } from './bridge';
 import type { DesktopRemoteState } from './bridge';
 import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
 import { brainAgentsSync } from './brain-sync';
+import { modelsSync } from './models-wire';
 import type { HandsState } from './hands';
 
 const logger = createLogger('DesktopRemote');
@@ -173,6 +174,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`Agents not sent to Ava Brain (${appError.kind})`);
+    }
+  });
+  // Models in the app (desktop-port, models); an older Ava Brain answers not_found
+  await modelsSync.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Models not sent to Ava Brain (${appError.kind})`);
     }
   });
   await agentsRelay.tick().catch(error => {

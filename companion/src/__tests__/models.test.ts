@@ -1,0 +1,176 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  brainAddressFor,
+  DESKTOP_MODELS_ROUTES,
+  desktopModelsCheckReplySchema,
+  desktopModelsReplySchema,
+  MODELS_ROUTES,
+  modelsPushReplySchema,
+} from '@protocol';
+import { checkModel } from '../models/routes';
+import { ModelsStore } from '../models/store';
+import { mirror } from './fixtures/models';
+import { startTestBrain } from './helpers';
+
+describe('ModelsStore', () => {
+  it('keeps the last picture and only the newest change per role or setting', () => {
+    let ids = 0;
+    const store = new ModelsStore(new DatabaseSync(':memory:'), () => `c${(ids += 1)}`);
+    expect(store.mirror()).toBeNull();
+    store.putMirror(mirror(), 5);
+    expect(store.mirror()?.receivedAt).toBe(5);
+    store.queue({ kind: 'role', role: 'smart', target: { providerId: 'openai', model: 'gpt-test' } }, 1);
+    store.queue({ kind: 'setting', key: 'fallbackLocal', value: false }, 2);
+    store.queue({ kind: 'role', role: 'smart', target: null }, 3);
+    expect(store.pending().map(item => [item.id, item.change])).toEqual([
+      ['c2', { kind: 'setting', key: 'fallbackLocal', value: false }],
+      ['c3', { kind: 'role', role: 'smart', target: null }],
+    ]);
+    store.ack(['c2']);
+    expect(store.pending().map(item => item.id)).toEqual(['c3']);
+  });
+});
+
+describe('brainAddressFor', () => {
+  it('gives the OpenAI-compatible address of each kind, and none for Azure', () => {
+    expect(brainAddressFor('openai', null)).toEqual({ provider: 'openai', baseUrl: 'https://api.openai.com/v1' });
+    expect(brainAddressFor('ollama', 'http://localhost:11434/')).toEqual({
+      provider: 'ollama',
+      baseUrl: 'http://localhost:11434/v1',
+    });
+    expect(brainAddressFor('lmstudio', 'http://localhost:1234/v1')?.baseUrl).toBe('http://localhost:1234/v1');
+    expect(brainAddressFor('custom_openai', null)).toBeNull();
+    expect(brainAddressFor('azure_openai', 'https://example.openai.azure.com')).toBeNull();
+  });
+});
+
+describe('checkModel', () => {
+  const MODEL = { provider: 'openai', baseUrl: 'https://api.example.com/v1', model: 'gpt-test' };
+
+  it('lists the models at the address with the key, and says a refused key plainly', async () => {
+    const asked: { url: string; auth: string | undefined }[] = [];
+    const answer = (status: number, body: unknown) =>
+      (async (url: string, init?: RequestInit) => {
+        asked.push({ url, auth: (init?.headers as Record<string, string>).Authorization });
+        return new Response(JSON.stringify(body), { status });
+      }) as typeof fetch;
+    expect(await checkModel(MODEL, 'sk-test', answer(200, { data: [{}, {}] }))).toMatchObject({
+      answering: true,
+      models: 2,
+    });
+    expect(asked[0]).toEqual({ url: 'https://api.example.com/v1/models', auth: 'Bearer sk-test' });
+    const refused = await checkModel(MODEL, 'sk-test', answer(401, { error: 'sk-test is wrong' }));
+    expect(refused).toMatchObject({ answering: false, message: 'The provider refused the key.' });
+    expect(JSON.stringify(refused)).not.toContain('sk-test');
+  });
+
+  it('does not call out without a key for a cloud model', async () => {
+    const reply = await checkModel(MODEL, null, (() => {
+      throw new Error('called');
+    }) as never);
+    expect(reply.answering).toBe(false);
+  });
+});
+
+describe('Models routes', () => {
+  let test: Awaited<ReturnType<typeof startTestBrain>>;
+  afterEach(async () => test?.stop());
+
+  const desktop = async (path: string, body: unknown = {}) =>
+    test.api(path, { method: 'POST', origin: null, token: test.brain.desktopToken, body: JSON.stringify(body) });
+  const push = async (body: unknown) => {
+    const response = await test.api(MODELS_ROUTES.push, { method: 'POST', body: JSON.stringify(body) });
+    expect(response.status).toBe(200);
+    return modelsPushReplySchema.parse(await response.json());
+  };
+  const read = async () => desktopModelsReplySchema.parse(await (await desktop(DESKTOP_MODELS_ROUTES.read)).json());
+
+  it('shows the browser’s picture, queues his changes for it, and takes the browser’s Smart choice', async () => {
+    test = await startTestBrain();
+    await test.pair();
+    expect((await read()).mirror).toBeNull();
+
+    const first = await push({ mirror: mirror(), ack: [] });
+    expect(first).toMatchObject({ changes: [], brain: { model: null, setAt: null }, tookChoice: false });
+    expect((await read()).mirror?.providers.map(item => item.id)).toEqual(['openai', 'ollama']);
+
+    // Only a model that is on and fits the role
+    expect(
+      (await desktop(DESKTOP_MODELS_ROUTES.role, { role: 'smart', target: { providerId: 'x', model: 'y' } })).status,
+    ).toBe(400);
+    expect(
+      (
+        await desktop(DESKTOP_MODELS_ROUTES.role, {
+          role: 'smart',
+          target: { providerId: 'ollama', model: 'llama-test' },
+        })
+      ).status,
+    ).toBe(200);
+    const queued = await push({ mirror: null, ack: [] });
+    expect(queued.changes.map(item => item.change)).toEqual([
+      { kind: 'role', role: 'smart', target: { providerId: 'ollama', model: 'llama-test' } },
+    ]);
+    expect((await push({ mirror: null, ack: [queued.changes[0].id] })).changes).toEqual([]);
+
+    // The extension's Smart choice becomes Ava's model here, without a key
+    const local = { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'llama-test' };
+    const took = await push({ mirror: null, choice: { model: local, seenSetAt: null } });
+    expect(took.tookChoice).toBe(true);
+    expect(took.brain.model).toEqual(local);
+    expect((await read()).brain).toMatchObject({ ready: true, keySet: false });
+
+    // A choice made over an older model than Ava Brain has now is refused: the later click wins
+    const stale = await push({
+      mirror: null,
+      choice: { model: { ...local, model: 'other' }, seenSetAt: (took.brain.setAt ?? 0) - 1 },
+    });
+    expect(stale).toMatchObject({ tookChoice: false, brain: { model: local } });
+
+    // The extension cannot read the window's routes
+    expect((await test.api(DESKTOP_MODELS_ROUTES.read, { method: 'POST' })).status).toBe(403);
+  });
+
+  it('uses one of the browser’s models here only with its key, kept in the Keychain and never sent back', async () => {
+    test = await startTestBrain();
+    await test.pair();
+    await push({ mirror: mirror(), ack: [] });
+
+    const noKey = await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'openai', model: 'gpt-test' });
+    expect(noKey.status).toBe(400);
+    expect(await noKey.text()).toContain('needs its key');
+
+    expect((await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'gone', model: 'gpt-test' })).status).toBe(404);
+
+    const used = await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'openai', model: 'gpt-test', key: 'sk-typed' });
+    expect(used.status).toBe(200);
+    const after = await read();
+    expect(after.brain).toMatchObject({
+      ready: true,
+      keySet: true,
+      model: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' },
+    });
+    expect(JSON.stringify(after)).not.toContain('sk-typed');
+    // The browser hears of it on its next push, with when it was set
+    expect((await push({ mirror: null })).brain.setAt).toBe(after.brain.setAt);
+
+    // The same address again needs no key
+    expect((await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'openai', model: 'gpt-test' })).status).toBe(200);
+  });
+
+  it('checks Ava’s model at its own address', async () => {
+    const asked: string[] = [];
+    test = await startTestBrain({
+      fetch: (async (url: string) => {
+        asked.push(url);
+        return new Response(JSON.stringify({ data: [{}] }), { status: 200 });
+      }) as never,
+    });
+    await test.pair();
+    await push({ mirror: mirror(), ack: [] });
+    await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'openai', model: 'gpt-test', key: 'sk-typed' });
+    const check = desktopModelsCheckReplySchema.parse(await (await desktop(DESKTOP_MODELS_ROUTES.check)).json());
+    expect(check).toMatchObject({ answering: true, models: 1 });
+    expect(asked).toEqual(['https://api.openai.com/v1/models']);
+  });
+});

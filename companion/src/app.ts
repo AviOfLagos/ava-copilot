@@ -61,6 +61,8 @@ import { AgentRunner } from './agents/runner';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
+import { ModelsStore } from './models/store';
+import { modelsRoutes } from './models/routes';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -249,6 +251,15 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...agentRoutes({ runner: agentRunner }));
   server.add(...dataRoutes({ store: dataStore, now }));
+  // Models in the app (docs/desktop-port.md §3): the extension's picture, his changes, Ava's model here
+  server.add(
+    ...modelsRoutes({
+      store: new ModelsStore(avaStore.database),
+      assistant,
+      now,
+      fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+    }),
+  );
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

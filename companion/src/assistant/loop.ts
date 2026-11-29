@@ -22,6 +22,8 @@ import type { PeopleOnWhatsApp, TurnState } from './tools';
 export const MODEL_KEY_REF = 'ava-model';
 const MODEL_SETTING = 'model';
 const KEY_SETTING = 'model-key-set';
+// When the model was last set or forgotten, so the extension's Smart role and this stay in step (desktop-port, models)
+const SET_AT_SETTING = 'model-set-at';
 export const TURN_STEPS = 10;
 // Longer than an approval's 10 minutes, so his "YES <code>" can still land
 export const TURN_MS = 12 * 60_000;
@@ -149,12 +151,25 @@ export class Assistant {
       this.deps.store.setSetting(KEY_SETTING, '1');
     }
     this.deps.store.setSetting(MODEL_SETTING, JSON.stringify(parsed));
+    this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
+  }
+
+  /** When the model was last set or forgotten (null: never). */
+  modelSetAt(): number | null {
+    const raw = Number(this.deps.store.setting(SET_AT_SETTING));
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  }
+
+  /** The kept key, for the Models view's check only (never sent anywhere but the model's own address). */
+  async modelKey(): Promise<string | null> {
+    return this.model().keySet ? this.deps.keys.get(MODEL_KEY_REF) : null;
   }
 
   async clearModel(): Promise<void> {
     await this.deps.keys.delete(MODEL_KEY_REF);
     this.deps.store.setSetting(KEY_SETTING, null);
     this.deps.store.setSetting(MODEL_SETTING, null);
+    this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
   }
 
   private async languageModel(): Promise<LanguageModel> {
