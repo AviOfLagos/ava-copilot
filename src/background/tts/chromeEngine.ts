@@ -1,5 +1,5 @@
 import { chunkText } from './chunk';
-import type { SpeakOptions } from './types';
+import type { ReadOptions, SpeakOptions } from './types';
 import { pickSystemVoice } from '@extension/storage';
 
 // The system voice the last line was spoken with (null: the default), for the voice status and tests
@@ -21,12 +21,21 @@ async function installedNames(): Promise<string[]> {
  * in the worker itself would die the moment it goes idle between chunks.
  */
 export async function speak(text: string, options: SpeakOptions = {}): Promise<void> {
-  const chunks = chunkText(text);
+  await speakChunks(chunkText(text), options);
+}
+
+/** Reads sentences (each short enough for one utterance) from `from`, saying which one is being heard. */
+export async function read(sentences: string[], from: number, options: ReadOptions = {}): Promise<void> {
+  await speakChunks(sentences.slice(from), options, index => options.onSentence?.(from + index));
+}
+
+async function speakChunks(chunks: string[], options: SpeakOptions, onStart?: (index: number) => void): Promise<void> {
   if (chunks.length === 0) return;
   // A personality's or agent's system voice may name several (the first installed is used), or one this computer
   // lacks: then the system default speaks rather than nothing
   const voice = options.voice ? pickSystemVoice(options.voice, await installedNames()) : undefined;
   lastVoice = voice ?? null;
+  if (options.cancelled?.()) return;
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -44,6 +53,7 @@ export async function speak(text: string, options: SpeakOptions = {}): Promise<v
         voiceName: voice,
         rate: options.rate ?? 1,
         onEvent: event => {
+          if (event.type === 'start') onStart?.(index);
           if (event.type === 'error') finish(new Error(event.errorMessage || 'Speech failed'));
           else if (event.type === 'interrupted' || event.type === 'cancelled') finish();
           else if (event.type === 'end' && last) finish();

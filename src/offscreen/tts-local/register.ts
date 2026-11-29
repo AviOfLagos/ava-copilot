@@ -121,6 +121,10 @@ async function benchmark(request: BenchmarkRequest) {
   return { ok: true, machine, tts, stt };
 }
 
+const reportTo = (track: string) => (at: number) => {
+  void chrome.runtime.sendMessage({ type: 'tts_progress', track, at }).catch(() => {});
+};
+
 async function handle(message: Message): Promise<unknown> {
   switch (message.type) {
     case 'local_tts_speak': {
@@ -132,6 +136,8 @@ async function handle(message: Message): Promise<unknown> {
           text: String(message.text ?? '').slice(0, 20_000),
           voice: String(message.voice ?? ''),
           rate: typeof message.rate === 'number' ? message.rate : 1,
+          // A reading being followed hears how far it got
+          ...(typeof message.track === 'string' ? { onProgress: reportTo(message.track) } : {}),
         });
         return { ok: true, ms: Math.round(performance.now() - started), stats: localTts().stats };
       } catch (error) {

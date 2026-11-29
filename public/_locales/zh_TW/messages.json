@@ -3355,6 +3355,67 @@
   "speak_stop": {
     "message": "停止朗讀"
   },
+  "speak_bar_reading": {
+    "message": "朗讀中"
+  },
+  "speak_bar_paused": {
+    "message": "已暫停"
+  },
+  "speak_bar_play": {
+    "message": "播放"
+  },
+  "speak_bar_pause": {
+    "message": "暫停"
+  },
+  "speak_bar_back": {
+    "message": "上一句"
+  },
+  "speak_bar_forward": {
+    "message": "下一句"
+  },
+  "speak_bar_position": {
+    "message": "第 $CURRENT$ 句，共 $TOTAL$ 句",
+    "placeholders": {
+      "current": {
+        "content": "$1",
+        "example": "2"
+      },
+      "total": {
+        "content": "$2",
+        "example": "9"
+      }
+    }
+  },
+  "speak_bar_micOn": {
+    "message": "麥克風使用中，稍候再播放"
+  },
+  "speak_bar_inConversation": {
+    "message": "語音對話結束後可播放"
+  },
+  "speak_bar_talking": {
+    "message": "$NAME$ 正在說話",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ava"
+      }
+    }
+  },
+  "speak_bar_talkingHint": {
+    "message": "可以暫停，或讓它停下並繼續"
+  },
+  "speak_bar_notListening": {
+    "message": "在你按下播放或停止之前，$NAME$ 不會聆聽",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ava"
+      }
+    }
+  },
+  "speak_bar_stopAnswer": {
+    "message": "停止這段回答"
+  },
   "speak_settings_title": {
     "message": "語音輸出"
   },

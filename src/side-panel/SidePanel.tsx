@@ -58,6 +58,7 @@ import KnowledgeView from './kb/KnowledgeView';
 import TeachCard from './skills/TeachCard';
 import { useLive } from './hooks/useLive';
 import { useSpeechInput } from './hooks/useSpeechInput';
+import SpeakingBar from './voice/SpeakingBar';
 import { PendingSends } from './chat/pendingSends';
 import UpdateBanner from './update/UpdateBanner';
 import { PendingWorkspaceOffers } from './workspaces/MakeWorkspaceButton';
@@ -144,6 +145,8 @@ const SidePanel = () => {
   const [voiceThreadId, setVoiceThreadId] = useState<string | null>(null);
   const voiceThreadRef = useRef<string | null>(null);
   voiceThreadRef.current = voiceThreadId;
+  // What the conversation is saying is paused
+  const [voiceSpeechPaused, setVoiceSpeechPaused] = useState(false);
   // This panel pressed the mic and waits to hear which chat the conversation is in
   const [voiceStarting, setVoiceStarting] = useState(false);
   // A problem to show above the input that belongs to no message, e.g. a send that was refused
@@ -337,6 +340,7 @@ const SidePanel = () => {
           // "Off" too when this panel still shows it paused: the background restarted and the pause is gone
           if (message.status !== 'off') setVoiceStatus(message.status);
           else setVoiceStatus(current => (current === 'paused' ? 'off' : current));
+          setVoiceSpeechPaused((message as { speechPaused?: boolean }).speechPaused === true);
           break;
         case 'voice_text_sent':
           unconfirmedRef.current.confirm(message.clientId);
@@ -501,6 +505,16 @@ const SidePanel = () => {
   const voiceHere = voiceStatus !== 'off' && (voiceStarting || (!!threadId && threadId === voiceThreadId));
   // What this panel shows of it: another tab's conversation is not shown here (its mic starts one here instead)
   const hereStatus: VoiceStatus = voiceHere ? voiceStatus : 'off';
+  // What is being said, for the bar that pauses and stops it
+  const inConversation = voiceStatus !== 'off' && voiceStatus !== 'paused';
+  const speakingBar = {
+    // On every chat and page: wherever the user is, what is being said can be stopped
+    conversation: inConversation ? { speaking: voiceStatus === 'speaking', paused: voiceSpeechPaused } : null,
+    inConversation,
+    post: (message: Record<string, unknown>) => post(message),
+  };
+  // The full voice screen covers the panel
+  const voiceViewOpen = hereStatus !== 'off' && hereStatus !== 'paused' && !voiceHidden;
   // The chat on screen holds the conversation that is on: what is typed there goes to it
   const voiceLiveHere = voiceStatus !== 'off' && voiceStatus !== 'paused' && !!threadId && threadId === voiceThreadId;
 
@@ -611,11 +625,20 @@ const SidePanel = () => {
       // Right after the user ended the conversation, a late "listening" must not bring the screen back
       if (message.status !== 'off' && Date.now() - endedAtRef.current < 4000) return;
       setVoiceStatus(message.status);
+      // Only something being said can be paused
+      if (message.status !== 'speaking') setVoiceSpeechPaused(false);
       if (message.threadId) setVoiceThreadId(message.threadId);
       if (message.error) setBanner(message.error);
     };
+    const onSpeech = (message: { type?: string; paused?: boolean }) => {
+      if (message?.type === 'voice_speech') setVoiceSpeechPaused(message.paused === true);
+    };
     chrome.runtime.onMessage.addListener(onStatus);
-    return () => chrome.runtime.onMessage.removeListener(onStatus);
+    chrome.runtime.onMessage.addListener(onSpeech);
+    return () => {
+      chrome.runtime.onMessage.removeListener(onStatus);
+      chrome.runtime.onMessage.removeListener(onSpeech);
+    };
   }, []);
 
   const toggleVoice = async () => {
@@ -1005,9 +1028,10 @@ const SidePanel = () => {
         reopenAt={setupAt}
         hideResume={view === 'welcome'}
       />
-      {hereStatus !== 'off' && hereStatus !== 'paused' && !voiceHidden && (
+      {voiceViewOpen && (
         <VoiceView
           status={hereStatus}
+          controls={<SpeakingBar {...speakingBar} />}
           onEnd={() => void toggleVoice()}
           onHide={() => {
             // The keyboard opens the conversation's own chat, not whatever was on screen; the voice stays on
@@ -1050,6 +1074,8 @@ const SidePanel = () => {
 
       {/* A screen recording's red mark, timer and Stop, on every page of the panel */}
       <RecordingBar />
+      {/* Whatever is being said, with its pause, back, forward and stop, on every page of the panel */}
+      {!voiceViewOpen && <SpeakingBar {...speakingBar} />}
       {(view === 'home' || view === 'chat') && <WhatsNewCard api={panelApi} />}
       {(view === 'home' || view === 'chat') && <UpdateBanner api={panelApi} />}
       {/* A workspace made by voice: its Undo, and the sheet for what looks like it (docs/pm-desk.md, Part 3) */}

@@ -215,7 +215,7 @@ export default function ChatView({
           const held = latest && turn.active ? thread.pendingRequest : null;
           const showTrail = turn.steps.length > 0 || (latest && turn.active);
           const showFailedRetry = latest && !turn.active && !turn.answer && thread.status === 'error';
-          const speakingThis = latest && !!turn.answer && speakingMessageId === turn.answer.id;
+          const speakingThis = !!turn.answer && speakingMessageId === turn.answer.id;
           return (
             <div key={turn.id} className="flex flex-col gap-3">
               {turn.request && (

@@ -1,4 +1,5 @@
 import { Keyboard, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { t } from '@extension/i18n';
 import { cn } from '@extension/ui';
 import { db } from '@extension/storage';
@@ -13,6 +14,8 @@ interface VoiceViewProps {
   status: Exclude<VoiceStatus, 'off' | 'paused'>;
   onEnd: () => void;
   onHide: () => void;
+  // Pause and stop for what is being said
+  controls?: ReactNode;
 }
 
 const STATUS_LABELS = {
@@ -28,7 +31,7 @@ const SPEED = { connecting: 0.4, listening: 1, speaking: 2.2 } as const;
  * The spoken conversation: the orb, what it is doing, and the last few things said. It covers the
  * panel while it is on; Hide gives the panel back without ending it.
  */
-export default function VoiceView({ status, onEnd, onHide }: VoiceViewProps) {
+export default function VoiceView({ status, onEnd, onHide, controls }: VoiceViewProps) {
   const name = useAssistantName();
   // The conversation is kept in the newest thread tagged "voice"
   const recent = useLive(
@@ -90,6 +93,8 @@ export default function VoiceView({ status, onEnd, onHide }: VoiceViewProps) {
           ),
         )}
       </div>
+
+      <div className="relative">{controls}</div>
 
       <div className="relative flex items-center justify-center gap-6 pb-8 pt-6">
         <button

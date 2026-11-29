@@ -7,7 +7,18 @@ import { services } from '../registry/services';
 import { shouldAutoSpeak } from './decision';
 import * as geminiEngine from './geminiEngine';
 import { retryFromMessage } from './retry';
-import { speak, stopSpeaking } from './speak';
+import { onDictationHold } from '../voice/dictation';
+import { toOffscreen } from '../offscreen';
+import { reportProgress } from './progress';
+import {
+  holdSpeakingForMic,
+  pauseSpeaking,
+  recoverSpeaking,
+  resumeSpeaking,
+  skipSpeaking,
+  speak,
+  stopSpeaking,
+} from './speak';
 
 const logger = createLogger('tts');
 
@@ -70,6 +81,37 @@ registerCommand('speak_stop', z.object({ type: z.literal('speak_stop') }), async
   await stopSpeaking();
 });
 
+registerCommand('speak_pause', z.object({ type: z.literal('speak_pause') }), async () => {
+  await pauseSpeaking();
+});
+
+// Resume and skip settle when the reading ends, so the panel's command does not wait for them
+registerCommand('speak_resume', z.object({ type: z.literal('speak_resume') }), async () => {
+  void resumeSpeaking().catch(error => logger.warning('Could not go on reading', error));
+});
+
+registerCommand(
+  'speak_skip',
+  z.object({ type: z.literal('speak_skip'), delta: z.union([z.literal(-1), z.literal(1)]) }),
+  async input => {
+    void skipSpeaking(input.delta).catch(error => logger.warning('Could not move the reading', error));
+  },
+);
+
+// Pause, play or stop what a voice conversation is saying; the conversation itself stays on
+registerCommand(
+  'voice_speech_control',
+  z.object({ type: z.literal('voice_speech_control'), action: z.enum(['pause', 'resume', 'stop']) }),
+  async input => {
+    await toOffscreen({ type: 'voice_speech_control', action: input.action }).catch(() => {});
+  },
+);
+
+// Dictation has the microphone: nothing is read over what the user is saying
+onDictationHold(on => void holdSpeakingForMic(on).catch(error => logger.warning('Could not pause reading', error)));
+
+void recoverSpeaking().catch(error => logger.warning('Could not recover the reading', error));
+
 // ── Offscreen document ───────────────────────────────────────────────────────────────────────────
 
 // Only the Gemini engine uses the offscreen document (to play audio); system voices speak straight
@@ -88,6 +130,9 @@ chrome.runtime.onMessage.addListener((message, sender) => {
       break;
     case 'tts_error':
       geminiEngine.onError(String(message.error ?? 'Speech failed'));
+      break;
+    case 'tts_progress':
+      reportProgress(message.track, message.at);
       break;
   }
   return;
@@ -109,7 +154,7 @@ async function maybeAutoSpeak(threadId: string, origin: ThreadRecord['origin']):
   });
   if (!should || !last) return;
   await ttsSettingsStore.updateSettings({ lastSpokenMessageId: last.id });
-  await speak(last.content, { threadId, messageId: last.id });
+  await speak(last.content, { threadId, messageId: last.id }, {}, 'answer');
 }
 
 // The background is the only writer of thread status, so its own write is the signal a run settled.

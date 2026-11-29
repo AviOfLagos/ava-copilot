@@ -26,6 +26,8 @@ export class PcmPlayer {
   longestGapMs = 0;
   // A clip has been queued since the last reset, so a later one arriving late is a gap and the first is not
   private started = false;
+  // Paused by the user: the context is suspended, and clips still arriving wait on it
+  private held = false;
 
   constructor(private readonly sampleRate = 24_000) {}
 
@@ -39,8 +41,19 @@ export class PcmPlayer {
     return this.sources.length > 0;
   }
 
-  /** Queues a clip after whatever is playing. */
-  enqueue(samples: Float32Array): void {
+  /** Falls silent where it is; `resume` goes on from the same place. */
+  pause(): void {
+    this.held = true;
+    void this.context?.suspend().catch(() => {});
+  }
+
+  resume(): void {
+    this.held = false;
+    void this.context?.resume().catch(() => {});
+  }
+
+  /** Queues a clip after whatever is playing; `onPlayed` once it has been heard to its end. */
+  enqueue(samples: Float32Array, onPlayed?: () => void): void {
     const context = this.ensureContext();
     if (!samples.length) return;
     const buffer = context.createBuffer(1, samples.length, this.sampleRate);
@@ -62,6 +75,7 @@ export class PcmPlayer {
     this.sources.push(source);
     this.startMeter();
     source.onended = () => {
+      onPlayed?.();
       this.sources = this.sources.filter(item => item !== source);
       if (!this.sources.length) this.finish();
     };
@@ -86,6 +100,8 @@ export class PcmPlayer {
       }
     }
     this.playAt = 0;
+    // Nothing is queued any more, so there is nothing to stay paused for
+    this.held = false;
     this.finish();
   }
 
@@ -118,7 +134,8 @@ export class PcmPlayer {
       this.analyser.connect(this.context.destination);
       if (this.sinkDeviceId) void setAudioSinkId(this.context, this.sinkDeviceId);
     }
-    void this.context.resume().catch(() => {});
+    if (this.held) void this.context.suspend().catch(() => {});
+    else void this.context.resume().catch(() => {});
     return this.context;
   }
 

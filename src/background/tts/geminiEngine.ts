@@ -4,7 +4,9 @@ import { AppError } from '@extension/shared';
 import { ensureOffscreen, toOffscreen } from '../offscreen';
 import { synthesizeSpeech } from './gemini';
 import { pcmToWavDataUrl } from './wav';
-import type { SpeakOptions } from './types';
+import { followTrack } from './progress';
+import { sentenceAt, shareBefore } from './position';
+import type { ReadOptions, SpeakOptions } from './types';
 
 let pending: { resolve: () => void; reject: (error: unknown) => void } | null = null;
 
@@ -14,6 +16,34 @@ async function geminiApiKey(): Promise<string | null> {
   return match?.apiKey ?? null;
 }
 
+// The last clip made, so going back, forward or on again after a pause costs no second request
+let made: { key: string; dataUrl: string } | null = null;
+
+async function clipFor(text: string, voice: string | undefined): Promise<string> {
+  const key = JSON.stringify([voice ?? '', text]);
+  if (made?.key === key) return made.dataUrl;
+  const apiKey = await geminiApiKey();
+  if (!apiKey) {
+    throw new AppError('invalid', t('speak_errors_noKey'));
+  }
+  const { base64, sampleRateHz } = await synthesizeSpeech(apiKey, text, { voice: voice || undefined });
+  made = { key, dataUrl: pcmToWavDataUrl(base64, sampleRateHz) };
+  return made.dataUrl;
+}
+
+/** Plays a clip from `from` (a share of it) and resolves once playback ends, or is stopped. */
+async function play(audio: string, options: SpeakOptions, from = 0, track?: string): Promise<void> {
+  await ensureOffscreen();
+  if (options.cancelled?.()) return;
+  pending?.resolve();
+  // Waited for from before the clip is sent: a stop that arrives while it is on its way still settles it
+  const ended = new Promise<void>((resolve, reject) => {
+    pending = { resolve, reject };
+  });
+  await toOffscreen({ type: 'tts_play', audio, from, track });
+  await ended;
+}
+
 /**
  * Engine B, optional: the background fetches audio with the Gemini key (never sent anywhere else),
  * then hands only the resulting bytes to the offscreen document to play. `speak()` resolves only once
@@ -21,17 +51,19 @@ async function geminiApiKey(): Promise<string | null> {
  * know which engine is in use.
  */
 export async function speak(text: string, options: SpeakOptions = {}): Promise<void> {
-  const apiKey = await geminiApiKey();
-  if (!apiKey) {
-    throw new AppError('invalid', t('speak_errors_noKey'));
+  await play(await clipFor(text, options.voice), options);
+}
+
+/** The whole answer is made as one clip; a sentence is a place in it, found by how many letters come before. */
+export async function read(sentences: string[], from: number, options: ReadOptions = {}): Promise<void> {
+  const audio = await clipFor(sentences.join('\n'), options.voice);
+  if (options.cancelled?.()) return;
+  const { track, done } = followTrack(share => options.onSentence?.(sentenceAt(sentences, share)));
+  try {
+    await play(audio, options, shareBefore(sentences, from), track);
+  } finally {
+    done();
   }
-  const { base64, sampleRateHz } = await synthesizeSpeech(apiKey, text, { voice: options.voice || undefined });
-  const dataUrl = pcmToWavDataUrl(base64, sampleRateHz);
-  await ensureOffscreen();
-  await toOffscreen({ type: 'tts_play', audio: dataUrl });
-  await new Promise<void>((resolve, reject) => {
-    pending = { resolve, reject };
-  });
 }
 
 export async function stop(): Promise<void> {

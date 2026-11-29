@@ -3355,6 +3355,67 @@
   "speak_stop": {
     "message": "Parar a leitura"
   },
+  "speak_bar_reading": {
+    "message": "Lendo em voz alta"
+  },
+  "speak_bar_paused": {
+    "message": "Pausado"
+  },
+  "speak_bar_play": {
+    "message": "Reproduzir"
+  },
+  "speak_bar_pause": {
+    "message": "Pausar"
+  },
+  "speak_bar_back": {
+    "message": "Voltar uma frase"
+  },
+  "speak_bar_forward": {
+    "message": "Avançar uma frase"
+  },
+  "speak_bar_position": {
+    "message": "$CURRENT$ de $TOTAL$",
+    "placeholders": {
+      "current": {
+        "content": "$1",
+        "example": "2"
+      },
+      "total": {
+        "content": "$2",
+        "example": "9"
+      }
+    }
+  },
+  "speak_bar_micOn": {
+    "message": "Aguardando enquanto o microfone está ligado"
+  },
+  "speak_bar_inConversation": {
+    "message": "Pode tocar quando a conversa por voz terminar"
+  },
+  "speak_bar_talking": {
+    "message": "$NAME$ está falando",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ava"
+      }
+    }
+  },
+  "speak_bar_talkingHint": {
+    "message": "Pause, ou interrompa e continue"
+  },
+  "speak_bar_notListening": {
+    "message": "$NAME$ não está ouvindo até você apertar Reproduzir ou Parar",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ava"
+      }
+    }
+  },
+  "speak_bar_stopAnswer": {
+    "message": "Parar esta resposta"
+  },
   "speak_settings_title": {
     "message": "Saída de voz"
   },

@@ -3355,6 +3355,67 @@
   "speak_stop": {
     "message": "Stop reading"
   },
+  "speak_bar_reading": {
+    "message": "Reading aloud"
+  },
+  "speak_bar_paused": {
+    "message": "Paused"
+  },
+  "speak_bar_play": {
+    "message": "Play"
+  },
+  "speak_bar_pause": {
+    "message": "Pause"
+  },
+  "speak_bar_back": {
+    "message": "Back one sentence"
+  },
+  "speak_bar_forward": {
+    "message": "Forward one sentence"
+  },
+  "speak_bar_position": {
+    "message": "$CURRENT$ of $TOTAL$",
+    "placeholders": {
+      "current": {
+        "content": "$1",
+        "example": "2"
+      },
+      "total": {
+        "content": "$2",
+        "example": "9"
+      }
+    }
+  },
+  "speak_bar_micOn": {
+    "message": "Waiting while your microphone is on"
+  },
+  "speak_bar_inConversation": {
+    "message": "Can play when the voice conversation ends"
+  },
+  "speak_bar_talking": {
+    "message": "$NAME$ is talking",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ava"
+      }
+    }
+  },
+  "speak_bar_talkingHint": {
+    "message": "Pause it, or stop it and carry on"
+  },
+  "speak_bar_notListening": {
+    "message": "$NAME$ is not listening until you press Play or Stop",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "Ava"
+      }
+    }
+  },
+  "speak_bar_stopAnswer": {
+    "message": "Stop this answer"
+  },
   "speak_settings_title": {
     "message": "Voice output"
   },

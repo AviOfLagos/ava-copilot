@@ -157,6 +157,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case 'voice_status':
       voice.onStatus(message.status);
       break;
+    case 'voice_speech':
+      voice.speechPaused = message.paused === true;
+      break;
     case 'voice_usage':
       void voice.onUsage(Number(message.inputSeconds) || 0, Number(message.outputSeconds) || 0);
       break;
@@ -471,6 +474,7 @@ chrome.runtime.onConnect.addListener(port => {
             type: 'voice_state',
             status: voice.state,
             threadId: voice.currentThreadId,
+            speechPaused: voice.speechPaused,
           });
 
         case 'meeting_retry':

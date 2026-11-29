@@ -18,6 +18,7 @@ import { createRoleModel } from '../../models/roles';
 import { registerCommand, registerOffscreenBusy, registerVoiceTool } from '../../registry';
 import { services } from '../../registry/services';
 import * as chromeEngine from '../../tts/chromeEngine';
+import { pauseSpeaking } from '../../tts/speak';
 import * as geminiEngine from '../../tts/geminiEngine';
 import { isOverDailyBudget } from '../../usage/budget';
 import { END_CONVERSATION, runEconomyTurn } from './economy';
@@ -125,6 +126,8 @@ registerCommand('voice_engine_test', requestOnly('voice_engine_test'), async (_i
 
 registerCommand('voice_engine_listen_test', requestOnly('voice_engine_listen_test'), async (_input, context) => {
   try {
+    // The microphone is about to listen: nothing is read over it
+    await pauseSpeaking();
     const stt = localSttChoice(
       await voiceEngineSettingsStore.getSettings(),
       await installedVoiceModels(),
@@ -304,6 +307,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
     case 'voice_engine_system_stop':
       void chromeEngine.stop();
+      return;
+    case 'voice_engine_system_pause':
+      chrome.tts.pause();
+      return;
+    case 'voice_engine_system_resume':
+      chrome.tts.resume();
       return;
   }
   return;

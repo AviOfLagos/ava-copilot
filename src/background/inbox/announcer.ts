@@ -95,7 +95,7 @@ async function speakLine(text: string, speaker: Speaker | null = null): Promise<
     await services().voice.announce(text, speaker);
     return;
   }
-  await speak(text, { threadId: 'inbox', messageId: `inbox-announce-${Date.now()}`, speaker });
+  await speak(text, { threadId: 'inbox', messageId: `inbox-announce-${Date.now()}`, speaker }, {}, 'notice');
 }
 
 async function maybeAnnounce(line: string, now: number = Date.now(), speaker: Speaker | null = null): Promise<void> {

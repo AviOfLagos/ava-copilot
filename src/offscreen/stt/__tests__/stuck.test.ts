@@ -38,6 +38,8 @@ function setup(stt: SttEngine, ask: (request: EconomyTurnRequest) => Promise<Eco
     releaseStt: vi.fn(),
     speak: vi.fn(() => new Promise<void>(resolve => (finishSpeaking = resolve))),
     stopSpeaking: vi.fn(() => finishSpeaking()),
+    pauseSpeaking: vi.fn(),
+    resumeSpeaking: vi.fn(),
     warmVoice: vi.fn(async () => {}),
     ask: vi.fn(ask),
   } satisfies EconomyDeps;
