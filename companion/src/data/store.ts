@@ -25,6 +25,9 @@ export const DATA_SNIPPET_CHARS = 1500;
 export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
 
 const IMPORTED_AT = (kind: BrainDataKind) => `data-imported-at:${kind}`;
+// The import whose parts wait aside, and the last one swapped in
+const STAGING = (kind: BrainDataKind) => `data-staging:${kind}`;
+const DONE = (kind: BrainDataKind) => `data-import-done:${kind}`;
 
 export class DataStore {
   constructor(
@@ -44,24 +47,44 @@ export class DataStore {
         PRIMARY KEY (kind, id)
       );
       CREATE INDEX IF NOT EXISTS data_items_recent ON data_items (kind, updated_at);
+      CREATE TABLE IF NOT EXISTS data_staged (
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        text TEXT NOT NULL,
+        facts TEXT NOT NULL,
+        aliases TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, id)
+      );
       CREATE TABLE IF NOT EXISTS data_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
   }
 
-  /** One part of an import. The first part of a kind takes out what the last import brought of it. */
-  importPart(kind: BrainDataKind, first: boolean, items: readonly BrainDataItem[], at: number): number {
+  /**
+   * One part of an import. Parts wait aside under their import's id; the last one swaps them in for what the last
+   * import brought, in one transaction, so an import that stops half way leaves the earlier one as it was. A part of
+   * an import that is not the one waiting is refused; a last part sent again (its reply was lost) changes nothing.
+   * Returns how many of this kind are waiting, or, after the last part, how many were imported.
+   */
+  importPart(
+    part: { kind: BrainDataKind; importId: string; first: boolean; last: boolean; items: readonly BrainDataItem[] },
+    at: number,
+  ): number {
+    const { kind, importId, first, last, items } = part;
+    if (this.meta(DONE(kind)) === importId) return this.imported(kind);
     this.db.exec('BEGIN');
     try {
-      if (first) this.db.prepare("DELETE FROM data_items WHERE kind = ? AND source = 'import'").run(kind);
-      if (this.count(kind) + items.length > BRAIN_DATA_KIND_MAX) {
-        fail('invalid', `More than ${BRAIN_DATA_KIND_MAX} ${kind} items: the newest ones are enough.`);
+      if (first) {
+        this.db.prepare('DELETE FROM data_staged WHERE kind = ?').run(kind);
+        this.setMeta(STAGING(kind), importId);
+      } else if (this.meta(STAGING(kind)) !== importId) {
+        fail('invalid', 'That import was interrupted: click Import into Ava Brain again.');
       }
       const put = this.db.prepare(
-        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-         VALUES (?, ?, 'import', ?, ?, ?, ?, ?)
+        `INSERT INTO data_staged (kind, id, title, text, facts, aliases, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
-           aliases = excluded.aliases, updated_at = excluded.updated_at
-         WHERE data_items.source = 'import'`,
+           aliases = excluded.aliases, updated_at = excluded.updated_at`,
       );
       for (const item of items) {
         put.run(
@@ -74,17 +97,59 @@ export class DataStore {
           item.updatedAt,
         );
       }
-      this.db
-        .prepare(
-          'INSERT INTO data_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-        )
-        .run(IMPORTED_AT(kind), String(at));
+      const waiting = this.staged(kind);
+      if (waiting > BRAIN_DATA_KIND_MAX) {
+        fail('invalid', `More than ${BRAIN_DATA_KIND_MAX} ${kind} items: the newest ones are enough.`);
+      }
+      if (last) {
+        this.db.prepare("DELETE FROM data_items WHERE kind = ? AND source = 'import'").run(kind);
+        // Ava's own tasks keep their place: an imported id that is hers is left out
+        this.db
+          .prepare(
+            `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
+             SELECT kind, id, 'import', title, text, facts, aliases, updated_at FROM data_staged WHERE kind = ?
+             ON CONFLICT (kind, id) DO NOTHING`,
+          )
+          .run(kind);
+        this.db.prepare('DELETE FROM data_staged WHERE kind = ?').run(kind);
+        this.setMeta(DONE(kind), importId);
+        this.setMeta(IMPORTED_AT(kind), String(at));
+      }
       this.db.exec('COMMIT');
+      return last ? this.imported(kind) : waiting;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     }
-    return this.count(kind);
+  }
+
+  private staged(kind: BrainDataKind): number {
+    return Number(
+      (this.db.prepare('SELECT COUNT(*) AS n FROM data_staged WHERE kind = ?').get(kind) as { n: number }).n,
+    );
+  }
+
+  private imported(kind: BrainDataKind): number {
+    return Number(
+      (
+        this.db.prepare("SELECT COUNT(*) AS n FROM data_items WHERE kind = ? AND source = 'import'").get(kind) as {
+          n: number;
+        }
+      ).n,
+    );
+  }
+
+  private meta(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM data_meta WHERE key = ?').get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  private setMeta(key: string, value: string): void {
+    this.db
+      .prepare(
+        'INSERT INTO data_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      )
+      .run(key, value);
   }
 
   count(kind: BrainDataKind): number {

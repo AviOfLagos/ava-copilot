@@ -17,8 +17,7 @@ export function dataRoutes(deps: { store: DataStore; now: () => number }): Route
       async handler({ body }) {
         const parsed = brainDataImportRequestSchema.safeParse(body);
         if (!parsed.success) fail('invalid', 'The request is not valid.');
-        const { kind, first, items } = parsed.data;
-        return json({ ok: true, count: deps.store.importPart(kind, first, items, deps.now()) });
+        return json({ ok: true, count: deps.store.importPart(parsed.data, deps.now()) });
       },
     },
   ];

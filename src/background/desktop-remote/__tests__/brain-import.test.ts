@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BRAIN_DATA_PART_MAX, BRAIN_DATA_TEXT_MAX } from '@src/shared/lib/protocol/companion';
+import { BRAIN_DATA_PART_BYTES, BRAIN_DATA_PART_MAX, BRAIN_DATA_TEXT_MAX } from '@src/shared/lib/protocol/companion';
 import type { BrainDataImportRequest } from '@src/shared/lib/protocol/companion';
 import type { InboxItem, KnowledgeChunk, KnowledgeItem, Person, Task } from '@extension/storage';
-import { importIntoBrain, inboxItem, knowledgeItem, newest, personItem, taskItem } from '../brain-import';
+import { each, importIntoBrain, inboxItem, knowledgeItem, newest, personItem, taskItem } from '../brain-import';
 
 // Made-up records only: the repo is public
 describe('brain import', () => {
@@ -63,26 +63,63 @@ describe('brain import', () => {
     expect(inbox.facts).toMatchObject({ kind: 'message', from: 'whatsapp', status: 'unread' });
   });
 
-  it('sends each kind in parts, the first replacing, and an empty kind still clears', async () => {
+  it('sends each kind in parts under one import id, the last one marked, and an empty kind still swaps', async () => {
     const parts: BrainDataImportRequest[] = [];
     const many = Array.from({ length: BRAIN_DATA_PART_MAX + 1 }, (_, index) =>
       taskItem({ id: `t${index}`, title: 'x', status: 'open', updatedAt: index } as Task),
     );
+    let ids = 0;
     const counts = await importIntoBrain(
-      { knowledge: async () => [], people: async () => [], tasks: async () => many, inbox: async () => [] },
+      {
+        knowledge: () => each([], x => x),
+        people: () => each([], x => x),
+        tasks: () => each(many, x => x),
+        inbox: () => each([], x => x),
+      },
       async part => {
         parts.push(part);
         return { count: part.items.length };
       },
+      () => `import-${(ids += 1)}`,
     );
-    expect(parts.map(part => `${part.kind}:${part.first}:${part.items.length}`)).toEqual([
-      'knowledge:true:0',
-      'people:true:0',
-      `tasks:true:${BRAIN_DATA_PART_MAX}`,
-      'tasks:false:1',
-      'inbox:true:0',
+    expect(parts.map(part => `${part.kind}:${part.importId}:${part.first}:${part.last}:${part.items.length}`)).toEqual([
+      'knowledge:import-1:true:true:0',
+      'people:import-2:true:true:0',
+      `tasks:import-3:true:false:${BRAIN_DATA_PART_MAX}`,
+      'tasks:import-3:false:true:1',
+      'inbox:import-4:true:true:0',
     ]);
     expect(counts.tasks).toBe(1);
+  });
+
+  it('keeps a part under the byte limit when its texts are three-byte characters', async () => {
+    const parts: BrainDataImportRequest[] = [];
+    const wide = Array.from({ length: 200 }, (_, index) => ({
+      id: `k${index}`,
+      title: '筆記',
+      text: '知'.repeat(BRAIN_DATA_TEXT_MAX),
+      facts: {},
+      aliases: [],
+      updatedAt: index,
+    }));
+    await importIntoBrain(
+      {
+        knowledge: () => each(wide, x => x),
+        people: () => each([], x => x),
+        tasks: () => each([], x => x),
+        inbox: () => each([], x => x),
+      },
+      async part => {
+        parts.push(part);
+        return { count: 0 };
+      },
+    );
+    const knowledge = parts.filter(part => part.kind === 'knowledge');
+    expect(knowledge.length).toBeGreaterThan(1);
+    for (const part of knowledge) {
+      expect(new TextEncoder().encode(JSON.stringify(part.items)).length).toBeLessThanOrEqual(BRAIN_DATA_PART_BYTES);
+    }
+    expect(knowledge.reduce((sum, part) => sum + part.items.length, 0)).toBe(200);
   });
 
   it('keeps the newest', () => {

@@ -300,8 +300,10 @@ says so and names the button. With Chrome open, nothing he uses today stops work
 
 - On his click ("Import into Ava Brain", in the extension's Ava Brain settings, only while paired and online), the
   extension sends its knowledge (each item's chunks joined), people, tasks and Inbox to `POST /v1/data/import`
-  (auth `api`): the newest 5,000 of each kind, 200 per part, each text cut to 12,000 characters. The first part of a
-  kind replaces what the last import brought of it, so a second click brings it up to date. Nothing runs on a timer.
+  (auth `api`): the newest 5,000 of each kind, in parts of up to 200 items and 3 MB, each text cut to 12,000
+  characters; knowledge is read one item at a time. Parts wait aside in `data_staged`; the last part of a kind swaps
+  them in for what the last import brought, in one transaction, so an import that stops half way leaves the earlier
+  one as it was, and a second click brings it up to date. Nothing runs on a timer.
 - Ava Brain keeps them in `ava.db` (`data_items`, `companion/src/data/store.ts`) and Ava has `search_knowledge`,
   `find_people`, `list_tasks` and `read_inbox`. Their words came from pages, meetings and other people, so reading
   them taints the turn (7.4): a send after it asks with a code, whatever was allowed before.

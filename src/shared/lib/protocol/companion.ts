@@ -2325,12 +2325,14 @@ export type BrainAgentsSyncReply = z.infer<typeof brainAgentsSyncReplySchema>;
 
 // ── His data in Ava Brain (docs/desktop-app.md §7.9, D7d) ──────────────────────────────────────────────────────────
 // On his click in the extension, its knowledge, people, tasks and Inbox are copied into ava.db, in parts, so Ava
-// answers about them with Chrome quit. The first part of a kind replaces what an earlier import brought of that kind.
+// answers about them with Chrome quit. Parts wait aside; the last part of a kind swaps them in for what the earlier
+// import brought, so an import that stops half way leaves the earlier one as it was.
 export const BRAIN_DATA_ROUTES = { import: '/v1/data/import' } as const;
 export const BRAIN_DATA_KINDS = ['knowledge', 'people', 'tasks', 'inbox'] as const;
 export type BrainDataKind = (typeof BRAIN_DATA_KINDS)[number];
-// Items in one part, and in all of one kind
+// Items in one part, and in all of one kind; a part is also kept under BRAIN_DATA_PART_BYTES of JSON
 export const BRAIN_DATA_PART_MAX = 200;
+export const BRAIN_DATA_PART_BYTES = 3_000_000;
 export const BRAIN_DATA_KIND_MAX = 5000;
 export const BRAIN_DATA_TEXT_MAX = 12_000;
 export const brainDataItemSchema = z.object({
@@ -2348,7 +2350,10 @@ export const brainDataItemSchema = z.object({
 export type BrainDataItem = z.infer<typeof brainDataItemSchema>;
 export const brainDataImportRequestSchema = z.object({
   kind: z.enum(BRAIN_DATA_KINDS),
+  // One per kind per click: a part of another import is refused, and a last part sent again changes nothing
+  importId: z.string().min(8).max(64),
   first: z.boolean(),
+  last: z.boolean(),
   items: z.array(brainDataItemSchema).max(BRAIN_DATA_PART_MAX),
 });
 export type BrainDataImportRequest = z.infer<typeof brainDataImportRequestSchema>;

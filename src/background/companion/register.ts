@@ -13,6 +13,7 @@ import { sandboxStepExecutor } from './executor';
 import { brainSettingsStore, brainStatusStore, isValidPort } from './state';
 import { refreshStatus } from './status';
 import {
+  each,
   importIntoBrain,
   inboxItem,
   knowledgeItem,
@@ -140,18 +141,21 @@ command('brain_import', z.object({}), async () => {
   if (!(await brainSettingsStore.getSettings()).paired) throw new Error('Pair Ava Brain first.');
   const counts = await importIntoBrain(
     {
-      knowledge: async () => {
-        const items = newest(await db.kbItems.toArray());
-        const chunks = await db.kbChunks
-          .where('itemId')
-          .anyOf(items.map(item => item.id))
-          .toArray();
-        const byItem = Map.groupBy(chunks, chunk => chunk.itemId);
-        return items.map(item => knowledgeItem(item, byItem.get(item.id) ?? []));
+      // Each item's chunks read on their own, so a large knowledge base never sits in memory at once
+      knowledge: async function* () {
+        for (const item of newest(await db.kbItems.toArray())) {
+          yield knowledgeItem(item, await db.kbChunks.where('itemId').equals(item.id).toArray());
+        }
       },
-      people: async () => newest(await db.people.toArray()).map(personItem),
-      tasks: async () => newest(await db.tasks.toArray()).map(taskItem),
-      inbox: async () => newest(await db.inbox.toArray()).map(inboxItem),
+      people: async function* () {
+        yield* each(newest(await db.people.toArray()), personItem);
+      },
+      tasks: async function* () {
+        yield* each(newest(await db.tasks.toArray()), taskItem);
+      },
+      inbox: async function* () {
+        yield* each(newest(await db.inbox.toArray()), inboxItem);
+      },
     },
     part => companionClient.dataImport(part),
   );
