@@ -2552,3 +2552,125 @@ export type DesktopMemoryNote = z.infer<typeof desktopMemoryNoteSchema>;
 export const desktopMemoryReplySchema = z.object({ ok: z.literal(true), notes: z.array(desktopMemoryNoteSchema) });
 export type DesktopMemoryReply = z.infer<typeof desktopMemoryReplySchema>;
 export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.number().int().positive() });
+
+// ── Settings, one set for the extension and the app (docs/desktop-port.md §1, stage "settings") ──────────────────────
+// The extension's chrome.storage records on this list are mirrored in ava.db, one row each with the time it was last
+// written. The extension sends a record when it changes and takes the app's newer ones on its tick; the window reads
+// and changes them through Ava Brain. The newer write wins, per record. Never a key or token: a record not on the
+// list, or one holding a field named like a secret, is refused.
+export const SETTINGS_ROUTES = { sync: '/v1/settings/sync' } as const;
+export const DESKTOP_SETTINGS_ROUTES = { list: '/desktop/v1/settings/list', set: '/desktop/v1/settings/set' } as const;
+export const SETTINGS_RECORDS = [
+  // General: names, how it writes, spending, while it works, browser agent limits
+  'general-settings',
+  // Look: theme, text size, spacing (src/storage/lib/settings/appearance.ts)
+  'appearance-settings',
+  // Personalities and Ava's core
+  'personalities',
+  'ava-core',
+  // Privacy: hosted tracing
+  'tracing-settings',
+  // Voice: read aloud and its rate, the live voice and language (not the engines' models or the health trace)
+  'tts-settings',
+  'voice-identity',
+  // Memory › About you
+  'about-you',
+] as const;
+export type SettingsRecordName = (typeof SETTINGS_RECORDS)[number];
+// Fields that are one browser's running state, not a setting: never sent, and dropped if they arrive
+export const SETTINGS_RECORD_LOCAL_FIELDS: Partial<Record<SettingsRecordName, readonly string[]>> = {
+  'tts-settings': ['lastSpokenMessageId'],
+};
+// About you with 150 facts and their history is the largest; personalities' instructions are next
+export const SETTINGS_RECORD_BYTES = 400_000;
+const SECRET_FIELD = /(api[-_]?key|apikey|token|secret|password|passwd|credential|bearer)/i;
+
+/** Whether a value holds a field named like a secret, at any depth. */
+export function holdsSecretField(value: unknown, depth = 0): boolean {
+  if (depth > 12 || !value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some(item => holdsSecretField(item, depth + 1));
+  return Object.entries(value).some(([key, inner]) => SECRET_FIELD.test(key) || holdsSecretField(inner, depth + 1));
+}
+
+/** The record without the fields that stay in one browser. */
+export function withoutLocalFields(name: SettingsRecordName, value: Record<string, unknown>): Record<string, unknown> {
+  const drop = SETTINGS_RECORD_LOCAL_FIELDS[name];
+  if (!drop) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !drop.includes(key)));
+}
+
+export const settingsRecordValueSchema = z
+  .record(z.string().max(80), z.unknown())
+  .refine(value => !holdsSecretField(value), 'A setting may not hold a key or token.')
+  .refine(value => JSON.stringify(value).length <= SETTINGS_RECORD_BYTES, 'That setting is too large.');
+export const settingsRecordSchema = z.object({
+  name: z.enum(SETTINGS_RECORDS),
+  value: settingsRecordValueSchema,
+  // When it was last written, by whichever side wrote it (ms; 0: never changed since it was first sent)
+  updatedAt: z.number().int().min(0),
+});
+export type SettingsRecord = z.infer<typeof settingsRecordSchema>;
+export const settingsSyncRequestSchema = z.object({
+  // The records changed here since the last sync
+  records: z.array(settingsRecordSchema).max(SETTINGS_RECORDS.length),
+  // Ava Brain's cursor from the last reply (0: first sync)
+  since: z.number().int().min(0),
+});
+export type SettingsSyncRequest = z.infer<typeof settingsSyncRequestSchema>;
+export const settingsSyncReplySchema = z.object({
+  // Records written in Ava Brain after `since`, and the kept one for each sent record that was older
+  records: z.array(settingsRecordSchema),
+  cursor: z.number().int().min(0),
+});
+export type SettingsSyncReply = z.infer<typeof settingsSyncReplySchema>;
+/**
+ * What the window may not do to a record, though the extension may: widen what leaves the computer or what may be
+ * spent (his click in the extension, where the gate lives), or set a field to a value of the wrong kind. A sentence
+ * saying why, or null.
+ */
+export function windowChangeProblem(name: SettingsRecordName, changes: Record<string, unknown>): string | null {
+  if (name === 'tracing-settings' && (changes.hostedEnabled === true || changes.captureContent === true)) {
+    return 'Sending traces out of this computer is turned on in Ava Copilot’s Settings in Chrome.';
+  }
+  if (name === 'general-settings') {
+    for (const [key, [min, max]] of Object.entries(GENERAL_NUMBER_BOUNDS)) {
+      if (!(key in changes)) continue;
+      const value = changes[key];
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+        return key === 'dailyCostCapUsd'
+          ? 'The daily cap can be set between $0.01 and $1,000 here; no cap at all is set in Chrome.'
+          : `${key} must be between ${min} and ${max}.`;
+      }
+    }
+    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks'] as const) {
+      if (key in changes && typeof changes[key] !== 'boolean') return `${key} must be on or off.`;
+    }
+    for (const key of ['assistantName', 'stylePrompt'] as const) {
+      if (key in changes && (typeof changes[key] !== 'string' || (changes[key] as string).length > 4000)) {
+        return `${key} must be text.`;
+      }
+    }
+  }
+  return null;
+}
+// [min, max] of General's numbers, as the extension's Settings offers them; a cap of 0 (none) only in Chrome
+const GENERAL_NUMBER_BOUNDS: Record<string, [number, number]> = {
+  maxSteps: [1, 50],
+  maxActionsPerStep: [1, 50],
+  maxFailures: [1, 10],
+  planningInterval: [1, 20],
+  minWaitPageLoad: [250, 5000],
+  dailyCostCapUsd: [0.01, 1000],
+  maxConcurrentThreads: [1, 10],
+};
+export const desktopSettingsListReplySchema = z.object({ records: z.array(settingsRecordSchema) });
+export type DesktopSettingsListReply = z.infer<typeof desktopSettingsListReplySchema>;
+export const desktopSettingsSetRequestSchema = z.object({
+  name: z.enum(SETTINGS_RECORDS),
+  // The fields he changed; the others keep their value
+  changes: settingsRecordValueSchema,
+  // The record's updatedAt the window changed it from: refused when it has changed since (no stale copy wins)
+  base: z.number().int().min(0),
+});
+export type DesktopSettingsSetRequest = z.infer<typeof desktopSettingsSetRequestSchema>;
+export const desktopSettingsSetReplySchema = z.object({ record: settingsRecordSchema });

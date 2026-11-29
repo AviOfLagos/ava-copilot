@@ -1,0 +1,120 @@
+import { SETTINGS_RECORDS, holdsSecretField, withoutLocalFields } from '@src/shared/lib/protocol/companion';
+import type {
+  SettingsRecord,
+  SettingsRecordName,
+  SettingsSyncReply,
+  SettingsSyncRequest,
+} from '@src/shared/lib/protocol/companion';
+
+/**
+ * One set of settings with the Ava app (docs/desktop-port.md §1): on the paired tick, the records on the list that
+ * changed here go to Ava Brain, and the ones changed in the app come back. The newer write wins, per record.
+ *
+ * chrome.storage keeps no time of change, so a record's last sent (or taken) text is kept, and a record whose text
+ * differs on a later tick was changed here, at that tick. A record seen for the first time is sent as never changed
+ * (time 0): if Ava Brain already has it, from the app or an earlier install, its copy wins.
+ */
+
+export interface SettingsSyncState {
+  // Ava Brain's cursor from the last reply
+  cursor: number;
+  // Per record: its text as last sent or taken, and the time of that write
+  records: Partial<Record<SettingsRecordName, { text: string; updatedAt: number }>>;
+}
+
+export const DEFAULT_SETTINGS_SYNC_STATE: SettingsSyncState = { cursor: 0, records: {} };
+
+// Ava Brain is asked for the app's changes this often; a change here goes on the next tick
+export const SETTINGS_PULL_MS = 5000;
+
+export interface SettingsSyncDeps {
+  read: (name: SettingsRecordName) => Promise<Record<string, unknown>>;
+  // Takes the app's record over the one here (the store repairs what it does not know)
+  write: (name: SettingsRecordName, value: Record<string, unknown>) => Promise<void>;
+  sync: (request: SettingsSyncRequest) => Promise<SettingsSyncReply>;
+  getState: () => Promise<SettingsSyncState>;
+  setState: (state: SettingsSyncState) => Promise<void>;
+  now: () => number;
+  warn?: (message: string) => void;
+}
+
+export class SettingsSync {
+  // Every record is read on the first tick after the worker starts; then only the ones chrome.storage says changed,
+  // with when it said so (null: not known, the tick's time is used)
+  private dirty = new Map<SettingsRecordName, number | null>(SETTINGS_RECORDS.map(name => [name, null]));
+  private lastAt = -Infinity;
+  private running: Promise<void> | null = null;
+
+  constructor(private readonly deps: SettingsSyncDeps) {}
+
+  /** chrome.storage changed this key (here, or by a write of ours). */
+  changed(key: string): void {
+    // The time of the change, not of the tick: a change in the app between the two is newer and wins
+    if ((SETTINGS_RECORDS as readonly string[]).includes(key))
+      this.dirty.set(key as SettingsRecordName, this.deps.now());
+  }
+
+  /** One sync, when something changed here or the pull is due; one at a time. */
+  tick(): Promise<void> {
+    if (this.running) return this.running;
+    if (!this.dirty.size && this.deps.now() - this.lastAt < SETTINGS_PULL_MS) return Promise.resolve();
+    this.running = this.once().finally(() => {
+      this.running = null;
+    });
+    return this.running;
+  }
+
+  private async once(): Promise<void> {
+    const state = await this.deps.getState();
+    const now = this.deps.now();
+    const names = [...this.dirty];
+    this.dirty.clear();
+    const again = () => {
+      for (const [name, at] of names) if (!this.dirty.has(name)) this.dirty.set(name, at);
+    };
+    const known = { ...state.records };
+    const send: SettingsRecord[] = [];
+    try {
+      for (const [name, changedAt] of names) {
+        const value = withoutLocalFields(name, await this.deps.read(name));
+        if (holdsSecretField(value)) {
+          this.deps.warn?.(`The setting ${name} holds a secret-like field, so it is not shared`);
+          continue;
+        }
+        const text = JSON.stringify(value);
+        const before = known[name];
+        if (before && before.text === text) continue;
+        const updatedAt = before ? (changedAt ?? now) : 0;
+        send.push({ name, value, updatedAt });
+        known[name] = { text, updatedAt };
+      }
+      const reply = await this.deps.sync({ records: send, since: state.cursor });
+      this.lastAt = now;
+      if (reply.cursor < state.cursor) {
+        // Ava Brain lost its copy (a new data folder, or paired anew): everything is sent again, as on a first sync
+        this.deps.warn?.('Ava Brain no longer has the shared settings; sending them again');
+        await this.deps.setState(DEFAULT_SETTINGS_SYNC_STATE);
+        for (const name of SETTINGS_RECORDS) this.dirty.set(name, null);
+        this.lastAt = -Infinity;
+        return;
+      }
+      for (const record of reply.records) {
+        const mine = known[record.name];
+        if (mine && record.updatedAt < mine.updatedAt) continue;
+        if (mine && JSON.stringify(record.value) === mine.text) {
+          known[record.name] = { ...mine, updatedAt: record.updatedAt };
+          continue;
+        }
+        await this.deps.write(record.name, record.value);
+        // As the store keeps it, so the next tick does not take its own repair for a change of his
+        const kept = withoutLocalFields(record.name, await this.deps.read(record.name));
+        known[record.name] = { text: JSON.stringify(kept), updatedAt: record.updatedAt };
+      }
+      await this.deps.setState({ cursor: reply.cursor, records: known });
+    } catch (error) {
+      // Read again next time: nothing here was taken as sent
+      again();
+      throw error;
+    }
+  }
+}
