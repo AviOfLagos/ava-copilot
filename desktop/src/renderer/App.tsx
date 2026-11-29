@@ -10,6 +10,8 @@ import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
 import { Settings } from './Settings';
+import { Icon, keepRailCollapsed, Rail, railCollapsed, VIEW_TITLE } from './rail';
+import type { View } from './rail';
 
 declare global {
   interface Window {
@@ -28,6 +30,9 @@ const AGENTS_SHOWN_MS = 3000;
 // Slower than Ava Brain's 15 s "watched" window, so the extension sends often only while the screen is shown
 const AGENTS_HIDDEN_MS = 30_000;
 
+// Under this width the rail is a drawer, opened from the pane's menu button
+const NARROW = '(max-width: 760px)';
+
 const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
   dark: 'Dark',
   light: 'Light',
@@ -41,32 +46,6 @@ function loadChat(): ChatState {
   } catch {
     return emptyChat(newChatId());
   }
-}
-
-function Chip({ tone, children }: { tone: 'ok' | 'off' | 'hold'; children: React.ReactNode }) {
-  return (
-    <span className={`chip chip-${tone}`}>
-      <span className="dot" aria-hidden />
-      {children}
-    </span>
-  );
-}
-
-function StatusChips({ brain }: { brain: BrainView | null }) {
-  if (!brain) return <Chip tone="off">Looking for Ava Brain…</Chip>;
-  if (brain.state === 'off') return <Chip tone="off">{brain.message}</Chip>;
-  return (
-    <>
-      <Chip tone="ok">Ava Brain {brain.version}</Chip>
-      {/* With Ava's own model the browser is a plug-in, not a wait: closed is not a warning */}
-      <Chip tone={brain.browserOpen ? 'ok' : brain.assistantReady ? 'off' : 'hold'}>
-        {brain.browserOpen ? 'Browser connected' : 'Browser closed'}
-      </Chip>
-      <Chip tone={brain.whatsapp === 'linked' ? 'ok' : 'off'}>
-        WhatsApp {brain.whatsapp === 'linked' ? 'linked' : brain.whatsapp.replace('_', ' ')}
-      </Chip>
-    </>
-  );
 }
 
 function Line({ line }: { line: ChatLine }) {
@@ -135,11 +114,35 @@ export function App() {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
-  const [tab, setTab] = useState<'chat' | 'keys' | 'agents' | 'settings'>('chat');
+  const [tab, setTabState] = useState<View>('chat');
+  const [collapsed, setCollapsed] = useState(railCollapsed);
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
+  const [drawer, setDrawer] = useState(false);
   const [model, setModel] = useState<ModelStatusReply | null>(null);
   const [agents, setAgents] = useState<DesktopAgentsView | null>(null);
   const [keys, setKeys] = useState<KeysView | null>(null);
   const [now, setNow] = useState(Date.now());
+  const setTab = useCallback((view: View) => {
+    setTabState(view);
+    setDrawer(false);
+  }, []);
+  useEffect(() => {
+    const query = window.matchMedia(NARROW);
+    const change = () => {
+      setNarrow(query.matches);
+      if (!query.matches) setDrawer(false);
+    };
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+  const toggleRail = () => {
+    if (narrow) setDrawer(open => !open);
+    else
+      setCollapsed(current => {
+        keepRailCollapsed(!current);
+        return !current;
+      });
+  };
   const chatRef = useRef(chat);
   chatRef.current = chat;
   const bottom = useRef<HTMLDivElement>(null);
@@ -249,106 +252,103 @@ export function App() {
   const needsModel = brain?.state === 'on' && !brain.assistantReady;
 
   return (
-    <div className="app aura">
-      <header className="top">
-        <div className="brand">
-          <span className="orb" aria-hidden />
-          <span>Ava</span>
-        </div>
-        <nav className="tabs" aria-label="Views">
-          <button type="button" aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>
-            Chat
+    <div className="app" data-narrow={narrow || undefined}>
+      <Rail
+        view={tab}
+        onView={setTab}
+        counts={{ keys: waiting, agents: agentsWaiting }}
+        brain={brain}
+        collapsed={collapsed && !narrow}
+        open={drawer}
+        onNewChat={() => {
+          setChat(emptyChat(newChatId(), chat.seq));
+          setTab('chat');
+        }}
+      />
+      {drawer ? <div className="scrim" aria-hidden onClick={() => setDrawer(false)} /> : null}
+      <section className="pane">
+        <header className="pane-top">
+          <button
+            type="button"
+            className="icon rail-toggle"
+            aria-label={narrow ? 'Show the menu' : collapsed ? 'Unfold the sidebar' : 'Fold the sidebar'}
+            aria-expanded={narrow ? drawer : !collapsed}
+            onClick={toggleRail}>
+            <Icon name="rail" />
           </button>
-          <button type="button" aria-pressed={tab === 'keys'} onClick={() => setTab('keys')}>
-            Keys
-            {waiting ? (
-              <span className="badge" aria-label={`${waiting} waiting for you`}>
-                {waiting}
-              </span>
-            ) : null}
-          </button>
-          <button type="button" aria-pressed={tab === 'agents'} onClick={() => setTab('agents')}>
-            Agents
-            {agentsWaiting ? (
-              <span className="badge" aria-label={`${agentsWaiting} waiting for you`}>
-                {agentsWaiting}
-              </span>
-            ) : null}
-          </button>
-          <button type="button" aria-pressed={tab === 'settings'} onClick={() => setTab('settings')}>
-            Settings
-          </button>
-        </nav>
-        <div className="chips">
-          <StatusChips brain={brain} />
-        </div>
-        <LookMenu settings={settings} onChange={changeLook} />
-        <button type="button" className="ghost" onClick={() => setChat(emptyChat(newChatId(), chat.seq))}>
-          New chat
-        </button>
-      </header>
+          <h1>{VIEW_TITLE[tab]}</h1>
+        </header>
 
-      {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
-      {tab === 'agents' ? (
-        <Agents
-          view={agents}
-          now={now}
-          onChanged={readAgents}
-          onDescribe={words => {
-            setTab('chat');
-            void send(describeRequest(words));
-          }}
-        />
-      ) : null}
-      {tab === 'settings' ? <Settings status={model} onChanged={readModel} /> : null}
-      <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
-        {chat.lines.length === 0 ? (
-          <div className="empty">
-            <h1>What can I do for you?</h1>
-            <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
-            {needsModel ? (
-              <div className="card setup">
-                <span>Set the model I think with, and I answer here even with the browser closed.</span>
-                <button type="button" className="primary" onClick={() => setTab('settings')}>
-                  Set Ava’s model
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          chat.lines.map(line => <Line key={line.id} line={line} />)
-        )}
-        {chat.working ? <div className="working">Ava is working…</div> : null}
-        <div ref={bottom} />
-      </main>
-
-      <footer className="composer glass" hidden={tab !== 'chat'}>
-        {browserClosed ? (
-          <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
-        ) : null}
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            void send();
-          }}>
-          <textarea
-            aria-label="Message Ava"
-            placeholder="Message Ava"
-            value={draft}
-            rows={2}
-            onChange={event => setDraft(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault();
-                void send();
-              }
+        {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
+        {tab === 'agents' ? (
+          <Agents
+            view={agents}
+            now={now}
+            onChanged={readAgents}
+            onDescribe={words => {
+              setTab('chat');
+              void send(describeRequest(words));
             }}
           />
-          <button type="submit" className="primary" disabled={!draft.trim()}>
-            Send
-          </button>
-        </form>
-      </footer>
+        ) : null}
+        {tab === 'settings' ? (
+          <div className="settings-view">
+            <section className="card look-card">
+              <h2>Look</h2>
+              <LookMenu settings={settings} onChange={changeLook} />
+            </section>
+            <Settings status={model} onChanged={readModel} />
+          </div>
+        ) : null}
+        <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
+          {chat.lines.length === 0 ? (
+            <div className="empty">
+              <h1>What can I do for you?</h1>
+              <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
+              {needsModel ? (
+                <div className="card setup">
+                  <span>Set the model I think with, and I answer here even with the browser closed.</span>
+                  <button type="button" className="primary" onClick={() => setTab('settings')}>
+                    Set Ava’s model
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            chat.lines.map(line => <Line key={line.id} line={line} />)
+          )}
+          {chat.working ? <div className="working">Ava is working…</div> : null}
+          <div ref={bottom} />
+        </main>
+
+        <footer className="composer" hidden={tab !== 'chat'}>
+          {browserClosed ? (
+            <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
+          ) : null}
+          <form
+            onSubmit={event => {
+              event.preventDefault();
+              void send();
+            }}>
+            <textarea
+              aria-label="Message Ava"
+              placeholder="Message Ava"
+              value={draft}
+              rows={2}
+              onChange={event => setDraft(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <button type="submit" className="primary" disabled={!draft.trim()}>
+              Send
+            </button>
+          </form>
+        </footer>
+      </section>
     </div>
   );
 }
