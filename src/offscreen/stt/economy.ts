@@ -79,6 +79,9 @@ export interface EconomyDeps {
   // Speaks and resolves once heard, or stopped
   speak: (text: string, tts: EconomyEngines['tts']) => Promise<void>;
   stopSpeaking: (tts: EconomyEngines['tts']) => void;
+  // Silences the voice where it is, and goes on from there
+  pauseSpeaking: (tts: EconomyEngines['tts']) => void;
+  resumeSpeaking: (tts: EconomyEngines['tts']) => void;
   warmVoice: (tts: EconomyEngines['tts']) => Promise<void>;
   // The background's answer to one turn
   ask: (request: EconomyTurnRequest) => Promise<EconomyTurnReply>;
@@ -125,6 +128,10 @@ export class EconomySession {
   // An agent's lines, said in its own voice with the same engine (see SpokenLines)
   private readonly lines: SpokenLines;
   // The voice the line playing now uses, so talking over it stops the right engine
+  // What it is saying is paused, the voice that is saying it, and who waits for the pause to end
+  private speechPaused = false;
+  private voiced: EconomyEngines['tts'] | null = null;
+  private unpaused: (() => void)[] = [];
   private lineTts: LineTts | null = null;
   // Says once when the mic stays silent or recognised turns keep coming back empty or garbled
   private readonly hearing = new HearingWatch(trouble => {
@@ -140,7 +147,17 @@ export class EconomySession {
     this.names = callWords(options.assistantName);
     this.addressee = new Addressee(this.names, performance.now());
     this.lines = new SpokenLines({
-      speak: (text, tts) => this.deps.speak(text, tts),
+      speak: async (text, tts) => {
+        await this.whenFree();
+        // Stopped while it waited
+        if (this.stopped || !this.speaking) return;
+        this.voiced = tts;
+        try {
+          await this.deps.speak(text, tts);
+        } finally {
+          this.voiced = null;
+        }
+      },
       stop: tts => this.deps.stopSpeaking(tts),
     });
   }
@@ -189,7 +206,9 @@ export class EconomySession {
     this.ready = false;
     this.closeMic?.();
     this.closeMic = null;
-    if (this.speaking) this.deps.stopSpeaking(this.lineTts ?? this.options.economy.tts);
+    if (this.speaking) this.deps.stopSpeaking(this.voiced ?? this.lineTts ?? this.options.economy.tts);
+    this.speaking = false;
+    this.unpause();
     this.lines.stop();
     // A transcription still running long after it should have finished: the recogniser is stuck, and the pool would
     // hand the same stuck engine to the next conversation
@@ -199,6 +218,48 @@ export class EconomySession {
     if (this.stt) this.deps.releaseStt(this.stt);
     this.stt = null;
     this.events.onStatus('off');
+  }
+
+  /**
+   * Pauses what the copilot is saying, where it is. Pause means pause: until Play or Stop it does not listen either.
+   */
+  pauseSpeech(): void {
+    if (this.stopped || this.speechPaused || !this.speaking) return;
+    this.speechPaused = true;
+    this.collector.cancel();
+    this.bargeSamples = 0;
+    if (this.voiced) this.deps.pauseSpeaking(this.voiced);
+    this.events.onSpeechPaused?.(true);
+  }
+
+  /** Goes on from where it was paused. Not while dictation has the microphone. */
+  resumeSpeech(): void {
+    if (this.stopped || !this.speechPaused || this.micHeld) return;
+    if (this.voiced) this.deps.resumeSpeaking(this.voiced);
+    this.unpause();
+  }
+
+  /** Stops what the copilot is saying and drops the rest of it; the conversation goes on listening. */
+  stopSpeech(): void {
+    if (this.stopped) return;
+    const speaking = this.speaking;
+    // Agent lines waiting behind this one are dropped too
+    this.lines.stop();
+    if (speaking) this.interrupt();
+  }
+
+  private unpause(): void {
+    if (!this.speechPaused) return;
+    this.speechPaused = false;
+    for (const resolve of this.unpaused.splice(0)) resolve();
+    this.events.onSpeechPaused?.(false);
+  }
+
+  /** An answer about to be said while dictation has the microphone waits, paused, for Play. */
+  private whenFree(): Promise<void> {
+    if (this.micHeld) this.pauseSpeech();
+    if (!this.speechPaused) return Promise.resolve();
+    return new Promise(resolve => this.unpaused.push(resolve));
   }
 
   /** Something for the copilot to tell the user, said once it is free. */
@@ -223,6 +284,8 @@ export class EconomySession {
     if (this.micHeld === on) return;
     this.micHeld = on;
     if (on) {
+      // The copilot stops talking at once; Play goes on with it afterwards
+      this.pauseSpeech();
       this.collector.cancel();
       this.bargeSamples = 0;
       this.overPlayback = false;
@@ -239,7 +302,7 @@ export class EconomySession {
   }
 
   private fromMic(samples: Float32Array): void {
-    if (!this.ready || this.stopped || this.micHeld) return;
+    if (!this.ready || this.stopped || this.micHeld || this.speechPaused) return;
     const playing = this.audible();
     // Only while it waits for the user: not while it answers, thinks or writes words down
     this.hearing.level(level(samples), performance.now(), !playing && !this.thinking && !this.transcribing);
@@ -282,7 +345,9 @@ export class EconomySession {
     this.interruptions++;
     this.speaking = false;
     this.spokeUntil = performance.now();
-    this.deps.stopSpeaking(this.lineTts ?? this.options.economy.tts);
+    this.deps.stopSpeaking(this.voiced ?? this.lineTts ?? this.options.economy.tts);
+    this.voiced = null;
+    this.unpause();
     this.status('listening');
   }
 
@@ -432,13 +497,19 @@ export class EconomySession {
       this.speaking = true;
       this.status('speaking');
       try {
-        // A voice that never finishes would keep the conversation from listening again
-        await within(this.deps.speak(said, this.options.economy.tts), speakLimitMs(said), () => {
-          this.deps.stopSpeaking(this.options.economy.tts);
-        });
+        await this.whenFree();
+        // Stopped, or talked over by typing, while it waited
+        if (this.speaking && !this.stopped) {
+          this.voiced = this.options.economy.tts;
+          // A voice that never finishes would keep the conversation from listening again
+          await this.untilStuck(this.deps.speak(said, this.options.economy.tts), speakLimitMs(said), () => {
+            this.deps.stopSpeaking(this.options.economy.tts);
+          });
+        }
       } catch (error) {
         if (!this.stopped) this.status('listening', `The voice failed: ${String(error)}`);
       }
+      this.voiced = null;
       // Already false when the user talked over it
       if (this.speaking) this.spokeUntil = performance.now();
       this.speaking = false;
@@ -451,9 +522,28 @@ export class EconomySession {
     this.pump();
   }
 
+  /** Waits for the voice, calling `stuck` after `ms` of speaking time: time spent paused does not count. */
+  private untilStuck(work: Promise<void>, ms: number, stuck: () => void): Promise<void> {
+    const step = 1000;
+    let left = ms;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const late = new Promise<void>(resolve => {
+      timer = setInterval(() => {
+        if (this.speechPaused) return;
+        left -= step;
+        if (left > 0) return;
+        stuck();
+        resolve();
+      }, step);
+    });
+    return Promise.race([work, late]).finally(() => clearInterval(timer));
+  }
+
   /** Reports how the conversation is going, but never after it ended. */
   private status(status: VoiceStatus, error?: string): void {
     if (this.stopped && status !== 'off') return;
+    // A pause keeps showing as speech under way
+    if (this.speechPaused && status !== 'off') return;
     this.events.onStatus(status, error);
   }
 }
@@ -505,6 +595,16 @@ function browserDeps(): EconomyDeps {
       if (tts.engine === 'system')
         void chrome.runtime.sendMessage({ type: 'voice_engine_system_stop' }).catch(() => {});
       else localTts().stop();
+    },
+    pauseSpeaking: tts => {
+      if (tts.engine === 'system')
+        void chrome.runtime.sendMessage({ type: 'voice_engine_system_pause' }).catch(() => {});
+      else localTts().pause();
+    },
+    resumeSpeaking: tts => {
+      if (tts.engine === 'system')
+        void chrome.runtime.sendMessage({ type: 'voice_engine_system_resume' }).catch(() => {});
+      else localTts().resume();
     },
     warmVoice: tts => (tts.engine === 'system' ? Promise.resolve() : localTts().warm(tts.engine)),
     ask: async request => {

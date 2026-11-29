@@ -98,6 +98,8 @@ export interface VoiceEvents {
   onUsage: (inputSeconds: number, outputSeconds: number) => void;
   // The conversation is not hearing the user well (said once, aloud): for the voice trace
   onHearing?: (trouble: HearingTrouble) => void;
+  // What it is saying was paused (by the user, or by dictation), or goes on or was stopped
+  onSpeechPaused?: (paused: boolean) => void;
 }
 
 /** What the Live session's transcript of the user is told: the user's language as a hint, else detect it. */
@@ -200,6 +202,11 @@ export class VoiceSession {
   private readonly turns = new TurnTaking();
   // Dictation in the chat box has the microphone: nothing heard goes to the conversation meanwhile
   private micHeld = false;
+  // What it is saying is paused: nothing plays, and nothing is heard, until Play or Stop
+  private speechPaused = false;
+  // The user stopped an answer still arriving: the rest of that turn is not played
+  private dropAudio = false;
+  private modelAnswering = false;
   private settleTimer: ReturnType<typeof setInterval> | null = null;
   // Messages typed in the chat, held until the session is ready
   private typed: ReturnType<typeof typedTurn>[] = [];
@@ -299,13 +306,72 @@ export class VoiceSession {
     if (this.micHeld === on) return;
     this.micHeld = on;
     if (!on) return;
+    // The copilot stops talking at once; Play goes on with it afterwards
+    this.pauseSpeech();
+    this.endUtterance();
+  }
+
+  /**
+   * Pauses what the copilot is saying, where it is. Pause means pause: until Play or Stop it does not listen either,
+   * so a call or a thought out loud is not answered.
+   */
+  pauseSpeech(): void {
+    if (this.stopped || this.speechPaused || !this.output) return;
+    const audible = this.speaking || this.playing.length > 0;
+    const line = this.lines.voicing;
+    if (!audible && !line) return;
+    this.speechPaused = true;
+    // An agent's line is played elsewhere on the device: it is said again from its start after Play
+    if (line) {
+      this.lines.hold();
+      this.turns.stopPlayback(performance.now());
+    }
+    this.endUtterance();
+    void this.output.suspend().catch(() => {});
+    this.events.onSpeechPaused?.(true);
+  }
+
+  /** Goes on from where it was paused. Not while dictation has the microphone. */
+  resumeSpeech(): void {
+    if (this.stopped || !this.speechPaused || this.micHeld || !this.output) return;
+    this.speechPaused = false;
+    const left = Math.max(0, this.playAt - this.output.currentTime);
+    void this.output.resume().catch(() => {});
+    this.turns.stopPlayback(performance.now());
+    if (left > 0) this.turns.playUntil(performance.now() + left * 1000 + ECHO_TAIL_MS);
+    this.events.onSpeechPaused?.(false);
+    this.settle();
+  }
+
+  /** Stops what the copilot is saying and drops the rest of it; the conversation goes on listening. */
+  stopSpeech(): void {
+    if (this.stopped) return;
+    const wasTalking = this.speaking || this.speechPaused || this.lines.voicing;
+    this.dropAudio = this.modelAnswering;
+    this.lines.stop();
+    this.silence();
+    this.unpause();
+    if (wasTalking) {
+      this.speaking = false;
+      this.status('listening');
+    }
+  }
+
+  private unpause(): void {
+    if (!this.speechPaused) return;
+    this.speechPaused = false;
+    void this.output?.resume().catch(() => {});
+    this.events.onSpeechPaused?.(false);
+  }
+
+  /** Ends an utterance under way, so what was heard of it is answered and nothing more goes up. */
+  private endUtterance(): void {
     const wasOpen = this.gate.speaking;
     this.gate.reset();
-    if (wasOpen) {
-      this.turns.userEnded(performance.now());
-      if (this.ready && this.socket?.readyState === WebSocket.OPEN) {
-        this.socket.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
-      }
+    if (!wasOpen) return;
+    this.turns.userEnded(performance.now());
+    if (this.ready && this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ realtimeInput: { audioStreamEnd: true } }));
     }
   }
 
@@ -409,7 +475,8 @@ export class VoiceSession {
 
   private flushTyped(): void {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.typed.length === 0) return;
-    if (this.speaking) this.silence();
+    if (this.speechPaused) this.stopSpeech();
+    else if (this.speaking) this.silence();
     for (const turn of this.typed.splice(0)) this.socket.send(JSON.stringify(turn));
   }
 
@@ -419,7 +486,7 @@ export class VoiceSession {
    */
   private fromMic(samples: Float32Array): void {
     // An agent's line is playing: its voice is not the user's
-    if (!this.ready || this.stopped || this.micHeld || this.lines.voicing) return;
+    if (!this.ready || this.stopped || this.micHeld || this.speechPaused || this.lines.voicing) return;
     const now = performance.now();
     this.hearing.level(level(samples), now, !this.speaking && !this.turns.playing(now));
     const wasOpen = this.gate.speaking;
@@ -437,7 +504,7 @@ export class VoiceSession {
 
   /** The copilot stops counting as speaking once its voice has played out; held notices go when the floor is free. */
   private settle(): void {
-    if (this.stopped || !this.ready) return;
+    if (this.stopped || !this.ready || this.speechPaused) return;
     const now = performance.now();
     if (this.speaking && !this.turns.speaking(now)) {
       this.speaking = false;
@@ -454,12 +521,16 @@ export class VoiceSession {
 
   /** Whether held client content may go now: see TurnTaking. */
   private floorFree(): boolean {
+    // Dictation and a pause take the floor too: nothing new is said over them
+    if (this.micHeld || this.speechPaused) return false;
     return !this.speaking && !this.lines.voicing && this.turns.floorFree(performance.now());
   }
 
   /** Reports how the conversation is going, but never after it ended: a late message must not reopen it. */
   private status(status: VoiceStatus, error?: string): void {
     if (this.stopped && status !== 'off') return;
+    // A pause keeps showing as speech under way, even if the connection is renewed meanwhile
+    if (this.speechPaused && status !== 'off') return;
     this.events.onStatus(status, error);
   }
 
@@ -579,6 +650,8 @@ export class VoiceSession {
         this.status('listening');
         // A new (or resumed) session: a turn cut off by the old socket is over
         this.turns.modelEnded();
+        this.modelAnswering = false;
+        this.dropAudio = false;
         // What followed "Hey Ava" is speech already: it goes up, and the gate stays open for the rest
         const preroll = this.options.preroll?.splice(0) ?? [];
         for (const chunk of preroll) this.send(chunk);
@@ -595,19 +668,29 @@ export class VoiceSession {
       if (content?.outputTranscription?.text) this.said += content.outputTranscription.text;
       for (const part of content?.modelTurn?.parts ?? []) {
         if (part.inlineData?.data) {
+          this.modelAnswering = true;
+          // The rest of an answer the user stopped
+          if (this.dropAudio) continue;
           this.turns.modelStarted();
           if (!this.speaking) {
             this.speaking = true;
             this.status('speaking');
           }
           this.play(part.inlineData.data);
+          // An answer that begins while the user dictates waits for Play
+          if (this.micHeld) this.pauseSpeech();
         }
       }
       if (content?.interrupted) {
+        this.modelAnswering = false;
+        this.dropAudio = false;
         this.silence();
+        this.unpause();
         this.turns.interrupted(performance.now());
       }
       if (content?.turnComplete) {
+        this.modelAnswering = false;
+        this.dropAudio = false;
         // Only words heard can be judged: a turn with none was the model's own (a notice, a greeting)
         if (this.heard.trim()) this.hearing.recognised(this.heard);
         if (this.heard.trim() || this.said.trim()) this.events.onTurn(this.heard.trim(), this.said.trim());

@@ -179,6 +179,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             onTool: (name, args, heard) => chrome.runtime.sendMessage({ type: 'voice_tool', name, args, heard }),
             onStatus: (status, error) => notify({ type: 'voice_status', status, error, threadId }),
             onUsage: (inputSeconds, outputSeconds) => notify({ type: 'voice_usage', inputSeconds, outputSeconds }),
+            onSpeechPaused: paused => notify({ type: 'voice_speech', paused, threadId }),
             // A code only, never words: it goes to the voice trace
             onHearing: trouble =>
               notify({
@@ -261,6 +262,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'dictation_hold':
         holdForDictation(message.on === true);
         return { ok: true };
+      // The user's Pause, Play and Stop for what the conversation is saying; the conversation stays on
+      case 'voice_speech_control':
+        if (!voice) return { ok: false };
+        if (message.action === 'pause') voice.pauseSpeech();
+        else if (message.action === 'resume') voice.resumeSpeech();
+        else voice.stopSpeech();
+        return { ok: true };
       case 'voice_mic_hold':
         voice?.holdMic(message.on === true);
         return { ok: voice !== null };
@@ -327,10 +335,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           tts = new TtsPlayer({
             onEnded: () => notify({ type: 'tts_ended' }),
             onError: error => notify({ type: 'tts_error', error: String(error) }),
+            onProgress: (track, at) => notify({ type: 'tts_progress', track, at }),
           });
           tts.setOutputDevice(currentSpeakerId);
         }
-        tts.play(String(message.audio ?? ''));
+        tts.play(
+          String(message.audio ?? ''),
+          typeof message.from === 'number' ? Math.min(1, Math.max(0, message.from)) : 0,
+          typeof message.track === 'string' ? message.track : null,
+        );
         return { ok: true };
       }
       case 'tts_stop':

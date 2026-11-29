@@ -12,6 +12,16 @@ built from it, so the two cannot drift. To add an entry, write it here. The form
 - `- <what changed for the user>. ([#123](https://github.com/AviOfLagos/ava-copilot/pull/123))` is one line.
   Keep it to one line, no nested lists.
 
+## 29 November 2026 · next release
+
+Merged, not in the download yet.
+
+### Voice
+
+- An answer being read aloud has back, pause, play, forward and stop, and shows the sentence being read. ([#241](https://github.com/AviOfLagos/ava-copilot/pull/241))
+- Pressing the microphone silences Ava at once; she stays paused until you press Play, and nothing is read while you record. ([#241](https://github.com/AviOfLagos/ava-copilot/pull/241))
+- In a voice conversation you can pause or stop what she is saying without ending the conversation. ([#241](https://github.com/AviOfLagos/ava-copilot/pull/241))
+
 ## 24–28 November 2026 · release 0.2.7
 
 In the download from 0.2.7, released 28 November.

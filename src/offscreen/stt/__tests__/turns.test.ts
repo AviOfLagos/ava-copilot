@@ -65,6 +65,8 @@ function setup(whoSpoke?: (audio: Float32Array) => Promise<SpeakerLabel>) {
     releaseStt: vi.fn(),
     speak: vi.fn(() => new Promise<void>(resolve => (finishSpeaking = resolve))),
     stopSpeaking: vi.fn(() => finishSpeaking()),
+    pauseSpeaking: vi.fn(),
+    resumeSpeaking: vi.fn(),
     warmVoice: vi.fn(async () => {}),
     ask: vi.fn(async (request: EconomyTurnRequest): Promise<EconomyTurnReply> => ({ said: `Re: ${request.heard}` })),
     ...(whoSpoke ? { whoSpoke } : {}),

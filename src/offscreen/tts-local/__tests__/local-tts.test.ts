@@ -29,7 +29,16 @@ class FakePlayer {
   gapMs = 0;
   longestGapMs = 0;
   private drained: (() => void)[] = [];
-  enqueue(samples: Float32Array) {
+  played: (() => void)[] = [];
+  paused = false;
+  pause() {
+    this.paused = true;
+  }
+  resume() {
+    this.paused = false;
+  }
+  enqueue(samples: Float32Array, onPlayed?: () => void) {
+    if (onPlayed) this.played.push(onPlayed);
     this.clips.push(samples);
     this.playing = true;
     this.playedSeconds += samples.length / 24_000;
@@ -256,5 +265,26 @@ describe('headStartSeconds', () => {
     // 0.7× counted as 0.63×: 10 s still to make falls behind by 10 * 0.37 / 0.63 ≈ 5.9 s
     expect(headStartSeconds(0.7, 10)).toBeCloseTo(5.87, 1);
     expect(headStartSeconds(0.2, 30)).toBe(MAX_HEAD_START_SECONDS);
+  });
+});
+
+describe('LocalTts as a reading', () => {
+  it('says how far the listener got after each sentence heard, and pauses and resumes the player', async () => {
+    const { tts, player, worker } = setup();
+    const shares: number[] = [];
+    void tts.speak({ engine: 'kitten', text: 'Abc. Abcdefg.', voice: 'Leo', onProgress: share => shares.push(share) });
+    worker().emit({ type: 'loaded', engine: 'kitten', ms: 1 });
+    await flush();
+    const speak = worker().sent[1] as Extract<ToTtsWorker, { type: 'speak' }>;
+    worker().emit({ type: 'audio', id: speak.id, samples: new Float32Array(24_000), sampleRate: 24_000, ms: 100 });
+    worker().emit({ type: 'audio', id: speak.id, samples: new Float32Array(24_000), sampleRate: 24_000, ms: 100 });
+    expect(shares).toEqual([]);
+    player.played[0]();
+    player.played[1]();
+    expect(shares).toEqual([4 / 12, 1]);
+    tts.pause();
+    expect(player.paused).toBe(true);
+    tts.resume();
+    expect(player.paused).toBe(false);
   });
 });

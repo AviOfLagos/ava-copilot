@@ -4,12 +4,20 @@ import { startMockLlm } from './mock-llm.mjs';
 import { launchExtension, openSession, sleep, waitForThread } from './harness.mjs';
 
 /**
- * End-to-end tests of WS2: the Speak button (system voices via chrome.tts) and Retry (re-running the
- * last task, and forking from a user message to retry it).
+ * End-to-end tests of WS2: the Speak button (system voices via chrome.tts) with its player (pause, back,
+ * forward, stop, and the microphone silencing it), and Retry (re-running the last task, and forking from a user
+ * message to retry it).
  */
 
+process.env.E2E_FAKE_MIC = '1';
+
 const done = () => [{ done: { text: 'Scripted steps complete.', success: true } }];
+// Three sentences, each long enough to be read on its own; the first says the run is over (see waitForEnd)
+const LONG = ['E2E scenario finished', 'second', 'third']
+  .map((start, index) => `${start} ${`${['first', 'second', 'third'][index]} `.repeat(24).trim()}.`)
+  .join(' ');
 const scenarios = {
+  'speak-long': Object.assign([done], { finalAnswer: LONG }),
   'speak-once': [done],
   'retry-once': [done],
   'retry-from-once': [done],
@@ -99,8 +107,30 @@ before(async () => {
   // These tests are about the system voices (chrome.tts): pick them, so a build with a local voice installed
   // (which read-aloud otherwise prefers) still speaks through chrome.tts
   await extension.setStorage({
-    'tts-settings': { readAloud: 'voice', engine: 'system', engineChosen: true, voice: '', rate: 1, lastSpokenMessageId: null },
+    'tts-settings': {
+      readAloud: 'voice',
+      engine: 'system',
+      engineChosen: true,
+      voice: '',
+      rate: 1,
+      lastSpokenMessageId: null,
+    },
   });
+  // Dictation (the player test) needs something to write the words down with: a Gemini model at the mock
+  const keys = await extension.getStorage('llm-api-keys');
+  keys.providers.gemini = {
+    name: 'Gemini',
+    type: 'gemini',
+    apiKey: 'test',
+    baseUrl: mock.baseUrl.replace(/\/v1$/, '/v1beta'),
+    modelNames: ['gemini-3.8-flash'],
+    createdAt: Date.now(),
+  };
+  await extension.setStorage({
+    'llm-api-keys': keys,
+    'speech-to-text-model': { speechToTextModel: { provider: 'gemini', modelName: 'gemini-3.8-flash' } },
+  });
+  await extension.browser.defaultBrowserContext().overridePermissions(extension.origin, ['microphone']);
 });
 
 after(async () => {
@@ -150,6 +180,76 @@ test('a clip that finishes on its own clears the speaking flag and the button re
   await waitForButton(session.panel, 'Stop reading', true);
   await tts.finish();
   await waitForButton(session.panel, 'Stop reading', false);
+  assert.deepEqual(await speakingFlag(session.panel), { threadId: null, messageId: null });
+  await session.close();
+});
+
+/** Waits until what the background says about the reading passes `check`, and returns it. */
+async function waitForReading(page, check, label) {
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    const flag = await speakingFlag(page);
+    if (check(flag?.reading)) return flag?.reading;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(flag)}`);
+    await sleep(100);
+  }
+}
+
+const disabled = (page, label) =>
+  page.evaluate(
+    name => document.querySelector(`[data-testid="speaking-bar"] button[aria-label="${name}"]`)?.disabled,
+    label,
+  );
+
+test('the player pauses, moves and stops a reading, and the microphone silences it', async () => {
+  const tts = await stubChromeTts(extension);
+  mock.start('speak-long');
+  const session = await openSession(extension, mock);
+  await session.send(task('speak-long'));
+  await session.waitForEnd();
+  await session.panel.bringToFront();
+  await tts.reset();
+
+  await clickRobust(session.panel, 'Read aloud');
+  await waitForButton(session.panel, 'Pause', true);
+  assert.match(await session.panelText(), /Reading aloud · 1 of 3/);
+
+  // Forward reads from the second sentence, Back from the first again
+  await tts.reset();
+  await clickRobust(session.panel, 'Forward one sentence');
+  await waitForReading(session.panel, r => r?.index === 1 && r.status === 'playing', 'the second sentence');
+  await session.panel.waitForFunction(() => document.body.innerText.includes('2 of 3'), { polling: 300 });
+  assert.match((await tts.calls())[0].text, /^second/);
+  await tts.reset();
+  await clickRobust(session.panel, 'Back one sentence');
+  await waitForReading(session.panel, r => r?.index === 0, 'the first sentence');
+  await sleep(300);
+  assert.match((await tts.calls())[0].text, /^E2E scenario finished/);
+
+  // Pause silences the voice and keeps the place; Play goes on
+  const stops = await tts.stops();
+  await clickRobust(session.panel, 'Pause');
+  await waitForReading(session.panel, r => r?.status === 'paused', 'the pause');
+  assert.ok((await tts.stops()) > stops, 'the voice was stopped');
+  await tts.reset();
+  await clickRobust(session.panel, 'Play');
+  await waitForReading(session.panel, r => r?.status === 'playing', 'playing again');
+
+  // The microphone silences it; it stays paused, and Play waits for the microphone
+  await clickRobust(session.panel, 'Start voice input');
+  await waitForReading(session.panel, r => r?.status === 'paused' && r.held, 'the microphone to pause it');
+  await session.panel.waitForFunction(() => !!document.querySelector('.stt-strip[data-status="listening"]'), {
+    polling: 300,
+  });
+  assert.equal(await disabled(session.panel, 'Play'), true);
+  await session.panel.keyboard.press('Escape');
+  await waitForReading(session.panel, r => r?.status === 'paused' && !r.held, 'the microphone given back');
+  await clickRobust(session.panel, 'Play');
+  await waitForReading(session.panel, r => r?.status === 'playing', 'playing after dictation');
+
+  // Stop puts it away
+  await clickRobust(session.panel, 'Stop reading');
+  await waitForButton(session.panel, 'Pause', false);
   assert.deepEqual(await speakingFlag(session.panel), { threadId: null, messageId: null });
   await session.close();
 });

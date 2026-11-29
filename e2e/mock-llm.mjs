@@ -70,8 +70,18 @@ function standupReply(system) {
     return {
       focus: 'First sign-ups from developers who run evals',
       experiments: [
-        { what: 'A daily build-in-public thread', metric: 'signups', howWeKnow: '10 sign-ups by Friday', owner: 'Product Social Manager' },
-        { what: 'Outreach to eval engineers', metric: 'signups', howWeKnow: '5 replies by Friday', owner: 'Product Marketing Manager' },
+        {
+          what: 'A daily build-in-public thread',
+          metric: 'signups',
+          howWeKnow: '10 sign-ups by Friday',
+          owner: 'Product Social Manager',
+        },
+        {
+          what: 'Outreach to eval engineers',
+          metric: 'signups',
+          howWeKnow: '5 replies by Friday',
+          owner: 'Product Marketing Manager',
+        },
       ],
     };
   if (system.includes(WEEK_PROMPT)) return 'E1 and E2 all week.';
@@ -289,7 +299,11 @@ export async function startMockLlm(scenarios) {
         const name = facts.match(/"name":"([^"]*)"/)?.[1] ?? '';
         const task = facts.match(/"task":"([^"]*)"/)?.[1] ?? '';
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify(textCompletion(request, `Hi ${name}, how is "${task}" coming along? Anything you need from me?`)));
+        return res.end(
+          JSON.stringify(
+            textCompletion(request, `Hi ${name}, how is "${task}" coming along? Anything you need from me?`),
+          ),
+        );
       }
 
       // Meeting notes: transcription, summaries and the final note answer from their own script
@@ -359,7 +373,8 @@ export async function startMockLlm(scenarios) {
             challenges: '',
             done,
             next_steps: done ? '' : 'Follow the scripted steps.',
-            final_answer: done ? 'E2E scenario finished.' : '',
+            // A scenario may say what its answer is, by setting `finalAnswer` on its steps
+            final_answer: done ? (steps.finalAnswer ?? 'E2E scenario finished.') : '',
             reasoning: 'scripted',
             web_task: true,
           };

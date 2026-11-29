@@ -66,12 +66,29 @@ export const ttsSettingsStore: TtsSettingsStorage = {
   },
 };
 
-// Who is speaking right now, if anyone. The background sets this the instant it starts or stops, so
-// every open panel shows the same Speak/Stop state without asking. Session storage: a cold start of
-// the background means nothing is speaking yet, which is the correct answer.
+// What is being read aloud, if anything. The background sets this the instant it starts, pauses or
+// stops, so every open panel shows the same controls without asking. Session storage: a paused
+// reading survives the background going to sleep, and nothing outlives the browser.
 export interface TtsSpeakingState {
   threadId: string | null;
   messageId: string | null;
+  // The answer being read, while it plays or waits paused; absent when nothing is being read
+  reading?: Reading;
+}
+
+/** One reading aloud, sentence by sentence, so it can be paused, moved back and forth, and picked up again. */
+export interface Reading {
+  status: 'playing' | 'paused';
+  sentences: string[];
+  // The sentence being read, or the one it goes on from
+  index: number;
+  // The microphone is the user's now (dictation): it cannot play until that ends
+  held: boolean;
+  engine: TtsEngineId;
+  voice?: string;
+  // The computer's own voice to go on with, should an on-device voice turn out to be missing
+  fallbackVoice?: string;
+  rate: number;
 }
 
 export const EMPTY_SPEAKING: TtsSpeakingState = { threadId: null, messageId: null };

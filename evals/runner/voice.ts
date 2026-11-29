@@ -45,6 +45,8 @@ export async function runVoiceCase(evalCase: VoiceCase): Promise<void> {
       releaseStt: vi.fn(),
       speak: vi.fn(() => new Promise<void>(resolve => (finishSpeaking = resolve))),
       stopSpeaking: vi.fn(() => finishSpeaking()),
+      pauseSpeaking: vi.fn(),
+      resumeSpeaking: vi.fn(),
       warmVoice: vi.fn(async () => {}),
       ask: vi.fn(async (request: EconomyTurnRequest): Promise<EconomyTurnReply> => {
         asked.push(request.heard ?? '');

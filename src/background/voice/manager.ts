@@ -1,4 +1,5 @@
 import { correctedText } from './vocabulary';
+import { pauseSpeaking } from '../tts/speak';
 import { t } from '@extension/i18n';
 import {
   db,
@@ -275,12 +276,29 @@ export class VoiceManager {
   // Bumped by every stop: a start still under way when the user ended it knows to undo itself
   private generation = 0;
 
+  // Starts under way: the microphone is opening and nothing is "running" yet
+  private starts = 0;
+
+  /** A conversation is being started now: reading aloud stays quiet from the first moment. */
+  get starting(): boolean {
+    return this.starts > 0;
+  }
+
   /**
    * Starts listening.
    *
    * @returns micDenied when the microphone has not been allowed yet
    */
-  async start(
+  async start(...args: Parameters<VoiceManager['open']>): ReturnType<VoiceManager['open']> {
+    this.starts++;
+    try {
+      return await this.open(...args);
+    } finally {
+      this.starts--;
+    }
+  }
+
+  private async open(
     windowId?: number,
     {
       wake = false,
@@ -308,6 +326,8 @@ export class VoiceManager {
     if (this.paused && !this.running && previous && previous.id === this.paused.threadId) this.clearPaused();
     if (this.running || this.paused) await this.moveAway(previous?.title ?? t('voice_threadTitle'));
     const generation = ++this.generation;
+    // Whatever was being read aloud falls silent for the conversation; Play goes on with it afterwards
+    await pauseSpeaking().catch(error => logger.warning('Could not pause reading aloud', error));
     // The personality of the conversation's workspace (or the active one): how it talks, and its voice and pace
     const personality = await personalityStore.resolve(previous?.workspaceId).catch(() => null);
     this.personalityWorkspaceId = previous?.workspaceId ?? null;
@@ -472,6 +492,7 @@ export class VoiceManager {
   /** Ends the live session; a pause keeps the keep-alive, so the paused state outlives the quiet. */
   private async endSession(pausing: boolean): Promise<void> {
     this.generation++;
+    this.speechPaused = false;
     // A long conversation is worth reflecting on soon (the job skips when the last reflection is recent)
     if (this.threadId && this.turns >= LONG_SESSION_TURNS) {
       await jobs
@@ -640,10 +661,14 @@ export class VoiceManager {
     if (voice?.running) await this.stop();
   }
 
+  // What the conversation is saying is paused (by the user, or by dictation), for a panel that opens
+  speechPaused = false;
+
   onStatus(status: VoiceStatus): void {
     // The session a pause closed reports "off": the conversation is paused, not over
     if (!this.running) return;
     this.status = status;
+    if (status !== 'speaking') this.speechPaused = false;
     if (status === 'off' && this.running) void this.stop();
   }
 

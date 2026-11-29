@@ -43,6 +43,8 @@ function setup(
     releaseStt: vi.fn(),
     speak: vi.fn(() => new Promise<void>(resolve => (finishSpeaking = resolve))),
     stopSpeaking: vi.fn(() => finishSpeaking()),
+    pauseSpeaking: vi.fn(),
+    resumeSpeaking: vi.fn(),
     warmVoice: vi.fn(async () => {}),
     ask: vi.fn(async (request: EconomyTurnRequest) => answer(request)),
   } satisfies EconomyDeps;
@@ -253,8 +255,13 @@ describe('EconomySession', () => {
     t.session.sendText('a typed question');
     await vi.waitFor(() => expect(t.deps.ask).toHaveBeenCalledTimes(1));
     expect(t.deps.ask.mock.calls[0][0]).toMatchObject({ heard: 'a typed question', typed: true });
-    t.finish();
+    // Nothing is said over the microphone: the answer waits for Play
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(t.deps.speak).not.toHaveBeenCalled();
     t.session.holdMic(false);
+    t.session.resumeSpeech();
+    await vi.waitFor(() => expect(t.deps.speak).toHaveBeenCalledTimes(1));
+    t.finish();
     await vi.waitFor(() => expect(t.statuses().at(-1)).toBe('listening'));
     await new Promise(resolve => setTimeout(resolve, 350));
     t.say('and now spoken');
@@ -295,5 +302,40 @@ describe('EconomySession and other voices', () => {
     expect(t.deps.ask.mock.calls[0][0].instructions).toBe('Now the engineer.');
     expect((t.deps.speak.mock.calls[0] as unknown[])[1]).toEqual({ engine: 'kitten', voice: 'Leo', rate: 1.1 });
     expect(t.deps.warmVoice).toHaveBeenCalledWith({ engine: 'kitten', voice: 'Leo', rate: 1.1 });
+  });
+});
+
+describe('EconomySession pause and stop', () => {
+  it('pauses the answer, hears nothing meanwhile, and goes on with Play', async () => {
+    const t = setup(() => ({ said: 'A long answer about many things.' }));
+    await t.session.start();
+    t.say('tell me everything');
+    await vi.waitFor(() => expect(t.deps.speak).toHaveBeenCalled());
+    t.session.pauseSpeech();
+    expect(t.deps.pauseSpeaking).toHaveBeenCalledWith(OPTIONS.economy.tts);
+    const transcribed = vi.mocked(t.stt.transcribe).mock.calls.length;
+    t.say('someone else talking', 6);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(t.stt.transcribe).toHaveBeenCalledTimes(transcribed);
+    expect(t.deps.stopSpeaking).not.toHaveBeenCalled();
+    t.session.resumeSpeech();
+    expect(t.deps.resumeSpeaking).toHaveBeenCalledWith(OPTIONS.economy.tts);
+    t.finish();
+    await vi.waitFor(() => expect(t.statuses().at(-1)).toBe('listening'));
+  });
+
+  it('is silenced by dictation, and stop talking ends the answer but not the conversation', async () => {
+    const t = setup(() => ({ said: 'A long answer about many things.' }));
+    await t.session.start();
+    t.say('tell me everything');
+    await vi.waitFor(() => expect(t.deps.speak).toHaveBeenCalled());
+    t.session.holdMic(true);
+    expect(t.deps.pauseSpeaking).toHaveBeenCalled();
+    t.session.resumeSpeech();
+    expect(t.deps.resumeSpeaking).not.toHaveBeenCalled();
+    t.session.holdMic(false);
+    t.session.stopSpeech();
+    expect(t.deps.stopSpeaking).toHaveBeenCalled();
+    expect(t.statuses().at(-1)).toBe('listening');
   });
 });

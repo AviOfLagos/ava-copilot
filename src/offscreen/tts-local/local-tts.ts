@@ -64,6 +64,8 @@ export interface SpeakRequest {
   voice: string;
   // 1 is normal speed
   rate?: number;
+  // Told how far the listener has got, as a share of the words' letters, after each sentence heard
+  onProgress?: (share: number) => void;
 }
 
 interface Pending {
@@ -84,8 +86,20 @@ interface Pending {
   workMs: number;
   audioSeconds: number;
   done: boolean;
+  // After each sentence (in order), the share of the letters heard once it has played; and how many are queued
+  shares: number[];
+  queued: number;
+  onProgress?: (share: number) => void;
   // Rendering to a buffer (speech for a call), not playing: the sentences land here
   collect?: { chunks: Float32Array[]; sampleRate: number; cancelled: boolean };
+}
+
+/** For each sentence, the share of all the letters that has been heard once it has. */
+function shares(sentences: string[]): number[] {
+  const letters = sentences.map(sentence => sentence.replace(/\s+/g, '').length);
+  const total = letters.reduce((sum, count) => sum + count, 0);
+  let heard = 0;
+  return letters.map(count => (total ? (heard += count) / total : 0));
 }
 
 /** Speech made but not played: mono float samples. */
@@ -180,6 +194,9 @@ export class LocalTts {
       this.pending = {
         id,
         engine: request.engine,
+        shares: shares(splitSentences(request.text)),
+        queued: 0,
+        onProgress: request.onProgress,
         charsTotal: splitSentences(request.text).reduce((sum, sentence) => sum + sentence.length, 0),
         charsDone: 0,
         held: [],
@@ -221,6 +238,8 @@ export class LocalTts {
       this.pending = {
         id,
         engine: request.engine,
+        shares: [],
+        queued: 0,
         charsTotal: 0,
         charsDone: 0,
         held: [],
@@ -261,6 +280,15 @@ export class LocalTts {
   stop(): void {
     this.cancelCurrent();
     this.touch();
+  }
+
+  /** Pauses what is playing (speech still being made waits behind it); `resume` goes on from the same place. */
+  pause(): void {
+    this.player.pause();
+  }
+
+  resume(): void {
+    this.player.resume();
   }
 
   /** Frees the model: the worker ends and its memory with it. */
@@ -379,7 +407,7 @@ export class LocalTts {
    */
   private hold(pending: Pending, samples: Float32Array): void {
     if (pending.released) {
-      this.player.enqueue(samples);
+      this.queue(pending, samples);
       return;
     }
     pending.held.push(samples);
@@ -392,7 +420,13 @@ export class LocalTts {
 
   private release(pending: Pending): void {
     pending.released = true;
-    for (const samples of pending.held.splice(0)) this.player.enqueue(samples);
+    for (const samples of pending.held.splice(0)) this.queue(pending, samples);
+  }
+
+  private queue(pending: Pending, samples: Float32Array): void {
+    const share = pending.shares[pending.queued++];
+    if (!pending.onProgress || share === undefined) this.player.enqueue(samples);
+    else this.player.enqueue(samples, () => pending.onProgress?.(share));
   }
 
   private report(pending: Pending, ok: boolean, note?: string): void {

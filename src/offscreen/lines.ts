@@ -26,6 +26,7 @@ export const lastSpokenLine = () => last;
 export class SpokenLines {
   private queue: SpokenLine[] = [];
   private current: SpokenLine | null = null;
+  private readonly heldBack = new WeakSet<SpokenLine>();
 
   constructor(private readonly speech: LineSpeech) {}
 
@@ -58,9 +59,20 @@ export class SpokenLines {
     } catch {
       // A voice that failed says nothing; the conversation goes on
     } finally {
-      this.current = null;
+      if (this.current === line) this.current = null;
     }
-    return line;
+    // Cut off to be said again later: it has not been heard
+    return this.heldBack.has(line) ? null : line;
+  }
+
+  /** Stops the line playing and keeps it, first in line again: it is said from its start the next time. */
+  hold(): void {
+    const line = this.current;
+    if (!line) return;
+    this.current = null;
+    this.heldBack.add(line);
+    this.queue.unshift({ ...line });
+    this.speech.stop(line.tts);
   }
 
   /** Stops the line playing and drops the rest. */

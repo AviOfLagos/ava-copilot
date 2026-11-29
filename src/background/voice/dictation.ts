@@ -160,6 +160,12 @@ export async function transcribeSpeech(
 // The panel connection dictating now; its closing gives the microphone back
 let holder: unknown = null;
 
+// Told when dictation takes the microphone and when it gives it back (reading aloud pauses for it)
+const holdListeners = new Set<(on: boolean) => void>();
+export function onDictationHold(listener: (on: boolean) => void): void {
+  holdListeners.add(listener);
+}
+
 /**
  * Dictation started or ended in a panel: the conversation stops hearing the microphone (typed turns still go) and
  * the wake word is not listened for, until it ends. Only when the offscreen document is open: with none, nothing
@@ -168,6 +174,7 @@ let holder: unknown = null;
 export async function holdForDictation(on: boolean, by: unknown = null): Promise<void> {
   if (!on && holder !== null && by !== null && by !== holder) return;
   holder = on ? by : null;
+  for (const listener of holdListeners) listener(on);
   const open = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT] });
   if (open.length === 0) return;
   await toOffscreen({ type: 'dictation_hold', on }).catch(() => {});
