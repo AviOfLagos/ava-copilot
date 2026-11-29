@@ -181,6 +181,13 @@ export class BrainClient {
 export const VIEW_PATH = /^\/desktop\/v1\/[a-z0-9-]+(?:\/[a-z0-9-]+){0,4}$/;
 export const VIEW_BODY_MAX = 512_000;
 
+// The window's own routes have their own IPC, each with its own checks (checkModelSet, isAgentName…): not through here
+const BUILT_IN = Object.values(DESKTOP_ROUTES).filter(route => route.startsWith('/desktop/v1/'));
+
 export function isViewPath(path: unknown): path is string {
-  return typeof path === 'string' && VIEW_PATH.test(path);
+  return (
+    typeof path === 'string' &&
+    VIEW_PATH.test(path) &&
+    !BUILT_IN.some(route => path === route || path.startsWith(`${route}/`))
+  );
 }

@@ -32,12 +32,25 @@ export function useView<T>(
   const [loaded, setLoaded] = useState<Loaded<T>>({ state: 'loading' });
   const schemaRef = useRef(schema);
   schemaRef.current = schema;
+  // Each read's number: a reply to an older read, or to another path or body, is dropped
+  const latest = useRef(0);
   const read = useCallback(() => {
+    const ticket = ++latest.current;
     callView(path, JSON.parse(body), schemaRef.current)
-      .then(data => setLoaded({ state: 'ok', data }))
-      .catch((error: Error) =>
-        setLoaded(current => (current.state === 'ok' ? current : { state: 'error', message: error.message })),
-      );
+      .then(data => {
+        if (ticket === latest.current) setLoaded({ state: 'ok', data });
+      })
+      .catch((error: Error) => {
+        if (ticket !== latest.current) return;
+        setLoaded(current => (current.state === 'ok' ? current : { state: 'error', message: error.message }));
+      });
+  }, [path, body]);
+  // Another path or body is another question: the last answer is not its answer
+  useEffect(() => {
+    setLoaded({ state: 'loading' });
+    return () => {
+      latest.current += 1;
+    };
   }, [path, body]);
   useEffect(() => {
     if (!active) return;

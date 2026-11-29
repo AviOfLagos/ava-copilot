@@ -226,9 +226,9 @@ function registerIpc(): void {
   // Feature views (docs/desktop-port.md): one door to their own /desktop/v1/ routes, the token kept here
   ipcMain.handle(IPC.view, async (_event, path: unknown, body: unknown): Promise<ViewReply> => {
     if (!isViewPath(path)) return { ok: false, message: 'That is not a route of the Ava window.' };
-    const size = body === undefined ? 0 : (JSON.stringify(body)?.length ?? 0);
-    if (size > VIEW_BODY_MAX) return { ok: false, message: 'That is too much to send to Ava Brain at once.' };
     try {
+      const size = body === undefined ? 0 : (JSON.stringify(body)?.length ?? 0);
+      if (size > VIEW_BODY_MAX) return { ok: false, message: 'That is too much to send to Ava Brain at once.' };
       return { ok: true, data: await brain.view(path, body) };
     } catch (error) {
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not answer.' };

@@ -31,6 +31,10 @@ describe('feature views', () => {
       '/desktop/v1/../v1/pair',
       '/desktop/v1/x?y=1',
       '/desktop/v1/A',
+      '/desktop/v1/model/set',
+      '/desktop/v1/keys/answer',
+      '/desktop/v1/agents/command',
+      '/desktop/v1/status',
       'desktop/v1/x',
       42,
     ]) {
