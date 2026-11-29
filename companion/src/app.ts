@@ -61,6 +61,8 @@ import { AgentRunner } from './agents/runner';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
+import { ModelsStore } from './models/store';
+import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
 import { SettingsStore } from './settings/store';
@@ -253,6 +255,15 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...agentRoutes({ runner: agentRunner }));
   server.add(...dataRoutes({ store: dataStore, now }));
+  // Models in the app (docs/desktop-port.md §3): the extension's picture, his changes, Ava's model here
+  server.add(
+    ...modelsRoutes({
+      store: new ModelsStore(avaStore.database),
+      assistant,
+      now,
+      fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+    }),
+  );
   server.add(...workViewRoutes({ store: dataStore, now }));
   server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
   server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));

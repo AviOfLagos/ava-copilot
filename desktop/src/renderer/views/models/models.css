@@ -1,0 +1,61 @@
+/* The Models view (docs/desktop-port.md §3, models). Tokens from src/ui/lib/theme.css. */
+.models-title {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+.models-summary {
+  margin: 0 0 12px;
+}
+.models-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 2px;
+  margin-bottom: 16px;
+  border-radius: 999px;
+  background: var(--color-muted);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.models-tabs button {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+}
+.models-tabs button[aria-selected='true'] {
+  background: rgb(var(--primary-rgb) / 0.16);
+  color: var(--color-foreground);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.models-key {
+  padding: 0 16px 12px;
+}
+.models-key .actions {
+  display: flex;
+  gap: 8px;
+}
+.models-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 64px;
+  margin: 4px 0 12px;
+  padding: 10px 12px 0;
+}
+.models-bars span {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+  background: rgb(var(--primary-rgb) / 0.55);
+}
+.models-panel .section + .section {
+  margin-top: 20px;
+}
+.models-panel .section-body > div + div {
+  border-top: 1px solid var(--color-border);
+}

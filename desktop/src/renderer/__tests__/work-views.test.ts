@@ -56,17 +56,19 @@ describe('Inbox, Tasks and People in the window', () => {
 
   it('registers the work and knowledge views in the extension’s order, before Keys and Agents', async () => {
     await import('../views/register');
-    expect(listViews().map(view => view.id)).toEqual(['inbox', 'tasks', 'people', 'knowledge']);
-    expect(railItems().map(item => item.id)).toEqual([
-      'chat',
-      'inbox',
-      'tasks',
-      'people',
-      'knowledge',
-      'keys',
-      'agents',
-      'settings',
-    ]);
+    // Other stages register their own views too: only the work and knowledge views and the built-ins are counted here
+    const ours = (id: string) =>
+      ['chat', 'inbox', 'tasks', 'people', 'knowledge', 'keys', 'agents', 'settings'].includes(id);
+    expect(
+      listViews()
+        .map(view => view.id)
+        .filter(ours),
+    ).toEqual(['inbox', 'tasks', 'people', 'knowledge']);
+    expect(
+      railItems()
+        .map(item => item.id)
+        .filter(ours),
+    ).toEqual(['chat', 'inbox', 'tasks', 'people', 'knowledge', 'keys', 'agents', 'settings']);
     // No reading yet: no badge
     expect(listViews()[0].count?.()).toBeNull();
   });

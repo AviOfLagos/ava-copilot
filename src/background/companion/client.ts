@@ -56,6 +56,8 @@ import {
   browserPullReplySchema,
   browserDoneReplySchema,
   BRAIN_AGENT_ROUTES,
+  MODELS_ROUTES,
+  modelsPushReplySchema,
   brainAgentsSyncReplySchema,
   BRAIN_DATA_ROUTES,
   SETTINGS_ROUTES,
@@ -125,6 +127,7 @@ import type {
   WhatsAppFoldersRequest,
   WhatsAppSendFileRequest,
   WhatsAppVoiceRequest,
+  ModelsPushRequest,
 } from '@src/shared/lib/protocol/companion';
 import { BRAIN_TOKEN_REF, brainSettingsStore } from './state';
 
@@ -897,6 +900,20 @@ export class CompanionClient {
       schema: brainDataImportReplySchema,
       idempotent: true,
       timeoutMs: 30_000,
+    });
+  }
+
+  /**
+   * The models picture for the app, his changes from it, and Ava's model there (desktop-port, models). Not retried
+   * here: the next tick sends again.
+   */
+  modelsPush(request: ModelsPushRequest) {
+    return this.call({
+      method: 'POST',
+      path: MODELS_ROUTES.push,
+      body: request,
+      schema: modelsPushReplySchema,
+      timeoutMs: 8000,
     });
   }
 

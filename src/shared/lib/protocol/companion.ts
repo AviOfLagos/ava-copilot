@@ -2363,6 +2363,198 @@ export const brainDataImportReplySchema = z.object({
   count: z.number().int(),
 });
 
+// ── Models in the Ava app (docs/desktop-port.md §3, models) ─────────────────────────────────────────────────────────
+// The extension keeps its providers, models, roles and usage; on its paired tick it sends Ava Brain a picture of them
+// (never a key: only whether one is saved) and takes the changes he made in the app's Models view. Ava's model on this
+// Mac (D7a) and the extension's Smart role stay in step: a change on either side is copied to the other, the later
+// one winning. A key reaches Ava Brain's Keychain only from his click in the app.
+export const MODELS_ROUTES = { push: '/v1/models/push' } as const;
+export const DESKTOP_MODELS_ROUTES = {
+  read: '/desktop/v1/models',
+  role: '/desktop/v1/models/role',
+  setting: '/desktop/v1/models/setting',
+  use: '/desktop/v1/models/use',
+  check: '/desktop/v1/models/check',
+} as const;
+export const MIRROR_ROLES = [
+  'fast',
+  'smart',
+  'vision',
+  'local',
+  'embed',
+  'transcribe',
+  'realtime',
+  'tts',
+  'search',
+  'image',
+] as const;
+export type MirrorRole = (typeof MIRROR_ROLES)[number];
+export const MIRROR_PROVIDERS_MAX = 40;
+export const MIRROR_MODELS_MAX = 400;
+export const MIRROR_CHANGES_MAX = 50;
+const shortText = z.string().max(200);
+export const mirrorHealthSchema = z.object({
+  status: z.enum(['ok', 'error', 'unknown']),
+  checkedAt: z.number().nullable(),
+  models: z.number().int().min(0),
+  // A plain sentence, never a key or a response body
+  error: z.string().max(300).nullable(),
+});
+export const mirrorProviderSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: shortText,
+  type: z.string().max(40),
+  baseUrl: z.string().max(500).nullable(),
+  local: z.boolean(),
+  hasKey: z.boolean(),
+  keyOptional: z.boolean(),
+  health: mirrorHealthSchema.nullable(),
+});
+export type MirrorProvider = z.infer<typeof mirrorProviderSchema>;
+export const mirrorModelSchema = z.object({
+  providerId: z.string().min(1).max(100),
+  model: shortText,
+  label: shortText,
+  local: z.boolean(),
+  // Tags from the extension's capabilities (chat, image, embedding, live…)
+  tags: z.array(z.string().max(30)).max(20),
+  inputUsdPerM: z.number().nullable(),
+  outputUsdPerM: z.number().nullable(),
+});
+export type MirrorModel = z.infer<typeof mirrorModelSchema>;
+export const mirrorTargetSchema = z.object({ providerId: z.string().min(1).max(100), model: shortText.min(1) });
+export type MirrorTarget = z.infer<typeof mirrorTargetSchema>;
+export const mirrorRoleSchema = z.object({
+  role: z.enum(MIRROR_ROLES),
+  // His own choice; null: Automatic
+  own: mirrorTargetSchema.nullable(),
+  // What the role uses now (null: nothing can do it yet)
+  using: mirrorTargetSchema.nullable(),
+  standIn: z.boolean(),
+  // Models that are on and can do this work, "<providerId>:<model>"
+  options: z.array(z.string().max(300)).max(MIRROR_MODELS_MAX),
+});
+export type MirrorRoleState = z.infer<typeof mirrorRoleSchema>;
+export const mirrorUsageRowSchema = z.object({
+  key: z.string().max(300),
+  costUsd: z.number(),
+  tokens: z.number(),
+  calls: z.number(),
+});
+export type MirrorUsageRow = z.infer<typeof mirrorUsageRowSchema>;
+export const modelsMirrorSchema = z.object({
+  providers: z.array(mirrorProviderSchema).max(MIRROR_PROVIDERS_MAX),
+  // The models that are on
+  models: z.array(mirrorModelSchema).max(MIRROR_MODELS_MAX),
+  roles: z.array(mirrorRoleSchema).max(MIRROR_ROLES.length),
+  light: z.object({ preferLocalLight: z.boolean(), fallbackLocal: z.boolean() }),
+  spend: z.object({
+    today: mirrorUsageRowSchema,
+    dailyCostCapUsd: z.number().nullable(),
+    unpricedDailyTokenCap: z.number(),
+  }),
+  // The last 30 days, by day and by model
+  usage: z.object({
+    days: z.array(mirrorUsageRowSchema).max(31),
+    models: z.array(mirrorUsageRowSchema).max(30),
+  }),
+  updatedAt: z.number(),
+});
+export type ModelsMirror = z.infer<typeof modelsMirrorSchema>;
+// What he changed in the app, for the extension to make
+export const MIRROR_SETTINGS = ['preferLocalLight', 'fallbackLocal'] as const;
+export const modelsChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('role'), role: z.enum(MIRROR_ROLES), target: mirrorTargetSchema.nullable() }),
+  z.object({ kind: z.literal('setting'), key: z.enum(MIRROR_SETTINGS), value: z.boolean() }),
+]);
+export type ModelsChange = z.infer<typeof modelsChangeSchema>;
+export const queuedModelsChangeSchema = z.object({
+  id: z.string().min(1).max(64),
+  at: z.number(),
+  change: modelsChangeSchema,
+});
+export type QueuedModelsChange = z.infer<typeof queuedModelsChangeSchema>;
+// Ava's model on this Mac, with when it was last set (null: never)
+export const brainModelStateSchema = z.object({
+  model: assistantModelSchema.nullable(),
+  setAt: z.number().nullable(),
+  // The browser's provider he chose it from in the app (null: set otherwise), so Smart follows to that one
+  providerId: z.string().max(100).nullable().default(null),
+});
+export type BrainModelState = z.infer<typeof brainModelStateSchema>;
+export const modelsPushRequestSchema = z.object({
+  // null: nothing changed since the last picture
+  mirror: modelsMirrorSchema.nullable(),
+  // Changes from the app the extension has made
+  ack: z.array(z.string().max(64)).max(MIRROR_CHANGES_MAX).default([]),
+  // The extension's own Smart choice changed: Ava Brain takes it unless its model changed after `seenSetAt`
+  choice: z.object({ model: assistantModelSchema, seenSetAt: z.number().nullable() }).optional(),
+});
+export type ModelsPushRequest = z.infer<typeof modelsPushRequestSchema>;
+export const modelsPushReplySchema = z.object({
+  ok: z.literal(true),
+  changes: z.array(queuedModelsChangeSchema).max(MIRROR_CHANGES_MAX),
+  brain: brainModelStateSchema,
+  // Whether `choice` was taken
+  tookChoice: z.boolean(),
+});
+export type ModelsPushReply = z.infer<typeof modelsPushReplySchema>;
+export const desktopModelsReplySchema = z.object({
+  ok: z.literal(true),
+  mirror: modelsMirrorSchema.nullable(),
+  // When the extension last sent one (null: never)
+  receivedAt: z.number().nullable(),
+  pending: z.array(queuedModelsChangeSchema),
+  brain: brainModelStateSchema.extend({ keySet: z.boolean(), ready: z.boolean() }),
+});
+export type DesktopModelsReply = z.infer<typeof desktopModelsReplySchema>;
+export const desktopModelsUseRequestSchema = z.object({
+  providerId: z.string().min(1).max(100),
+  model: shortText.min(1),
+  // Typed by him for this provider; absent: keep the one Ava Brain has for the same address
+  key: z.string().max(500).optional(),
+});
+export const desktopModelsCheckReplySchema = z.object({
+  ok: z.literal(true),
+  answering: z.boolean(),
+  models: z.number().int().min(0),
+  message: z.string().max(300),
+});
+export type DesktopModelsCheckReply = z.infer<typeof desktopModelsCheckReplySchema>;
+
+/**
+ * The OpenAI-compatible address Ava Brain's loop reaches a provider of the extension at, or null when it cannot
+ * (Azure). `provider` is the label Ava's model keeps (the window's presets use the same names).
+ */
+export function brainAddressFor(type: string, baseUrl: string | null): { provider: string; baseUrl: string } | null {
+  const own = baseUrl?.trim().replace(/\/+$/, '') || null;
+  switch (type) {
+    case 'openai':
+      return { provider: 'openai', baseUrl: own ?? 'https://api.openai.com/v1' };
+    case 'anthropic':
+      return { provider: 'anthropic', baseUrl: 'https://api.anthropic.com/v1' };
+    case 'gemini':
+      return { provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' };
+    case 'openrouter':
+      return { provider: 'openrouter', baseUrl: own ?? 'https://openrouter.ai/api/v1' };
+    case 'deepseek':
+      return { provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' };
+    case 'grok':
+      return { provider: 'grok', baseUrl: 'https://api.x.ai/v1' };
+    case 'nvidia':
+      return { provider: 'nvidia', baseUrl: own ?? 'https://integrate.api.nvidia.com/v1' };
+    case 'ollama':
+      return { provider: 'ollama', baseUrl: withV1(own ?? 'http://127.0.0.1:11434') };
+    case 'lmstudio':
+      return { provider: 'lmstudio', baseUrl: withV1(own ?? 'http://127.0.0.1:1234') };
+    case 'custom_openai':
+      return own ? { provider: 'custom', baseUrl: own } : null;
+    default:
+      return null;
+  }
+}
+const withV1 = (url: string) => (/\/v1$/.test(url) ? url : `${url}/v1`);
+
 // ── His data kept current, both ways (docs/desktop-port.md §3, stage "work") ───────────────────────────────────────
 // After his first import, the paired extension sends what changed on its tick (by updatedAt) and, when the set of ids
 // changed, every id it has, so a deletion reaches Ava Brain too. His edits in the Ava window (a task's status, an
