@@ -5,6 +5,7 @@ import { IPC } from '../shared/ipc';
 // The whole of what the window can reach: these calls, nothing of Node or Electron itself
 const bridge: AvaBridge = {
   brainStatus: () => ipcRenderer.invoke(IPC.brainStatus),
+  view: (path, body) => ipcRenderer.invoke(IPC.view, path, body),
   send: (chatId, text) => ipcRenderer.invoke(IPC.send, chatId, text),
   replies: after => ipcRenderer.invoke(IPC.replies, after),
   startSeq: () => ipcRenderer.invoke(IPC.startSeq),

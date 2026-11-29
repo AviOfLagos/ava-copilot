@@ -22,7 +22,12 @@ export type BrainView =
       assistantReady: boolean;
     };
 
+/** What a feature view's call gives back: Ava Brain's reply, or why there is none, in plain words. */
+export type ViewReply = { ok: true; data: unknown } | { ok: false; message: string };
+
 export interface AvaBridge {
+  // A feature view's own Ava Brain route under /desktop/v1/ (docs/desktop-port.md)
+  view: (path: string, body?: unknown) => Promise<ViewReply>;
   brainStatus: () => Promise<BrainView>;
   // The chat's words, sent to Ava Brain; false when Ava Brain could not take them
   send: (chatId: string, text: string) => Promise<{ ok: boolean; message?: string }>;
@@ -69,4 +74,5 @@ export const IPC = {
   agentCommand: 'ava:agent-command',
   model: 'ava:model',
   setModel: 'ava:set-model',
+  view: 'ava:view',
 } as const;

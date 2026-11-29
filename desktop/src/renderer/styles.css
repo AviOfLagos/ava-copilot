@@ -770,3 +770,95 @@ button.link {
   gap: 8px;
   justify-items: center;
 }
+
+/* Feature views (docs/desktop-port.md, views/ui.tsx) */
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 24px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 860px;
+  width: 100%;
+  margin: 0 auto;
+}
+.page-wide {
+  max-width: 1180px;
+}
+.section h2 {
+  font-size: 0.95em;
+  margin: 0 0 4px;
+  opacity: 0.8;
+}
+.section-hint,
+.row-hint,
+.muted {
+  color: var(--color-muted-foreground);
+}
+.section-hint {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.section-body {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+.row-line {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+}
+.row-line + .row-line {
+  border-top: 1px solid var(--color-border);
+}
+.row-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.row-label {
+  font-weight: 500;
+}
+.row-hint {
+  font-size: 12.5px;
+}
+.row-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toggle {
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-secondary);
+  display: inline-flex;
+}
+.toggle[aria-checked='true'] {
+  background: rgb(var(--primary-rgb));
+  justify-content: flex-end;
+}
+.toggle-knob {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-popover);
+}
+.empty-line {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--color-muted-foreground);
+}
