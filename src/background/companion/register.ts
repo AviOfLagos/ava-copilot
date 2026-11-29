@@ -140,27 +140,35 @@ command('brain_docker_start', z.object({}), async () => {
 // Only ever on his click; each click replaces what the last one brought.
 command('brain_import', z.object({}), async () => {
   if (!(await brainSettingsStore.getSettings()).paired) throw new Error('Pair Ava Brain first.');
+  // Rounds that keep the copy current wait, so none writes over what the import brings
+  await brainDataSync.begin();
   const startedAt = Date.now();
-  const counts = await importIntoBrain(
-    {
-      // Each item's chunks read on their own, so a large knowledge base never sits in memory at once
-      knowledge: async function* () {
-        for (const item of newest(await db.kbItems.toArray())) {
-          yield knowledgeItem(item, await db.kbChunks.where('itemId').equals(item.id).toArray());
-        }
+  let counts;
+  try {
+    counts = await importIntoBrain(
+      {
+        // Each item's chunks read on their own, so a large knowledge base never sits in memory at once
+        knowledge: async function* () {
+          for (const item of newest(await db.kbItems.toArray())) {
+            yield knowledgeItem(item, await db.kbChunks.where('itemId').equals(item.id).toArray());
+          }
+        },
+        people: async function* () {
+          yield* each(newest(await db.people.toArray()), personItem);
+        },
+        tasks: async function* () {
+          yield* each(newest(await db.tasks.toArray()), taskItem);
+        },
+        inbox: async function* () {
+          yield* each(newest(await db.inbox.toArray()), inboxItem);
+        },
       },
-      people: async function* () {
-        yield* each(newest(await db.people.toArray()), personItem);
-      },
-      tasks: async function* () {
-        yield* each(newest(await db.tasks.toArray()), taskItem);
-      },
-      inbox: async function* () {
-        yield* each(newest(await db.inbox.toArray()), inboxItem);
-      },
-    },
-    part => companionClient.dataImport(part),
-  );
+      part => companionClient.dataImport(part),
+    );
+  } catch (error) {
+    brainDataSync.release();
+    throw error;
+  }
   // From now on what changes is sent on the paired tick, from the moment this import began
   await brainDataSync.started(startedAt);
   return { counts };

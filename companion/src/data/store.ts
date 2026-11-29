@@ -259,7 +259,10 @@ export class DataStore {
           item.updatedAt,
         );
         const edit = this.editOf(kind, item.id);
-        if (edit) {
+        if (edit && item.updatedAt > edit.at) {
+          // Changed in the browser after his edit here: the newer one stands, and the edit is not handed over
+          this.db.prepare('DELETE FROM data_edits WHERE id = ?').run(edit.id);
+        } else if (edit) {
           // The extension's copy is the one to go back to if it refuses the edit
           this.db.prepare('UPDATE data_edits SET before = ? WHERE id = ?').run(JSON.stringify(item.facts), edit.id);
           this.writeFacts(kind, item.id, editedFacts(kind, item.facts, edit.status, edit.at));
@@ -272,11 +275,6 @@ export class DataStore {
             `DELETE FROM data_items WHERE kind = ? AND source = 'import' AND id NOT IN (SELECT value FROM json_each(?))`,
           )
           .run(kind, ids);
-        this.db
-          .prepare(
-            `DELETE FROM data_edits WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`,
-          )
-          .run(kind, kind);
       }
       // As an import does, only the newest are kept
       this.db
@@ -285,6 +283,10 @@ export class DataStore {
              SELECT id FROM data_items WHERE kind = ? AND source = 'import' ORDER BY updated_at DESC LIMIT ?)`,
         )
         .run(kind, kind, BRAIN_DATA_KIND_MAX);
+      // An edit of an item no longer here has nothing to wait for
+      this.db
+        .prepare(`DELETE FROM data_edits WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`)
+        .run(kind, kind);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -315,13 +317,14 @@ export class DataStore {
       this.db.exec('ROLLBACK');
       throw error;
     }
-    this.lastSync = at;
     const rows = this.db
       .prepare('SELECT * FROM data_edits ORDER BY at, id LIMIT ?')
       .all(BRAIN_DATA_EDITS_MAX) as unknown as EditRow[];
     const imported = Boolean(
       this.db.prepare("SELECT 1 AS yes FROM data_meta WHERE key LIKE 'data-imported-at:%' LIMIT 1").get(),
     );
+    // Kept current only once there is something to keep current
+    if (imported) this.lastSync = at;
     return {
       imported,
       edits: rows.map(

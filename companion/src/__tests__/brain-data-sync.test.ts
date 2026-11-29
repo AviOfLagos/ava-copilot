@@ -79,10 +79,11 @@ describe('his data kept current', () => {
   it('keeps a waiting edit on top of an older copy the extension sends meanwhile', () => {
     const { data } = setup();
     importAll(data, 'tasks', [item('t1', 'Send the deck', { status: 'todo' })]);
-    data.requestEdit({ kind: 'tasks', status: 'dropped' }, 't1', 10);
+    data.requestEdit({ kind: 'tasks', status: 'dropped' }, 't1', 2000);
+    // A copy older than his edit, sent before the extension took it
     data.applyChanges(
       { kind: 'tasks', items: [item('t1', 'Send the deck v2', { status: 'todo' }, 1100)], keep: null },
-      11,
+      2001,
     );
     expect(data.get('tasks', 't1')).toMatchObject({
       title: 'Send the deck v2',
@@ -92,6 +93,15 @@ describe('his data kept current', () => {
     const [edit] = data.takeEdits([], 12).edits;
     data.takeEdits([{ id: edit.id, applied: false }], 13);
     expect(data.get('tasks', 't1')?.facts).toEqual({ status: 'todo' });
+  });
+
+  it('lets a change made in the browser after his edit stand', () => {
+    const { data } = setup();
+    importAll(data, 'tasks', [item('t1', 'Send the deck', { status: 'todo' })]);
+    data.requestEdit({ kind: 'tasks', status: 'done' }, 't1', 10);
+    data.applyChanges({ kind: 'tasks', items: [item('t1', 'Send the deck', { status: 'todo' }, 20)], keep: null }, 21);
+    expect(data.get('tasks', 't1')?.facts).toEqual({ status: 'todo' });
+    expect(data.takeEdits([], 22).edits).toEqual([]);
   });
 
   it('forgets an edit whose item the extension removed, and changes Ava’s own tasks here', () => {
@@ -109,8 +119,10 @@ describe('his data kept current', () => {
 
   it('says nothing was imported before his first click', () => {
     const { data } = setup();
-    expect(data.live(1)).toBe(false);
     expect(data.takeEdits([], 1).imported).toBe(false);
+    expect(data.live(1)).toBe(false);
+    importAll(data, 'tasks', []);
+    data.takeEdits([], 1);
     expect(data.live(1)).toBe(true);
     expect(data.live(70_000)).toBe(false);
   });

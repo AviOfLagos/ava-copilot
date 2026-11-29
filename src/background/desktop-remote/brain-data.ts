@@ -75,12 +75,14 @@ async function ids(kind: BrainDataKind): Promise<string[]> {
 /** His edit, made in the window, as the same call his click on the panel makes. False: the item is gone. */
 async function apply(edit: BrainDataEdit): Promise<boolean> {
   if (edit.kind === 'tasks') {
-    if (!(await db.tasks.get(edit.itemId))) return false;
+    const task = await db.tasks.get(edit.itemId);
+    // Gone, or changed in the browser after his edit in the window: the newer one stands
+    if (!task || task.updatedAt > edit.at) return false;
     await taskStore.setStatus(edit.itemId, edit.status, 'avi');
     return true;
   }
   const item = await db.inbox.get(edit.itemId);
-  if (!item) return false;
+  if (!item || item.updatedAt > edit.at) return false;
   // An approval is answered on its own card, never marked done from the window
   if (item.kind === 'approval' && item.status !== 'done' && edit.status === 'done') return false;
   if (edit.status === 'done') return markDone(edit.itemId);

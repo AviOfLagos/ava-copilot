@@ -20,6 +20,7 @@ const item = (id: string, updatedAt: number): BrainDataItem => ({
 });
 
 function setup(options: { imported?: boolean; edits?: BrainDataEdit[] } = {}) {
+  let imported = options.imported ?? true;
   let clock = 100_000;
   let state: BrainDataSyncState = { ...DEFAULT_BRAIN_DATA_SYNC };
   const records: Record<BrainDataKind, BrainDataItem[]> = { knowledge: [], people: [], tasks: [], inbox: [] };
@@ -47,7 +48,7 @@ function setup(options: { imported?: boolean; edits?: BrainDataEdit[] } = {}) {
       acks.push(done);
       const out = edits;
       edits = [];
-      return { ok: true, imported: options.imported ?? true, edits: out };
+      return { ok: true, imported, edits: out };
     },
     apply: async edit => {
       if (edit.itemId === 'boom') throw new Error('database closed');
@@ -64,6 +65,10 @@ function setup(options: { imported?: boolean; edits?: BrainDataEdit[] } = {}) {
     applied,
     gone,
     state: () => state,
+    setImported: (value: boolean) => {
+      imported = value;
+    },
+    now: () => clock,
     later: (ms = 10_000) => {
       clock += ms;
     },
@@ -153,6 +158,32 @@ describe('his data kept current in Ava Brain', () => {
     t.records.inbox.push(item('i1', 5));
     await t.sync.tick();
     expect(t.sent.find(change => change.kind === 'inbox')?.items).toEqual([item('i1', 5)]);
+  });
+
+  it('starts over when Ava Brain says it has no import (a new or reset one)', async () => {
+    const t = setup();
+    await t.sync.started(100);
+    t.setImported(false);
+    await t.sync.tick();
+    expect(t.state().cursors).toBeNull();
+    expect(t.sent).toEqual([]);
+  });
+
+  it('holds still while an import runs, and leaves a write still settling for the next tick', async () => {
+    const t = setup();
+    await t.sync.started(0);
+    await t.sync.begin();
+    t.records.tasks.push(item('t1', 50));
+    await t.sync.tick(true);
+    expect(t.sent).toEqual([]);
+    await t.sync.started(0);
+    t.records.tasks.push(item('t2', t.now() - 500));
+    await t.sync.tick(true);
+    expect(t.sent.find(change => change.kind === 'tasks')?.items).toEqual([item('t1', 50)]);
+    t.sent.length = 0;
+    t.later();
+    await t.sync.tick();
+    expect(t.sent.find(change => change.kind === 'tasks')?.items).toEqual([item('t2', 100_000 - 500)]);
   });
 
   it('keeps a part under the size Ava Brain takes, and hashes ids in any order alike', () => {

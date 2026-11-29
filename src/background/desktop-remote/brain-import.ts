@@ -229,63 +229,91 @@ export function fitPart(items: readonly BrainDataItem[]): BrainDataItem[] {
   return part;
 }
 
+// A write younger than this may still be committing: it waits for the next tick, so the cursor never passes it
+export const BRAIN_DATA_SETTLE_MS = 2000;
+// When this Mac's clock went back behind a cursor, it starts again this far before now
+const CLOCK_BACK_MS = 60_000;
+
+const cursorsAt = (at: number) =>
+  Object.fromEntries(BRAIN_DATA_KINDS.map(kind => [kind, { at, id: '' }])) as Record<BrainDataKind, BrainDataCursor>;
+
 export class BrainDataSync {
   private lastAt = 0;
   private running: Promise<void> | null = null;
+  // Changed by an import: a round that began before it writes nothing more
+  private generation = 0;
+  private held = false;
 
   constructor(private readonly deps: BrainDataSyncDeps) {}
 
+  /** His import begins: rounds stop, and one still running writes nothing more. */
+  async begin(): Promise<void> {
+    this.held = true;
+    this.generation += 1;
+    await this.running?.catch(() => undefined);
+  }
+
+  /** The import did not finish: rounds go on from where they were. */
+  release(): void {
+    this.held = false;
+  }
+
   /** After his click imported everything: changes from when the import began on are sent from now on. */
   async started(at: number): Promise<void> {
+    this.generation += 1;
+    await this.running?.catch(() => undefined);
     const state = await this.deps.getState();
-    const cursors = Object.fromEntries(BRAIN_DATA_KINDS.map(kind => [kind, { at, id: '' }])) as Record<
-      BrainDataKind,
-      BrainDataCursor
-    >;
     // The import sent the ids as they were: the next tick says them again
-    await this.deps.setState({ ...state, cursors, keepHash: {} });
+    await this.deps.setState({ ...state, cursors: cursorsAt(at), keepHash: {} });
+    this.held = false;
   }
 
   /** One round, at most every BRAIN_DATA_SYNC_MS (`force`: now). Throws when Ava Brain did not answer. */
   tick(force = false): Promise<void> {
     if (this.running) return this.running;
+    if (this.held) return Promise.resolve();
     if (!force && this.deps.now() - this.lastAt < BRAIN_DATA_SYNC_MS) return Promise.resolve();
-    this.running = this.round().finally(() => {
+    this.running = this.round(this.generation).finally(() => {
       this.running = null;
     });
     return this.running;
   }
 
-  private async round(): Promise<void> {
+  private async round(generation: number): Promise<void> {
+    // An import began meanwhile: its own state wins, this round stops
+    const save = async (next: BrainDataSyncState) => {
+      if (generation !== this.generation) return false;
+      await this.deps.setState(next);
+      return true;
+    };
     let state = await this.deps.getState();
     const reply = await this.deps.takeEdits(state.done);
     state = { ...state, done: [] };
-    await this.deps.setState(state);
+    if (!(await save(state))) return;
     this.lastAt = this.deps.now();
-    if (!state.cursors) {
-      // Before his first import nothing goes. An import made by an older version still counts: from the start.
-      if (!reply.imported) return;
-      state = {
-        ...state,
-        cursors: Object.fromEntries(BRAIN_DATA_KINDS.map(kind => [kind, { at: 0, id: '' }])) as Record<
-          BrainDataKind,
-          BrainDataCursor
-        >,
-      };
-      await this.deps.setState(state);
+    if (!reply.imported) {
+      // Never imported, or a new or reset Ava Brain: nothing goes until his click
+      if (state.cursors) await save({ ...DEFAULT_BRAIN_DATA_SYNC });
+      return;
     }
+    // An import made by an older version still counts: from the start
+    if (!state.cursors) state = { ...state, cursors: cursorsAt(0) };
     for (const edit of reply.edits) {
       // A failure (not "gone") is left unanswered: Ava Brain hands the edit over again
       const applied = await this.deps.apply(edit).catch(() => null);
       if (applied === null) continue;
       state = { ...state, done: [...state.done, { id: edit.id, applied }] };
-      await this.deps.setState(state);
+      if (!(await save(state))) return;
     }
+    const now = this.deps.now();
     let backlog = false;
     for (const kind of BRAIN_DATA_KINDS) {
       for (let parts = 0; parts < PARTS_PER_TICK; parts += 1) {
-        const cursor = state.cursors![kind];
-        const items = fitPart(await this.deps.changed(kind, cursor, BRAIN_DATA_PART_MAX));
+        let cursor = state.cursors![kind];
+        if (cursor.at > now) cursor = { at: now - CLOCK_BACK_MS, id: '' };
+        const fetched = await this.deps.changed(kind, cursor, BRAIN_DATA_PART_MAX);
+        const settled = fetched.filter(item => item.updatedAt <= now - BRAIN_DATA_SETTLE_MS);
+        const items = fitPart(settled);
         const ids = await this.deps.ids(kind);
         const hash = idsHash(ids);
         const keep = hash === state.keepHash[kind] ? null : ids;
@@ -297,8 +325,11 @@ export class BrainDataSync {
           cursors: { ...state.cursors!, [kind]: last ? { at: last.updatedAt, id: last.id } : cursor },
           keepHash: { ...state.keepHash, [kind]: hash },
         };
-        await this.deps.setState(state);
-        if (items.length < BRAIN_DATA_PART_MAX) break;
+        if (!(await save(state))) return;
+        // All of it sent: this kind is done for now
+        if (items.length === fetched.length && fetched.length < BRAIN_DATA_PART_MAX) break;
+        // Only young writes left: they go next tick
+        if (settled.length < fetched.length && items.length === settled.length) break;
         if (parts === PARTS_PER_TICK - 1) backlog = true;
       }
     }
