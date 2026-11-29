@@ -138,8 +138,9 @@ export function modelsRoutes(deps: {
               originOf(current.model.baseUrl) !== originOf(request.choice.model.baseUrl);
             if (sameModel(before.model, request.choice.model)) {
               tookChoice = true;
-            } else if (!keyLost) {
-              // No key comes from the browser. A kept key is never dropped by a choice made elsewhere: Ava's model here
+            } else if (!keyLost && (isLocal(request.choice.model.baseUrl) || current.keySet)) {
+              // No key comes from the browser: a cloud choice is taken only where a key is kept already. A kept key is
+              // never dropped by a choice made elsewhere, nor a working model swapped for one with no key: Ava's model here
               // stays, and the app shows the two apart until he chooses here
               try {
                 await deps.assistant.setModel(request.choice.model, null);

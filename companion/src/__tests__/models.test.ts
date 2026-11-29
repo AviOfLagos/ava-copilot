@@ -142,6 +142,16 @@ describe('Models routes', () => {
     });
     expect(lan).toMatchObject({ tookChoice: false, brain: { model: local } });
 
+    // A cloud model with no key kept here would leave Ava unable to answer: not taken
+    const cloud = await push({
+      mirror: null,
+      choice: {
+        model: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' },
+        seenSetAt: took.brain.setAt,
+      },
+    });
+    expect(cloud).toMatchObject({ tookChoice: false, brain: { model: local } });
+
     // An address none of the browser's providers has is never taken
     const elsewhere = await push({
       mirror: null,
