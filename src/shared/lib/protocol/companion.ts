@@ -2691,3 +2691,56 @@ export const desktopPeopleReplySchema = z.object({
   total: z.number().int(),
 });
 export type DesktopPeopleReply = z.infer<typeof desktopPeopleReplySchema>;
+
+// ── Knowledge and memory in the Ava window (docs/desktop-port.md §3, stage "knowledge") ────────────────────────────
+// His knowledge base as Ava Brain's copy has it (kept current by the "work" stage), and the notes Ava keeps.
+export const DESKTOP_KNOWLEDGE_ROUTES = {
+  list: '/desktop/v1/knowledge/list',
+  item: '/desktop/v1/knowledge/item',
+  memory: '/desktop/v1/knowledge/memory',
+  forget: '/desktop/v1/knowledge/forget',
+} as const;
+export const desktopKnowledgeListRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  // A kind of item: 'note', 'meeting', 'thread', 'page'…; none: all
+  from: z.string().max(40).optional(),
+});
+export const desktopKnowledgeEntrySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  from: z.string().nullable(),
+  url: z.string().nullable(),
+  date: z.string().nullable(),
+  snippet: z.string(),
+  updatedAt: z.number(),
+});
+export type DesktopKnowledgeEntry = z.infer<typeof desktopKnowledgeEntrySchema>;
+export const desktopKnowledgeListReplySchema = z.object({
+  ok: z.literal(true),
+  importedAt: z.number().nullable(),
+  live: z.boolean(),
+  // Every item, and how many of each kind, whatever the search
+  total: z.number().int(),
+  counts: z.record(z.string(), z.number().int()),
+  // How many the search or kind found; at most a few hundred are listed
+  matched: z.number().int(),
+  items: z.array(desktopKnowledgeEntrySchema),
+});
+export type DesktopKnowledgeListReply = z.infer<typeof desktopKnowledgeListReplySchema>;
+export const desktopKnowledgeItemRequestSchema = z.object({ id: z.string().min(1).max(200) });
+export const desktopKnowledgeItemReplySchema = z.object({
+  ok: z.literal(true),
+  item: desktopKnowledgeEntrySchema.extend({ text: z.string() }),
+});
+export type DesktopKnowledgeItem = z.infer<typeof desktopKnowledgeItemReplySchema>['item'];
+export const desktopMemoryNoteSchema = z.object({
+  id: z.number().int(),
+  text: z.string(),
+  at: z.number(),
+  // Kept in a turn that had read outside words (pages, messages)
+  tainted: z.boolean(),
+});
+export type DesktopMemoryNote = z.infer<typeof desktopMemoryNoteSchema>;
+export const desktopMemoryReplySchema = z.object({ ok: z.literal(true), notes: z.array(desktopMemoryNoteSchema) });
+export type DesktopMemoryReply = z.infer<typeof desktopMemoryReplySchema>;
+export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.number().int().positive() });

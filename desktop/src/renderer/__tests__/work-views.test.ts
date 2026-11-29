@@ -54,20 +54,21 @@ describe('Inbox, Tasks and People in the window', () => {
     clearRegistry();
   });
 
-  it('registers the three views in the extension’s order, before Keys and Agents', async () => {
+  it('registers the work and knowledge views in the extension’s order, before Keys and Agents', async () => {
     await import('../views/register');
-    // Other stages register their own views too: only these three and the built-ins are this test's
-    const ours = (id: string) => ['chat', 'inbox', 'tasks', 'people', 'keys', 'agents', 'settings'].includes(id);
+    // Other stages register their own views too: only the work and knowledge views and the built-ins are counted here
+    const ours = (id: string) =>
+      ['chat', 'inbox', 'tasks', 'people', 'knowledge', 'keys', 'agents', 'settings'].includes(id);
     expect(
       listViews()
         .map(view => view.id)
         .filter(ours),
-    ).toEqual(['inbox', 'tasks', 'people']);
+    ).toEqual(['inbox', 'tasks', 'people', 'knowledge']);
     expect(
       railItems()
         .map(item => item.id)
         .filter(ours),
-    ).toEqual(['chat', 'inbox', 'tasks', 'people', 'keys', 'agents', 'settings']);
+    ).toEqual(['chat', 'inbox', 'tasks', 'people', 'knowledge', 'keys', 'agents', 'settings']);
     // No reading yet: no badge
     expect(listViews()[0].count?.()).toBeNull();
   });
@@ -105,5 +106,6 @@ describe('Inbox, Tasks and People in the window', () => {
     expect(freshness({ importedAt: null, live: false })).toContain('Import into Ava Brain');
     expect(freshness({ importedAt: 1, live: false })).toContain('The browser is closed');
     expect(freshness({ importedAt: 1, live: true })).toBeNull();
+    expect(freshness({ importedAt: 1, live: false }, false)).not.toContain('change here');
   });
 });

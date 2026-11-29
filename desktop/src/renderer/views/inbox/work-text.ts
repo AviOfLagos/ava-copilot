@@ -17,12 +17,14 @@ export function ago(at: number, now: number): string {
 }
 
 /** Where Ava Brain's copy came from, and whether the browser keeps it current; null when all is well. */
-export function freshness(view: { importedAt: number | null; live: boolean }): string | null {
+export function freshness(view: { importedAt: number | null; live: boolean }, editable = true): string | null {
   if (view.importedAt === null) {
     return 'Nothing from the browser yet. In the extension, open Settings › Ava Brain and click Import into Ava Brain once; after that it stays up to date.';
   }
   if (!view.live) {
-    return 'The browser is closed, so this is how it was when it was last open. What you change here reaches it when it opens.';
+    return editable
+      ? 'The browser is closed, so this is how it was when it was last open. What you change here reaches it when it opens.'
+      : 'The browser is closed, so this is how it was when it was last open.';
   }
   return null;
 }

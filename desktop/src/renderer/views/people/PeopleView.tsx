@@ -43,7 +43,7 @@ export function PeopleView({ active }: ViewProps) {
       />
       <Status loaded={loaded}>
         {data => {
-          const note = freshness(data);
+          const note = freshness(data, false);
           return (
             <>
               {note ? <div className="note note-wide">{note}</div> : null}
