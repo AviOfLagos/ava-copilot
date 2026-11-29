@@ -82,6 +82,8 @@ for (const helper of readdirSync(frameworks).filter(name => /^Electron Helper.*\
 // 4. The app itself, in place of Electron's default app
 const resources = join(contents, 'Resources');
 rmSync(join(resources, 'default_app.asar'), { force: true });
+// Its integrity entry names the asar just removed (harmless while the asar fuses are off, wrong if D8 turns them on)
+run('/usr/bin/plutil', ['-remove', 'ElectronAsarIntegrity', info]);
 rmSync(join(resources, 'electron.icns'), { force: true });
 const appDir = join(resources, 'app');
 mkdirSync(appDir, { recursive: true });
@@ -125,8 +127,12 @@ if (process.argv.includes('--install')) {
       console.error(`${installed} is not an Ava.app this script made (${id ?? 'no bundle id'}): left as it is.`);
       process.exit(1);
     }
-    rmSync(installed, { recursive: true, force: true });
   }
-  run('/usr/bin/ditto', [app, installed]);
+  // Copied next to it first, so a failed copy leaves the Ava.app he had
+  const fresh = `/Applications/.${NAME}.new.app`;
+  rmSync(fresh, { recursive: true, force: true });
+  run('/usr/bin/ditto', [app, fresh]);
+  rmSync(installed, { recursive: true, force: true });
+  renameSync(fresh, installed);
   console.log(`Installed ${installed}`);
 }
