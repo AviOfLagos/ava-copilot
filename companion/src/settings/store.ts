@@ -1,5 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { SETTINGS_RECORDS, holdsSecretField, withoutLocalFields } from '@protocol';
+import {
+  SETTINGS_RECORD_BYTES,
+  SETTINGS_RECORDS,
+  holdsSecretField,
+  windowChangeProblem,
+  withoutLocalFields,
+} from '@protocol';
 import type { SettingsRecord, SettingsRecordName } from '@protocol';
 import { fail } from '../errors';
 
@@ -50,11 +56,13 @@ export class SettingsStore {
    * Keeps `record` when it is newer than the one here (or there is none); a tie keeps the one here, so a record sent
    * again changes nothing. Returns whether it was kept.
    */
-  offer(record: SettingsRecord): boolean {
+  offer(record: SettingsRecord, now: number): boolean {
     const value = checked(record.name, record.value);
+    // A time ahead of this clock would win every later write: it counts as now
+    const updatedAt = Math.min(record.updatedAt, now);
     const current = this.get(record.name);
-    if (current && record.updatedAt <= current.updatedAt) return false;
-    this.write(record.name, value, record.updatedAt);
+    if (current && updatedAt <= current.updatedAt) return false;
+    this.write(record.name, value, updatedAt);
     return true;
   }
 
@@ -62,11 +70,15 @@ export class SettingsStore {
    * His change in the app's window: the fields he changed over the record here, written now. Only a record the
    * extension has sent can be changed, so a field is never set without the rest of its record.
    */
-  change(name: SettingsRecordName, changes: Record<string, unknown>, now: number): SettingsRecord {
+  change(name: SettingsRecordName, changes: Record<string, unknown>, base: number, now: number): SettingsRecord {
     const current = this.get(name);
     if (!current) {
       fail('not_found', 'Open Ava Copilot in Chrome once, paired with Ava Brain, so its settings come here first.');
     }
+    // Made on an older copy: it would put back what changed since (a fact Ava just learnt, say)
+    if (current.updatedAt !== base) fail('invalid', 'This changed in Chrome a moment ago. Look again and redo it.');
+    const problem = windowChangeProblem(name, changes);
+    if (problem) fail('invalid', problem);
     const value = checked(name, { ...current.value, ...changes });
     // Never older than what it replaces, even if the clock went back
     this.write(name, value, Math.max(now, current.updatedAt + 1));
@@ -86,6 +98,7 @@ export class SettingsStore {
 function checked(name: string, value: Record<string, unknown>): Record<string, unknown> {
   if (!(SETTINGS_RECORDS as readonly string[]).includes(name)) fail('invalid', 'That is not a setting Ava shares.');
   if (holdsSecretField(value)) fail('invalid', 'A setting may not hold a key or token.');
+  if (JSON.stringify(value).length > SETTINGS_RECORD_BYTES) fail('invalid', 'That setting is too large.');
   return withoutLocalFields(name as SettingsRecordName, value);
 }
 

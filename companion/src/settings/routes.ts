@@ -29,7 +29,7 @@ export function settingsRoutes(deps: { store: SettingsStore; now: () => number }
         const { records, since } = parsed.data;
         const lost: SettingsRecord[] = [];
         for (const record of records) {
-          if (!deps.store.offer(record)) lost.push(deps.store.get(record.name)!);
+          if (!deps.store.offer(record, deps.now())) lost.push(deps.store.get(record.name)!);
         }
         const changed = deps.store.changedSince(since);
         // A record that lost and was not written since is sent back too, so the extension takes the newer one
@@ -59,7 +59,7 @@ export function settingsRoutes(deps: { store: SettingsStore; now: () => number }
         if (!parsed.success) {
           fail('invalid', parsed.error.issues[0]?.message ?? 'The request is not valid.');
         }
-        return json({ record: deps.store.change(parsed.data.name, parsed.data.changes, deps.now()) });
+        return json({ record: deps.store.change(parsed.data.name, parsed.data.changes, parsed.data.base, deps.now()) });
       },
     },
   ];

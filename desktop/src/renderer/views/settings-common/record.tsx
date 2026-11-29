@@ -25,6 +25,7 @@ export function useSettingsRecord(name: SettingsRecordName): {
   loaded: Loaded<Value | null>;
   save: (changes: Value) => Promise<void>;
   note: string | null;
+  reload: () => void;
 } {
   const { loaded, reload } = useView(DESKTOP_SETTINGS_ROUTES.list, desktopSettingsListReplySchema, {
     everyMs: READ_MS,
@@ -32,26 +33,34 @@ export function useSettingsRecord(name: SettingsRecordName): {
   // His change shows at once, and stays until Ava Brain's next answer holds it
   const [saved, setSaved] = useState<SettingsRecord | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const record = useMemo((): Loaded<Value | null> => {
-    if (loaded.state !== 'ok') return loaded;
+  const newest = useMemo((): SettingsRecord | null => {
+    if (loaded.state !== 'ok') return null;
     const found = loaded.data.records.find(item => item.name === name) ?? null;
-    const newest = saved && (!found || saved.updatedAt > found.updatedAt) ? saved : found;
-    return { state: 'ok', data: newest?.value ?? null };
+    return saved && (!found || saved.updatedAt > found.updatedAt) ? saved : found;
   }, [loaded, saved, name]);
+  const record = useMemo(
+    (): Loaded<Value | null> => (loaded.state === 'ok' ? { state: 'ok', data: newest?.value ?? null } : loaded),
+    [loaded, newest],
+  );
   const save = useCallback(
     async (changes: Value) => {
       setNote(null);
       try {
-        const reply = await callView(DESKTOP_SETTINGS_ROUTES.set, { name, changes }, desktopSettingsSetReplySchema);
+        // Made on the copy shown: Ava Brain refuses it if the record changed since, so nothing newer is undone
+        const reply = await callView(
+          DESKTOP_SETTINGS_ROUTES.set,
+          { name, changes, base: newest?.updatedAt ?? 0 },
+          desktopSettingsSetReplySchema,
+        );
         setSaved(reply.record);
-        reload();
       } catch (error) {
         setNote((error as Error).message);
       }
+      reload();
     },
-    [name, reload],
+    [name, newest, reload],
   );
-  return { loaded: record, save, note };
+  return { loaded: record, save, note, reload };
 }
 
 /** A record's section: loading, a failure, "not sent yet", or the controls. */

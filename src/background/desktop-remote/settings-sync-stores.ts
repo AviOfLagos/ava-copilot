@@ -16,6 +16,7 @@ import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import type { SettingsRecordName } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
+import { createLogger } from '../log';
 import { DEFAULT_SETTINGS_SYNC_STATE, SettingsSync } from './settings-sync';
 import type { SettingsSyncState } from './settings-sync';
 
@@ -64,6 +65,8 @@ const STORES: Record<SettingsRecordName, Shared> = {
   },
 };
 
+const logger = createLogger('SettingsSync');
+
 const stateStorage = createStorage<SettingsSyncState>('settings-sync-state', DEFAULT_SETTINGS_SYNC_STATE, {
   storageEnum: StorageEnum.Local,
   liveUpdate: false,
@@ -78,6 +81,7 @@ export const settingsSync = new SettingsSync({
   getState: async () => ({ ...DEFAULT_SETTINGS_SYNC_STATE, ...(await stateStorage.get()) }),
   setState: state => stateStorage.set(state),
   now: Date.now,
+  warn: message => logger.warning(message),
 });
 
 chrome.storage.local.onChanged.addListener(changes => {

@@ -43,18 +43,39 @@ async function showLook(settings: AppearanceSettingsConfig): Promise<AppearanceS
  * His change in Settings: shown here at once, then shared through Ava Brain. It counts as shared only once Ava Brain
  * took it, so a change made while Ava Brain is closed is sent on a later round instead of being undone.
  */
-export async function changeLook(changes: Partial<AppearanceSettingsConfig>): Promise<void> {
-  const next = await showLook(normalizeAppearance({ ...cachedAppearance(), ...changes }));
+export function changeLook(changes: Partial<AppearanceSettingsConfig>): Promise<void> {
+  return oneAtATime(async () => {
+    const next = await showLook(normalizeAppearance({ ...cachedAppearance(), ...changes }));
+    await setShared(next);
+    mark(next);
+  });
+}
+
+// A change and a round never overlap: a round that read the record before a change would undo it
+let queue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const next = queue.then(task, task);
+  queue = next.catch(() => undefined);
+  return next;
+}
+
+/** Writes the shared record on the copy Ava Brain has now. */
+async function setShared(look: AppearanceSettingsConfig): Promise<void> {
+  const { records } = await callView(DESKTOP_SETTINGS_ROUTES.list, {}, desktopSettingsListReplySchema);
+  const base = records.find(record => record.name === 'appearance-settings')?.updatedAt ?? 0;
   await callView(
     DESKTOP_SETTINGS_ROUTES.set,
-    { name: 'appearance-settings', changes: next },
+    { name: 'appearance-settings', changes: look, base },
     desktopSettingsSetReplySchema,
   );
-  mark(next);
 }
 
 /** One round: the window's change goes to Ava Brain, or Chrome's comes here. */
-export async function syncLook(): Promise<LookStep> {
+export function syncLook(): Promise<LookStep> {
+  return oneAtATime(lookRound);
+}
+
+async function lookRound(): Promise<LookStep> {
   const { records } = await callView(DESKTOP_SETTINGS_ROUTES.list, {}, desktopSettingsListReplySchema);
   const shared = records.find(record => record.name === 'appearance-settings')?.value ?? null;
   const local = (await window.ava.appearance()) ?? DEFAULT_APPEARANCE_SETTINGS;
@@ -62,11 +83,7 @@ export async function syncLook(): Promise<LookStep> {
   if (step === 'take') mark(await showLook(normalizeAppearance(shared)));
   if (step === 'send') {
     const changes = normalizeAppearance(local);
-    await callView(
-      DESKTOP_SETTINGS_ROUTES.set,
-      { name: 'appearance-settings', changes },
-      desktopSettingsSetReplySchema,
-    );
+    await setShared(changes);
     mark(changes);
   }
   if (step === 'none' && shared) mark(local);

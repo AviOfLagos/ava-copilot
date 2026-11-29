@@ -2553,7 +2553,6 @@ export const desktopMemoryReplySchema = z.object({ ok: z.literal(true), notes: z
 export type DesktopMemoryReply = z.infer<typeof desktopMemoryReplySchema>;
 export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.number().int().positive() });
 
-
 // ── Settings, one set for the extension and the app (docs/desktop-port.md §1, stage "settings") ──────────────────────
 // The extension's chrome.storage records on this list are mirrored in ava.db, one row each with the time it was last
 // written. The extension sends a record when it changes and takes the app's newer ones on its tick; the window reads
@@ -2624,12 +2623,54 @@ export const settingsSyncReplySchema = z.object({
   cursor: z.number().int().min(0),
 });
 export type SettingsSyncReply = z.infer<typeof settingsSyncReplySchema>;
+/**
+ * What the window may not do to a record, though the extension may: widen what leaves the computer or what may be
+ * spent (his click in the extension, where the gate lives), or set a field to a value of the wrong kind. A sentence
+ * saying why, or null.
+ */
+export function windowChangeProblem(name: SettingsRecordName, changes: Record<string, unknown>): string | null {
+  if (name === 'tracing-settings' && (changes.hostedEnabled === true || changes.captureContent === true)) {
+    return 'Sending traces out of this computer is turned on in Ava Copilot’s Settings in Chrome.';
+  }
+  if (name === 'general-settings') {
+    for (const [key, [min, max]] of Object.entries(GENERAL_NUMBER_BOUNDS)) {
+      if (!(key in changes)) continue;
+      const value = changes[key];
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+        return key === 'dailyCostCapUsd'
+          ? 'The daily cap can be set between $0.01 and $1,000 here; no cap at all is set in Chrome.'
+          : `${key} must be between ${min} and ${max}.`;
+      }
+    }
+    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks'] as const) {
+      if (key in changes && typeof changes[key] !== 'boolean') return `${key} must be on or off.`;
+    }
+    for (const key of ['assistantName', 'stylePrompt'] as const) {
+      if (key in changes && (typeof changes[key] !== 'string' || (changes[key] as string).length > 4000)) {
+        return `${key} must be text.`;
+      }
+    }
+  }
+  return null;
+}
+// [min, max] of General's numbers, as the extension's Settings offers them; a cap of 0 (none) only in Chrome
+const GENERAL_NUMBER_BOUNDS: Record<string, [number, number]> = {
+  maxSteps: [1, 50],
+  maxActionsPerStep: [1, 50],
+  maxFailures: [1, 10],
+  planningInterval: [1, 20],
+  minWaitPageLoad: [250, 5000],
+  dailyCostCapUsd: [0.01, 1000],
+  maxConcurrentThreads: [1, 10],
+};
 export const desktopSettingsListReplySchema = z.object({ records: z.array(settingsRecordSchema) });
 export type DesktopSettingsListReply = z.infer<typeof desktopSettingsListReplySchema>;
 export const desktopSettingsSetRequestSchema = z.object({
   name: z.enum(SETTINGS_RECORDS),
   // The fields he changed; the others keep their value
   changes: settingsRecordValueSchema,
+  // The record's updatedAt the window changed it from: refused when it has changed since (no stale copy wins)
+  base: z.number().int().min(0),
 });
 export type DesktopSettingsSetRequest = z.infer<typeof desktopSettingsSetRequestSchema>;
 export const desktopSettingsSetReplySchema = z.object({ record: settingsRecordSchema });

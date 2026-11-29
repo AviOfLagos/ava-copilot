@@ -10,11 +10,13 @@ const DENSITY_LABEL: Record<Density, string> = { compact: 'Compact', comfortable
 
 /** Settings › General › Look, the same record as the extension's: theme, text size, spacing. */
 export function LookSection() {
-  const { loaded, note } = useSettingsRecord('appearance-settings');
+  const { loaded, note, reload } = useSettingsRecord('appearance-settings');
   const [problem, setProblem] = useState<string | null>(null);
   const change = (changes: Partial<AppearanceSettingsConfig>) => {
     setProblem(null);
-    changeLook(changes).catch((error: Error) => setProblem(error.message));
+    changeLook(changes)
+      .catch((error: Error) => setProblem(error.message))
+      .finally(reload);
   };
   return (
     <Section title="Look" hint="The same in this window and in Chrome.">

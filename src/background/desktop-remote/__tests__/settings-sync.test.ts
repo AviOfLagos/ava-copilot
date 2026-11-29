@@ -19,6 +19,9 @@ function fakeBrain() {
   return {
     requests,
     rows,
+    reset() {
+      seq = 0;
+    },
     // His click in the Ava window
     change(name: SettingsRecordName, changes: Value, at: number) {
       const current = rows.get(name)!;
@@ -80,11 +83,13 @@ describe('SettingsSync', () => {
     // Nothing changed and the pull is not due: no request
     await sync.tick();
     expect(brain.requests).toHaveLength(1);
+    later(50);
     edit('tracing-settings', { hostedEnabled: true });
     later(100);
     await sync.tick();
+    // Stamped when chrome.storage reported the change, not at the tick
     expect(brain.requests[1].records).toEqual([
-      { name: 'tracing-settings', value: { hostedEnabled: true }, updatedAt: 1100 },
+      { name: 'tracing-settings', value: { hostedEnabled: true }, updatedAt: 1050 },
     ]);
     expect(brain.rows.get('tracing-settings')?.value).toEqual({ hostedEnabled: true });
   });
@@ -119,6 +124,32 @@ describe('SettingsSync', () => {
     await sync.tick();
     expect(brain.rows.get('ava-core')?.value).toEqual({ character: 'browser' });
     expect(store.get('ava-core')).toEqual({ character: 'browser' });
+  });
+
+  it('a change in the app between his change here and the tick is newer, and wins', async () => {
+    const { brain, sync, store, edit, later } = setup({ 'about-you': { facts: ['a', 'g'] } });
+    await sync.tick();
+    later(10);
+    edit('about-you', { facts: ['a', 'g', 'f'] });
+    later(10);
+    brain.change('about-you', { facts: ['a'] }, 1000 + 20);
+    later(10);
+    await sync.tick();
+    expect(brain.rows.get('about-you')?.value).toEqual({ facts: ['a'] });
+    expect(store.get('about-you')).toEqual({ facts: ['a'] });
+  });
+
+  it('sends everything again when Ava Brain lost its copy', async () => {
+    const { brain, sync, later } = setup({ 'voice-identity': { language: 'en-GB' } });
+    await sync.tick();
+    brain.rows.clear();
+    // A new Ava Brain numbers its writes from the start
+    brain.reset();
+    later();
+    await sync.tick();
+    later();
+    await sync.tick();
+    expect(brain.rows.get('voice-identity')?.value).toEqual({ language: 'en-GB' });
   });
 
   it('never sends one browser’s own state or a field named like a secret', async () => {

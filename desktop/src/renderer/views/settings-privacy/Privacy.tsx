@@ -11,13 +11,16 @@ export function PrivacySettings() {
     <div className="settings-stack">
       <RecordStatus loaded={loaded} note={note}>
         {value => (
-          <Section title="Hosted tracing">
+          <Section
+            title="Hosted tracing"
+            hint="Here they can only be turned off. Turning one on sends text out of this computer, so it is done in Ava Copilot’s Settings in Chrome.">
             <Row
               label="Send agent traces to Suture"
               hint="Off by default. When on, and only in a build that carries a Suture key, each planner and navigator call sends its timing, model name and token counts to the hosted Suture project (suture.nexprove.com) so its quality can be checked. Nothing is sent while this is off.">
               <Toggle
                 label="Send agent traces to Suture"
                 checked={bool(value, 'hostedEnabled')}
+                disabled={!bool(value, 'hostedEnabled')}
                 onChange={hostedEnabled => void save({ hostedEnabled })}
               />
             </Row>
@@ -27,6 +30,7 @@ export function PrivacySettings() {
               <Toggle
                 label="Include the text of prompts and replies"
                 checked={bool(value, 'captureContent')}
+                disabled={!bool(value, 'captureContent')}
                 onChange={captureContent => void save({ captureContent })}
               />
             </Row>

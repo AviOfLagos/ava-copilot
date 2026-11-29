@@ -3,7 +3,6 @@ import './inbox/register';
 import './tasks/register';
 import './people/register';
 import './knowledge/register';
-
 import './settings-general/register';
 import './settings-look/register';
 import './settings-voice/register';
