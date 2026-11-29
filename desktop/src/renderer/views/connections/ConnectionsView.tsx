@@ -13,7 +13,11 @@ import {
   connectorUrlProblem,
   freshness,
   POLICY_WORDS,
+  recentFailure,
   SECTIONS,
+  toggledCalendars,
+  withPending,
+  chosenCalendars,
   shortPath,
   toolHint,
   uptime,
@@ -25,7 +29,7 @@ import './connections.css';
 const okSchema = z.object({ ok: z.literal(true) }).passthrough();
 type Note = { tone: 'ok' | 'error'; text: string } | null;
 // A change that widens access, waiting for his second click
-type Asking = { change: ConnectionsChange; words: string } | null;
+type Asking = { change: ConnectionsChange; words: string; answer: (done: boolean) => void } | null;
 const DATA_URL_IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /**
@@ -55,19 +59,27 @@ export function ConnectionsView({ active }: ViewProps) {
       reload();
     }
   };
+  // Resolves once it is saved (true) or he says no or it fails (false); a change that widens access waits for his answer
   const change = (reply: DesktopConnectionsReply, next: ConnectionsChange, done = 'Saved: the browser makes it.') => {
-    const words = confirmWords(reply.mirror, next);
-    if (words) {
-      setAsking({ change: next, words });
-      return Promise.resolve(false);
-    }
-    return call(DESKTOP_CONNECTIONS_ROUTES.change, { change: next }, done);
+    const words = confirmWords(reply.mirror, withPending(reply, next));
+    if (!words) return call(DESKTOP_CONNECTIONS_ROUTES.change, { change: next }, done);
+    asking?.answer(false);
+    return new Promise<boolean>(answer => setAsking({ change: next, words, answer }));
   };
   const confirm = async () => {
     if (!asking) return;
-    const next = asking.change;
     setAsking(null);
-    await call(DESKTOP_CONNECTIONS_ROUTES.change, { change: next, confirmed: true }, 'Saved: the browser makes it.');
+    asking.answer(
+      await call(
+        DESKTOP_CONNECTIONS_ROUTES.change,
+        { change: asking.change, confirmed: true },
+        'Saved: the browser makes it.',
+      ),
+    );
+  };
+  const cancel = () => {
+    asking?.answer(false);
+    setAsking(null);
   };
 
   return (
@@ -77,8 +89,10 @@ export function ConnectionsView({ active }: ViewProps) {
         {reply => (
           <>
             {freshness(reply, Date.now()) ? <div className="note note-hold">{freshness(reply, Date.now())}</div> : null}
-            {reply.failed[0] ? (
-              <div className="note note-error">The browser could not make a change: {reply.failed[0].message}</div>
+            {recentFailure(reply, Date.now()) ? (
+              <div className="note note-error">
+                The browser could not make a change: {recentFailure(reply, Date.now())?.message}
+              </div>
             ) : null}
             {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
             {asking ? (
@@ -88,7 +102,7 @@ export function ConnectionsView({ active }: ViewProps) {
                   <button type="button" className="primary" onClick={() => void confirm()}>
                     Confirm
                   </button>
-                  <button type="button" className="ghost" onClick={() => setAsking(null)}>
+                  <button type="button" className="ghost" onClick={cancel}>
                     Cancel
                   </button>
                 </span>
@@ -126,7 +140,10 @@ function Connectors({ reply, change }: { reply: DesktopConnectionsReply; change:
     event.preventDefault();
     if (problem || !name.trim() || !url.trim()) return;
     const queued = await change(reply, { kind: 'connector-add', name: name.trim(), url: url.trim(), authKind: signIn });
-    if (queued) setAdding(false);
+    if (!queued) return;
+    setAdding(false);
+    setName('');
+    setUrl('');
   };
 
   return (
@@ -311,13 +328,9 @@ function Calendar({
 }) {
   const settings = reply.mirror?.calendar;
   const { access, calendars, message } = reply.calendar;
-  const chosen = settings?.macCalendarIds ?? null;
-  const toggleCalendar = (id: string, on: boolean) => {
-    const all = calendars.map(item => item.id);
-    const current = chosen ?? all;
-    const next = on ? [...new Set([...current, id])] : current.filter(item => item !== id);
-    void change(reply, { kind: 'calendar', macCalendarIds: next.length === all.length ? null : next });
-  };
+  const chosen = chosenCalendars(reply);
+  const toggleCalendar = (id: string, on: boolean) =>
+    void change(reply, { kind: 'calendar', macCalendarIds: toggledCalendars(reply, id, on) });
   return (
     <Section title={SECTIONS.calendar}>
       <Row label="Read from your Mac’s Calendar" hint={message ?? CALENDAR_WORDS[access]}>
@@ -367,11 +380,14 @@ function Calendar({
                 )
               }>
               <option value="off">Off</option>
-              {[1, 2, 5, 10, 15, 30].map(minutes => (
-                <option key={minutes} value={String(minutes)}>
-                  {minutes} min before
-                </option>
-              ))}
+              {[...new Set([1, 2, 5, 10, 15, 30, settings.remindMinutes])]
+                .filter(minutes => minutes > 0)
+                .sort((a, b) => a - b)
+                .map(minutes => (
+                  <option key={minutes} value={String(minutes)}>
+                    {minutes} min before
+                  </option>
+                ))}
             </select>
           </Row>
         </>

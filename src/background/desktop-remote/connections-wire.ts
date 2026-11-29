@@ -61,10 +61,20 @@ async function apply(change: ConnectionsChange): Promise<void> {
       });
       return;
     case 'calendar': {
-      const changes = Object.fromEntries(
-        Object.entries(change).filter(([key, value]) => key !== 'kind' && value !== undefined),
+      // The Mac's Calendar through the panel's command, which reads it again at once
+      if (change.macEnabled !== undefined || change.macCalendarIds !== undefined) {
+        await run({
+          type: 'calendar_mac_settings',
+          macEnabled: change.macEnabled,
+          macCalendarIds: change.macCalendarIds,
+        });
+      }
+      const reminders = Object.fromEntries(
+        Object.entries({ reminders: change.reminders, remindMinutes: change.remindMinutes }).filter(
+          ([, value]) => value !== undefined,
+        ),
       );
-      if (Object.keys(changes).length) await calendarSettingsStore.updateSettings(changes);
+      if (Object.keys(reminders).length) await calendarSettingsStore.updateSettings(reminders);
       return;
     }
     case 'obsidian': {

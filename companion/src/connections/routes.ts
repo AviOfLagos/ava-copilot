@@ -33,6 +33,8 @@ export function connectorUrlProblem(raw: string): string | null {
     return 'That is not a web address.';
   }
   if (url.username || url.password) return 'Leave the name and password out of the address: sign in after adding it.';
+  // A key in the address would wait in Ava Brain until the browser takes it: such a server is added in the browser
+  if (url.search || url.hash) return 'An address with ? or # in it may carry a key: add this server in the browser.';
   if (url.protocol === 'https:') return null;
   if (url.protocol === 'http:' && LOOPBACK.includes(url.hostname)) return null;
   return 'A connector’s address starts with https:// (or http://localhost for one on this Mac).';
@@ -165,11 +167,14 @@ export function connectionsRoutes(deps: {
       rate: 'desktop',
       async handler({ body }) {
         const request = parse(desktopConnectionsChangeRequestSchema, body);
-        const widens = await check(request.change, deps.store.mirror()?.mirror ?? null, deps);
+        // Judged as it will wait: a calendar or vault change merges into one still waiting, and the merge may carry an
+        // earlier widening the browser has made and he has since undone there
+        const merged = deps.store.merged(request.change);
+        const widens = await check(merged, deps.store.mirror()?.mirror ?? null, deps);
         if (widens && !request.confirmed) {
           fail('forbidden', 'This gives Ava more access: confirm it with a second click.');
         }
-        const queued = deps.store.queue(request.change, deps.now());
+        const queued = deps.store.queue(merged, deps.now());
         return json({ ok: true, id: queued.id });
       },
     },
@@ -193,7 +198,11 @@ export function connectionsRoutes(deps: {
       rate: 'run',
       async handler({ body }) {
         const request = parse(desktopWhatsAppRequestSchema, body);
-        if (request.action === 'link' && !request.confirmed) {
+        // Restarting a WhatsApp that is not linked starts linking (WhatsAppService.restart)
+        const linking =
+          request.action === 'link' ||
+          (request.action === 'restart' && !['linked', 'disconnected'].includes(deps.whatsapp.status().state));
+        if (linking && !request.confirmed) {
           fail('forbidden', 'Linking lets Ava write to you on WhatsApp: confirm it with a second click.');
         }
         const status =

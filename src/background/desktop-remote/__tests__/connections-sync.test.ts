@@ -123,6 +123,19 @@ describe('ConnectionsSync', () => {
     expect(test.sent[2].mirror).not.toBeNull();
   });
 
+  it('never runs two ticks at once, so a slow change is not made twice', async () => {
+    let release = () => {};
+    const test = harness(() => new Promise<void>(done => (release = done)));
+    test.setReply({ ok: true, changes: [{ id: 'a', at: 1, change: { kind: 'connector-remove', id: 'c1' } }] });
+    const first = test.sync.tick();
+    await new Promise(done => setTimeout(done, 0));
+    await test.sync.tick();
+    release();
+    await first;
+    expect(test.applied).toHaveBeenCalledTimes(1);
+    expect(test.state().ack).toEqual(['a']);
+  });
+
   it('makes his changes, and tells Ava Brain which it made and which it could not, with why', async () => {
     const test = harness(async change => {
       if (change.kind === 'tool-policy') throw new Error('search changed while you were looking at it.');

@@ -80,6 +80,8 @@ describe('ConnectionsStore', () => {
     expect(connectorUrlProblem('http://localhost:3000/mcp')).toBeNull();
     expect(connectorUrlProblem('http://mcp.example.com/mcp')).toMatch(/https/);
     expect(connectorUrlProblem('https://me:pw@mcp.example.com')).toMatch(/password/);
+    expect(connectorUrlProblem('https://mcp.example.com/mcp?api_key=x')).toMatch(/browser/);
+    expect(connectorUrlProblem('https://mcp.example.com/mcp#x')).toMatch(/browser/);
   });
 });
 
@@ -167,7 +169,16 @@ describe('Connections routes', () => {
     expect(after.failed.map(item => item.message)).toEqual(['search changed: look again.']);
     expect(JSON.stringify(after)).not.toContain('token');
 
-    // Linking WhatsApp lets Ava write to him: his second click
+    // Linking WhatsApp lets Ava write to him: his second click, also when a restart would link
     expect((await desktop(DESKTOP_CONNECTIONS_ROUTES.whatsapp, { action: 'link' })).status).toBe(403);
+    expect((await desktop(DESKTOP_CONNECTIONS_ROUTES.whatsapp, { action: 'restart' })).status).toBe(403);
+
+    // A change merged into one still waiting is judged as merged: an earlier widening needs the second click again
+    expect((await change({ change: { kind: 'calendar', macEnabled: true }, confirmed: true })).status).toBe(200);
+    expect((await change({ change: { kind: 'calendar', reminders: false } })).status).toBe(403);
+    expect((await change({ change: { kind: 'calendar', reminders: false }, confirmed: true })).status).toBe(200);
+    expect((await read()).pending.map(item => item.change)).toEqual([
+      { kind: 'calendar', macEnabled: true, reminders: false },
+    ]);
   });
 });

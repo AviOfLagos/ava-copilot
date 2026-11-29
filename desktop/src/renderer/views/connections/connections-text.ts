@@ -61,6 +61,43 @@ export function policyBefore(mirror: ConnectionsMirror | null, change: Connectio
   return connector?.tools.find(item => item.tool === change.tool)?.policy ?? null;
 }
 
+/**
+ * The change as Ava Brain will keep it: a calendar or vault change merges into one still waiting for the browser
+ * (companion/src/connections/store.ts), and it is that merge Ava Brain asks the second click for.
+ */
+export function withPending(
+  reply: Pick<DesktopConnectionsReply, 'pending'>,
+  change: ConnectionsChange,
+): ConnectionsChange {
+  if (change.kind !== 'calendar' && change.kind !== 'obsidian') return change;
+  const waitingChange = reply.pending.find(item => item.change.kind === change.kind)?.change;
+  if (!waitingChange) return change;
+  const fresh = Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined));
+  return { ...waitingChange, ...fresh } as ConnectionsChange;
+}
+
+/** The Mac calendars Ava reads, counting a choice still waiting for the browser (null: all of them). */
+export function chosenCalendars(reply: DesktopConnectionsReply): string[] | null {
+  const waitingChange = reply.pending.find(item => item.change.kind === 'calendar')?.change;
+  if (waitingChange?.kind === 'calendar' && waitingChange.macCalendarIds !== undefined) {
+    return waitingChange.macCalendarIds;
+  }
+  return reply.mirror?.calendar.macCalendarIds ?? null;
+}
+
+/** The calendars after he turns one on or off: only ones still on this Mac, and null when that is all of them. */
+export function toggledCalendars(reply: DesktopConnectionsReply, id: string, on: boolean): string[] | null {
+  const all = reply.calendar.calendars.map(item => item.id);
+  const current = (chosenCalendars(reply) ?? all).filter(item => all.includes(item));
+  const next = on ? [...new Set([...current, id])] : current.filter(item => item !== id);
+  return next.length === all.length ? null : next;
+}
+
+// A change the browser could not make is shown this long, then the page is clean again
+export const FAILED_SHOWN_MS = 10 * 60_000;
+export const recentFailure = (reply: Pick<DesktopConnectionsReply, 'failed'>, now: number) =>
+  reply.failed.find(item => now - item.at < FAILED_SHOWN_MS) ?? null;
+
 /** What his second click says yes to, or null when the change needs no second click. */
 export function confirmWords(mirror: ConnectionsMirror | null, change: ConnectionsChange): string | null {
   if (!widensAccess(change, policyBefore(mirror, change))) return null;
@@ -97,6 +134,7 @@ export function connectorUrlProblem(raw: string): string | null {
     return 'That is not a web address.';
   }
   if (url.username || url.password) return 'Leave the user name and password out of the address.';
+  if (url.search || url.hash) return 'An address with ? or # in it may carry a key: add this server in the browser.';
   if (url.protocol === 'https:') return null;
   if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return null;
   return 'Use an https:// address (plain http:// only for this computer).';

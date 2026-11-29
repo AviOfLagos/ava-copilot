@@ -9,8 +9,10 @@ const FAILED_KEPT = 10;
 /** What a change is about: a newer change to the same thing replaces one still waiting. */
 export function targetOf(change: ConnectionsChange): string {
   switch (change.kind) {
-    case 'connector-add':
-      return `add:${change.url}`;
+    case 'connector-add': {
+      const url = new URL(change.url);
+      return `add:${url.origin}${url.pathname}`;
+    }
     case 'connector-enabled':
       return `enabled:${change.id}`;
     case 'connector-remove':
@@ -79,13 +81,19 @@ export class ConnectionsStore {
    * His change, for the extension's next tick. One still waiting for the same thing is replaced; the calendar's and
    * the vault's are merged, so a later toggle keeps an earlier one's other fields.
    */
+  /** The change as it would wait: a calendar or vault change merged into one still waiting for the same thing. */
+  merged(change: ConnectionsChange): ConnectionsChange {
+    const parsed = connectionsChangeSchema.parse(change);
+    if (parsed.kind !== 'calendar' && parsed.kind !== 'obsidian') return parsed;
+    const waiting = this.pending().find(item => targetOf(item.change) === targetOf(parsed));
+    return waiting && waiting.change.kind === parsed.kind
+      ? connectionsChangeSchema.parse({ ...waiting.change, ...stripUndefined(parsed) })
+      : parsed;
+  }
+
   queue(change: ConnectionsChange, at: number): QueuedConnectionsChange {
-    let parsed = connectionsChangeSchema.parse(change);
+    const parsed = this.merged(change);
     const target = targetOf(parsed);
-    const waiting = this.pending().find(item => targetOf(item.change) === target);
-    if (waiting && waiting.change.kind === parsed.kind && (parsed.kind === 'calendar' || parsed.kind === 'obsidian')) {
-      parsed = connectionsChangeSchema.parse({ ...waiting.change, ...stripUndefined(parsed) });
-    }
     this.db.prepare('DELETE FROM connections_changes WHERE target = ?').run(target);
     const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM connections_changes').get() as { n: number }).n);
     if (count >= MIRROR_CHANGES_MAX) fail('rate_limit', 'Too many changes wait for the browser. Open Chrome first.');

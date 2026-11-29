@@ -111,11 +111,23 @@ export class ConnectionsSync {
   private readAt = 0;
   private dirty = true;
   private last: ConnectionsMirror | null = null;
+  // A tick still making a slow change (adding a connector reads its tools): the next one waits, so nothing is made twice
+  private running = false;
 
   constructor(private readonly deps: ConnectionsSyncDeps) {}
 
   /** One paired tick: send the picture when it changed (or a minute passed), and make his changes from the app. */
   async tick(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      await this.once();
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async once(): Promise<void> {
     const now = this.deps.now();
     const state = { ...DEFAULT_CONNECTIONS_SYNC_STATE, ...(await this.deps.getState()) };
     if (this.dirty || !this.last || now - this.readAt >= CONNECTIONS_READ_MS) {
