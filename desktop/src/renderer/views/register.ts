@@ -2,5 +2,6 @@
 import './inbox/register';
 import './tasks/register';
 import './people/register';
+import './knowledge/register';
 
 export {};

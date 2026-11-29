@@ -1,0 +1,22 @@
+/* Knowledge (docs/desktop-port.md §3, "knowledge"); the list itself is work.css's */
+.work-clip {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.work-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.work-ask .work-search {
+  flex: 1;
+  min-width: 240px;
+}
+.work-ask p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+}
