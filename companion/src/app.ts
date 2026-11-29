@@ -67,6 +67,8 @@ import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
 import { SettingsStore } from './settings/store';
 import { settingsRoutes } from './settings/routes';
+import { connectionsRoutes } from './connections/routes';
+import { ConnectionsStore } from './connections/store';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -267,6 +269,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...workViewRoutes({ store: dataStore, now }));
   server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
   server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));
+  // Connections in the app (docs/desktop-port.md §3): the extension's connectors and choices, and what runs here
+  server.add(
+    ...connectionsRoutes({
+      store: new ConnectionsStore(avaStore.database),
+      vaults,
+      calendar,
+      whatsapp,
+      brain: { version: config.version, startedAt },
+      now,
+    }),
+  );
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

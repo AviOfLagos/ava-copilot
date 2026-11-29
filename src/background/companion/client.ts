@@ -58,6 +58,8 @@ import {
   BRAIN_AGENT_ROUTES,
   MODELS_ROUTES,
   modelsPushReplySchema,
+  CONNECTIONS_ROUTES,
+  connectionsPushReplySchema,
   brainAgentsSyncReplySchema,
   BRAIN_DATA_ROUTES,
   SETTINGS_ROUTES,
@@ -128,6 +130,7 @@ import type {
   WhatsAppSendFileRequest,
   WhatsAppVoiceRequest,
   ModelsPushRequest,
+  ConnectionsPushRequest,
 } from '@src/shared/lib/protocol/companion';
 import { BRAIN_TOKEN_REF, brainSettingsStore } from './state';
 
@@ -913,6 +916,17 @@ export class CompanionClient {
       path: MODELS_ROUTES.push,
       body: request,
       schema: modelsPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The connections picture for the app, and his changes from it (desktop-port, connections). Not retried here. */
+  connectionsPush(request: ConnectionsPushRequest) {
+    return this.call({
+      method: 'POST',
+      path: CONNECTIONS_ROUTES.push,
+      body: request,
+      schema: connectionsPushReplySchema,
       timeoutMs: 8000,
     });
   }
