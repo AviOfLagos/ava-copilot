@@ -31,33 +31,255 @@ body {
 
 .app {
   display: flex;
-  flex-direction: column;
   /* The root zoom scales everything; the viewport height is divided back so the window is filled exactly */
   height: calc(100vh / var(--ui-zoom));
 }
 
-.top {
+/* The left rail (Nextmail's shell): flat surface, a line, one accent; it folds to icons, and is a drawer when narrow */
+.rail {
+  --rail-w: 232px;
+  width: var(--rail-w);
+  flex: none;
   display: flex;
-  align-items: center;
-  gap: calc(var(--s) * 1.5);
-  /* Room for the traffic lights of the hidden title bar */
-  padding: calc(var(--s) * 1.5) calc(var(--s) * 2) calc(var(--s) * 1.5) 84px;
-  border-bottom: 1px solid var(--color-border);
+  flex-direction: column;
+  gap: calc(var(--s) * 0.5);
+  padding: 0 calc(var(--s) * 1.25) calc(var(--s) * 1.5);
+  border-right: 1px solid var(--color-border);
+  background: var(--color-popover);
+  overflow: hidden;
+  transition: width 160ms ease;
+}
+.rail[data-collapsed] {
+  --rail-w: 80px;
+}
+.rail[data-collapsed] .rail-label {
+  display: none;
+}
+/* Folded, the count stays for screen readers; the eye gets the dot below */
+.rail[data-collapsed] .rail-nav .badge {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.rail[data-collapsed] .rail-brand,
+.rail[data-collapsed] .rail-row,
+.rail[data-collapsed] .status {
+  justify-content: center;
+}
+.rail-nav .rail-row {
+  position: relative;
+}
+/* Folded, a waiting count is a dot on its icon */
+.rail[data-collapsed] .rail-row:has(.badge)::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 14px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--hold-rgb));
+}
+/* Room for the window's traffic lights, and a place to drag it by */
+.rail-lights {
+  height: 44px;
+  flex: none;
   -webkit-app-region: drag;
 }
-
-.top button,
-.top select,
-.top .chips {
-  -webkit-app-region: no-drag;
-}
-
-.brand {
+.rail-brand {
   display: flex;
   align-items: center;
   gap: var(--s);
+  padding: 0 var(--s) var(--s);
   font-weight: 600;
   font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.rail-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--s) * 0.75);
+  margin-bottom: var(--s);
+  font-weight: 500;
+}
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.rail-row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--s) * 1.25);
+  width: 100%;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: calc(var(--s) * 0.85) calc(var(--s) * 1.25);
+  color: var(--color-muted-foreground);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+}
+.rail-row:hover {
+  background: var(--color-muted);
+  color: var(--color-foreground);
+}
+.rail-row[aria-current='page'] {
+  background: var(--primary-tint);
+  color: var(--color-foreground);
+}
+.rail-row[aria-current='page'] .icon-svg {
+  color: rgb(var(--primary-rgb));
+}
+.rail-row .badge {
+  margin-left: auto;
+}
+.rail-status {
+  list-style: none;
+  margin: 0;
+  padding: var(--s) 0 0;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  padding: 3px calc(var(--s) * 1.25);
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.status .dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-muted-foreground);
+}
+.status-ok .dot {
+  background: rgb(var(--primary-rgb));
+}
+.status-hold {
+  color: var(--color-hold-foreground);
+}
+.status-hold .dot {
+  background: rgb(var(--hold-rgb));
+}
+.status .rail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.icon-svg {
+  flex: none;
+}
+
+/* The page beside the rail: its own quiet header, then the view */
+.pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-background);
+}
+.pane-top {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  height: 44px;
+  flex: none;
+  padding: 0 calc(var(--s) * 2);
+  border-bottom: 1px solid var(--color-border);
+  -webkit-app-region: drag;
+}
+.pane-top h1 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.pane-top button {
+  -webkit-app-region: no-drag;
+}
+.rail-toggle {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  padding: 6px;
+}
+.rail-toggle:hover {
+  background: var(--color-muted);
+  color: var(--color-foreground);
+}
+
+/* Narrow: the rail slides over the page, and the header leaves room for the traffic lights */
+.app[data-narrow] .rail {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 20;
+  transform: translateX(-100%);
+  /* Hidden once it has slid away, so the keyboard does not walk through it */
+  visibility: hidden;
+  transition:
+    transform 180ms ease,
+    visibility 0s linear 180ms;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
+}
+.app[data-narrow] .rail[data-open] {
+  transform: none;
+  visibility: visible;
+  transition: transform 180ms ease;
+}
+.app[data-narrow] .pane-top {
+  padding-left: 84px;
+}
+.scrim {
+  /* Over the header's drag strip too: a click there closes the drawer rather than moving the window */
+  -webkit-app-region: no-drag;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: rgb(0 0 0 / 0.35);
+}
+
+.settings-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+.settings-view > .keys {
+  flex: none;
+  overflow: visible;
+}
+.look-card {
+  /* The same column as the settings below it (.keys: 860px less its padding) */
+  max-width: 812px;
+  width: calc(100% - 48px);
+  margin: 16px auto 0;
+}
+.look-card h2 {
+  font-size: 0.95em;
+  margin: 0 0 8px;
+  opacity: 0.8;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .app[data-narrow] .rail {
+    transition: none;
+  }
 }
 
 .orb {
@@ -278,23 +500,6 @@ button:disabled {
 }
 
 /* Views and Ava Keys (#61) */
-.tabs {
-  display: flex;
-  gap: 4px;
-}
-.tabs button {
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  color: inherit;
-  padding: 4px 12px;
-  cursor: pointer;
-  opacity: 0.7;
-}
-.tabs button[aria-pressed='true'] {
-  border-color: rgb(var(--primary-rgb) / 0.5);
-  opacity: 1;
-}
 .badge {
   margin-left: 6px;
   padding: 0 6px;
@@ -327,7 +532,8 @@ button:disabled {
   opacity: 0.6;
 }
 .card {
-  border: 1px solid rgb(255 255 255 / 0.1);
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
   border-radius: 12px;
   padding: 12px 16px;
   margin-bottom: 10px;
