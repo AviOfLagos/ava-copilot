@@ -54,14 +54,15 @@ describe('Inbox, Tasks and People in the window', () => {
     clearRegistry();
   });
 
-  it('registers the three views in the extension’s order, before Keys and Agents', async () => {
+  it('registers the work and knowledge views in the extension’s order, before Keys and Agents', async () => {
     await import('../views/register');
-    expect(listViews().map(view => view.id)).toEqual(['inbox', 'tasks', 'people']);
+    expect(listViews().map(view => view.id)).toEqual(['inbox', 'tasks', 'people', 'knowledge']);
     expect(railItems().map(item => item.id)).toEqual([
       'chat',
       'inbox',
       'tasks',
       'people',
+      'knowledge',
       'keys',
       'agents',
       'settings',
@@ -103,5 +104,6 @@ describe('Inbox, Tasks and People in the window', () => {
     expect(freshness({ importedAt: null, live: false })).toContain('Import into Ava Brain');
     expect(freshness({ importedAt: 1, live: false })).toContain('The browser is closed');
     expect(freshness({ importedAt: 1, live: true })).toBeNull();
+    expect(freshness({ importedAt: 1, live: false }, false)).not.toContain('change here');
   });
 });

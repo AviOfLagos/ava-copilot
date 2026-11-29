@@ -319,4 +319,8 @@ says so and names the button. With Chrome open, nothing he uses today stops work
   (`taskStore.setStatus(…, 'avi')`, the Inbox's `markDone`/`markRead`/`markUnread`), and says which it applied; a
   refused one (the item is gone) puts the extension's copy back. An approval is never marked done from the window: it
   is answered in the browser's Inbox, where the gate is.
+- The window's Knowledge (`/desktop/v1/knowledge/…`, `companion/src/knowledge`) reads the same copy and Ava Brain's
+  memory: Ask sends a question to Ava's chat, Saved searches his notes, meetings, chats and pages (each opens to its
+  full text; links open only for `https:`), and Remembered lists what Ava keeps about him, each with Forget. Knowledge
+  is read-only in the window: it changes in the browser and arrives with the next tick.
 - Not yet: Ava's own tasks reaching the board, and adding or editing items (other than their status) in the window.
