@@ -13375,5 +13375,32 @@
   },
   "wava_settings_groups_digest": {
     "message": "Every Monday at 9:00 Ava sends you the week’s counts for the groups she is on in."
+  },
+  "brain_import": {
+    "message": "Import into Ava Brain"
+  },
+  "brain_import_hint": {
+    "message": "Copies your knowledge, people, tasks and Inbox to Ava Brain, so Ava can answer about them with Chrome closed. Each import replaces the last."
+  },
+  "brain_import_done": {
+    "message": "Imported $KNOWLEDGE$ notes, $PEOPLE$ people, $TASKS$ tasks and $INBOX$ Inbox items.",
+    "placeholders": {
+      "knowledge": {
+        "content": "$1",
+        "example": "120"
+      },
+      "people": {
+        "content": "$2",
+        "example": "40"
+      },
+      "tasks": {
+        "content": "$3",
+        "example": "12"
+      },
+      "inbox": {
+        "content": "$4",
+        "example": "30"
+      }
+    }
   }
 }

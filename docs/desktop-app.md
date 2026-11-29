@@ -214,8 +214,7 @@ interface Capability {
 
 - Page-less tools in Ava Brain from D7a: web reading (`publicFetch`), memory (remember, recall), the time, the
   calendar (Ava Brain's own), WhatsApp messages to others (the outreach rules of #206), and each capability's tool.
-  The extension's data tools (knowledge, people, tasks) are offered through the browser capability until D7d moves
-  that data.
+  His knowledge, people, tasks and Inbox are in Ava Brain from D7d (7.9), imported on his click.
 - Untrusted content: once a turn has read the web, a capability's answer or a message from someone else, every tool
   that sends, posts or deletes asks in that turn, whatever was allowed before.
 - Approvals: a page-less tool that sends asks first, every time (no "Allow every time" in Ava Brain until this is
@@ -230,8 +229,8 @@ interface Capability {
 
 With Chrome quit: the window's chat answers (D7a); a WhatsApp message to Ava is answered (D7b); a scheduled agent
 runs (D7c); a task that needs a page answers "your browser is not connected" and works as soon as Chrome is open.
-Until D7d, Ava Brain's loop does not have the extension's knowledge, people and tasks with Chrome quit, and says so
-when asked about them. With Chrome open, nothing he uses today stops working.
+From D7d, Ava answers about his knowledge, people, tasks and Inbox as of his last import (7.9); before an import it
+says so and names the button. With Chrome open, nothing he uses today stops working.
 
 ### 7.6 Agents from Ava Brain (D7c)
 
@@ -296,3 +295,16 @@ when asked about them. With Chrome open, nothing he uses today stops working.
 - Windows and Linux: not built. Electron runs there, but Ava Brain is Mac-only today (the Keychain through `security`,
   the LaunchAgent, `plutil`/`launchctl` in the host). Each needs a key store (Credential Manager, libsecret), a way to
   start at login, a host without launchd, and a packager (`electron-builder`: NSIS on Windows, AppImage/deb on Linux).
+
+### 7.9 His data in Ava Brain (D7d)
+
+- On his click ("Import into Ava Brain", in the extension's Ava Brain settings, only while paired and online), the
+  extension sends its knowledge (each item's chunks joined), people, tasks and Inbox to `POST /v1/data/import`
+  (auth `api`): the newest 5,000 of each kind, 200 per part, each text cut to 12,000 characters. The first part of a
+  kind replaces what the last import brought of it, so a second click brings it up to date. Nothing runs on a timer.
+- Ava Brain keeps them in `ava.db` (`data_items`, `companion/src/data/store.ts`) and Ava has `search_knowledge`,
+  `find_people`, `list_tasks` and `read_inbox`. Their words came from pages, meetings and other people, so reading
+  them taints the turn (7.4): a send after it asks with a code, whatever was allowed before.
+- `add_task` and `set_task_status` keep tasks of Ava's own in Ava Brain (ids `ava-…`), which an import never replaces.
+  An imported task is the extension's and changes on its board only; changes there reach Ava Brain at the next import.
+- Not yet: changes made in the extension reaching Ava Brain without a click, and Ava's own tasks reaching the board.

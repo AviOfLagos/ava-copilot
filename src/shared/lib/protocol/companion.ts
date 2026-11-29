@@ -2322,3 +2322,38 @@ export const brainAgentsSyncReplySchema = z.object({
     .default([]),
 });
 export type BrainAgentsSyncReply = z.infer<typeof brainAgentsSyncReplySchema>;
+
+// ── His data in Ava Brain (docs/desktop-app.md §7.9, D7d) ──────────────────────────────────────────────────────────
+// On his click in the extension, its knowledge, people, tasks and Inbox are copied into ava.db, in parts, so Ava
+// answers about them with Chrome quit. The first part of a kind replaces what an earlier import brought of that kind.
+export const BRAIN_DATA_ROUTES = { import: '/v1/data/import' } as const;
+export const BRAIN_DATA_KINDS = ['knowledge', 'people', 'tasks', 'inbox'] as const;
+export type BrainDataKind = (typeof BRAIN_DATA_KINDS)[number];
+// Items in one part, and in all of one kind
+export const BRAIN_DATA_PART_MAX = 200;
+export const BRAIN_DATA_KIND_MAX = 5000;
+export const BRAIN_DATA_TEXT_MAX = 12_000;
+export const brainDataItemSchema = z.object({
+  id: z.string().min(1).max(200),
+  // A note's or task's title, a person's name, an Inbox item's line
+  title: z.string().max(300),
+  // The body: a note's text, what is known of a person, a task's notes, an Inbox item's detail
+  text: z.string().max(BRAIN_DATA_TEXT_MAX),
+  // Short facts shown with it: a task's status and due date, a person's role, where a note came from
+  facts: z.record(z.string().max(40), z.string().max(300)).default({}),
+  // Other names or handles to find it by (a person's emails, numbers, nicknames)
+  aliases: z.array(z.string().max(200)).max(30).default([]),
+  updatedAt: z.number(),
+});
+export type BrainDataItem = z.infer<typeof brainDataItemSchema>;
+export const brainDataImportRequestSchema = z.object({
+  kind: z.enum(BRAIN_DATA_KINDS),
+  first: z.boolean(),
+  items: z.array(brainDataItemSchema).max(BRAIN_DATA_PART_MAX),
+});
+export type BrainDataImportRequest = z.infer<typeof brainDataImportRequestSchema>;
+export const brainDataImportReplySchema = z.object({
+  ok: z.literal(true),
+  // How many of this kind Ava Brain now has
+  count: z.number().int(),
+});

@@ -2,6 +2,7 @@
 // here (see ../registry and ../jobs/runner).
 import { z } from 'zod';
 import { toAppError } from '@extension/shared';
+import { db } from '@extension/storage';
 import { normalizePairingCode } from '@src/shared/lib/protocol/companion';
 import { jobs, registerJobHandler } from '../jobs/runner';
 import { createLogger } from '../log';
@@ -11,6 +12,14 @@ import { companionClient } from './client';
 import { sandboxStepExecutor } from './executor';
 import { brainSettingsStore, brainStatusStore, isValidPort } from './state';
 import { refreshStatus } from './status';
+import {
+  importIntoBrain,
+  inboxItem,
+  knowledgeItem,
+  newest,
+  personItem,
+  taskItem,
+} from '../desktop-remote/brain-import';
 
 const logger = createLogger('Brain');
 
@@ -123,6 +132,30 @@ command('brain_docker_start', z.object({}), async () => {
   await companionClient.dockerStart();
   await refreshStatus(companionClient, { fresh: true, manual: true });
   return snapshot();
+});
+
+// His knowledge, people, tasks and Inbox copied into Ava Brain, so Ava answers about them with Chrome quit (D7d).
+// Only ever on his click; each click replaces what the last one brought.
+command('brain_import', z.object({}), async () => {
+  if (!(await brainSettingsStore.getSettings()).paired) throw new Error('Pair Ava Brain first.');
+  const counts = await importIntoBrain(
+    {
+      knowledge: async () => {
+        const items = newest(await db.kbItems.toArray());
+        const chunks = await db.kbChunks
+          .where('itemId')
+          .anyOf(items.map(item => item.id))
+          .toArray();
+        const byItem = Map.groupBy(chunks, chunk => chunk.itemId);
+        return items.map(item => knowledgeItem(item, byItem.get(item.id) ?? []));
+      },
+      people: async () => newest(await db.people.toArray()).map(personItem),
+      tasks: async () => newest(await db.tasks.toArray()).map(taskItem),
+      inbox: async () => newest(await db.inbox.toArray()).map(inboxItem),
+    },
+    part => companionClient.dataImport(part),
+  );
+  return { counts };
 });
 
 command('brain_artifacts', z.object({}), async () => {

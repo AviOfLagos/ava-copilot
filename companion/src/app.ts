@@ -59,6 +59,8 @@ import { assistantRoutes } from './assistant/routes';
 import { AgentStore } from './agents/store';
 import { AgentRunner } from './agents/runner';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
+import { DataStore } from './data/store';
+import { dataRoutes } from './data/routes';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -210,8 +212,11 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
   const approvals = new Approvals({ tell, now });
+  // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
+  const dataStore = new DataStore(avaStore.database);
   const assistant = new Assistant({
     store: avaStore,
+    data: dataStore,
     keys,
     capabilities,
     fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
@@ -243,6 +248,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     now,
   });
   server.add(...agentRoutes({ runner: agentRunner }));
+  server.add(...dataRoutes({ store: dataStore, now }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

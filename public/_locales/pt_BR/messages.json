@@ -13375,5 +13375,32 @@
   },
   "wava_settings_groups_digest": {
     "message": "Toda segunda às 9:00 a Ava envia a você as contagens da semana dos grupos em que está ativa."
+  },
+  "brain_import": {
+    "message": "Importar para o Ava Brain"
+  },
+  "brain_import_hint": {
+    "message": "Copia seu conhecimento, pessoas, tarefas e Caixa de entrada para o Ava Brain, para a Ava responder sobre eles com o Chrome fechado. Cada importação substitui a anterior."
+  },
+  "brain_import_done": {
+    "message": "Importados $KNOWLEDGE$ notas, $PEOPLE$ pessoas, $TASKS$ tarefas e $INBOX$ itens da Caixa de entrada.",
+    "placeholders": {
+      "knowledge": {
+        "content": "$1",
+        "example": "120"
+      },
+      "people": {
+        "content": "$2",
+        "example": "40"
+      },
+      "tasks": {
+        "content": "$3",
+        "example": "12"
+      },
+      "inbox": {
+        "content": "$4",
+        "example": "30"
+      }
+    }
   }
 }
