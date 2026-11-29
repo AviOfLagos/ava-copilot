@@ -1,0 +1,151 @@
+/* Inbox, Tasks and People (docs/desktop-port.md §3, "work"): a list of items, a filter row, one item open */
+.work-head h1 {
+  font-size: 1.15em;
+  margin: 0 0 2px;
+}
+.work-head p {
+  margin: 0;
+  font-size: 13px;
+}
+.note-wide {
+  align-self: stretch;
+  max-width: none;
+}
+.work-filters {
+  flex: none;
+}
+button.chip {
+  cursor: pointer;
+}
+.chip-on {
+  border-color: rgb(var(--primary-rgb) / 0.6);
+  background: rgb(var(--primary-rgb) / 0.12);
+  color: var(--color-foreground);
+}
+.work-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+  overflow: hidden;
+}
+.work-list > li + li {
+  border-top: 1px solid var(--color-border);
+}
+.work-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+button.work-item:hover {
+  background: rgb(var(--primary-rgb) / 0.05);
+}
+.work-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.work-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-unread .work-title {
+  font-weight: 600;
+}
+.work-crossed {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+.work-meta,
+.work-when {
+  font-size: 12.5px;
+}
+.work-when {
+  flex: none;
+}
+.work-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-muted-foreground);
+  opacity: 0.5;
+}
+.work-dot-hold {
+  background: rgb(var(--hold-rgb));
+  opacity: 1;
+}
+.work-dot-high {
+  background: rgb(var(--destructive-rgb));
+  opacity: 1;
+}
+.work-task input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: rgb(var(--primary-rgb));
+}
+.work-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.work-detail h1 {
+  font-size: 1.15em;
+  margin: 4px 0 0;
+}
+.work-detail p {
+  margin: 0;
+}
+.work-body {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.work-search {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-card);
+  color: inherit;
+  font: inherit;
+}
+.work-avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(var(--primary-rgb) / 0.14);
+  font-size: 11px;
+  font-weight: 600;
+}
+.work-more {
+  padding: 0 16px 12px 56px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.work-more p {
+  margin: 0;
+}
+.work-contacts {
+  margin: 0;
+  padding-left: 18px;
+}

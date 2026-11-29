@@ -308,5 +308,15 @@ says so and names the button. With Chrome open, nothing he uses today stops work
   `find_people`, `list_tasks` and `read_inbox`. Their words came from pages, meetings and other people, so reading
   them taints the turn (7.4): a send after it asks with a code, whatever was allowed before.
 - `add_task` and `set_task_status` keep tasks of Ava's own in Ava Brain (ids `ava-…`), which an import never replaces.
-  An imported task is the extension's and changes on its board only; changes there reach Ava Brain at the next import.
-- Not yet: changes made in the extension reaching Ava Brain without a click, and Ava's own tasks reaching the board.
+  An imported task is the extension's: Ava's tools do not change it.
+- After his first click the copy stays current (docs/desktop-port.md §3, "work"): on the paired tick, at most every 10
+  seconds, the extension sends what changed since the last tick by `updatedAt` (`POST /v1/data/changes`, in parts),
+  and, when the set of ids changed, every id it has, so a deletion reaches Ava Brain too. The cursor and the ids' hash
+  are kept in `storage.local` (`brain-data-sync`); an import made by an older version starts it from the beginning.
+- The window's Inbox, Tasks and People read that copy (`/desktop/v1/{inbox,tasks,people}/…`). His edits there on an
+  imported item (a task opened, done or dropped; an Inbox item read, unread or done) show at once and wait in
+  `data_edits`; the extension takes them on its tick (`POST /v1/data/edits`), applies them through its own stores
+  (`taskStore.setStatus(…, 'avi')`, the Inbox's `markDone`/`markRead`/`markUnread`), and says which it applied; a
+  refused one (the item is gone) puts the extension's copy back. An approval is never marked done from the window: it
+  is answered in the browser's Inbox, where the gate is.
+- Not yet: Ava's own tasks reaching the board, and adding or editing items (other than their status) in the window.

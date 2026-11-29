@@ -2362,3 +2362,140 @@ export const brainDataImportReplySchema = z.object({
   // How many of this kind Ava Brain now has
   count: z.number().int(),
 });
+
+// ── His data kept current, both ways (docs/desktop-port.md §3, stage "work") ───────────────────────────────────────
+// After his first import, the paired extension sends what changed on its tick (by updatedAt) and, when the set of ids
+// changed, every id it has, so a deletion reaches Ava Brain too. His edits in the Ava window (a task's status, an
+// Inbox item read or done) wait in Ava Brain until the extension takes them and applies them through its own stores;
+// the change then comes back on the next tick. Ava Brain never changes an imported item on its own.
+export const BRAIN_DATA_SYNC_ROUTES = { changes: '/v1/data/changes', edits: '/v1/data/edits' } as const;
+export const brainDataChangesRequestSchema = z.object({
+  kind: z.enum(BRAIN_DATA_KINDS),
+  items: z.array(brainDataItemSchema).max(BRAIN_DATA_PART_MAX),
+  // Every id of this kind the extension has (its newest BRAIN_DATA_KIND_MAX): an imported item not listed is gone.
+  // null: the ids did not change since the last time they were sent.
+  keep: z.array(z.string().min(1).max(200)).max(BRAIN_DATA_KIND_MAX).nullable(),
+});
+export type BrainDataChangesRequest = z.infer<typeof brainDataChangesRequestSchema>;
+export const brainDataChangesReplySchema = z.object({ ok: z.literal(true), count: z.number().int() });
+
+// What he can change in the window on an imported item: the same choices as the extension's pages
+export const BRAIN_TASK_EDIT_STATUSES = ['open', 'done', 'dropped'] as const;
+export const BRAIN_INBOX_EDIT_STATUSES = ['unread', 'read', 'done'] as const;
+const brainEditId = z.string().min(1).max(64);
+const brainEditItemId = z.string().min(1).max(200);
+export const brainDataEditSchema = z.discriminatedUnion('kind', [
+  z.object({
+    id: brainEditId,
+    kind: z.literal('tasks'),
+    itemId: brainEditItemId,
+    status: z.enum(BRAIN_TASK_EDIT_STATUSES),
+    at: z.number(),
+  }),
+  z.object({
+    id: brainEditId,
+    kind: z.literal('inbox'),
+    itemId: brainEditItemId,
+    status: z.enum(BRAIN_INBOX_EDIT_STATUSES),
+    at: z.number(),
+  }),
+]);
+export type BrainDataEdit = z.infer<typeof brainDataEditSchema>;
+export const BRAIN_DATA_EDITS_MAX = 50;
+export const brainDataEditsRequestSchema = z.object({
+  // The edits taken last time: applied, or refused (the item is gone), so Ava Brain puts its copy back
+  done: z.array(z.object({ id: brainEditId, applied: z.boolean() })).max(BRAIN_DATA_EDITS_MAX),
+});
+export type BrainDataEditsRequest = z.infer<typeof brainDataEditsRequestSchema>;
+export const brainDataEditsReplySchema = z.object({
+  ok: z.literal(true),
+  // Whether he ever imported: before his first click nothing is sent
+  imported: z.boolean(),
+  edits: z.array(brainDataEditSchema).max(BRAIN_DATA_EDITS_MAX),
+});
+export type BrainDataEditsReply = z.infer<typeof brainDataEditsReplySchema>;
+
+// ── Inbox, Tasks and People in the Ava window (docs/desktop-port.md §3, stage "work") ──────────────────────────────
+export const DESKTOP_WORK_ROUTES = {
+  inboxList: '/desktop/v1/inbox/list',
+  inboxSet: '/desktop/v1/inbox/set',
+  tasksList: '/desktop/v1/tasks/list',
+  tasksSet: '/desktop/v1/tasks/set',
+  peopleList: '/desktop/v1/people/list',
+} as const;
+// When the extension's copy last reached Ava Brain, and whether it keeps it current
+const desktopWorkFreshness = {
+  importedAt: z.number().nullable(),
+  live: z.boolean(),
+};
+export const desktopInboxItemSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  body: z.string(),
+  kind: z.string(),
+  from: z.string(),
+  status: z.string(),
+  priority: z.string(),
+  date: z.string().nullable(),
+  updatedAt: z.number(),
+  // His edit waits for the browser to take it
+  pending: z.boolean(),
+});
+export type DesktopInboxItem = z.infer<typeof desktopInboxItemSchema>;
+export const desktopInboxViewReplySchema = z.object({
+  ok: z.literal(true),
+  ...desktopWorkFreshness,
+  items: z.array(desktopInboxItemSchema).max(BRAIN_DATA_KIND_MAX),
+  unread: z.number().int(),
+  approvals: z.number().int(),
+});
+export type DesktopInboxViewReply = z.infer<typeof desktopInboxViewReplySchema>;
+export const desktopInboxSetRequestSchema = z.object({
+  id: z.string().min(1).max(200),
+  status: z.enum(BRAIN_INBOX_EDIT_STATUSES),
+});
+export const desktopTaskSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  notes: z.string(),
+  status: z.enum(BRAIN_TASK_EDIT_STATUSES),
+  // One of Ava's own, kept in Ava Brain, being worked on
+  doing: z.boolean(),
+  due: z.string().nullable(),
+  owner: z.string().nullable(),
+  doneOn: z.string().nullable(),
+  from: z.string().nullable(),
+  // 'import': on his board in the browser; 'ava': Ava's own, in Ava Brain
+  source: z.enum(['import', 'ava']),
+  updatedAt: z.number(),
+  pending: z.boolean(),
+});
+export type DesktopTask = z.infer<typeof desktopTaskSchema>;
+export const desktopTasksReplySchema = z.object({
+  ok: z.literal(true),
+  ...desktopWorkFreshness,
+  tasks: z.array(desktopTaskSchema).max(BRAIN_DATA_KIND_MAX * 2),
+});
+export type DesktopTasksReply = z.infer<typeof desktopTasksReplySchema>;
+export const desktopTaskSetRequestSchema = z.object({
+  id: z.string().min(1).max(200),
+  status: z.enum(BRAIN_TASK_EDIT_STATUSES),
+});
+export const desktopPersonSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  about: z.string(),
+  contacts: z.array(z.string()),
+  aliases: z.array(z.string()),
+  lastSeen: z.string().nullable(),
+  updatedAt: z.number(),
+});
+export type DesktopPerson = z.infer<typeof desktopPersonSchema>;
+export const desktopPeopleRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const desktopPeopleReplySchema = z.object({
+  ok: z.literal(true),
+  ...desktopWorkFreshness,
+  people: z.array(desktopPersonSchema).max(BRAIN_DATA_KIND_MAX),
+  total: z.number().int(),
+});
+export type DesktopPeopleReply = z.infer<typeof desktopPeopleReplySchema>;
