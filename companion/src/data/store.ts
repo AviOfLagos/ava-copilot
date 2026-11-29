@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { BRAIN_DATA_KIND_MAX } from '@protocol';
-import type { BrainDataItem, BrainDataKind } from '@protocol';
+import { BRAIN_DATA_EDITS_MAX, BRAIN_DATA_KIND_MAX } from '@protocol';
+import type { BRAIN_INBOX_EDIT_STATUSES, BRAIN_TASK_EDIT_STATUSES } from '@protocol';
+import type { BrainDataChangesRequest, BrainDataEdit, BrainDataItem, BrainDataKind } from '@protocol';
 import { fail } from '../errors';
 
 /**
@@ -9,6 +10,10 @@ import { fail } from '../errors';
  *
  * An import replaces what the previous import brought, kind by kind. Tasks Ava adds here (`source = 'ava'`) are hers
  * and stay; the imported ones are the extension's, and only change there.
+ *
+ * After the first import the extension keeps them current on its tick (`applyChanges`: what changed, and the ids it
+ * still has). His edits in the Ava window on an imported item (`requestEdit`) show at once here, wait in `data_edits`
+ * until the extension takes them (`takeEdits`) and applies them through its own stores, and come back as a change.
  */
 
 export type DataSource = 'import' | 'ava';
@@ -58,8 +63,20 @@ export class DataStore {
         PRIMARY KEY (kind, id)
       );
       CREATE TABLE IF NOT EXISTS data_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS data_edits (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('tasks', 'inbox')),
+        item_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        before TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        UNIQUE (kind, item_id)
+      );
     `);
   }
+
+  // When the extension last kept the data current (in memory: a restart waits for its next tick)
+  private lastSync: number | null = null;
 
   /**
    * One part of an import. Parts wait aside under their import's id; the last one swaps them in for what the last
@@ -112,6 +129,7 @@ export class DataStore {
           )
           .run(kind);
         this.db.prepare('DELETE FROM data_staged WHERE kind = ?').run(kind);
+        this.reapplyEdits(kind);
         this.setMeta(DONE(kind), importId);
         this.setMeta(IMPORTED_AT(kind), String(at));
       }
@@ -214,6 +232,190 @@ export class DataStore {
     return this.get('tasks', id)!;
   }
 
+  /**
+   * What changed in the extension since its last tick: each item written as the extension has it (an id that is one of
+   * Ava's own is left alone), and, with `keep`, every imported item it no longer has removed. A pending edit of his
+   * stays on top of the item until the extension took it. Returns how many imported items of this kind there are.
+   */
+  applyChanges(change: BrainDataChangesRequest, at: number): number {
+    const { kind, items, keep } = change;
+    this.db.exec('BEGIN');
+    try {
+      const put = this.db.prepare(
+        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
+         VALUES (?, ?, 'import', ?, ?, ?, ?, ?)
+         ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
+           aliases = excluded.aliases, updated_at = excluded.updated_at
+         WHERE data_items.source = 'import'`,
+      );
+      for (const item of items) {
+        put.run(
+          kind,
+          item.id,
+          item.title,
+          item.text,
+          JSON.stringify(item.facts),
+          JSON.stringify(item.aliases),
+          item.updatedAt,
+        );
+        const edit = this.editOf(kind, item.id);
+        if (edit) {
+          // The extension's copy is the one to go back to if it refuses the edit
+          this.db.prepare('UPDATE data_edits SET before = ? WHERE id = ?').run(JSON.stringify(item.facts), edit.id);
+          this.writeFacts(kind, item.id, editedFacts(kind, item.facts, edit.status, edit.at));
+        }
+      }
+      if (keep) {
+        const ids = JSON.stringify(keep);
+        this.db
+          .prepare(
+            `DELETE FROM data_items WHERE kind = ? AND source = 'import' AND id NOT IN (SELECT value FROM json_each(?))`,
+          )
+          .run(kind, ids);
+        this.db
+          .prepare(
+            `DELETE FROM data_edits WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`,
+          )
+          .run(kind, kind);
+      }
+      // As an import does, only the newest are kept
+      this.db
+        .prepare(
+          `DELETE FROM data_items WHERE kind = ? AND source = 'import' AND id NOT IN (
+             SELECT id FROM data_items WHERE kind = ? AND source = 'import' ORDER BY updated_at DESC LIMIT ?)`,
+        )
+        .run(kind, kind, BRAIN_DATA_KIND_MAX);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.lastSync = at;
+    return this.imported(kind);
+  }
+
+  /**
+   * The extension takes his edits: the ones it applied last time are dropped, a refused one puts the extension's copy
+   * back. Gives the edits still waiting, oldest first, and whether he ever imported (before that it sends nothing).
+   */
+  takeEdits(
+    done: readonly { id: string; applied: boolean }[],
+    at: number,
+  ): { imported: boolean; edits: BrainDataEdit[] } {
+    this.db.exec('BEGIN');
+    try {
+      for (const entry of done) {
+        const row = this.db.prepare('SELECT * FROM data_edits WHERE id = ?').get(entry.id) as EditRow | undefined;
+        if (!row) continue;
+        if (!entry.applied) this.writeFacts(row.kind, row.item_id, JSON.parse(row.before) as Record<string, string>);
+        this.db.prepare('DELETE FROM data_edits WHERE id = ?').run(entry.id);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    this.lastSync = at;
+    const rows = this.db
+      .prepare('SELECT * FROM data_edits ORDER BY at, id LIMIT ?')
+      .all(BRAIN_DATA_EDITS_MAX) as unknown as EditRow[];
+    const imported = Boolean(
+      this.db.prepare("SELECT 1 AS yes FROM data_meta WHERE key LIKE 'data-imported-at:%' LIMIT 1").get(),
+    );
+    return {
+      imported,
+      edits: rows.map(
+        row => ({ id: row.id, kind: row.kind, itemId: row.item_id, status: row.status, at: row.at }) as BrainDataEdit,
+      ),
+    };
+  }
+
+  /** Whether the extension kept the data current lately (its tick is every few seconds while paired). */
+  live(at: number): boolean {
+    return this.lastSync !== null && at - this.lastSync < LIVE_MS;
+  }
+
+  /**
+   * His edit in the Ava window. One of Ava's own tasks changes here and now; an imported item shows the edit at once
+   * and waits for the extension, which applies it on its board or Inbox. A later edit of the same item replaces one
+   * still waiting.
+   */
+  requestEdit(
+    edit: { kind: 'tasks'; status: TaskEditStatus } | { kind: 'inbox'; status: InboxEditStatus },
+    itemId: string,
+    at: number,
+  ): DataItem {
+    const { kind, status } = edit;
+    const item = this.get(kind, itemId);
+    if (!item) fail('not_found', kind === 'tasks' ? 'That task is gone.' : 'That Inbox item is gone.');
+    if (kind === 'inbox' && status === 'done' && item.facts.kind === 'approval' && item.facts.status !== 'done') {
+      // Marking it done would leave what waits on his answer waiting: he approves or declines it in the browser
+      fail('invalid', 'An approval is answered in the browser’s Inbox: Approve or Decline it there.');
+    }
+    if (item.source === 'ava') {
+      if (kind !== 'tasks') fail('invalid', 'That item cannot be changed.');
+      this.db
+        .prepare("UPDATE data_items SET facts = ?, updated_at = ? WHERE kind = 'tasks' AND id = ?")
+        .run(JSON.stringify(editedFacts('tasks', item.facts, status, at)), at, itemId);
+      return this.get(kind, itemId)!;
+    }
+    this.db.exec('BEGIN');
+    try {
+      const waiting = this.editOf(kind, itemId);
+      // The extension's copy, not the look of an edit still waiting
+      const before = waiting ? waiting.before : JSON.stringify(item.facts);
+      this.db.prepare('DELETE FROM data_edits WHERE kind = ? AND item_id = ?').run(kind, itemId);
+      this.db
+        .prepare('INSERT INTO data_edits (id, kind, item_id, status, before, at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(`ed-${this.newId()}`, kind, itemId, status, before, at);
+      this.writeFacts(kind, itemId, editedFacts(kind, JSON.parse(before) as Record<string, string>, status, at));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.get(kind, itemId)!;
+  }
+
+  /** Whether an edit of his on this item waits for the extension. */
+  pending(kind: BrainDataKind, itemId: string): boolean {
+    return Boolean(this.editOf(kind, itemId));
+  }
+
+  /** Every item of a kind, the newest first (the window's lists). */
+  list(kind: BrainDataKind, limit = BRAIN_DATA_KIND_MAX * 2): DataItem[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM data_items WHERE kind = ? ORDER BY updated_at DESC, id LIMIT ?')
+        .all(kind, limit) as unknown as Row[]
+    ).map(toItem);
+  }
+
+  private editOf(kind: BrainDataKind, itemId: string): EditRow | undefined {
+    return this.db.prepare('SELECT * FROM data_edits WHERE kind = ? AND item_id = ?').get(kind, itemId) as
+      EditRow | undefined;
+  }
+
+  private writeFacts(kind: BrainDataKind, itemId: string, facts: Record<string, string>): void {
+    this.db
+      .prepare('UPDATE data_items SET facts = ? WHERE kind = ? AND id = ?')
+      .run(JSON.stringify(facts), kind, itemId);
+  }
+
+  /** After an import swapped a kind in, his waiting edits show again on top of it. */
+  private reapplyEdits(kind: BrainDataKind): void {
+    const rows = this.db.prepare('SELECT * FROM data_edits WHERE kind = ?').all(kind) as unknown as EditRow[];
+    for (const row of rows) {
+      const item = this.get(kind, row.item_id);
+      if (!item || item.source !== 'import') {
+        this.db.prepare('DELETE FROM data_edits WHERE id = ?').run(row.id);
+        continue;
+      }
+      this.db.prepare('UPDATE data_edits SET before = ? WHERE id = ?').run(JSON.stringify(item.facts), row.id);
+      this.writeFacts(kind, row.item_id, editedFacts(kind, item.facts, row.status, row.at));
+    }
+  }
+
   /** Moves one of Ava's own tasks; an imported one is the extension's, and changes there. */
   setTaskStatus(id: string, status: (typeof TASK_STATUSES)[number], at: number): DataItem {
     const task = this.get('tasks', id);
@@ -227,6 +429,37 @@ export class DataStore {
       .run(JSON.stringify(facts), at, id);
     return this.get('tasks', id)!;
   }
+}
+
+type TaskEditStatus = (typeof BRAIN_TASK_EDIT_STATUSES)[number];
+type InboxEditStatus = (typeof BRAIN_INBOX_EDIT_STATUSES)[number];
+
+// The extension's tick is every few seconds; a minute without one is "not kept current"
+const LIVE_MS = 60_000;
+
+interface EditRow {
+  id: string;
+  kind: 'tasks' | 'inbox';
+  item_id: string;
+  status: string;
+  before: string;
+  at: number;
+}
+
+const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/**
+ * How an item looks with his edit on it, in the facts the import writes (brain-import.ts in the extension): a task
+ * open is to do, done is done, dropped is done with "dropped"; an Inbox item takes the status.
+ */
+export function editedFacts(kind: BrainDataKind, facts: Record<string, string>, status: string, at: number) {
+  if (kind === 'inbox') return { ...facts, status };
+  const rest = { ...facts };
+  delete rest.dropped;
+  delete rest.doneOn;
+  if (status === 'open') return { ...rest, status: 'todo' };
+  if (status === 'dropped') return { ...rest, status: 'done', dropped: 'yes', doneOn: day(at) };
+  return { ...rest, status: 'done', doneOn: day(at) };
 }
 
 interface Row {

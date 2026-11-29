@@ -21,6 +21,7 @@ import {
   personItem,
   taskItem,
 } from '../desktop-remote/brain-import';
+import { brainDataSync } from '../desktop-remote/brain-data';
 
 const logger = createLogger('Brain');
 
@@ -139,6 +140,7 @@ command('brain_docker_start', z.object({}), async () => {
 // Only ever on his click; each click replaces what the last one brought.
 command('brain_import', z.object({}), async () => {
   if (!(await brainSettingsStore.getSettings()).paired) throw new Error('Pair Ava Brain first.');
+  const startedAt = Date.now();
   const counts = await importIntoBrain(
     {
       // Each item's chunks read on their own, so a large knowledge base never sits in memory at once
@@ -159,6 +161,8 @@ command('brain_import', z.object({}), async () => {
     },
     part => companionClient.dataImport(part),
   );
+  // From now on what changes is sent on the paired tick, from the moment this import began
+  await brainDataSync.started(startedAt);
   return { counts };
 });
 
