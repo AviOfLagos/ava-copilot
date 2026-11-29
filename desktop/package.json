@@ -9,6 +9,7 @@
   "scripts": {
     "build": "vite build && node scripts/build-main.mjs",
     "start": "pnpm build && electron .",
+    "package:mac": "pnpm build && node scripts/package-mac.mjs",
     "test": "vitest run",
     "type-check": "tsc --noEmit -p tsconfig.json"
   },

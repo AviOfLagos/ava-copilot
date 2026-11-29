@@ -278,3 +278,21 @@ when asked about them. With Chrome open, nothing he uses today stops working.
   answer and leaves it be ("running outside the app"). Quit from the tray is the clean stop.
 - Not yet: Ava Brain bundled inside the app (it still runs from the companion folder the LaunchAgent pointed at;
   D8 with signing), and a Node of the app's own.
+
+### 7.8 A local Ava.app
+
+`cd desktop && pnpm package:mac` (scripts/package-mac.mjs) makes `desktop/out/Ava.app`; `-- --install` also puts it in
+`/Applications`, replacing only an `Ava.app` the script made (bundle id `com.nexprove.ava`).
+
+- No packager and no download: it copies the `Electron.app` already in `node_modules`, renames it and its four
+  helpers to Ava (Chromium finds helpers by the main executable's name), puts `dist/` in `Contents/Resources/app`
+  (everything is bundled there, so no `node_modules`), makes the icon from `public/icon-128.png`, and signs ad hoc.
+- Its settings folder is `~/Library/Application Support/Ava`, the same as `pnpm start`.
+- Built on this Mac, it carries no quarantine flag, so Finder and Spotlight open it with no warning. A copy that
+  came from somewhere else (AirDrop, a download) is quarantined: macOS refuses an ad-hoc app the first time, and
+  System Settings › Privacy & Security › "Open Anyway" lets it in, once.
+- Opening it is the D3 hand-over (§7.7): the first open takes Ava Brain over from the LaunchAgent.
+- After a pull: `pnpm package:mac -- --install` again (quit Ava from the tray first).
+- Windows and Linux: not built. Electron runs there, but Ava Brain is Mac-only today (the Keychain through `security`,
+  the LaunchAgent, `plutil`/`launchctl` in the host). Each needs a key store (Credential Manager, libsecret), a way to
+  start at login, a host without launchd, and a packager (`electron-builder`: NSIS on Windows, AppImage/deb on Linux).

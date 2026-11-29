@@ -41,3 +41,6 @@ public/voice/
 
 # Release artifacts (scripts/release.mjs): rebuilt from git on every release, never committed
 site/public/download/
+
+# Ava.app made by desktop/scripts/package-mac.mjs
+desktop/out
