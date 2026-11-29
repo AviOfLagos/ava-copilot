@@ -127,6 +127,21 @@ describe('Models routes', () => {
     });
     expect(stale).toMatchObject({ tookChoice: false, brain: { model: local } });
 
+    // An address Ava Brain does not reach (http:// on another machine) is not taken, and the push still answers
+    await push({
+      mirror: mirror({
+        providers: [
+          ...mirror().providers,
+          { ...mirror().providers[1], id: 'lan', baseUrl: 'http://192.168.1.5:11434' },
+        ],
+      }),
+    });
+    const lan = await push({
+      mirror: null,
+      choice: { model: { ...local, baseUrl: 'http://192.168.1.5:11434/v1' }, seenSetAt: took.brain.setAt },
+    });
+    expect(lan).toMatchObject({ tookChoice: false, brain: { model: local } });
+
     // An address none of the browser's providers has is never taken
     const elsewhere = await push({
       mirror: null,
@@ -163,6 +178,15 @@ describe('Models routes', () => {
     expect(JSON.stringify(after)).not.toContain('sk-typed');
     // The browser hears of it on its next push, with when it was set
     expect((await push({ mirror: null })).brain.setAt).toBe(after.brain.setAt);
+
+    // Which of the browser's providers he chose it from, for Smart to follow to that one
+    expect((await push({ mirror: null })).brain.providerId).toBe('openai');
+
+    // A choice made in the browser never drops the key kept here: Ava's model stays, and the app shows them apart
+    const local = { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'llama-test' };
+    const kept = await push({ mirror: null, choice: { model: local, seenSetAt: after.brain.setAt } });
+    expect(kept).toMatchObject({ tookChoice: false, brain: { model: { provider: 'openai' } } });
+    expect((await read()).brain).toMatchObject({ keySet: true, ready: true });
 
     // The same address again needs no key
     expect((await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'openai', model: 'gpt-test' })).status).toBe(200);

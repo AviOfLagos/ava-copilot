@@ -2475,7 +2475,12 @@ export const queuedModelsChangeSchema = z.object({
 });
 export type QueuedModelsChange = z.infer<typeof queuedModelsChangeSchema>;
 // Ava's model on this Mac, with when it was last set (null: never)
-export const brainModelStateSchema = z.object({ model: assistantModelSchema.nullable(), setAt: z.number().nullable() });
+export const brainModelStateSchema = z.object({
+  model: assistantModelSchema.nullable(),
+  setAt: z.number().nullable(),
+  // The browser's provider he chose it from in the app (null: set otherwise), so Smart follows to that one
+  providerId: z.string().max(100).nullable().default(null),
+});
 export type BrainModelState = z.infer<typeof brainModelStateSchema>;
 export const modelsPushRequestSchema = z.object({
   // null: nothing changed since the last picture

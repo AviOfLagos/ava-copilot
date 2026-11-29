@@ -16,6 +16,7 @@ import {
   keyWord,
   modelName,
   money,
+  outOfStep,
   pendingRole,
   pendingSetting,
   price,
@@ -42,15 +43,18 @@ export function ModelsView({ active }: ViewProps) {
   const [tab, setTab] = useState<ModelsTab>('models');
   const [note, setNote] = useState<Note>(null);
 
-  const act = async (path: string, body: unknown, done?: string) => {
+  const act = async (path: string, body: unknown, done?: string): Promise<boolean> => {
     setNote(null);
+    let ok = false;
     try {
       await callView(path, body, okSchema);
       if (done) setNote({ tone: 'ok', text: done });
+      ok = true;
     } catch (error) {
       setNote({ tone: 'error', text: (error as Error).message });
     }
     reload();
+    return ok;
   };
 
   return (
@@ -93,7 +97,7 @@ export function ModelsView({ active }: ViewProps) {
   );
 }
 
-type Act = (path: string, body: unknown, done?: string) => Promise<void>;
+type Act = (path: string, body: unknown, done?: string) => Promise<boolean>;
 
 function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act }) {
   const mirror = reply.mirror;
@@ -114,11 +118,13 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
   };
 
   const use = async (model: MirrorModel, typed?: string) => {
-    await act(
+    const ok = await act(
       DESKTOP_MODELS_ROUTES.use,
       { providerId: model.providerId, model: model.model, ...(typed ? { key: typed } : {}) },
       `Ava on this Mac uses ${model.label} now. The browser’s Smart role follows.`,
     );
+    // A key that was not taken stays in the box, to fix and save again
+    if (!ok) return;
     setKey('');
     setKeyFor(null);
   };
@@ -144,7 +150,7 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
   return (
     <>
       <Section title="Ava on this Mac" hint="The model Ava Brain answers with when the browser is closed.">
-        <Row label={brainLine(reply.brain)} hint={check ? check.message : undefined}>
+        <Row label={brainLine(reply.brain)} hint={check ? check.message : (outOfStep(reply) ?? undefined)}>
           <button type="button" className="ghost" disabled={!current || checking} onClick={() => void runCheck()}>
             {checking ? 'Checking…' : 'Check'}
           </button>
@@ -278,6 +284,9 @@ function RolesPanel({ reply, mirror, act }: { reply: DesktopModelsReply; mirror:
                 });
               }}>
               <option value="">{auto ? `Automatic (${auto})` : 'Automatic (none available yet)'}</option>
+              {value && !role.options.includes(value) ? (
+                <option value={value}>{`${modelName(mirror, value)} (not on now)`}</option>
+              ) : null}
               {role.options.map(option => (
                 <option key={option} value={option}>
                   {modelName(mirror, option)}

@@ -19,6 +19,7 @@ export class ModelsStore {
         mirror TEXT NOT NULL,
         received_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS models_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS models_changes (
         id TEXT PRIMARY KEY,
         at INTEGER NOT NULL,
@@ -78,6 +79,25 @@ export class ModelsStore {
       if (parsed.success) out.push({ id: row.id, at: row.at, change: parsed.data });
     }
     return out;
+  }
+
+  /** The browser's provider Ava's model was chosen from in the app, and when Ava's model was set then. */
+  setChosenProvider(providerId: string, setAt: number | null): void {
+    this.db
+      .prepare(
+        'INSERT INTO models_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      )
+      .run('chosen-provider', JSON.stringify({ providerId, setAt }));
+  }
+
+  chosenProvider(): { providerId: string; setAt: number | null } | null {
+    const row = this.db.prepare("SELECT value FROM models_meta WHERE key = 'chosen-provider'").get() as
+      { value: string } | undefined;
+    try {
+      return row ? (JSON.parse(row.value) as { providerId: string; setAt: number | null }) : null;
+    } catch {
+      return null;
+    }
   }
 
   ack(ids: string[]): void {

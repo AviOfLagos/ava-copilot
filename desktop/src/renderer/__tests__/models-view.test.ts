@@ -7,6 +7,7 @@ import {
   freshness,
   modelName,
   money,
+  outOfStep,
   pendingRole,
   pendingSetting,
   providerHint,
@@ -45,7 +46,7 @@ const reply = (over: Partial<DesktopModelsReply> = {}): DesktopModelsReply => ({
   mirror,
   receivedAt: 1000,
   pending: [],
-  brain: { model: null, setAt: null, keySet: false, ready: false },
+  brain: { model: null, setAt: null, providerId: null, keySet: false, ready: false },
   ...over,
 });
 
@@ -71,10 +72,22 @@ describe('the Models view', () => {
     expect(freshness(reply(), 1000 + 10 * 60_000)).toContain('10 minutes ago');
     const model = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' };
     expect(brainLine(reply().brain)).toContain('No model');
-    expect(brainLine({ model, setAt: 1, keySet: false, ready: false })).toContain('needs its key');
-    expect(brainLine({ model, setAt: 1, keySet: true, ready: true })).toBe(
+    expect(brainLine({ model, setAt: 1, providerId: null, keySet: false, ready: false })).toContain('needs its key');
+    expect(brainLine({ model, setAt: 1, providerId: null, keySet: true, ready: true })).toBe(
       'Ava answers on this Mac with gpt-test at api.openai.com.',
     );
+  });
+
+  it('says when the browser’s Smart role and Ava’s model here differ', () => {
+    const at = (model: string) => ({
+      model: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model },
+      setAt: 1,
+      providerId: null,
+      keySet: true,
+      ready: true,
+    });
+    expect(outOfStep(reply({ brain: at('gpt-test') }))).toBeNull();
+    expect(outOfStep(reply({ brain: at('gpt-other') }))).toContain('OpenAI · gpt-test');
   });
 
   it('shows a change that waits for the browser', () => {

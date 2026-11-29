@@ -93,10 +93,16 @@ export function modelsRoutes(deps: {
   now: () => number;
   fetch: typeof fetch;
 }): Route[] {
-  const brainState = (): BrainModelState => ({
-    model: deps.assistant.model().model,
-    setAt: deps.assistant.modelSetAt(),
-  });
+  const brainState = (): BrainModelState => {
+    const setAt = deps.assistant.modelSetAt();
+    const chosen = deps.store.chosenProvider();
+    return {
+      model: deps.assistant.model().model,
+      setAt,
+      // Only while Ava's model is still the one chosen then
+      providerId: chosen && chosen.setAt === setAt ? chosen.providerId : null,
+    };
+  };
   const providerOf = (providerId: string) => {
     const provider = deps.store.mirror()?.mirror.providers.find(item => item.id === providerId);
     if (!provider) fail('not_found', 'The browser has no such provider. Open Chrome so the list is current.');
@@ -125,11 +131,23 @@ export function modelsRoutes(deps: {
           // His later click in the app wins: the extension's change is taken only over the model it last saw, and only
           // at the address one of its providers has (nothing else ever becomes where his conversations go)
           if (before.setAt === request.choice.seenSetAt && knownAddress(request.choice.model)) {
-            if (!sameModel(before.model, request.choice.model)) {
-              // No key comes from the browser: one kept for another address is forgotten by setModel
-              await deps.assistant.setModel(request.choice.model, null);
+            const current = deps.assistant.model();
+            const keyLost =
+              current.keySet &&
+              current.model &&
+              originOf(current.model.baseUrl) !== originOf(request.choice.model.baseUrl);
+            if (sameModel(before.model, request.choice.model)) {
+              tookChoice = true;
+            } else if (!keyLost) {
+              // No key comes from the browser. A kept key is never dropped by a choice made elsewhere: Ava's model here
+              // stays, and the app shows the two apart until he chooses here
+              try {
+                await deps.assistant.setModel(request.choice.model, null);
+                tookChoice = true;
+              } catch {
+                // An address Ava Brain does not reach (http:// on another machine): its model stays as it was
+              }
             }
-            tookChoice = true;
           }
         }
         return json({ ok: true, changes: deps.store.pending(), brain: brainState(), tookChoice });
@@ -204,6 +222,7 @@ export function modelsRoutes(deps: {
           fail('invalid', `${provider.name} needs its key here: type it, and Ava Brain keeps it in the Keychain.`);
         }
         if (key || !sameModel(current.model, model)) await deps.assistant.setModel(model, key);
+        deps.store.setChosenProvider(provider.id, deps.assistant.modelSetAt());
         return json({ ok: true });
       },
     },

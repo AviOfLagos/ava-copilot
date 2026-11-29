@@ -178,9 +178,12 @@ function sameAddress(a: string, b: string): boolean {
 export function localTargetFor(
   providers: Record<string, ProviderConfig>,
   model: AssistantModel | null,
+  // The provider he chose it from in the app, when he did: it wins over another at the same address
+  providerId: string | null = null,
 ): RoleTarget | null {
   if (!model) return null;
-  for (const id of Object.keys(providers)) {
+  const order = providerId && providers[providerId] ? [providerId, ...Object.keys(providers)] : Object.keys(providers);
+  for (const id of order) {
     const address = brainAddressFor(typeOf(providers, id), providers[id].baseUrl ?? null);
     if (address && sameAddress(address.baseUrl, model.baseUrl)) return { providerId: id, model: model.model };
   }
@@ -262,8 +265,10 @@ export class ModelsSync {
     }
     // Ava's model was set in the app since the last look, and the extension's choice did not go over it: Smart follows
     if (!first && !reply.tookChoice && reply.brain.setAt !== state.lastBrainSetAt) {
-      const target = localTargetFor(providers, reply.brain.model);
-      if (target && keyOf(target) !== smartKey) {
+      const target = localTargetFor(providers, reply.brain.model, reply.brain.providerId);
+      // Read again: a choice made here since the last read is later than Ava's model, and goes there next tick
+      const fresh = target ? keyOf((await this.deps.read()).smart) : smartKey;
+      if (target && keyOf(target) !== smartKey && fresh === smartKey) {
         await this.deps.setSmart(target);
         next.lastSmart = keyOf(target);
         this.dirty = true;

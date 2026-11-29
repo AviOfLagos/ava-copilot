@@ -100,7 +100,13 @@ function harness(options: { smart?: RoleTarget | null; state?: Partial<ModelsSyn
   let state: ModelsSyncState = { ...DEFAULT_MODELS_SYNC_STATE, ...options.state };
   let now = NOW;
   const sent: ModelsPushRequest[] = [];
-  let reply: ModelsPushReply = { ok: true, changes: [], brain: { model: null, setAt: null }, tookChoice: false };
+  let onPush = () => {};
+  let reply: ModelsPushReply = {
+    ok: true,
+    changes: [],
+    brain: { model: null, setAt: null, providerId: null },
+    tookChoice: false,
+  };
   const apply = vi.fn(async () => undefined);
   const setSmart = vi.fn(async (target: RoleTarget) => {
     smart = target;
@@ -109,6 +115,7 @@ function harness(options: { smart?: RoleTarget | null; state?: Partial<ModelsSyn
     read: async () => ({ mirror: { updatedAt: now } as unknown as ModelsMirror, providers: PROVIDERS, smart }),
     push: async request => {
       sent.push(request);
+      onPush();
       return reply;
     },
     apply,
@@ -128,6 +135,7 @@ function harness(options: { smart?: RoleTarget | null; state?: Partial<ModelsSyn
     setReply: (next: Partial<ModelsPushReply>) => (reply = { ...reply, ...next }),
     setLocal: (target: RoleTarget | null) => (smart = target),
     later: (ms: number) => (now += ms),
+    whilePushing: (run: () => void) => (onPush = run),
   };
 }
 
@@ -135,7 +143,11 @@ describe('ModelsSync', () => {
   it('copies nothing on the first tick, only notes both sides', async () => {
     const test = harness();
     test.setReply({
-      brain: { model: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'q' }, setAt: 5 },
+      brain: {
+        model: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'q' },
+        setAt: 5,
+        providerId: null,
+      },
     });
     await test.sync.tick();
     expect(test.sent[0].choice).toBeUndefined();
@@ -158,7 +170,11 @@ describe('ModelsSync', () => {
     test.setLocal({ providerId: 'ollama', model: 'llama-test' });
     test.setReply({
       tookChoice: true,
-      brain: { model: { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'llama-test' }, setAt: 9 },
+      brain: {
+        model: { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'llama-test' },
+        setAt: 9,
+        providerId: null,
+      },
     });
     await test.sync.tick();
     expect(test.sent[0].choice).toEqual({
@@ -174,7 +190,11 @@ describe('ModelsSync', () => {
     test.setLocal({ providerId: 'openai', model: 'gpt-other' });
     test.setReply({
       tookChoice: false,
-      brain: { model: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen' }, setAt: 8 },
+      brain: {
+        model: { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen' },
+        setAt: 8,
+        providerId: null,
+      },
     });
     await test.sync.tick();
     expect(test.setSmart).toHaveBeenCalledWith({ providerId: 'ollama', model: 'qwen' });
@@ -182,6 +202,27 @@ describe('ModelsSync', () => {
     // Nothing goes back on the next tick: both agree
     await test.sync.tick();
     expect(test.sent[1].choice).toBeUndefined();
+  });
+
+  it('follows to the provider he chose in the app, and not over a choice made here meanwhile', async () => {
+    const providers = { ...PROVIDERS, other: { ...PROVIDERS.ollama, name: 'Other' } };
+    expect(
+      localTargetFor(providers, { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'q' }, 'other'),
+    ).toEqual({ providerId: 'other', model: 'q' });
+
+    const test = harness({ state: { lastSmart: 'openai:gpt-test', lastBrainSetAt: 7 } });
+    test.setReply({
+      tookChoice: false,
+      brain: {
+        model: { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', model: 'q' },
+        setAt: 8,
+        providerId: null,
+      },
+    });
+    // He picks another model here while the push is on its way: his later choice is kept and goes next tick
+    test.whilePushing(() => test.setLocal({ providerId: 'openai', model: 'gpt-later' }));
+    await test.sync.tick();
+    expect(test.setSmart).not.toHaveBeenCalled();
   });
 
   it('makes his changes from the app and tells Ava Brain on the next push', async () => {

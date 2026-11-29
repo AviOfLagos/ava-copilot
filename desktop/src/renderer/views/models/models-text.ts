@@ -1,3 +1,4 @@
+import { brainAddressFor } from '@protocol';
 import type { DesktopModelsReply, MirrorProvider, MirrorRole, ModelsMirror } from '@protocol';
 
 /**
@@ -114,3 +115,18 @@ export const pendingSetting = (reply: DesktopModelsReply, key: 'preferLocalLight
   const found = reply.pending.find(item => item.change.kind === 'setting' && item.change.key === key);
   return found && found.change.kind === 'setting' ? found.change.value : null;
 };
+
+/**
+ * When the browser's Smart role and Ava's model here differ (a key kept here is never dropped by a choice made in the
+ * browser, so they can), what to say; null when they agree or there is nothing to compare.
+ */
+export function outOfStep(reply: DesktopModelsReply): string | null {
+  const mirror = reply.mirror;
+  const role = mirror?.roles.find(item => item.role === 'smart');
+  const smart = role?.own ?? role?.using ?? null;
+  if (!mirror || !smart || !reply.brain.model) return null;
+  const provider = mirror.providers.find(item => item.id === smart.providerId);
+  const address = provider ? brainAddressFor(provider.type, provider.baseUrl) : null;
+  if (address && address.baseUrl === reply.brain.model.baseUrl && smart.model === reply.brain.model.model) return null;
+  return `The browser’s Smart role uses ${modelName(mirror, smart)}. Choose it below to use it here too.`;
+}
