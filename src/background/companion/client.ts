@@ -58,6 +58,8 @@ import {
   BRAIN_AGENT_ROUTES,
   brainAgentsSyncReplySchema,
   BRAIN_DATA_ROUTES,
+  SETTINGS_ROUTES,
+  settingsSyncReplySchema,
   BRAIN_DATA_SYNC_ROUTES,
   brainDataChangesReplySchema,
   brainDataEditsReplySchema,
@@ -86,6 +88,7 @@ import type {
   BrainDataChangesRequest,
   BrainDataEditsRequest,
   BrainDataImportRequest,
+  SettingsSyncRequest,
   WhatsAppGroupAdminRequest,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
@@ -916,6 +919,18 @@ export class CompanionClient {
       path: BRAIN_DATA_SYNC_ROUTES.edits,
       body: { done },
       schema: brainDataEditsReplySchema,
+      idempotent: true,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The settings changed here, and the app's newer ones back (docs/desktop-port.md §1). Safe to send again. */
+  settingsSync(request: SettingsSyncRequest) {
+    return this.call({
+      method: 'POST',
+      path: SETTINGS_ROUTES.sync,
+      body: request,
+      schema: settingsSyncReplySchema,
       idempotent: true,
       timeoutMs: 8000,
     });

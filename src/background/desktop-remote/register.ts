@@ -19,6 +19,7 @@ import type { DesktopRemoteState } from './bridge';
 import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
 import { brainAgentsSync } from './brain-sync';
 import { brainDataSync } from './brain-data';
+import { settingsSync } from './settings-sync-stores';
 import type { HandsState } from './hands';
 
 const logger = createLogger('DesktopRemote');
@@ -181,6 +182,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`His data not kept current in Ava Brain (${appError.kind})`);
+    }
+  });
+  // One set of settings with the Ava app; an older Ava Brain answers not_found and nothing is shared
+  await settingsSync.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Settings not shared with Ava Brain (${appError.kind})`);
     }
   });
   await agentsRelay.tick().catch(error => {

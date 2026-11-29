@@ -64,6 +64,9 @@ import { dataRoutes } from './data/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
 
+import { SettingsStore } from './settings/store';
+import { settingsRoutes } from './settings/routes';
+
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
   log?: Logger;
@@ -253,6 +256,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...dataRoutes({ store: dataStore, now }));
   server.add(...workViewRoutes({ store: dataStore, now }));
   server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
+
+  server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

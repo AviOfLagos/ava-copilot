@@ -4,4 +4,11 @@ import './tasks/register';
 import './people/register';
 import './knowledge/register';
 
+import './settings-general/register';
+import './settings-look/register';
+import './settings-voice/register';
+import './settings-personalities/register';
+import './settings-memory/register';
+import './settings-privacy/register';
+
 export {};

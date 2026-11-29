@@ -1,0 +1,66 @@
+import {
+  DESKTOP_SETTINGS_ROUTES,
+  SETTINGS_ROUTES,
+  desktopSettingsSetRequestSchema,
+  settingsSyncRequestSchema,
+} from '@protocol';
+import type { SettingsRecord } from '@protocol';
+import { fail } from '../errors';
+import { json } from '../http/server';
+import type { Route } from '../http/server';
+import type { SettingsStore } from './store';
+
+/**
+ * The paired extension sends the records it changed and takes the newer ones (auth 'api'); the Ava window reads
+ * them all and changes one at a time, on his click (auth 'desktop').
+ */
+export function settingsRoutes(deps: { store: SettingsStore; now: () => number }): Route[] {
+  return [
+    {
+      method: 'POST',
+      path: SETTINGS_ROUTES.sync,
+      name: 'settings.sync',
+      auth: 'api',
+      rate: 'desktop',
+      maxBodyBytes: 4_000_000,
+      async handler({ body }) {
+        const parsed = settingsSyncRequestSchema.safeParse(body);
+        if (!parsed.success) fail('invalid', 'The request is not valid.');
+        const { records, since } = parsed.data;
+        const lost: SettingsRecord[] = [];
+        for (const record of records) {
+          if (!deps.store.offer(record)) lost.push(deps.store.get(record.name)!);
+        }
+        const changed = deps.store.changedSince(since);
+        // A record that lost and was not written since is sent back too, so the extension takes the newer one
+        const reply = [...changed, ...lost.filter(record => !changed.some(item => item.name === record.name))];
+        return json({ records: reply, cursor: deps.store.cursor() });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_SETTINGS_ROUTES.list,
+      name: 'desktop.settings.list',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler() {
+        return json({ records: deps.store.all() });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_SETTINGS_ROUTES.set,
+      name: 'desktop.settings.set',
+      auth: 'desktop',
+      rate: 'desktop',
+      maxBodyBytes: 1_000_000,
+      async handler({ body }) {
+        const parsed = desktopSettingsSetRequestSchema.safeParse(body);
+        if (!parsed.success) {
+          fail('invalid', parsed.error.issues[0]?.message ?? 'The request is not valid.');
+        }
+        return json({ record: deps.store.change(parsed.data.name, parsed.data.changes, deps.now()) });
+      },
+    },
+  ];
+}
