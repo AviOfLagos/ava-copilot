@@ -63,6 +63,7 @@ import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
 import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
+import { workViewRoutes } from './data/views';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -260,6 +261,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
     }),
   );
+  server.add(...workViewRoutes({ store: dataStore, now }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

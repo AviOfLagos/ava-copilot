@@ -60,6 +60,9 @@ import {
   modelsPushReplySchema,
   brainAgentsSyncReplySchema,
   BRAIN_DATA_ROUTES,
+  BRAIN_DATA_SYNC_ROUTES,
+  brainDataChangesReplySchema,
+  brainDataEditsReplySchema,
   brainDataImportReplySchema,
   desktopInboxReplySchema,
   desktopAgentsPushReplySchema,
@@ -82,6 +85,8 @@ import {
 import type {
   BrowserDoneRequest,
   BrainAgent,
+  BrainDataChangesRequest,
+  BrainDataEditsRequest,
   BrainDataImportRequest,
   WhatsAppGroupAdminRequest,
   WhatsAppGroupReplyRequest,
@@ -905,6 +910,30 @@ export class CompanionClient {
       path: MODELS_ROUTES.push,
       body: request,
       schema: modelsPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** What changed in his data since the last tick, after his first import. Safe to send again: it writes the same rows. */
+  dataChanges(change: BrainDataChangesRequest) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_DATA_SYNC_ROUTES.changes,
+      body: change,
+      schema: brainDataChangesReplySchema,
+      idempotent: true,
+      timeoutMs: 30_000,
+    });
+  }
+
+  /** His edits from the Ava window, saying which of the last ones were applied. Safe to send again. */
+  dataEdits(done: BrainDataEditsRequest['done']) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_DATA_SYNC_ROUTES.edits,
+      body: { done },
+      schema: brainDataEditsReplySchema,
+      idempotent: true,
       timeoutMs: 8000,
     });
   }
