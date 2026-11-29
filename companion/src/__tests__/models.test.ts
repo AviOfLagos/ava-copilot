@@ -127,6 +127,16 @@ describe('Models routes', () => {
     });
     expect(stale).toMatchObject({ tookChoice: false, brain: { model: local } });
 
+    // An address none of the browser's providers has is never taken
+    const elsewhere = await push({
+      mirror: null,
+      choice: {
+        model: { provider: 'custom', baseUrl: 'https://models.example.net/v1', model: 'x' },
+        seenSetAt: took.brain.setAt,
+      },
+    });
+    expect(elsewhere).toMatchObject({ tookChoice: false, brain: { model: local } });
+
     // The extension cannot read the window's routes
     expect((await test.api(DESKTOP_MODELS_ROUTES.read, { method: 'POST' })).status).toBe(403);
   });

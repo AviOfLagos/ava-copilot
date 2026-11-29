@@ -102,6 +102,11 @@ export function modelsRoutes(deps: {
     if (!provider) fail('not_found', 'The browser has no such provider. Open Chrome so the list is current.');
     return provider;
   };
+  const knownAddress = (model: AssistantModel) =>
+    (deps.store.mirror()?.mirror.providers ?? []).some(provider => {
+      const address = brainAddressFor(provider.type, provider.baseUrl);
+      return address?.provider === model.provider && address.baseUrl === model.baseUrl;
+    });
   return [
     {
       method: 'POST',
@@ -117,8 +122,9 @@ export function modelsRoutes(deps: {
         let tookChoice = false;
         if (request.choice) {
           const before = brainState();
-          // His later click in the app wins: the extension's change is taken only over the model it last saw
-          if (before.setAt === request.choice.seenSetAt) {
+          // His later click in the app wins: the extension's change is taken only over the model it last saw, and only
+          // at the address one of its providers has (nothing else ever becomes where his conversations go)
+          if (before.setAt === request.choice.seenSetAt && knownAddress(request.choice.model)) {
             if (!sameModel(before.model, request.choice.model)) {
               // No key comes from the browser: one kept for another address is forgotten by setModel
               await deps.assistant.setModel(request.choice.model, null);

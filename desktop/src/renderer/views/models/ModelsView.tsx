@@ -12,6 +12,7 @@ import type { ViewProps } from '../registry';
 import {
   brainLine,
   freshness,
+  hostOf,
   keyWord,
   modelName,
   money,
@@ -128,6 +129,12 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
     const provider = providerOf(model);
     return Boolean(provider && current?.model === model.model && atProvider(current?.baseUrl, provider));
   };
+  // Where a key typed for this model goes, shown before he types it
+  const keyHost = (model: MirrorModel) => {
+    const provider = providerOf(model);
+    const address = provider ? brainAddressFor(provider.type, provider.baseUrl) : null;
+    return address ? hostOf(address.baseUrl) : 'its provider';
+  };
   // A key kept here is used only at the address it was typed for
   const needsKey = (model: MirrorModel) => {
     const provider = providerOf(model);
@@ -194,7 +201,7 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
                           if (key.trim()) void use(model, key.trim());
                         }}>
                         <label>
-                          {`${modelName(mirror, model).split(' · ')[0]} API key, for Ava on this Mac`}
+                          {`${modelName(mirror, model).split(' · ')[0]} API key, for Ava on this Mac: sent only to ${keyHost(model)}`}
                           <input
                             type="password"
                             value={key}
