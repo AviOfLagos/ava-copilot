@@ -57,6 +57,8 @@ import {
   browserDoneReplySchema,
   BRAIN_AGENT_ROUTES,
   brainAgentsSyncReplySchema,
+  BRAIN_DATA_ROUTES,
+  brainDataImportReplySchema,
   desktopInboxReplySchema,
   desktopAgentsPushReplySchema,
   whatsappInboxReplySchema,
@@ -78,6 +80,7 @@ import {
 import type {
   BrowserDoneRequest,
   BrainAgent,
+  BrainDataImportRequest,
   WhatsAppGroupAdminRequest,
   WhatsAppGroupReplyRequest,
   WhatsAppGroupsRequest,
@@ -874,6 +877,18 @@ export class CompanionClient {
       schema: brainAgentsSyncReplySchema,
       idempotent: true,
       timeoutMs: 8000,
+    });
+  }
+
+  /** One part of his data, on his click (D7d). Safe to send again: a part sent twice writes the same rows. */
+  dataImport(part: BrainDataImportRequest) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_DATA_ROUTES.import,
+      body: part,
+      schema: brainDataImportReplySchema,
+      idempotent: true,
+      timeoutMs: 30_000,
     });
   }
 

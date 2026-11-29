@@ -64,7 +64,8 @@ export default function BrainSettings({ api }: { api: PanelApi }) {
   const { settings, status } = useBrainState();
   const [code, setCode] = useState('');
   const [port, setPort] = useState('');
-  const [busy, setBusy] = useState<'pair' | 'check' | 'unpair' | 'docker' | null>(null);
+  const [busy, setBusy] = useState<'pair' | 'check' | 'unpair' | 'docker' | 'import' | null>(null);
+  const [imported, setImported] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
 
@@ -73,13 +74,21 @@ export default function BrainSettings({ api }: { api: PanelApi }) {
   }, [settings, port]);
 
   const run = useCallback(
-    async (kind: 'pair' | 'check' | 'unpair' | 'docker', message: Record<string, unknown>) => {
+    async (kind: 'pair' | 'check' | 'unpair' | 'docker' | 'import', message: Record<string, unknown>) => {
       setBusy(kind);
       setError(null);
+      if (kind === 'import') setImported(null);
       try {
-        // Starting Docker waits for it to come up (Colima takes a minute or two)
-        await api.request(message, kind === 'docker' ? DOCKER_START_TIMEOUT_MS + 20_000 : 20_000);
+        // Starting Docker waits for it to come up (Colima takes a minute or two); an import sends many parts
+        const reply = await api.request<{ counts?: Record<'knowledge' | 'people' | 'tasks' | 'inbox', number> }>(
+          message,
+          kind === 'docker' ? DOCKER_START_TIMEOUT_MS + 20_000 : kind === 'import' ? 300_000 : 20_000,
+        );
         if (kind === 'pair') setCode('');
+        if (kind === 'import' && reply.counts) {
+          const { knowledge, people, tasks, inbox } = reply.counts;
+          setImported(t('brain_import_done', [String(knowledge), String(people), String(tasks), String(inbox)]));
+        }
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : String(caught));
       } finally {
@@ -263,6 +272,20 @@ export default function BrainSettings({ api }: { api: PanelApi }) {
               </ul>
             </div>
           ) : null}
+          {/* His data into Ava Brain (D7d): only ever on this click */}
+          <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <p className="text-muted-foreground min-w-0 flex-1 text-[11.5px]" role="status" aria-live="polite">
+              {imported ?? t('brain_import_hint')}
+            </p>
+            <Button
+              variant="glass"
+              size="sm"
+              disabled={busy !== null || !online}
+              onClick={() => void run('import', { type: 'brain_import' })}>
+              <RefreshCw className={cn('size-3.5', busy === 'import' && 'animate-spin')} />
+              {t('brain_import')}
+            </Button>
+          </div>
           <div className="flex items-center justify-between gap-3 px-3 py-2.5">
             <span className="text-muted-foreground text-[11.5px]">
               {t('brain_paired_on', [`127.0.0.1:${settings.port}`])}

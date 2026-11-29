@@ -13375,5 +13375,32 @@
   },
   "wava_settings_groups_digest": {
     "message": "每週一 9:00，Ava 會傳給你她已開啟的群組本週統計。"
+  },
+  "brain_import": {
+    "message": "匯入 Ava Brain"
+  },
+  "brain_import_hint": {
+    "message": "將你的知識、人員、任務和收件匣複製到 Ava Brain，讓 Ava 在 Chrome 關閉時也能回答相關問題。每次匯入都會取代上一次。"
+  },
+  "brain_import_done": {
+    "message": "已匯入 $KNOWLEDGE$ 則筆記、$PEOPLE$ 位人員、$TASKS$ 項任務和 $INBOX$ 則收件匣項目。",
+    "placeholders": {
+      "knowledge": {
+        "content": "$1",
+        "example": "120"
+      },
+      "people": {
+        "content": "$2",
+        "example": "40"
+      },
+      "tasks": {
+        "content": "$3",
+        "example": "12"
+      },
+      "inbox": {
+        "content": "$4",
+        "example": "30"
+      }
+    }
   }
 }
