@@ -1,0 +1,59 @@
+import type { ComponentType } from 'react';
+
+/**
+ * Feature views and settings sections of the Ava window (docs/desktop-port.md). A feature lives in its own folder
+ * under views/, registers itself in its `register.ts`, and is imported once in views/register.ts: the shell, the rail
+ * and Settings need no edit to gain one.
+ */
+
+export interface ViewProps {
+  // Shown now (a view keeps its state while hidden, and reads less often)
+  active: boolean;
+  // Opens another view, e.g. 'chat'
+  go: (id: string) => void;
+  // Sends words to Ava in the chat, and shows the chat
+  ask: (words: string) => void;
+}
+
+export interface DesktopView {
+  id: string;
+  title: string;
+  // An SVG path on a 24×24 box, filled (see rail.tsx for the built-ins' look)
+  icon: string;
+  // Lower first; the built-ins are Chat 0, Keys 80, Agents 90; Settings is always last
+  order: number;
+  Component: ComponentType<ViewProps>;
+  // How many wait for him here, for the rail's badge (null: none)
+  count?: () => number | null;
+}
+
+export interface SettingsSection {
+  id: string;
+  title: string;
+  // Lower first; Look is 0 and Ava's model 10
+  order: number;
+  Component: ComponentType;
+}
+
+const views = new Map<string, DesktopView>();
+const sections = new Map<string, SettingsSection>();
+const BUILT_IN = new Set(['chat', 'keys', 'agents', 'settings']);
+
+export function registerView(view: DesktopView): void {
+  if (BUILT_IN.has(view.id) || views.has(view.id)) throw new Error(`The view ${view.id} is registered twice.`);
+  views.set(view.id, view);
+}
+
+export function registerSettingsSection(section: SettingsSection): void {
+  if (sections.has(section.id)) throw new Error(`The settings section ${section.id} is registered twice.`);
+  sections.set(section.id, section);
+}
+
+export const listViews = (): DesktopView[] => [...views.values()].sort((a, b) => a.order - b.order);
+export const listSettingsSections = (): SettingsSection[] => [...sections.values()].sort((a, b) => a.order - b.order);
+
+/** Tests only. */
+export function clearRegistry(): void {
+  views.clear();
+  sections.clear();
+}
