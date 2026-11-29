@@ -135,6 +135,15 @@ export function App() {
     query.addEventListener('change', change);
     return () => query.removeEventListener('change', change);
   }, []);
+  // Escape closes the drawer
+  useEffect(() => {
+    if (!drawer) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawer(false);
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [drawer]);
   const toggleRail = () => {
     if (narrow) setDrawer(open => !open);
     else
