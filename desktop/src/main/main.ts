@@ -6,9 +6,9 @@ import { dirname, join } from 'node:path';
 import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, session, shell, Tray } from 'electron';
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
-import type { BrainView } from '../shared/ipc';
+import type { BrainView, ViewReply } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
-import { BrainClient, BrainError, brainLocation } from './brain';
+import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
 import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
@@ -223,6 +223,17 @@ function registerIpc(): void {
     }
   });
   // Ava's model (D7a): the key passes through here to Ava Brain and the Keychain, and is never kept or logged
+  // Feature views (docs/desktop-port.md): one door to their own /desktop/v1/ routes, the token kept here
+  ipcMain.handle(IPC.view, async (_event, path: unknown, body: unknown): Promise<ViewReply> => {
+    if (!isViewPath(path)) return { ok: false, message: 'That is not a route of the Ava window.' };
+    try {
+      const size = body === undefined ? 0 : (JSON.stringify(body)?.length ?? 0);
+      if (size > VIEW_BODY_MAX) return { ok: false, message: 'That is too much to send to Ava Brain at once.' };
+      return { ok: true, data: await brain.view(path, body) };
+    } catch (error) {
+      return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not answer.' };
+    }
+  });
   ipcMain.handle(IPC.model, async () => {
     try {
       return await brain.model();

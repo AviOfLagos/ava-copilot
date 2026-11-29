@@ -10,7 +10,9 @@ import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
 import { Settings } from './Settings';
-import { Icon, keepRailCollapsed, Rail, railCollapsed, VIEW_TITLE } from './rail';
+import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
+import { listSettingsSections, listViews } from './views/registry';
+import './views/register';
 import type { View } from './rail';
 
 declare global {
@@ -122,8 +124,10 @@ export function App() {
   const [agents, setAgents] = useState<DesktopAgentsView | null>(null);
   const [keys, setKeys] = useState<KeysView | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [opened, setOpened] = useState<Set<string>>(() => new Set());
   const setTab = useCallback((view: View) => {
     setTabState(view);
+    setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
     setDrawer(false);
   }, []);
   useEffect(() => {
@@ -256,6 +260,12 @@ export function App() {
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
   };
 
+  // A view hands words to Ava: the chat shows, and they are sent
+  const ask = (words: string) => {
+    setTab('chat');
+    void send(words);
+  };
+
   // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
   const browserClosed = brain?.state === 'on' && !brain.browserOpen && !brain.assistantReady;
   const needsModel = brain?.state === 'on' && !brain.assistantReady;
@@ -285,20 +295,12 @@ export function App() {
             onClick={toggleRail}>
             <Icon name="rail" />
           </button>
-          <h1>{VIEW_TITLE[tab]}</h1>
+          <h1>{viewTitle(tab)}</h1>
         </header>
 
         {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
         {tab === 'agents' ? (
-          <Agents
-            view={agents}
-            now={now}
-            onChanged={readAgents}
-            onDescribe={words => {
-              setTab('chat');
-              void send(describeRequest(words));
-            }}
-          />
+          <Agents view={agents} now={now} onChanged={readAgents} onDescribe={words => ask(describeRequest(words))} />
         ) : null}
         {tab === 'settings' ? (
           <div className="settings-view">
@@ -307,8 +309,22 @@ export function App() {
               <LookMenu settings={settings} onChange={changeLook} />
             </section>
             <Settings status={model} onChanged={readModel} />
+            {listSettingsSections().map(section => (
+              <section key={section.id} className="card look-card">
+                <h2>{section.title}</h2>
+                <section.Component />
+              </section>
+            ))}
           </div>
         ) : null}
+        {/* Feature views stay mounted once opened, so they keep their place; only the shown one reads often */}
+        {listViews()
+          .filter(item => item.id === tab || opened.has(item.id))
+          .map(item => (
+            <div key={item.id} className="view" hidden={item.id !== tab}>
+              <item.Component active={item.id === tab} go={setTab} ask={ask} />
+            </div>
+          ))}
         <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
           {chat.lines.length === 0 ? (
             <div className="empty">

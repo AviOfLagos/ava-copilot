@@ -131,6 +131,15 @@ export class BrainClient {
     return this.call(DESKTOP_ROUTES.modelSet, { requestId: this.newRequestId(), model, key }, modelStatusReplySchema);
   }
 
+  /**
+   * A feature view's own route (docs/desktop-port.md): any `/desktop/v1/…` route of Ava Brain, its reply as Ava Brain
+   * gave it. The view checks the shape it expects; the desktop token stays here.
+   */
+  view(path: string, body: unknown): Promise<unknown> {
+    if (!isViewPath(path)) return Promise.reject(new BrainError('refused', 'That is not a route of the Ava window.'));
+    return this.call(path, body ?? {}, z.unknown());
+  }
+
   private async call<S extends z.ZodType>(path: string, body: unknown, schema: S, again = true): Promise<z.infer<S>> {
     if (!this.token) {
       try {
@@ -166,4 +175,19 @@ export class BrainClient {
     }
     return schema.parse(await response.json());
   }
+}
+
+// A view's route: under /desktop/v1/, lowercase words and slashes only (no dots, no query, no way out of the prefix)
+export const VIEW_PATH = /^\/desktop\/v1\/[a-z0-9-]+(?:\/[a-z0-9-]+){0,4}$/;
+export const VIEW_BODY_MAX = 512_000;
+
+// The window's own routes have their own IPC, each with its own checks (checkModelSet, isAgentName…): not through here
+const BUILT_IN = Object.values(DESKTOP_ROUTES).filter(route => route.startsWith('/desktop/v1/'));
+
+export function isViewPath(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    VIEW_PATH.test(path) &&
+    !BUILT_IN.some(route => path === route || path.startsWith(`${route}/`))
+  );
 }
