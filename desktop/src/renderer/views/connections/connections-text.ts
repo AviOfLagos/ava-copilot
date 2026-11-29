@@ -1,0 +1,157 @@
+import { widensAccess } from '@protocol';
+import type {
+  CalendarAccess,
+  ConnectionsChange,
+  ConnectionsMirror,
+  DesktopConnectionsReply,
+  MirrorConnector,
+  MirrorTool,
+  WhatsAppStatus,
+} from '@protocol';
+
+/**
+ * The Connections view's words (docs/desktop-port.md §3, connections), the same as the extension's Connections page and
+ * in its order, so he finds things in the same place in both. Plain functions, tested on their own.
+ */
+
+export const SECTIONS = {
+  connectors: 'Connectors',
+  obsidian: 'Obsidian',
+  calendar: 'Calendar',
+  brain: 'Ava Brain (Mac)',
+  whatsapp: 'WhatsApp (Ava messages you)',
+} as const;
+
+export const STATUS_WORDS: Record<MirrorConnector['status'], string> = {
+  connected: 'Connected',
+  needs_auth: 'Needs sign-in',
+  error: 'Not working',
+  disabled: 'Off',
+};
+
+export const POLICY_WORDS: Record<MirrorTool['policy'], string> = {
+  off: 'Off',
+  approve: 'Ask first',
+  read: 'Always allow',
+};
+
+export function toolHint(tool: MirrorTool): string {
+  const parts = [tool.description || tool.title || ''];
+  if (tool.state === 'new') parts.push('New: off until you choose');
+  if (tool.state === 'changed') parts.push('Changed since you chose: off until you look again');
+  if (tool.state === 'missing') parts.push('The server no longer offers it');
+  if (tool.readOnly) parts.push('Its server says it only reads');
+  return parts.filter(Boolean).join(' · ');
+}
+
+export function connectorHint(connector: MirrorConnector): string {
+  const parts = [STATUS_WORDS[connector.status]];
+  if (connector.host) parts.push(connector.host);
+  parts.push(`${connector.tools.length} tools`);
+  if (connector.workspaces === 0) parts.push('in no workspace yet: choose them in the browser');
+  if (connector.status === 'needs_auth') parts.push('sign in from the browser’s Connectors');
+  if (connector.lastError) parts.push(connector.lastError);
+  return parts.join(' · ');
+}
+
+/** The tool's policy before a change, for whether the change widens access. */
+export function policyBefore(mirror: ConnectionsMirror | null, change: ConnectionsChange): MirrorTool['policy'] | null {
+  if (change.kind !== 'tool-policy') return null;
+  const connector = mirror?.connectors.find(item => item.id === change.id);
+  return connector?.tools.find(item => item.tool === change.tool)?.policy ?? null;
+}
+
+/** What his second click says yes to, or null when the change needs no second click. */
+export function confirmWords(mirror: ConnectionsMirror | null, change: ConnectionsChange): string | null {
+  if (!widensAccess(change, policyBefore(mirror, change))) return null;
+  switch (change.kind) {
+    case 'connector-add':
+      return `Add ${change.name}? Ava can use its tools once you choose them.`;
+    case 'connector-enabled':
+      return 'Turn it on? Its tools run again as you chose them.';
+    case 'tool-policy':
+      return change.policy === 'read'
+        ? `Let ${change.tool} run without asking? Each call no longer waits for your click.`
+        : `Turn ${change.tool} on? Each call waits for your click.`;
+    case 'obsidian':
+      return change.vault
+        ? `Let Ava read and write the vault ${change.vault.name}?`
+        : 'Read your notes into memory? Ava reads notes outside her own folder.';
+    case 'calendar':
+      return 'Let Ava read your Mac’s Calendar?';
+    default:
+      return 'Give Ava this access?';
+  }
+}
+
+/** Whether a change from this window still waits for the browser, for a thing (connector, tool, calendar, vault). */
+export function waiting(reply: DesktopConnectionsReply, match: (change: ConnectionsChange) => boolean): boolean {
+  return reply.pending.some(item => match(item.change));
+}
+
+export function connectorUrlProblem(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return 'That is not a web address.';
+  }
+  if (url.username || url.password) return 'Leave the user name and password out of the address.';
+  if (url.protocol === 'https:') return null;
+  if (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return null;
+  return 'Use an https:// address (plain http:// only for this computer).';
+}
+
+export const CALENDAR_WORDS: Record<CalendarAccess, string> = {
+  granted: 'Allowed',
+  not_determined: 'Not asked yet',
+  denied: 'Refused: turn on “Ava Brain” in System Settings › Privacy & Security › Calendars',
+  restricted: 'Not allowed on this Mac',
+  write_only: 'Ava Brain may only add events: give it Full Access in System Settings › Privacy & Security › Calendars',
+  unavailable: 'The Mac’s Calendar cannot be read here.',
+};
+
+export const WHATSAPP_WORDS: Record<WhatsAppStatus['state'], string> = {
+  not_linked: 'Not linked',
+  starting: 'Starting…',
+  scan: 'Scan the code with your phone',
+  linked: 'Linked',
+  disconnected: 'Linked, reconnecting',
+  failed: 'Not working',
+};
+
+export function whatsappLine(status: WhatsAppStatus): string {
+  const parts = [WHATSAPP_WORDS[status.state]];
+  if (status.number) parts.push(`+${status.number}`);
+  if (status.message) parts.push(status.message);
+  return parts.join(' · ');
+}
+
+// The browser sends at least once a minute while open; after this its picture is said to be old
+export const STALE_MS = 3 * 60_000;
+
+export function freshness(reply: Pick<DesktopConnectionsReply, 'receivedAt'>, now: number): string | null {
+  if (reply.receivedAt === null) {
+    return 'The browser has not sent its connections yet. Open Chrome with Ava Copilot paired to Ava Brain.';
+  }
+  const minutes = Math.round((now - reply.receivedAt) / 60_000);
+  if (now - reply.receivedAt < STALE_MS) return null;
+  const when = minutes < 90 ? `${minutes} minutes ago` : `${Math.round(minutes / 60)} hours ago`;
+  return `The browser last sent these ${when}. Changes here wait until Chrome is open.`;
+}
+
+/** "Up 3 h" for Ava Brain's own line. */
+export function uptime(startedAt: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - startedAt) / 60_000));
+  if (minutes < 60) return `up ${minutes} min`;
+  if (minutes < 48 * 60) return `up ${Math.round(minutes / 60)} h`;
+  return `up ${Math.round(minutes / 1440)} days`;
+}
+
+/** A vault's folder, short: "~/" for the home folder, and only its last folders when long. */
+export function shortPath(path: string): string {
+  const home = path.replace(/^\/Users\/[^/]+\//, '~/');
+  if (home.length <= 60) return home;
+  const parts = home.split('/').filter(Boolean);
+  return `…/${parts.slice(-2).join('/')}`;
+}

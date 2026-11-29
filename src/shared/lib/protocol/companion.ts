@@ -2866,3 +2866,167 @@ export const desktopSettingsSetRequestSchema = z.object({
 });
 export type DesktopSettingsSetRequest = z.infer<typeof desktopSettingsSetRequestSchema>;
 export const desktopSettingsSetReplySchema = z.object({ record: settingsRecordSchema });
+
+// ── Connections in the Ava app (docs/desktop-port.md §3, connections) ───────────────────────────────────────────────
+// The Connections page in the app, in the extension's words and order: Connectors, Obsidian, Calendar, Ava Brain,
+// WhatsApp. What runs in Ava Brain (its vault list, the Mac's Calendar access, WhatsApp) is read and changed through it;
+// what lives only in the extension (its connectors, its calendar and vault choices) is sent here on the paired tick,
+// never a token or a secret address, and his changes from the app wait here until the extension makes them. Adding a
+// connector, turning one on, a tool running more freely, choosing a vault, reading its notes, reading the Mac's Calendar
+// or linking WhatsApp widens access: the app sends those only after his second click (`confirmed`), and Ava Brain
+// refuses them without it.
+export const CONNECTIONS_ROUTES = { push: '/v1/connections/push' } as const;
+export const DESKTOP_CONNECTIONS_ROUTES = {
+  read: '/desktop/v1/connections',
+  change: '/desktop/v1/connections/change',
+  // Asks macOS for Calendar access (its one-time prompt), and WhatsApp's link, unlink and restart
+  calendar: '/desktop/v1/connections/calendar',
+  whatsapp: '/desktop/v1/connections/whatsapp',
+} as const;
+export const MIRROR_CONNECTORS_MAX = 50;
+export const MIRROR_TOOLS_MAX = 200;
+export const toolPolicySchema = z.enum(['read', 'approve', 'off']);
+export const mirrorToolSchema = z.object({
+  tool: z.string().min(1).max(128),
+  title: z.string().max(200).nullable(),
+  description: z.string().max(400),
+  // The tool as he would approve it: an approval names this, so it never covers a version he did not see
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+  state: z.enum(['ok', 'new', 'changed', 'missing']),
+  // His choice (asking first until he chose)
+  policy: toolPolicySchema,
+  // The server says it only reads (a hint only)
+  readOnly: z.boolean(),
+});
+export type MirrorTool = z.infer<typeof mirrorToolSchema>;
+export const mirrorConnectorSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().max(200),
+  // The server's host, never its full address (it may carry a key)
+  host: z.string().max(300).nullable(),
+  kind: z.enum(['mcp_http', 'mcp_stdio', 'cli', 'companion']),
+  authKind: z.enum(['none', 'token', 'oauth']),
+  status: z.enum(['connected', 'needs_auth', 'error', 'disabled']),
+  lastError: z.string().max(300).nullable(),
+  workspaces: z.number().int().min(0),
+  tools: z.array(mirrorToolSchema).max(MIRROR_TOOLS_MAX),
+});
+export type MirrorConnector = z.infer<typeof mirrorConnectorSchema>;
+export const connectionsMirrorSchema = z.object({
+  connectors: z.array(mirrorConnectorSchema).max(MIRROR_CONNECTORS_MAX),
+  calendar: z.object({
+    macEnabled: z.boolean(),
+    // null: every calendar
+    macCalendarIds: z.array(z.string().max(200)).max(200).nullable(),
+    // Whether a secret iCal address is saved (never the address)
+    icsSet: z.boolean(),
+    reminders: z.boolean(),
+    remindMinutes: z.number().int().min(0).max(120),
+  }),
+  obsidian: z.object({
+    vaultId: z.string().max(100).nullable(),
+    name: z.string().max(200).nullable(),
+    readNotes: z.boolean(),
+    lastSyncAt: z.number().nullable(),
+    lastError: z.string().max(300).nullable(),
+  }),
+  updatedAt: z.number(),
+});
+export type ConnectionsMirror = z.infer<typeof connectionsMirrorSchema>;
+const connectorIdSchema = z.string().min(1).max(100);
+export const connectionsChangeSchema = z.discriminatedUnion('kind', [
+  // Widening: only with his second click
+  z.object({
+    kind: z.literal('connector-add'),
+    name: z.string().trim().min(1).max(80),
+    url: z.url().max(2048),
+    authKind: z.enum(['none', 'oauth']),
+  }),
+  z.object({ kind: z.literal('connector-enabled'), id: connectorIdSchema, enabled: z.boolean() }),
+  z.object({ kind: z.literal('connector-remove'), id: connectorIdSchema }),
+  z.object({
+    kind: z.literal('tool-policy'),
+    id: connectorIdSchema,
+    tool: z.string().min(1).max(128),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    policy: toolPolicySchema,
+  }),
+  z.object({
+    kind: z.literal('calendar'),
+    macEnabled: z.boolean().optional(),
+    macCalendarIds: z.array(z.string().max(200)).max(200).nullable().optional(),
+    reminders: z.boolean().optional(),
+    remindMinutes: z.number().int().min(1).max(60).optional(),
+  }),
+  // The vault he chose in the app (null: none), so the extension's sync follows it
+  z.object({
+    kind: z.literal('obsidian'),
+    // Absent: the vault stays as it is (only readNotes changes)
+    vault: z
+      .object({ id: z.string().max(100), path: z.string().max(1000), name: z.string().max(200) })
+      .nullable()
+      .optional(),
+    readNotes: z.boolean().optional(),
+  }),
+]);
+export type ConnectionsChange = z.infer<typeof connectionsChangeSchema>;
+
+/**
+ * Whether a change widens what Ava may reach: adding a connector, turning one on, a tool running more freely than
+ * `before` (its policy now), a vault chosen or its notes read, or the Mac's Calendar read (any of it, or more of it).
+ */
+export function widensAccess(change: ConnectionsChange, before: MirrorTool['policy'] | null = null): boolean {
+  if (change.kind === 'connector-add') return true;
+  if (change.kind === 'connector-enabled') return change.enabled;
+  if (change.kind === 'tool-policy') {
+    const rank = { off: 0, approve: 1, read: 2 } as const;
+    return rank[change.policy] > rank[before ?? 'off'];
+  }
+  if (change.kind === 'obsidian') return Boolean(change.vault) || change.readNotes === true;
+  if (change.kind === 'calendar') return change.macEnabled === true || change.macCalendarIds !== undefined;
+  return false;
+}
+export const queuedConnectionsChangeSchema = z.object({
+  id: z.string().min(1).max(64),
+  at: z.number(),
+  change: connectionsChangeSchema,
+});
+export type QueuedConnectionsChange = z.infer<typeof queuedConnectionsChangeSchema>;
+export const connectionsPushRequestSchema = z.object({
+  mirror: connectionsMirrorSchema.nullable(),
+  ack: z.array(z.string().max(64)).max(MIRROR_CHANGES_MAX).default([]),
+  // Changes the extension could not make, with why (shown to him in the app)
+  failed: z
+    .array(z.object({ id: z.string().max(64), message: z.string().max(300) }))
+    .max(MIRROR_CHANGES_MAX)
+    .default([]),
+});
+export type ConnectionsPushRequest = z.infer<typeof connectionsPushRequestSchema>;
+export const connectionsPushReplySchema = z.object({
+  ok: z.literal(true),
+  changes: z.array(queuedConnectionsChangeSchema).max(MIRROR_CHANGES_MAX),
+});
+export type ConnectionsPushReply = z.infer<typeof connectionsPushReplySchema>;
+export const desktopConnectionsChangeRequestSchema = z.object({
+  change: connectionsChangeSchema,
+  // His second click on a change that widens access
+  confirmed: z.boolean().default(false),
+});
+export const desktopConnectionsReplySchema = z.object({
+  ok: z.literal(true),
+  mirror: connectionsMirrorSchema.nullable(),
+  receivedAt: z.number().nullable(),
+  pending: z.array(queuedConnectionsChangeSchema),
+  // The last changes the extension could not make
+  failed: z.array(z.object({ at: z.number(), message: z.string().max(300) })).max(10),
+  brain: z.object({ version: z.string().max(50), startedAt: z.number() }),
+  vaults: obsidianVaultsReplySchema.omit({ ok: true }),
+  calendar: calendarStatusReplySchema.omit({ ok: true }),
+  whatsapp: whatsappStatusSchema,
+});
+export type DesktopConnectionsReply = z.infer<typeof desktopConnectionsReplySchema>;
+export const desktopWhatsAppRequestSchema = z.object({
+  action: z.enum(['link', 'unlink', 'restart']),
+  // Linking lets Ava write to him there: his second click
+  confirmed: z.boolean().default(false),
+});
