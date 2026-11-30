@@ -10,6 +10,8 @@ import './workspaces/register';
 import './products/register';
 import './growth/register';
 import './meetings/register';
+import './workflows/register';
+import './skills/register';
 import './settings-general/register';
 import './settings-look/register';
 import './settings-voice/register';

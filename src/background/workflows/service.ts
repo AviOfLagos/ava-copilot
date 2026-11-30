@@ -36,6 +36,11 @@ const CATCH_UP_MS = 2 * 60 * 60_000;
 const KEEP_ALIVE_MS = 20_000;
 
 export const scheduleKey = (workflowId: string) => `workflow:${workflowId}`;
+// A run he started from the Ava app (desktop-port): nobody watches the browser, and the click came through Ava Brain, so
+// every step that acts for him waits for his click in the Inbox; no saved rule lets one through
+export const DESKTOP_RUN_TRIGGER = { type: 'manual', detail: 'desktop' } as const;
+const fromDesktop = (run: Pick<RunRecord, 'trigger'>) =>
+  run.trigger.type === DESKTOP_RUN_TRIGGER.type && run.trigger.detail === DESKTOP_RUN_TRIGGER.detail;
 export const runKey = (runId: string) => `workflow-run:${runId}`;
 
 export function userTimezone(): string {
@@ -221,7 +226,7 @@ export class WorkflowService {
   /** Starts a run now, for the user (Run now, chat, voice). One run of a workflow at a time. */
   async start(
     workflowId: string,
-    options: { trigger: { type: string; detail: string }; attended: boolean },
+    options: { trigger: { type: string; detail: string }; attended: boolean; firingKey?: string },
   ): Promise<RunRecord> {
     const workflow = await this.require(workflowId);
     if (workflow.status === 'draft') {
@@ -524,7 +529,8 @@ export class WorkflowService {
           database,
         );
       },
-      allowedByRule: async (_run, _step, node, workflow) => {
+      allowedByRule: async (run, _step, node, workflow) => {
+        if (fromDesktop(run)) return false;
         const label = await allowingRule(workflow.id, node);
         if (label) logger.info(`"${workflow.name}": "${node.label}" ran because of the rule "${label}"`);
         return label !== null;

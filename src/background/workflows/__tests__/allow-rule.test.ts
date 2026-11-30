@@ -102,6 +102,21 @@ describe('allow every time on a routine step', () => {
     expect((await permissionRulesStore.list())[0]!.uses).toBe(1);
   });
 
+  it('a run he started from the Ava app asks every time, a saved rule or not', async () => {
+    const { DESKTOP_RUN_TRIGGER } = await import('../service');
+    const workflow = await workflowOf(agentNode);
+    const first = await startRun(workflow.id);
+    const item = await approvalOf();
+    expect(await service.answerRequest(item.approval!.requestId, true, { always: true })).toBe(true);
+    await until(async () => (await db.runs.get(first.id))!.status === 'succeeded');
+    expect(await permissionRulesStore.list()).toHaveLength(1);
+
+    const fromApp = await service.start(workflow.id, { trigger: { ...DESKTOP_RUN_TRIGGER }, attended: false });
+    await until(async () => (await db.runs.get(fromApp.id))!.status === 'waiting_user');
+    expect(started).toBe(1);
+    expect((await permissionRulesStore.list())[0]!.uses).toBe(0);
+  });
+
   it('Allow once saves nothing and the next run asks again', async () => {
     const workflow = await workflowOf(agentNode);
     const first = await startRun(workflow.id);

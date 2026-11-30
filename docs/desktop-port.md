@@ -60,5 +60,13 @@ Wave 1 runs in parallel, one session and one PR (or a short series) each:
 Wave 2, after wave 1 merges: Workflows and Skills; Workspaces, product profile and growth; Meetings (read and search,
 no capture); Help.
 
+**Workflows and Skills** (wave 2): `views/workflows`, `views/skills`, `companion/src/workflows-view` (one `MirrorStore`
+per feature in ava.db), `desktop-remote/workflows-{sync,wire}.ts`. Both live only in the extension, so it sends a
+picture of each on the paired tick and makes his changes with its own code: a workflow on or off, Run now (unattended,
+started as `DESKTOP_RUN_TRIGGER`, so every step that acts waits for his click in the browser's Inbox and no saved rule
+lets one through; a Run now older than 15 minutes is not made), a skill on or off, and an edit of a skill he wrote
+(his second click; never a built-in or an installed one, never on an older copy, never with hidden characters).
+Drafting a workflow, answering its approvals and reviewing an installed skill stay in the browser.
+
 Each stage merges on green CI after a review, then the next build of `Ava.app` (`pnpm package:mac -- --install`)
 carries it.
