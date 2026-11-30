@@ -7,6 +7,7 @@ import type {
   KeysView,
   ModelStatusReply,
 } from '@protocol';
+import type { UpdateView } from '../main/update-rules';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
 
@@ -56,6 +57,11 @@ export interface AvaBridge {
     model: AssistantModel | null,
     key?: string,
   ) => Promise<{ ok: boolean; status?: ModelStatusReply; message?: string }>;
+  // Ava.app's own updates (D8): what is installed, whether a newer one is out, his click to install it
+  update: () => Promise<UpdateView>;
+  updateCheck: () => Promise<UpdateView>;
+  updateInstall: () => Promise<UpdateView>;
+  updateAuto: (on: boolean) => Promise<UpdateView>;
 }
 
 export const IPC = {
@@ -75,4 +81,8 @@ export const IPC = {
   model: 'ava:model',
   setModel: 'ava:set-model',
   view: 'ava:view',
+  update: 'ava:update',
+  updateCheck: 'ava:update-check',
+  updateInstall: 'ava:update-install',
+  updateAuto: 'ava:update-auto',
 } as const;

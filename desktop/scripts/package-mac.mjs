@@ -1,13 +1,16 @@
 // Makes a local Ava.app from the built app (pnpm build) and the Electron already in node_modules: no packager, no
 // download. It copies Electron.app, renames it and its helpers to Ava, puts dist/ in Contents/Resources/app, gives it
-// the Ava icon and signs it ad hoc (Developer ID signing and notarising are D8). `--install` puts it in /Applications,
-// replacing only an Ava.app this script made.
+// the Ava icon and signs it (scripts/signing.mjs: a Developer ID certificate, else the self-signed "Ava Local Signing"
+// from `pnpm signing:setup`, else ad hoc). With a Developer ID and AVA_NOTARY_PROFILE (a notarytool profile in the
+// Keychain), it is also notarised and stapled. `--install` puts it in /Applications, replacing only an Ava.app this
+// script made.
 //
 //   pnpm package:mac              → out/Ava.app
 //   pnpm package:mac -- --install → also /Applications/Ava.app
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { chooseIdentity } from './signing.mjs';
 
 if (process.platform !== 'darwin') {
   console.error('Ava.app is made on a Mac only.');
@@ -115,10 +118,36 @@ for (const size of [16, 32, 64, 128, 256, 512]) {
 run('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(resources, `${NAME}.icns`)]);
 rmSync(iconset, { recursive: true, force: true });
 
-// 6. Signed ad hoc: Apple Silicon runs nothing unsigned, and the renamed files broke Electron's own signature
-run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app]);
+// 6. Signed: Apple Silicon runs nothing unsigned, and the renamed files broke Electron's own signature
+const identity = chooseIdentity();
+const developerId = identity.kind === 'developer-id' || identity.name.startsWith('Developer ID Application:');
+run('/usr/bin/codesign', [
+  '--force',
+  '--deep',
+  '--sign',
+  identity.sign,
+  ...(process.env.AVA_SIGN_KEYCHAIN ? ['--keychain', process.env.AVA_SIGN_KEYCHAIN] : []),
+  // Apple's notary needs the hardened runtime and a secure timestamp; Electron needs its JIT allowed under it
+  ...(developerId
+    ? ['--options', 'runtime', '--timestamp', '--entitlements', join(here, 'scripts/entitlements.mac.plist')]
+    : []),
+  app,
+]);
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
-console.log(`Made ${app}`);
+console.log(`Made ${app}, signed ${identity.kind === 'ad hoc' ? 'ad hoc' : `with "${identity.name}"`}`);
+
+// 7. Notarised, when he has a Developer ID and a notarytool profile (xcrun notarytool store-credentials)
+const profile = process.env.AVA_NOTARY_PROFILE;
+if (developerId && profile) {
+  const zip = join(out, `${NAME}-notarize.zip`);
+  run('/usr/bin/ditto', ['-c', '-k', '--keepParent', app, zip]);
+  run('/usr/bin/xcrun', ['notarytool', 'submit', zip, '--keychain-profile', profile, '--wait']);
+  run('/usr/bin/xcrun', ['stapler', 'staple', app]);
+  rmSync(zip, { force: true });
+  console.log('Notarised and stapled.');
+} else if (developerId) {
+  console.log('Not notarised: set AVA_NOTARY_PROFILE to a notarytool profile to do it.');
+}
 
 if (process.argv.includes('--install')) {
   if (existsSync(installed)) {

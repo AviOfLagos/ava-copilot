@@ -10,6 +10,8 @@
     "build": "vite build && node scripts/build-main.mjs",
     "start": "pnpm build && electron .",
     "package:mac": "pnpm build && node scripts/package-mac.mjs",
+    "release:mac": "pnpm build && node scripts/release-mac.mjs",
+    "signing:setup": "node scripts/signing-setup.mjs",
     "test": "vitest run",
     "type-check": "tsc --noEmit -p tsconfig.json"
   },

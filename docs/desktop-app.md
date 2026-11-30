@@ -285,7 +285,8 @@ says so and names the button. With Chrome open, nothing he uses today stops work
 
 - No packager and no download: it copies the `Electron.app` already in `node_modules`, renames it and its four
   helpers to Ava (Chromium finds helpers by the main executable's name), puts `dist/` in `Contents/Resources/app`
-  (everything is bundled there, so no `node_modules`), makes the icon from `public/icon-128.png`, and signs ad hoc.
+  (everything is bundled there, so no `node_modules`), makes the icon from `public/icon-128.png`, and signs it with
+  the best certificate it finds (§7.10), ad hoc when there is none.
 - Its settings folder is `~/Library/Application Support/Ava`, the same as `pnpm start`.
 - Built on this Mac, it carries no quarantine flag, so Finder and Spotlight open it with no warning. A copy that
   came from somewhere else (AirDrop, a download) is quarantined: macOS refuses an ad-hoc app the first time, and
@@ -295,6 +296,54 @@ says so and names the button. With Chrome open, nothing he uses today stops work
 - Windows and Linux: not built. Electron runs there, but Ava Brain is Mac-only today (the Keychain through `security`,
   the LaunchAgent, `plutil`/`launchctl` in the host). Each needs a key store (Credential Manager, libsecret), a way to
   start at login, a host without launchd, and a packager (`electron-builder`: NSIS on Windows, AppImage/deb on Linux).
+
+### 7.10 Signing and updates (D8, #215)
+
+Signing (`desktop/scripts/signing.mjs`), in this order:
+
+1. `AVA_SIGN_IDENTITY`, when set. `AVA_SIGN_KEYCHAIN` names a keychain file to look in (a build machine's, a test's).
+2. A **Developer ID Application** certificate in the Keychain. This is Apple's certificate, from the paid Apple
+   Developer Program. Signing adds the hardened runtime, a timestamp and `scripts/entitlements.mac.plist` (V8's JIT,
+   the microphone). With `AVA_NOTARY_PROFILE` (an `xcrun notarytool store-credentials` profile) it is also notarised
+   and stapled, so a downloaded copy opens with no warning.
+3. **Ava Local Signing**, the self-signed certificate `pnpm signing:setup` makes once per Mac. It goes in the login
+   Keychain, valid ten years. macOS asks for his password once to trust it for code signing, for his user only.
+   - macOS keeps Ava's permissions from one build to the next.
+   - Updates can be checked against it.
+   - Gatekeeper still asks once for a copy that came from another Mac.
+4. Ad hoc. Runs on this Mac only, loses its permissions on each build, and takes no updates.
+
+Releases (`pnpm release:mac`, `scripts/release-mac.mjs`):
+
+- Packages and signs Ava.app; refuses ad hoc.
+- Writes `out/release/Ava-<version>-mac-<arch>.zip` and `latest-mac.json`: version, arch, file, size, SHA-256, the
+  SHA-256 of the signing certificate and, for a Developer ID, its Apple team.
+- `-- --publish` makes the GitHub release `ava-app-v<version>` with both files, tagged on the built commit (which must
+  be committed and pushed), and leaves the repository's "latest" release as it is. That is publishing: only on Avi's
+  yes.
+- Raise `version` in `desktop/package.json` first: installed copies only take a newer version.
+
+Updates in the app (`src/main/updater.ts`, rules in `src/main/update-rules.ts`, Settings › Updates):
+
+- **Looking.** A minute after opening, then twice a day, unless he turns it off; or "Check now". Ava asks
+  `api.github.com` for the repository's releases tagged `ava-app-v*`. It is a plain GET that sends nothing about him.
+  It takes the newest release that is not a draft or prerelease, has a zip for this Mac, and comes from GitHub's own
+  hosts over https.
+- **Installing.** Only on his click ("Install Ava x.y.z and restart"). Ava checks, in order:
+  - the manifest fits the release;
+  - it is signed by the running app's signer: the same certificate or, for a Developer ID (whose certificate Apple
+    renews), the same Apple team, checked with `anchor apple generic`;
+  - the download has the stated size and SHA-256;
+  - the unpacked app is `com.nexprove.ava` at that version. Once copied beside the running app, it passes
+    `codesign --verify --deep --strict` and has the same signer.
+
+  The swap waits until Ava has quit the usual way, so a hosted Ava Brain stops cleanly and no helper starts from a
+  half-replaced app. A small detached shell then moves the old app aside and the new one in, putting the old one back
+  if a move fails, and opens Ava. Leftovers of a swap cut short are removed at the next start.
+- **Moving between certificates.** Going from "Ava Local Signing" to a Developer ID changes the signer: that one
+  update is installed by hand (`pnpm package:mac -- --install`), and later ones then come through Settings.
+- **When it refuses.** An Ava signed ad hoc, or run from source, says why it cannot update.
+- **Ava Brain** is not part of the app's update: the LaunchAgent's program stays where `install-launchagent.sh` put it.
 
 ### 7.9 His data in Ava Brain (D7d)
 
