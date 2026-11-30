@@ -28,14 +28,30 @@ const app = join(here, 'out/Ava.app');
 // 2. Its certificate: not ad hoc
 const certs = mkdtempSync(join(tmpdir(), 'ava-release-'));
 let signer;
+let team = null;
 try {
-  run('/usr/bin/codesign', ['-d', `--extract-certificates=${join(certs, 'cert')}`, app], { stdio: 'pipe' });
+  execFileSync('/usr/bin/codesign', ['-d', `--extract-certificates=${join(certs, 'cert')}`, app], { stdio: 'pipe' });
   const leaf = join(certs, 'cert0');
   if (!existsSync(leaf)) {
     console.error('Ava.app is signed ad hoc: run pnpm signing:setup (or add a Developer ID) before a release.');
     process.exit(1);
   }
   signer = createHash('sha256').update(readFileSync(leaf)).digest('hex').toUpperCase();
+  // A Developer ID's team, once codesign confirms Apple issued it: installed copies then also take a renewed certificate
+  const info = execFileSync('/bin/sh', ['-c', 'codesign -dv "$1" 2>&1', 'sh', app], { encoding: 'utf8' });
+  const claimed = /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(info)?.[1] ?? null;
+  if (claimed) {
+    try {
+      run('/usr/bin/codesign', [
+        '--verify',
+        `-R=anchor apple generic and certificate leaf[subject.OU] = "${claimed}"`,
+        app,
+      ]);
+      team = claimed;
+    } catch {
+      team = null;
+    }
+  }
 } finally {
   rmSync(certs, { recursive: true, force: true });
 }
@@ -48,13 +64,23 @@ const file = `Ava-${version}-mac-${arch}.zip`;
 const zip = join(release, file);
 run('/usr/bin/ditto', ['-c', '-k', '--keepParent', app, zip]);
 const sha256 = createHash('sha256').update(readFileSync(zip)).digest('hex');
-const manifest = { version, arch, file, sha256, size: statSync(zip).size, signer };
+const manifest = { version, arch, file, sha256, size: statSync(zip).size, signer, team };
 writeFileSync(join(release, 'latest-mac.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`Made ${zip}\n${JSON.stringify(manifest, null, 2)}`);
 
 // 4. Published only when asked
 if (process.argv.includes('--publish')) {
   const tag = `ava-app-v${version}`;
+  // The tag goes on the commit that was built, and only one GitHub has: the release's code is the code on GitHub
+  const commit = run('git', ['rev-parse', 'HEAD']).trim();
+  if (run('git', ['status', '--porcelain', '--', '.']).trim()) {
+    console.error('desktop/ has changes not committed: commit and push them before publishing.');
+    process.exit(1);
+  }
+  if (!run('git', ['branch', '-r', '--contains', commit]).trim()) {
+    console.error(`${commit} is not pushed: push it before publishing.`);
+    process.exit(1);
+  }
   run(
     'gh',
     [
@@ -63,6 +89,10 @@ if (process.argv.includes('--publish')) {
       tag,
       zip,
       join(release, 'latest-mac.json'),
+      '--target',
+      commit,
+      // The repository's "latest" stays the extension's
+      '--latest=false',
       '--title',
       `Ava app ${version}`,
       '--notes',

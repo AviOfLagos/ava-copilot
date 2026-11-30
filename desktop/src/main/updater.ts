@@ -1,7 +1,7 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -15,8 +15,9 @@ import {
   manifestSchema,
   pickUpdate,
   RELEASES_URL,
+  sameSigner,
 } from './update-rules';
-import type { UpdateOffer, UpdateState, UpdateView } from './update-rules';
+import type { Signer, UpdateOffer, UpdateState, UpdateView } from './update-rules';
 
 /**
  * Ava.app's own updates (D8, docs/desktop-app.md §7.10). It asks GitHub for the project's app releases (a plain GET
@@ -26,19 +27,37 @@ import type { UpdateOffer, UpdateState, UpdateView } from './update-rules';
 
 const run = promisify(execFile);
 const BUNDLE_ID = 'com.nexprove.ava';
-const HEADERS = { 'User-Agent': 'Ava-desktop-updater', Accept: 'application/vnd.github+json' };
+const AGENT = { 'User-Agent': 'Ava-desktop-updater' };
 
-/** SHA-256 of the certificate a bundle is signed with, or null when it is signed ad hoc or not at all. */
-export async function signerOf(bundle: string): Promise<string | null> {
+/**
+ * Who signed a bundle, or null when it is signed ad hoc or not at all. The team is given only when codesign confirms
+ * Apple issued the certificate to that team (a Developer ID): a self-signed certificate cannot claim one.
+ */
+export async function signerOf(bundle: string): Promise<Signer | null> {
   const dir = await mkdtemp(join(tmpdir(), 'ava-cert-'));
   try {
-    await run('/usr/bin/codesign', ['-d', `--extract-certificates=${join(dir, 'cert')}`, bundle]);
-    const leaf = join(dir, 'cert0');
-    if (!existsSync(leaf)) return null;
-    return createHash('sha256')
-      .update(await readFile(leaf))
+    const { stderr } = await run('/usr/bin/codesign', ['-dv', `--extract-certificates=${join(dir, 'cert')}`, bundle]);
+    const leafFile = join(dir, 'cert0');
+    if (!existsSync(leafFile)) return null;
+    const leaf = createHash('sha256')
+      .update(await readFile(leafFile))
       .digest('hex')
       .toUpperCase();
+    const claimed = /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(String(stderr))?.[1] ?? null;
+    let team: string | null = null;
+    if (claimed) {
+      try {
+        await run('/usr/bin/codesign', [
+          '--verify',
+          `-R=anchor apple generic and certificate leaf[subject.OU] = "${claimed}"`,
+          bundle,
+        ]);
+        team = claimed;
+      } catch {
+        team = null;
+      }
+    }
+    return { leaf, team };
   } catch {
     return null;
   } finally {
@@ -47,7 +66,10 @@ export async function signerOf(bundle: string): Promise<string | null> {
 }
 
 async function getJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(15_000) });
+  const response = await fetch(url, {
+    headers: { ...AGENT, Accept: 'application/vnd.github+json' },
+    signal: AbortSignal.timeout(15_000),
+  });
   if (!response.ok) throw new Error(`GitHub answered ${response.status}.`);
   return response.json();
 }
@@ -56,12 +78,20 @@ export class Updater {
   private status: UpdateState = { state: 'idle' };
   private offer: UpdateOffer | null = null;
   private timer: NodeJS.Timeout | null = null;
-  private signer: string | null | undefined;
+  private signer: Signer | null | undefined;
   private auto = true;
   private readonly settingsFile = join(app.getPath('userData'), 'updates.json');
 
   /** Reads his choice and starts looking by itself, when he lets it. */
   async start(): Promise<void> {
+    // What an update cut short left beside the app (the swap runs after Ava quits)
+    const bundle = this.bundle();
+    if (bundle) {
+      const dir = dirname(bundle);
+      for (const name of await readdir(dir).catch(() => [] as string[])) {
+        if (/^\.Ava\.(old|new)-\d+\.app$/.test(name)) await rm(join(dir, name), { recursive: true, force: true });
+      }
+    }
     try {
       const saved = JSON.parse(await readFile(this.settingsFile, 'utf8')) as { auto?: unknown };
       this.auto = saved.auto !== false;
@@ -83,7 +113,7 @@ export class Updater {
     return app.isPackaged ? bundleOf(app.getAppPath()) : null;
   }
 
-  private async mySigner(): Promise<string | null> {
+  private async mySigner(): Promise<Signer | null> {
     if (this.signer === undefined) {
       const bundle = this.bundle();
       this.signer = bundle ? await signerOf(bundle) : null;
@@ -143,12 +173,16 @@ export class Updater {
       const manifest = manifestSchema.parse(await getJson(offer.manifestUrl));
       const problem = manifestProblem(manifest, offer, process.arch);
       if (problem) throw new Error(problem);
-      if (manifest.signer !== signer) throw new Error('The release is signed with another certificate than this Ava.');
+      if (!sameSigner(signer, { leaf: manifest.signer, team: manifest.team })) {
+        throw new Error('The release is signed by someone else than this Ava.');
+      }
 
       step('Downloading');
       if (!isDownloadUrl(offer.zipUrl)) throw new Error('The release’s file is not on GitHub.');
-      const response = await fetch(offer.zipUrl, { headers: HEADERS, signal: AbortSignal.timeout(10 * 60_000) });
+      const response = await fetch(offer.zipUrl, { headers: AGENT, signal: AbortSignal.timeout(10 * 60_000) });
       if (!response.ok) throw new Error(`GitHub answered ${response.status}.`);
+      const length = Number(response.headers.get('content-length') ?? manifest.size);
+      if (length !== manifest.size) throw new Error('The download is not the size the release says.');
       const zip = Buffer.from(await response.arrayBuffer());
       if (zip.length !== manifest.size) throw new Error('The download is not the size the release says.');
       if (createHash('sha256').update(zip).digest('hex') !== manifest.sha256) {
@@ -170,25 +204,37 @@ export class Updater {
       if ((await plist('CFBundleShortVersionString')) !== manifest.version) {
         throw new Error('The release’s Ava is another version than it says.');
       }
-      await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', fresh]);
-      if ((await signerOf(fresh)) !== signer) throw new Error('The new Ava is signed with another certificate.');
 
-      step('Putting it in place');
-      // Moved, not deleted, until the new one is in place: a failure puts the old one back
-      const old = join(dirname(bundle), `.Ava.old-${Date.now()}.app`);
+      step('Putting it beside this Ava');
       incoming = join(dirname(bundle), `.Ava.new-${Date.now()}.app`);
       await run('/usr/bin/ditto', [fresh, incoming]);
-      await rename(bundle, old);
-      try {
-        await rename(incoming, bundle);
-      } catch (error) {
-        await rename(old, bundle);
-        throw error;
-      }
-      await rm(old, { recursive: true, force: true });
+      // Checked where it will run from: the copy that is put in place is the copy that was checked
+      await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', incoming]);
+      const theirs = await signerOf(incoming);
+      if (!theirs || !sameSigner(signer, theirs)) throw new Error('The new Ava is signed by someone else.');
       await rm(work, { recursive: true, force: true });
-      // Quit the usual way (Ava Brain hosted here stops cleanly), then the new Ava opens
-      app.relaunch();
+
+      // The swap waits until this Ava has quit (no helper may start from a half-replaced app), then opens the new
+      // one; if a move fails, the old Ava is put back and opened
+      step('Restarting');
+      const swap = spawn(
+        '/bin/sh',
+        [
+          '-c',
+          'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; ' +
+            'if mv "$2" "$3" && mv "$4" "$2"; then rm -rf "$3"; else [ -e "$2" ] || mv "$3" "$2"; rm -rf "$4"; fi; ' +
+            'open "$2"',
+          'ava-update',
+          String(process.pid),
+          bundle,
+          join(dirname(bundle), `.Ava.old-${Date.now()}.app`),
+          incoming,
+        ],
+        { detached: true, stdio: 'ignore' },
+      );
+      swap.unref();
+      incoming = null;
+      // Quit the usual way: Ava Brain hosted here stops cleanly first
       app.quit();
       return this.view();
     } catch (error) {

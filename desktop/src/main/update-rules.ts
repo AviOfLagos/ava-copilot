@@ -6,13 +6,33 @@ import { z } from 'zod';
  */
 
 // Releases of the app are tagged ava-app-v<version> on the project's GitHub repository (the extension's are not)
-export const RELEASES_URL = 'https://api.github.com/repos/AviOfLagos/ava-copilot/releases?per_page=30';
+export const RELEASES_URL = 'https://api.github.com/repos/AviOfLagos/ava-copilot/releases?per_page=100';
 export const TAG_PREFIX = 'ava-app-v';
 export const MANIFEST_NAME = 'latest-mac.json';
-// Only downloads from GitHub itself (assets redirect to its own storage)
+// Offered only when listed on GitHub itself; what is installed rests on the checksum and the signature, wherever a
+// redirect leads
 const DOWNLOAD_HOSTS = ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'];
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+const TEAM = /^[A-Z0-9]{10}$/;
+// Ava.app zipped is about 100 MB; anything far larger is not one
+export const MAX_ZIP_BYTES = 800 * 1024 * 1024;
+
+/** Who signed a bundle: the certificate's SHA-256, and the Apple team when it is a Developer ID. */
+export interface Signer {
+  leaf: string;
+  team: string | null;
+}
+
+/**
+ * Whether `candidate` was signed by the one who signed the running Ava: the same certificate, or (for a Developer ID,
+ * whose certificate is renewed) the same Apple team. The team is trusted only after codesign checked that Apple
+ * issued the certificate (updater.ts).
+ */
+export function sameSigner(running: Signer, candidate: Signer): boolean {
+  if (running.leaf === candidate.leaf) return true;
+  return Boolean(running.team && TEAM.test(running.team) && running.team === candidate.team);
+}
 
 /** Compares two x.y.z versions: negative when a is older, 0 when the same, positive when newer; null when not one. */
 export function compareVersions(a: string, b: string): number | null {
@@ -42,9 +62,10 @@ export const manifestSchema = z.object({
   arch: z.enum(['arm64', 'x64']),
   file: z.string().regex(/^Ava-[\d.]+-mac-(arm64|x64)\.zip$/),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  size: z.number().int().positive(),
-  // SHA-256 of the signing certificate: an update is installed only when the running app has the same one
+  size: z.number().int().positive().max(MAX_ZIP_BYTES),
+  // SHA-256 of the signing certificate, and its Apple team for a Developer ID (a renewed certificate keeps the team)
   signer: z.string().regex(/^[0-9A-F]{64}$/),
+  team: z.string().regex(TEAM).nullable().default(null),
 });
 export type UpdateManifest = z.infer<typeof manifestSchema>;
 

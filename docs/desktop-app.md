@@ -316,9 +316,11 @@ Signing (`desktop/scripts/signing.mjs`), in this order:
 Releases (`pnpm release:mac`, `scripts/release-mac.mjs`):
 
 - Packages and signs Ava.app; refuses ad hoc.
-- Writes `out/release/Ava-<version>-mac-<arch>.zip` and `latest-mac.json`: version, arch, file, size, SHA-256 and the
-  SHA-256 of the signing certificate.
-- `-- --publish` makes the GitHub release `ava-app-v<version>` with both files. That is publishing: only on Avi's yes.
+- Writes `out/release/Ava-<version>-mac-<arch>.zip` and `latest-mac.json`: version, arch, file, size, SHA-256, the
+  SHA-256 of the signing certificate and, for a Developer ID, its Apple team.
+- `-- --publish` makes the GitHub release `ava-app-v<version>` with both files, tagged on the built commit (which must
+  be committed and pushed), and leaves the repository's "latest" release as it is. That is publishing: only on Avi's
+  yes.
 - Raise `version` in `desktop/package.json` first: installed copies only take a newer version.
 
 Updates in the app (`src/main/updater.ts`, rules in `src/main/update-rules.ts`, Settings › Updates):
@@ -329,13 +331,17 @@ Updates in the app (`src/main/updater.ts`, rules in `src/main/update-rules.ts`, 
   hosts over https.
 - **Installing.** Only on his click ("Install Ava x.y.z and restart"). Ava checks, in order:
   - the manifest fits the release;
-  - its certificate is the running app's;
+  - it is signed by the running app's signer: the same certificate or, for a Developer ID (whose certificate Apple
+    renews), the same Apple team, checked with `anchor apple generic`;
   - the download has the stated size and SHA-256;
-  - the unpacked app is `com.nexprove.ava` at that version, passes `codesign --verify --deep --strict`, and is signed
-    with the same certificate.
+  - the unpacked app is `com.nexprove.ava` at that version. Once copied beside the running app, it passes
+    `codesign --verify --deep --strict` and has the same signer.
 
-  Only then does the new app replace the old one: the old one is moved aside first and put back if the swap fails.
-  Ava then quits the usual way (a hosted Ava Brain stops cleanly) and opens again.
+  The swap waits until Ava has quit the usual way, so a hosted Ava Brain stops cleanly and no helper starts from a
+  half-replaced app. A small detached shell then moves the old app aside and the new one in, putting the old one back
+  if a move fails, and opens Ava. Leftovers of a swap cut short are removed at the next start.
+- **Moving between certificates.** Going from "Ava Local Signing" to a Developer ID changes the signer: that one
+  update is installed by hand (`pnpm package:mac -- --install`), and later ones then come through Settings.
 - **When it refuses.** An Ava signed ad hoc, or run from source, says why it cannot update.
 - **Ava Brain** is not part of the app's update: the LaunchAgent's program stays where `install-launchagent.sh` put it.
 

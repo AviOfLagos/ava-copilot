@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { bundleOf, compareVersions, isDownloadUrl, manifestProblem, manifestSchema, pickUpdate } from '../update-rules';
+import {
+  bundleOf,
+  compareVersions,
+  isDownloadUrl,
+  manifestProblem,
+  manifestSchema,
+  pickUpdate,
+  sameSigner,
+} from '../update-rules';
 
 const asset = (name: string) => ({
   name,
@@ -69,6 +77,21 @@ describe('Ava.app updates', () => {
     expect(manifestProblem({ ...manifest, version: '0.3.0' }, offer, 'arm64')).toMatch(/another version/);
     expect(manifestProblem({ ...manifest, arch: 'x64' }, offer, 'arm64')).toMatch(/this Mac/);
     expect(manifestSchema.safeParse({ ...manifest, file: '../evil.zip' }).success).toBe(false);
+  });
+
+  it('takes an update only from the same certificate, or the same Apple team for a Developer ID', () => {
+    const local = { leaf: 'A'.repeat(64), team: null };
+    expect(sameSigner(local, { leaf: 'A'.repeat(64), team: null })).toBe(true);
+    expect(sameSigner(local, { leaf: 'B'.repeat(64), team: null })).toBe(false);
+    const developer = { leaf: 'C'.repeat(64), team: 'ABCDE12345' };
+    expect(sameSigner(developer, { leaf: 'D'.repeat(64), team: 'ABCDE12345' })).toBe(true);
+    expect(sameSigner(developer, { leaf: 'D'.repeat(64), team: 'ZZZZZ99999' })).toBe(false);
+    expect(sameSigner(local, { leaf: 'D'.repeat(64), team: 'ABCDE12345' })).toBe(false);
+  });
+
+  it('refuses a manifest whose download is far too large to be Ava', () => {
+    const base = { version: '0.2.0', arch: 'arm64', file: 'Ava-0.2.0-mac-arm64.zip', sha256: 'a'.repeat(64) };
+    expect(manifestSchema.safeParse({ ...base, size: 10 ** 12, signer: 'B'.repeat(64) }).success).toBe(false);
   });
 
   it('finds the app bundle a running file is in', () => {
