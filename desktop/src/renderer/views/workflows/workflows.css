@@ -1,0 +1,91 @@
+/* The Workflows and Skills views (docs/desktop-port.md §3, wave 2); list parts from ../inbox/work.css */
+.flow-group {
+  margin-top: 16px;
+}
+.flow-group h2 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.flow-hint {
+  margin: 4px 0 8px;
+  font-size: 12px;
+}
+.flow-nodes {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow-node,
+.flow-run {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+}
+.flow-node .chip {
+  flex: none;
+  min-width: 64px;
+  text-align: center;
+}
+.flow-node + .flow-node,
+.flow-run + .flow-run {
+  border-top: 1px solid var(--color-border);
+}
+.flow-error {
+  color: rgb(var(--destructive-rgb));
+}
+.flow-wait {
+  display: block;
+  margin-top: 6px;
+}
+.skill-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--color-muted);
+}
+.skill-editor {
+  width: 100%;
+  min-height: 320px;
+  box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  resize: vertical;
+}
+.skill-editor:focus-visible {
+  outline: 2px solid rgb(var(--primary-rgb) / 0.5);
+  outline-offset: 1px;
+}
+.flow-detail .note-wide {
+  align-self: stretch;
+}
+.skill-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.skill-open:hover .row-label {
+  text-decoration: underline;
+}
+/* A detail's sections fill the column, as Settings' do */
+.flow-detail .section {
+  align-self: stretch;
+  width: 100%;
+}

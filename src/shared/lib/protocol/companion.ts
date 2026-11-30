@@ -3431,3 +3431,197 @@ export const desktopMeetingsListReplySchema = z.object({
 export type DesktopMeetingsListReply = z.infer<typeof desktopMeetingsListReplySchema>;
 export const desktopMeetingItemRequestSchema = z.object({ id: z.string().min(1).max(200) });
 export const desktopMeetingItemReplySchema = z.object({ ok: z.literal(true), meeting: brainMeetingSchema });
+
+// ── Workflows and Skills in the Ava app (docs/desktop-port.md §3, wave 2) ──────────────────────────────────────────────
+// Both live only in the extension (its workflows in Dexie, its skills in chrome.storage), so the extension sends Ava
+// Brain a picture of them on the paired tick and makes his changes from the app with its own code, as connections do.
+// From the app he may turn a workflow on or off, run one now (it runs unattended: anything it would send, post or
+// change waits for his click in the browser's Inbox), turn a skill on or off and edit one he wrote himself (his second
+// click, since a skill is guidance Ava follows). Authoring with a model, approvals and installed skills' reviews stay in
+// the browser.
+export const MIRROR_PUSH_ROUTES = {
+  workflows: '/v1/desktop-workflows/push',
+  skills: '/v1/desktop-skills/push',
+} as const;
+export const DESKTOP_WORKFLOWS_ROUTES = {
+  read: '/desktop/v1/workflows',
+  change: '/desktop/v1/workflows/change',
+} as const;
+export const DESKTOP_SKILLS_ROUTES = {
+  read: '/desktop/v1/skills',
+  change: '/desktop/v1/skills/change',
+} as const;
+export const MIRROR_WORKFLOWS_MAX = 100;
+export const MIRROR_WORKFLOW_NODES_MAX = 30;
+export const MIRROR_RUNS_MAX = 10;
+export const MIRROR_SKILLS_MAX = 100;
+export const MIRROR_SKILL_BODY_MAX = 20_000;
+// A "Run now" that waited longer than this for the browser is not made: he asked for it then, not hours later
+export const RUN_REQUEST_FRESH_MS = 15 * 60_000;
+
+export const runStatusSchema = z.enum([
+  'queued',
+  'running',
+  'waiting_user',
+  'succeeded',
+  'failed',
+  'cancelled',
+  'interrupted',
+  'unknown_outcome',
+]);
+export const mirrorWorkflowNodeSchema = z.object({
+  id: z.string().min(1).max(40),
+  type: z.string().min(1).max(40),
+  label: z.string().max(80),
+  // What it does, in a line: the schedule, the address, the task (clipped)
+  detail: z.string().max(300),
+  // The timezone of a schedule
+  timezone: z.string().max(64).nullable(),
+});
+export type MirrorWorkflowNode = z.infer<typeof mirrorWorkflowNodeSchema>;
+export const mirrorRunSchema = z.object({
+  id: z.string().min(1).max(100),
+  status: runStatusSchema,
+  trigger: z.object({ type: z.string().max(40), detail: z.string().max(200) }),
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  error: z.string().max(300).nullable(),
+  costUsd: z.number().min(0),
+  tainted: z.boolean(),
+  steps: z
+    .array(
+      z.object({
+        nodeId: z.string().max(40),
+        status: z.union([runStatusSchema, z.literal('skipped')]),
+        approval: z.enum(['pending', 'approved', 'declined']).nullable(),
+        error: z.string().max(300).nullable(),
+      }),
+    )
+    .max(MIRROR_WORKFLOW_NODES_MAX),
+});
+export type MirrorRun = z.infer<typeof mirrorRunSchema>;
+export const mirrorWorkflowSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().max(80),
+  description: z.string().max(500),
+  status: z.enum(['draft', 'active', 'paused']),
+  version: z.number().int().min(0),
+  failuresInRow: z.number().int().min(0),
+  lastRunAt: z.number().nullable(),
+  lastRunStatus: runStatusSchema.nullable(),
+  // A change (or, for a draft, the whole workflow) waits for his click on Create or Apply in the browser
+  hasDraft: z.boolean(),
+  // When its schedule fires next, if it has one and is on
+  nextRunAt: z.number().nullable(),
+  // The nodes of the version that runs (or of the draft, for one never created)
+  nodes: z.array(mirrorWorkflowNodeSchema).max(MIRROR_WORKFLOW_NODES_MAX),
+  // Newest first
+  runs: z.array(mirrorRunSchema).max(MIRROR_RUNS_MAX),
+  updatedAt: z.number(),
+});
+export type MirrorWorkflow = z.infer<typeof mirrorWorkflowSchema>;
+export const workflowsMirrorSchema = z.object({
+  workflows: z.array(mirrorWorkflowSchema).max(MIRROR_WORKFLOWS_MAX),
+  updatedAt: z.number(),
+});
+export type WorkflowsMirror = z.infer<typeof workflowsMirrorSchema>;
+const mirrorIdSchema = z.string().min(1).max(100);
+export const workflowsChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('paused'), id: mirrorIdSchema, paused: z.boolean() }),
+  z.object({ kind: z.literal('run'), id: mirrorIdSchema }),
+]);
+export type WorkflowsChange = z.infer<typeof workflowsChangeSchema>;
+
+export const mirrorSkillSchema = z.object({
+  id: z.string().min(1).max(100),
+  name: z.string().max(100),
+  description: z.string().max(500),
+  source: z.enum(['builtin', 'imported', 'taught', 'written']),
+  enabled: z.boolean(),
+  updatedAt: z.number(),
+  urls: z.array(z.string().max(300)).max(30),
+  keywords: z.array(z.string().max(100)).max(50),
+  // The skill's Markdown body (an installed one's with hidden characters shown as their codes)
+  body: z.string().max(MIRROR_SKILL_BODY_MAX + 2000),
+  // Written by someone else (installed from a link or file): read and turned on in the browser, where its review is
+  external: z.boolean(),
+  awaitingReview: z.boolean(),
+  // Where an installed one came from
+  from: z.string().max(300).nullable(),
+  // How many extra files it carries (installed ones only)
+  references: z.number().int().min(0),
+});
+export type MirrorSkill = z.infer<typeof mirrorSkillSchema>;
+export const skillsMirrorSchema = z.object({
+  skills: z.array(mirrorSkillSchema).max(MIRROR_SKILLS_MAX),
+  updatedAt: z.number(),
+});
+export type SkillsMirror = z.infer<typeof skillsMirrorSchema>;
+export const skillsChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('enabled'), id: mirrorIdSchema, enabled: z.boolean() }),
+  // His own skill's whole Markdown, made on the copy whose updatedAt is `base`
+  z.object({
+    kind: z.literal('edit'),
+    id: mirrorIdSchema,
+    markdown: z
+      .string()
+      .min(1)
+      .max(MIRROR_SKILL_BODY_MAX + 4000),
+    base: z.number(),
+  }),
+]);
+export type SkillsChange = z.infer<typeof skillsChangeSchema>;
+
+// Zero-width and direction-changing characters, and Unicode tag characters: text a reader cannot see
+// eslint-disable-next-line no-misleading-character-class
+const HIDDEN_CHARACTERS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
+/** Whether text carries characters a reader cannot see: an edit from the app with any is refused. */
+export const hasHiddenCharacters = (text: string): boolean => HIDDEN_CHARACTERS.test(text);
+
+/** One queued change of either kind, the push both sides speak, and the window's replies. */
+function mirrorPush<M extends z.ZodType, C extends z.ZodType>(mirror: M, change: C) {
+  const queued = z.object({ id: z.string().min(1).max(64), at: z.number(), change });
+  return {
+    queued,
+    request: z.object({
+      mirror: mirror.nullable(),
+      ack: z.array(z.string().max(64)).max(MIRROR_CHANGES_MAX).default([]),
+      failed: z
+        .array(z.object({ id: z.string().max(64), message: z.string().max(300) }))
+        .max(MIRROR_CHANGES_MAX)
+        .default([]),
+    }),
+    reply: z.object({ ok: z.literal(true), changes: z.array(queued).max(MIRROR_CHANGES_MAX) }),
+    read: z.object({
+      ok: z.literal(true),
+      mirror: mirror.nullable(),
+      receivedAt: z.number().nullable(),
+      pending: z.array(queued),
+      failed: z.array(z.object({ at: z.number(), message: z.string().max(300) })).max(10),
+    }),
+  };
+}
+const workflowsPush = mirrorPush(workflowsMirrorSchema, workflowsChangeSchema);
+const skillsPush = mirrorPush(skillsMirrorSchema, skillsChangeSchema);
+export const queuedWorkflowsChangeSchema = workflowsPush.queued;
+export const workflowsPushRequestSchema = workflowsPush.request;
+export const workflowsPushReplySchema = workflowsPush.reply;
+export const desktopWorkflowsReplySchema = workflowsPush.read;
+export type QueuedWorkflowsChange = z.infer<typeof queuedWorkflowsChangeSchema>;
+export type WorkflowsPushRequest = z.input<typeof workflowsPushRequestSchema>;
+export type WorkflowsPushReply = z.infer<typeof workflowsPushReplySchema>;
+export type DesktopWorkflowsReply = z.infer<typeof desktopWorkflowsReplySchema>;
+export const queuedSkillsChangeSchema = skillsPush.queued;
+export const skillsPushRequestSchema = skillsPush.request;
+export const skillsPushReplySchema = skillsPush.reply;
+export const desktopSkillsReplySchema = skillsPush.read;
+export type QueuedSkillsChange = z.infer<typeof queuedSkillsChangeSchema>;
+export type SkillsPushRequest = z.input<typeof skillsPushRequestSchema>;
+export type SkillsPushReply = z.infer<typeof skillsPushReplySchema>;
+export type DesktopSkillsReply = z.infer<typeof desktopSkillsReplySchema>;
+export const desktopWorkflowsChangeRequestSchema = z.object({ change: workflowsChangeSchema });
+export const desktopSkillsChangeRequestSchema = z.object({
+  change: skillsChangeSchema,
+  // His second click on an edit: what he saves becomes guidance Ava follows
+  confirmed: z.boolean().default(false),
+});

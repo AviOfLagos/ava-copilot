@@ -62,6 +62,9 @@ import {
   connectionsPushReplySchema,
   WORKSPACES_ROUTES,
   workspacesPushReplySchema,
+  MIRROR_PUSH_ROUTES,
+  workflowsPushReplySchema,
+  skillsPushReplySchema,
   brainAgentsSyncReplySchema,
   BRAIN_DATA_ROUTES,
   SETTINGS_ROUTES,
@@ -119,6 +122,8 @@ import type {
   SessionEvent,
   ToolCallRequest,
   WorkflowPutRequest,
+  WorkflowsPushRequest,
+  SkillsPushRequest,
   MacApp,
   MeetJoinRequest,
   MeetSayRequest,
@@ -944,6 +949,28 @@ export class CompanionClient {
       path: WORKSPACES_ROUTES.push,
       body: request,
       schema: workspacesPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The workflows picture for the app, and his changes from it (desktop-port, workflows). Not retried here. */
+  workflowsViewPush(request: WorkflowsPushRequest) {
+    return this.call({
+      method: 'POST',
+      path: MIRROR_PUSH_ROUTES.workflows,
+      body: request,
+      schema: workflowsPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The skills picture for the app, and his changes from it (desktop-port, skills). Not retried here. */
+  skillsViewPush(request: SkillsPushRequest) {
+    return this.call({
+      method: 'POST',
+      path: MIRROR_PUSH_ROUTES.skills,
+      body: request,
+      schema: skillsPushReplySchema,
       timeoutMs: 8000,
     });
   }
