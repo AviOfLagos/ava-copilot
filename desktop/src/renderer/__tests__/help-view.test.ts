@@ -81,7 +81,13 @@ describe('Help view: what is working', () => {
   it('lists every part, in order, when all is well', () => {
     const lines = workingLines(
       on(),
-      reply({ mirror: { ...reply().mirror!, connectors: [connector('a', 'connected')] } }),
+      reply({
+        mirror: {
+          ...reply().mirror!,
+          calendar: { ...reply().mirror!.calendar, macEnabled: true },
+          connectors: [connector('a', 'connected')],
+        },
+      }),
       NOW,
     );
     expect(lines.map(line => line.id)).toEqual([
@@ -128,6 +134,12 @@ describe('Help view: what is working', () => {
     });
     const broken = reply({ mirror: { ...reply().mirror!, connectors: [connector('a', 'error')] } });
     expect(workingLines(on(), broken, NOW).find(item => item.id === 'connectors')?.tone).toBe('off');
+  });
+
+  it('says when the Mac’s Calendar is allowed but turned off', () => {
+    const line = workingLines(on(), reply(), NOW).find(item => item.id === 'calendar');
+    expect(line).toMatchObject({ tone: 'off', view: 'connections' });
+    expect(line?.detail).toContain('turned off');
   });
 
   it('leaves out what only the Connections reply knows, rather than guess, when it could not be read', () => {

@@ -76,7 +76,8 @@ export function workingLines(
     browserLine(brain, connections, now),
   ];
 
-  const whatsapp = WHATSAPP[connections?.whatsapp.state ?? brain.whatsapp] ?? {
+  // The window's own status is read more often than the Connections route
+  const whatsapp = WHATSAPP[brain.whatsapp] ?? {
     detail: brain.whatsapp.replace(/_/g, ' '),
     tone: 'off' as Tone,
   };
@@ -88,7 +89,10 @@ export function workingLines(
   });
   if (!connections) return lines;
 
-  const calendar = CALENDAR[connections.calendar.access] ?? { detail: connections.calendar.access, tone: 'off' };
+  let calendar = CALENDAR[connections.calendar.access] ?? { detail: connections.calendar.access, tone: 'off' };
+  if (connections.calendar.access === 'granted' && connections.mirror && !connections.mirror.calendar.macEnabled) {
+    calendar = { detail: 'Allowed on this Mac, but turned off in Connections › Calendar.', tone: 'off' };
+  }
   lines.push({
     id: 'calendar',
     label: 'Calendar',
