@@ -1,0 +1,51 @@
+/* The Help view (docs/desktop-port.md §3, Help); tokens from src/ui/lib/theme.css */
+.help-title {
+  margin: 0 0 12px;
+}
+.help-prose {
+  padding: 4px 16px;
+}
+.help-prose p {
+  margin: 10px 0;
+  line-height: 1.5;
+}
+.help-working,
+.help-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.help-working .chip {
+  flex: none;
+  width: 9.5em;
+  box-sizing: border-box;
+}
+.help-working .chip .dot {
+  flex: none;
+}
+.help-search {
+  display: block;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border);
+}
+.help-search input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.help-tag {
+  flex: none;
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-muted-foreground);
+}
+.help-kbd {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--color-secondary);
+}
