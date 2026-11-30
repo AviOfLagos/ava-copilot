@@ -96,6 +96,8 @@ describe('checkModel', () => {
     expect(missing.message).toContain('llama3.2 is not installed at 127.0.0.1:11434');
     expect((await checkModel(ollama, null, listing(['llama3.2:latest']))).answering).toBe(true);
     expect(listsModel(['qwen3:8b'], 'qwen3')).toBe(false);
+    // A cloud provider's list is paged and leaves out aliases: it never says a model is missing
+    expect((await checkModel(MODEL, 'sk-test', listing(['other-model']))).answering).toBe(true);
     expect(listsModel(['models/x'.replace('models/', '')], 'models/x')).toBe(true);
   });
 

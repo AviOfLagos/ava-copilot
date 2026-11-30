@@ -95,15 +95,14 @@ export async function checkModel(
     const body = (await response.json().catch(() => null)) as { data?: unknown[]; models?: unknown[] } | null;
     const listed = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
     const ids = modelIds(listed);
-    // A local server answers even when the model itself is not there (30 Nov: Ollama without llama3.2)
-    if (ids.length > 0 && !listsModel(ids, model.model)) {
+    // A local server answers even when the model itself is not there (30 Nov: Ollama without llama3.2). Only a local
+    // server's list is whole: a cloud provider's is paged and leaves out aliases, so it says nothing about a model
+    if (isLocal(model.baseUrl) && ids.length > 0 && !listsModel(ids, model.model)) {
       return {
         ok: true,
         answering: false,
         models: listed.length,
-        message: isLocal(model.baseUrl)
-          ? `${model.model} is not installed at ${new URL(model.baseUrl).host}. Install it, or choose the browser’s model below.`
-          : `${model.model} is not in the provider’s list. Choose another model below.`,
+        message: `${model.model} is not installed at ${new URL(model.baseUrl).host}. Install it, or choose the browser’s model below.`,
         ids,
       };
     }

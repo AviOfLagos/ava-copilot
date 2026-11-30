@@ -69,14 +69,14 @@ describe('self-repair of unusable replies', () => {
     const { chatModel, model } = mockChatModel([textResult(broken), textResult('{"answer":"ok"}')], 'text');
     await generateStructured({ chatModel, messages, schema, name: 'x' });
     const last = JSON.stringify(model.doGenerateCalls[1].prompt.at(-1));
-    expect(last).toContain('<rejected_reply>');
+    expect(last).toContain('nano_untrusted_content');
     expect(last).toContain('send the draft to the open chat');
-    expect(last).toContain('keep the same intended actions');
+    expect(last).toContain('Repair its format');
   });
 
   it('cuts a very long rejected reply', () => {
     const note = repairNote(new ResponseParseError('Could not parse response from g/m', undefined, 'x'.repeat(10_000)));
-    expect(note.length).toBeLessThan(5000);
+    expect(note.length).toBeLessThan(6000);
     expect(note).toContain('[...cut]');
   });
 

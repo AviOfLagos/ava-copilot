@@ -49,6 +49,11 @@ describe('a "done" for a task that asked to send or write', () => {
     expect(asksForWrite('send it to the team')).toBe(true);
     expect(asksForWrite('what did they say yesterday?')).toBe(false);
     expect(asksForWrite('summarise my emails')).toBe(false);
+    expect(asksForWrite('read the latest post on that page')).toBe(false);
+    expect(asksForWrite('what was his reply?')).toBe(false);
+    expect(asksForWrite('who did I send this to')).toBe(false);
+    expect(asksForWrite('scroll up and reply to her saying yes')).toBe(true);
+    expect(asksForWrite('can you send it now')).toBe(true);
   });
 
   it('is planned again once when nothing was written, then taken as it is', async () => {
@@ -77,6 +82,22 @@ describe('a "done" for a task that asked to send or write', () => {
       {
         modelOutput: JSON.stringify({ action: [{ whatsapp_draft_reply: { text: 'hi' } }] }),
         result: [new ActionResult({ error: 'the chat did not open' })],
+      },
+    ];
+    const context = { history: { history }, taskHistoryStart: 0, isMidForm: () => false };
+    expect(wroteThisTask(context as never)).toBe(false);
+  });
+
+  it('does not count an action the step never ran', () => {
+    const history = [
+      {
+        modelOutput: JSON.stringify({
+          action: [{ click_element: { index: 1 } }, { input_text: { index: 2, text: 'hi' } }],
+        }),
+        result: [
+          new ActionResult({ extractedContent: 'Clicked' }),
+          new ActionResult({ extractedContent: 'Something new appeared after action 1 / 2' }),
+        ],
       },
     ];
     const context = { history: { history }, taskHistoryStart: 0, isMidForm: () => false };

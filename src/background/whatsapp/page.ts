@@ -284,7 +284,10 @@ export const readChatBack = async (arg: {
     const out: number[] = [];
     if (b <= 12 && a <= 31) out.push(Date.UTC(year, b - 1, a));
     if (a <= 12 && b <= 31 && a !== b) out.push(Date.UTC(year, a - 1, b));
-    return out;
+    // A message is never from the future: a reading after tomorrow is the wrong order of day and month
+    const latest = Date.now() + 86_400_000;
+    const possible = out.filter(day => day <= latest);
+    return possible.length ? possible : out;
   };
   const sinceMs = arg.since ? Date.parse(`${arg.since}T00:00:00Z`) : NaN;
   const hasSince = Number.isFinite(sinceMs);
