@@ -56,6 +56,12 @@ export function modelIds(listed: unknown[]): string[] {
   return [...ids];
 }
 
+/** Whether a provider's list holds the model; Ollama names one without a tag as its `:latest`. */
+export function listsModel(ids: string[], model: string): boolean {
+  const name = model.replace(/^models\//, '');
+  return ids.some(id => id === name || (!name.includes(':') && id === `${name}:latest`));
+}
+
 /**
  * Asks Ava's model's own address which models it lists (`GET …/models`): it says whether the address and key answer,
  * and costs nothing. The key goes only to that address; the reply's body is never shown or kept.
@@ -88,7 +94,20 @@ export async function checkModel(
     }
     const body = (await response.json().catch(() => null)) as { data?: unknown[]; models?: unknown[] } | null;
     const listed = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
-    return { ok: true, answering: true, models: listed.length, message: 'Answering.', ids: modelIds(listed) };
+    const ids = modelIds(listed);
+    // A local server answers even when the model itself is not there (30 Nov: Ollama without llama3.2)
+    if (ids.length > 0 && !listsModel(ids, model.model)) {
+      return {
+        ok: true,
+        answering: false,
+        models: listed.length,
+        message: isLocal(model.baseUrl)
+          ? `${model.model} is not installed at ${new URL(model.baseUrl).host}. Install it, or choose the browser’s model below.`
+          : `${model.model} is not in the provider’s list. Choose another model below.`,
+        ids,
+      };
+    }
+    return { ok: true, answering: true, models: listed.length, message: 'Answering.', ids };
   } catch (error) {
     const timedOut = error instanceof Error && error.name === 'TimeoutError';
     return {

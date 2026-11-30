@@ -8,7 +8,7 @@ import {
   MODELS_ROUTES,
   modelsPushReplySchema,
 } from '@protocol';
-import { checkModel, modelIds } from '../models/routes';
+import { checkModel, listsModel, modelIds } from '../models/routes';
 import { ModelsStore } from '../models/store';
 import { mirror } from './fixtures/models';
 import { startTestBrain } from './helpers';
@@ -85,6 +85,18 @@ describe('checkModel', () => {
     }) as typeof fetch;
     await checkModel({ ...MODEL, baseUrl: 'https://api.anthropic.com/v1' }, 'sk-test', answer);
     expect(version).toBe('2023-06-01');
+  });
+
+  it('says plainly when a local model is not installed', async () => {
+    const ollama = { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.2' };
+    const listing = (names: string[]) =>
+      (async () => new Response(JSON.stringify({ data: names.map(id => ({ id })) }))) as unknown as typeof fetch;
+    const missing = await checkModel(ollama, null, listing(['qwen3:8b']));
+    expect(missing).toMatchObject({ answering: false });
+    expect(missing.message).toContain('llama3.2 is not installed at 127.0.0.1:11434');
+    expect((await checkModel(ollama, null, listing(['llama3.2:latest']))).answering).toBe(true);
+    expect(listsModel(['qwen3:8b'], 'qwen3')).toBe(false);
+    expect(listsModel(['models/x'.replace('models/', '')], 'models/x')).toBe(true);
   });
 
   it('does not call out without a key for a cloud model', async () => {
