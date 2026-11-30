@@ -60,6 +60,8 @@ import {
   modelsPushReplySchema,
   CONNECTIONS_ROUTES,
   connectionsPushReplySchema,
+  WORKSPACES_ROUTES,
+  workspacesPushReplySchema,
   brainAgentsSyncReplySchema,
   BRAIN_DATA_ROUTES,
   SETTINGS_ROUTES,
@@ -131,6 +133,7 @@ import type {
   WhatsAppVoiceRequest,
   ModelsPushRequest,
   ConnectionsPushRequest,
+  WorkspacesPushRequest,
 } from '@src/shared/lib/protocol/companion';
 import { BRAIN_TOKEN_REF, brainSettingsStore } from './state';
 
@@ -927,6 +930,17 @@ export class CompanionClient {
       path: CONNECTIONS_ROUTES.push,
       body: request,
       schema: connectionsPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** The workspaces, products and numbers picture for the app, and his changes from it (desktop-port, wave 2). */
+  workspacesPush(request: WorkspacesPushRequest) {
+    return this.call({
+      method: 'POST',
+      path: WORKSPACES_ROUTES.push,
+      body: request,
+      schema: workspacesPushReplySchema,
       timeoutMs: 8000,
     });
   }

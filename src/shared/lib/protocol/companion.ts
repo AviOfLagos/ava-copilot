@@ -3030,3 +3030,284 @@ export const desktopWhatsAppRequestSchema = z.object({
   // Linking lets Ava write to him there: his second click
   confirmed: z.boolean().default(false),
 });
+
+// ── Workspaces, product profile and growth in the Ava app (docs/desktop-port.md §3, wave 2) ───────────────────────────
+// The extension's workspaces (what is in each, Ava's sort offers and recent moves), each workspace's product profile
+// and its growth numbers, sent here on the paired tick; his changes from the app wait here until the extension makes
+// them with its own code (src/background/workspaces, src/storage/lib/products). Every move he makes in the app is his
+// own click (`workspaceSetBy: 'avi'`); Ava's offers never move what he placed. A number that could not be read is "no
+// reading" with its reason, never 0. The product API's token stays in the extension's vault: only whether one is saved.
+export const WORKSPACES_ROUTES = { push: '/v1/workspaces/push' } as const;
+export const DESKTOP_WORKSPACES_ROUTES = {
+  read: '/desktop/v1/workspaces',
+  change: '/desktop/v1/workspaces/change',
+} as const;
+export const MIRROR_WORKSPACES_MAX = 60;
+export const MIRROR_WORKSPACE_ITEMS_MAX = 40;
+export const MIRROR_OFFERS_MAX = 30;
+export const MIRROR_MOVES_MAX = 20;
+export const MIRROR_METRICS_MAX = 10;
+export const MIRROR_GROWTH_DAYS = 14;
+
+export const placeKindSchema = z.enum(['task', 'thread', 'meeting', 'kb']);
+export const placeRefSchema = z.object({ kind: placeKindSchema, id: z.string().min(1).max(200) });
+const workspaceIdSchema = z.string().min(1).max(80);
+const shortLine = z.string().max(200);
+export const workspaceAccountsSchema = z.object({
+  google: shortLine.optional(),
+  x: shortLine.optional(),
+  linkedin: shortLine.optional(),
+  youtube: shortLine.optional(),
+  instagram: shortLine.optional(),
+  slack: shortLine.optional(),
+  github: shortLine.optional(),
+});
+export const mirrorPlaceItemSchema = placeRefSchema.extend({
+  title: z.string().max(200),
+  // Who put it where it is: 'avi' is his own placing, which Ava's offers and rules never move
+  setBy: z.enum(['avi', 'rule', 'ava']).nullable(),
+});
+export type MirrorPlaceItem = z.infer<typeof mirrorPlaceItemSchema>;
+export const mirrorWorkspaceSchema = z.object({
+  id: workspaceIdSchema,
+  name: z.string().max(60),
+  about: z.string().max(4000),
+  keywords: z.array(z.string().max(60)).max(40),
+  accounts: workspaceAccountsSchema,
+  isDefault: z.boolean(),
+  // Open tasks, recent chats, meetings and knowledge in it (as the sorting reads them)
+  counts: z.object({
+    task: z.number().int(),
+    thread: z.number().int(),
+    meeting: z.number().int(),
+    kb: z.number().int(),
+  }),
+  items: z.array(mirrorPlaceItemSchema).max(MIRROR_WORKSPACE_ITEMS_MAX),
+});
+export type MirrorWorkspace = z.infer<typeof mirrorWorkspaceSchema>;
+export const mirrorOfferSchema = z.object({
+  id: z.string().max(40),
+  kind: z.enum(['guess', 'wrong', 'sheet']),
+  workspaceId: workspaceIdSchema,
+  workspaceName: z.string().max(60),
+  items: z
+    .array(placeRefSchema.extend({ title: z.string().max(200), fromWorkspaceId: z.string().max(80).nullable() }))
+    .max(MIRROR_WORKSPACE_ITEMS_MAX),
+  createdAt: z.number(),
+});
+export type MirrorOffer = z.infer<typeof mirrorOfferSchema>;
+export const mirrorMoveSchema = z.object({
+  id: z.string().max(40),
+  by: z.enum(['sheet', 'offer', 'rule', 'voice', 'agent']),
+  workspaceName: z.string().max(60),
+  count: z.number().int(),
+  at: z.number(),
+  // Until when Undo still works
+  undoUntil: z.number(),
+});
+export type MirrorMove = z.infer<typeof mirrorMoveSchema>;
+
+// The product profile as the extension keeps it (src/storage/lib/products/types.ts), its token never in it
+const productLine = (max: number) => z.string().max(max);
+const productLines = z.array(productLine(200)).max(12);
+export const productFieldsSchema = z.object({
+  name: productLine(80),
+  url: productLine(200),
+  oneLiner: productLine(300),
+  audience: productLines,
+  problem: productLine(600),
+  alternatives: productLines,
+  differentiators: productLines,
+  pricing: productLine(600),
+  stage: z.enum(['beta', 'live']).nullable(),
+  repo: productLine(120),
+  superAdmin: z.object({ url: productLine(200), account: productLine(200) }).nullable(),
+  slackChannels: z.array(z.object({ name: productLine(80), id: productLine(40) })).max(12),
+  agentApi: z.object({ kind: z.literal('suture-agent-v1'), baseUrl: productLine(300) }).nullable(),
+  social: z.object({
+    x: z.object({ handle: productLine(200), account: productLine(200) }).optional(),
+    linkedin: z.object({ handle: productLine(200), account: productLine(200) }).optional(),
+    youtube: z.object({ handle: productLine(200), account: productLine(200) }).optional(),
+    instagram: z.object({ handle: productLine(200), account: productLine(200) }).optional(),
+    reddit: z.object({ handle: productLine(200), account: productLine(200) }).optional(),
+  }),
+  email: z.object({ from: productLine(200), replyTo: productLine(200), via: z.literal('nexmail') }).nullable(),
+  postalAddress: productLine(300),
+  notify: z.enum(['whatsapp', 'slack', 'both']).nullable(),
+  northStar: z.object({ metric: productLine(200), weeklyTarget: z.number().min(0) }).nullable(),
+  // spentUsd is the ledger's: the app never changes it
+  budget: z.object({ totalUsd: z.number().min(0), spentUsd: z.number().min(0) }).nullable(),
+  betaRule: z.object({ testersPerWeek: z.number().min(0), days: z.number().min(0), plan: productLine(40) }).nullable(),
+  never: productLines,
+});
+export type ProductFields = z.infer<typeof productFieldsSchema>;
+export const mirrorProductSchema = productFieldsSchema.extend({
+  workspaceId: workspaceIdSchema,
+  updatedAt: z.number(),
+});
+export type MirrorProduct = z.infer<typeof mirrorProductSchema>;
+
+export const growthReasonSchema = z.enum([
+  'not_set',
+  'no_token',
+  'agent_api_off',
+  'unauthorized',
+  'unreachable',
+  'unexpected_shape',
+  'not_available',
+  'failed',
+  'no_collector',
+]);
+export const mirrorGrowthSchema = z.object({
+  workspaceId: workspaceIdSchema,
+  hasApi: z.boolean(),
+  // Only whether a token is saved in the browser's vault, never the token or a part of it
+  hasToken: z.boolean(),
+  sources: z
+    .array(
+      z.object({
+        source: z.enum(['product', 'social', 'email', 'slack', 'links']),
+        status: z.enum(['connected', 'not_connected']),
+        reason: growthReasonSchema.nullable(),
+        // The extension's own sentence for the reason, in its language
+        reasonText: z.string().max(400),
+        detail: z.string().max(300).nullable(),
+        checkedAt: z.number(),
+        lastOkAt: z.number().nullable(),
+      }),
+    )
+    .max(5),
+  metrics: z
+    .array(
+      z.object({
+        metric: z.string().max(60),
+        source: z.enum(['product', 'social', 'email', 'slack', 'links']),
+        // The sum of the days read (or the latest, for a standing number); null when no day was read
+        total: z.number().nullable(),
+        days: z
+          .array(
+            z.object({
+              date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+              // null: no reading (never 0), with why
+              value: z.number().nullable(),
+              reason: growthReasonSchema.nullable(),
+              reasonText: z.string().max(400),
+              detail: z.string().max(300).nullable(),
+            }),
+          )
+          .max(MIRROR_GROWTH_DAYS),
+      }),
+    )
+    .max(MIRROR_METRICS_MAX),
+});
+export type MirrorGrowth = z.infer<typeof mirrorGrowthSchema>;
+
+export const workspacesMirrorSchema = z.object({
+  workspaces: z.array(mirrorWorkspaceSchema).max(MIRROR_WORKSPACES_MAX),
+  // What sits in no workspace, and how many in all
+  unplaced: z.array(mirrorPlaceItemSchema).max(MIRROR_WORKSPACE_ITEMS_MAX),
+  unplacedCount: z.number().int(),
+  offers: z.array(mirrorOfferSchema).max(MIRROR_OFFERS_MAX),
+  moves: z.array(mirrorMoveSchema).max(MIRROR_MOVES_MAX),
+  products: z.array(mirrorProductSchema).max(MIRROR_WORKSPACES_MAX),
+  growth: z.array(mirrorGrowthSchema).max(MIRROR_WORKSPACES_MAX),
+  updatedAt: z.number(),
+});
+export type WorkspacesMirror = z.infer<typeof workspacesMirrorSchema>;
+
+/** How a workspace read when he started changing it: a change made on another reading is refused, not merged. */
+export function workspaceStamp(workspace: Pick<MirrorWorkspace, 'name' | 'about' | 'keywords' | 'accounts'>): string {
+  const accounts = Object.fromEntries(
+    Object.entries(workspace.accounts)
+      .filter(([, value]) => typeof value === 'string' && value.trim())
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+  return JSON.stringify([workspace.name, workspace.about, workspace.keywords, accounts]);
+}
+
+export const workspacesChangeSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('workspace-edit'),
+    id: workspaceIdSchema,
+    // workspaceStamp of the workspace as he saw it
+    base: z.string().max(12_000),
+    name: z.string().trim().min(1).max(60),
+    about: z.string().max(4000),
+    keywords: z.array(z.string().trim().max(30)).max(40),
+    accounts: workspaceAccountsSchema,
+  }),
+  // The star: where new chats and background runs fall back to (null: none)
+  z.object({ kind: z.literal('workspace-default'), id: workspaceIdSchema.nullable() }),
+  // His own click: one thing into a workspace, only if it is still where he saw it (`from`, null: in none)
+  z.object({
+    kind: z.literal('item-move'),
+    ref: placeRefSchema,
+    from: z.string().max(80).nullable(),
+    to: workspaceIdSchema,
+  }),
+  // His answer to Ava's offer: the ticked things move (none he placed himself), the rest are declined
+  z.object({ kind: z.literal('offer-accept'), offerId: z.string().max(40), refs: z.array(placeRefSchema).max(60) }),
+  z.object({ kind: z.literal('offer-dismiss'), offerId: z.string().max(40) }),
+  z.object({ kind: z.literal('move-undo'), moveId: z.string().max(40) }),
+  z.object({
+    kind: z.literal('product-save'),
+    workspaceId: workspaceIdSchema,
+    // The profile's updatedAt as he saw it (0: none yet)
+    base: z.number(),
+    profile: productFieldsSchema,
+  }),
+  // "Read now": the browser reads the product's numbers again
+  z.object({ kind: z.literal('growth-read'), workspaceId: workspaceIdSchema }),
+]);
+export type WorkspacesChange = z.infer<typeof workspacesChangeSchema>;
+
+/**
+ * Whether a product change lets agents spend or offer more: a marketing budget set or raised, or a beta rule set or
+ * made bigger (more testers a week, or longer). Those wait for his second click, as in the panel's own limits.
+ */
+export function productWidens(
+  before: Pick<ProductFields, 'budget' | 'betaRule'> | null,
+  after: Pick<ProductFields, 'budget' | 'betaRule'>,
+): boolean {
+  if (after.budget && after.budget.totalUsd > (before?.budget?.totalUsd ?? 0)) return true;
+  if (after.betaRule) {
+    const was = before?.betaRule;
+    if (!was) return after.betaRule.testersPerWeek > 0 && after.betaRule.days > 0;
+    if (after.betaRule.testersPerWeek > was.testersPerWeek || after.betaRule.days > was.days) return true;
+  }
+  return false;
+}
+
+export const queuedWorkspacesChangeSchema = z.object({
+  id: z.string().min(1).max(64),
+  at: z.number(),
+  change: workspacesChangeSchema,
+});
+export type QueuedWorkspacesChange = z.infer<typeof queuedWorkspacesChangeSchema>;
+export const workspacesPushRequestSchema = z.object({
+  mirror: workspacesMirrorSchema.nullable(),
+  ack: z.array(z.string().max(64)).max(MIRROR_CHANGES_MAX).default([]),
+  failed: z
+    .array(z.object({ id: z.string().max(64), message: z.string().max(300) }))
+    .max(MIRROR_CHANGES_MAX)
+    .default([]),
+});
+export type WorkspacesPushRequest = z.infer<typeof workspacesPushRequestSchema>;
+export const workspacesPushReplySchema = z.object({
+  ok: z.literal(true),
+  changes: z.array(queuedWorkspacesChangeSchema).max(MIRROR_CHANGES_MAX),
+});
+export type WorkspacesPushReply = z.infer<typeof workspacesPushReplySchema>;
+export const desktopWorkspacesChangeRequestSchema = z.object({
+  change: workspacesChangeSchema,
+  // His second click on a change that lets agents spend or offer more
+  confirmed: z.boolean().default(false),
+});
+export const desktopWorkspacesReplySchema = z.object({
+  ok: z.literal(true),
+  mirror: workspacesMirrorSchema.nullable(),
+  receivedAt: z.number().nullable(),
+  pending: z.array(queuedWorkspacesChangeSchema),
+  failed: z.array(z.object({ at: z.number(), message: z.string().max(300) })).max(10),
+});
+export type DesktopWorkspacesReply = z.infer<typeof desktopWorkspacesReplySchema>;

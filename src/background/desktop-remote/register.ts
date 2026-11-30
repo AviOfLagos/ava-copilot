@@ -20,6 +20,7 @@ import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
 import { brainAgentsSync } from './brain-sync';
 import { modelsSync } from './models-wire';
 import { connectionsSync } from './connections-wire';
+import { workspacesSync } from './workspaces-wire';
 import { brainDataSync } from './brain-data';
 import { settingsSync } from './settings-sync-stores';
 import type { HandsState } from './hands';
@@ -191,6 +192,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`Connections not sent to Ava Brain (${appError.kind})`);
+    }
+  });
+  // Workspaces, products and numbers in the app (desktop-port, wave 2); an older Ava Brain answers not_found
+  await workspacesSync.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Workspaces not sent to Ava Brain (${appError.kind})`);
     }
   });
   // His data kept current after his first import, and his edits from the window applied (docs/desktop-port.md §3)
