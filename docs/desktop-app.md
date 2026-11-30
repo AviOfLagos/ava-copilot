@@ -323,4 +323,13 @@ says so and names the button. With Chrome open, nothing he uses today stops work
   memory: Ask sends a question to Ava's chat, Saved searches his notes, meetings, chats and pages (each opens to its
   full text; links open only for `https:`), and Remembered lists what Ava keeps about him, each with Forget. Knowledge
   is read-only in the window: it changes in the browser and arrives with the next tick.
+- The window's Meetings (`/desktop/v1/meetings/{list,item}`, `companion/src/meetings`, docs/desktop-port.md wave 2) are
+  his meeting notes, read and searched only: recording, joining a call and changing a note stay in the browser. After his
+  import, the extension sends finished meetings on its tick, at most every 30 seconds (`POST /v1/meetings/changes`,
+  `src/background/desktop-remote/meetings-sync.ts`): the note, its action items and tasks said on the call with the
+  board's status, follow-ups, and the transcript cut to 120,000 characters (the view says so). A meeting record has no
+  `updatedAt`, so a fingerprint per meeting (`brain-meetings-sync` in `storage.local`) says what changed; every id goes
+  when the set changed, so a deleted meeting leaves too, and when Ava Brain holds another number than were sent (a new data
+  folder) all go again. Before an import (or after Ava Brain was reset) it keeps none. The newest 2,000 are kept, in the
+  `meetings` table; search finds meetings holding every word, in SQLite.
 - Not yet: Ava's own tasks reaching the board, and adding or editing items (other than their status) in the window.

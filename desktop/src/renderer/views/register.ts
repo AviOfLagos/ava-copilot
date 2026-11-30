@@ -9,6 +9,7 @@ import './help/register';
 import './workspaces/register';
 import './products/register';
 import './growth/register';
+import './meetings/register';
 import './settings-general/register';
 import './settings-look/register';
 import './settings-voice/register';
