@@ -1,6 +1,6 @@
 import { DESKTOP_MODELS_ROUTES, desktopModelsCheckReplySchema, desktopModelsReplySchema } from '@protocol';
 import type { ModelStatusReply } from '@protocol';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MODEL_PRESETS, modelChoices, modelFromForm, originOf, presetFor, retiringNote } from './model-presets';
 import { callView, useView } from './views/ui';
 
@@ -32,16 +32,21 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
   // The models the browser's own Models page has on, by provider type
   const browser = useView(DESKTOP_MODELS_ROUTES.read, desktopModelsReplySchema, { everyMs: 0 });
 
+  // Each read's number: a slow answer for an older address is dropped
+  const ticket = useRef(0);
   const readList = useCallback(async () => {
+    const mine = (ticket.current += 1);
     setListing(true);
     try {
       const reply = await callView(DESKTOP_MODELS_ROUTES.check, {}, desktopModelsCheckReplySchema);
+      if (mine !== ticket.current) return;
       setListed({
         origin: originOf(current?.baseUrl ?? ''),
         ids: reply.ids ?? [],
         note: reply.answering ? `${reply.models} models from the provider.` : reply.message,
       });
     } catch (error) {
+      if (mine !== ticket.current) return;
       setListed({ origin: originOf(current?.baseUrl ?? ''), ids: [], note: (error as Error).message });
     }
     setListing(false);
@@ -97,6 +102,11 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
   const listedIds = listed && listed.origin === originOf(baseUrl) ? listed.ids : [];
   const choices = modelChoices(preset, listedIds, browserIds);
   const known = choices.some(item => item.id === model);
+  // The model kept now stays in the dropdown, so he can go back to it
+  const kept =
+    current && originOf(current.baseUrl) === originOf(baseUrl) && !choices.some(item => item.id === current.model)
+      ? current.model
+      : null;
   const retiring = retiringNote(model);
 
   const save = async () => {
@@ -111,6 +121,8 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
     if (!result.ok) return setNote({ tone: 'error', text: result.message ?? 'Ava Brain did not take it.' });
     setNote({ tone: 'ok', text: 'Saved. Ava answers here now, with the browser open or closed.' });
     onChanged();
+    // A new key can reach other models: ask the provider again
+    if (status?.keySet || key.trim()) void readList();
   };
 
   const forget = async () => {
@@ -167,7 +179,8 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
                 setTyping(next === OTHER);
                 if (next !== OTHER) setModel(next);
               }}>
-              {!typing && model && !known ? <option value={model}>{`${model} (kept now)`}</option> : null}
+              {!typing && model && !known && model !== kept ? <option value={model}>{model}</option> : null}
+              {kept ? <option value={kept}>{`${kept} (kept now)`}</option> : null}
               {choices.map(item => (
                 <option key={item.id} value={item.id}>
                   {item.label}
