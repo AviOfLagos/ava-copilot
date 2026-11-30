@@ -8,7 +8,7 @@ import {
   MODELS_ROUTES,
   modelsPushReplySchema,
 } from '@protocol';
-import { checkModel } from '../models/routes';
+import { checkModel, modelIds } from '../models/routes';
 import { ModelsStore } from '../models/store';
 import { mirror } from './fixtures/models';
 import { startTestBrain } from './helpers';
@@ -63,6 +63,28 @@ describe('checkModel', () => {
     const refused = await checkModel(MODEL, 'sk-test', answer(401, { error: 'sk-test is wrong' }));
     expect(refused).toMatchObject({ answering: false, message: 'The provider refused the key.' });
     expect(JSON.stringify(refused)).not.toContain('sk-test');
+  });
+
+  it('hands back the names the provider lists, and nothing else of its answer', async () => {
+    const answer = (async () =>
+      new Response(
+        JSON.stringify({ data: [{ id: 'models/gemini-4-neon', owned_by: 'google' }, { id: 'gpt 6 <b>' }, {}] }),
+      )) as unknown as typeof fetch;
+    expect((await checkModel(MODEL, 'sk-test', answer)).ids).toEqual(['gemini-4-neon']);
+    expect(modelIds([{ name: 'qwen3.8:27b' }, { id: 'claude-opus-5-5' }, { id: 'claude-opus-5-5' }])).toEqual([
+      'qwen3.8:27b',
+      'claude-opus-5-5',
+    ]);
+  });
+
+  it('names its API version to Anthropic', async () => {
+    let version: string | undefined;
+    const answer = (async (_url: string, init?: RequestInit) => {
+      version = (init?.headers as Record<string, string>)['anthropic-version'];
+      return new Response('{"data":[]}');
+    }) as typeof fetch;
+    await checkModel({ ...MODEL, baseUrl: 'https://api.anthropic.com/v1' }, 'sk-test', answer);
+    expect(version).toBe('2023-06-01');
   });
 
   it('does not call out without a key for a cloud model', async () => {

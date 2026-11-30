@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
+import { changeLook as shareLook, onLook } from './views/settings-look/look';
 import { addSent, applyReplies, emptyChat, markFailed, newChatId, restoreChat } from './chat';
 import type { ChatLine, ChatState } from './chat';
 import { Agents } from './Agents';
@@ -168,9 +169,12 @@ export function App() {
     return window.ava.onSystemTheme(setSystemDark);
   }, []);
   useEffect(() => applyAppearance(settings, systemDark), [settings, systemDark]);
+  // A look taken from Chrome, or changed in Settings › Look, shows in the header's menu at once
+  useEffect(() => onLook(setSettings), []);
   const changeLook = useCallback((changes: Partial<AppearanceSettingsConfig>) => {
     setSettings(current => ({ ...current, ...changes }));
-    void window.ava.setAppearance(changes).then(setSettings);
+    // Shared through Ava Brain now, not on the next round; if Ava Brain is closed it goes on a later one
+    void shareLook(changes).catch(() => undefined);
   }, []);
 
   // Ava Brain's health
