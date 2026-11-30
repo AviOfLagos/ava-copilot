@@ -69,6 +69,23 @@ const shownItem = (item: PlaceItem): MirrorPlaceItem => ({
 });
 const byKind = (a: PlaceItem, b: PlaceItem) => ORDER[a.ref.kind] - ORDER[b.ref.kind] || a.title.localeCompare(b.title);
 
+/** Whether the app can show an offer whole (every thing, every id uncut), so his answer is about all of it. */
+export const fitsApp = (offer: { items: { id: string }[] }) =>
+  offer.items.length <= MIRROR_WORKSPACE_ITEMS_MAX && offer.items.every(item => item.id.length <= 200);
+
+/** Whether the picture carries a workspace's fields uncut, so an edit from the app writes nothing shortened. */
+export function fieldsFit(workspace: Workspace): boolean {
+  const shown = workspaceFields(workspace);
+  return (
+    workspace.name.length <= 60 &&
+    workspace.about.length <= 4000 &&
+    workspace.keywords.length <= 40 &&
+    workspace.keywords.every(word => word.length <= 60) &&
+    Object.values(workspace.accounts).every(value => !value || value.length <= 200) &&
+    Object.keys(shown.accounts).length === Object.values(workspace.accounts).filter(value => value?.trim()).length
+  );
+}
+
 /** How long a move can still be undone: the same windows as the panel's Undo. */
 export const undoWindow = (move: Pick<WorkspaceMove, 'by'>) => (move.by === 'rule' ? RULE_UNDO_MS : INBOX_UNDO_MS);
 
@@ -110,6 +127,8 @@ export function buildWorkspacesMirror(inputs: WorkspacesInputs): WorkspacesMirro
       .filter(offer => offer.status === 'open' && ids.has(offer.workspaceId))
       // A sheet from voice shows for its hold only, as in the panel
       .filter(offer => offer.kind !== 'sheet' || now - offer.createdAt < SHEET_HOLD_MS)
+      // Answering declines what is not ticked: an offer the app cannot show whole is answered in the browser only
+      .filter(offer => fitsApp(offer))
       .slice(-MIRROR_OFFERS_MAX)
       .reverse()
       .map(offer => ({
@@ -204,6 +223,9 @@ export async function applyWorkspacesChange(deps: WorkspacesApplyDeps, change: W
   switch (change.kind) {
     case 'workspace-edit': {
       const current = workspaceOf(change.id);
+      if (!fieldsFit(current)) {
+        throw new Error(`“${current.name}” has words or accounts too long for the app: change it in the browser.`);
+      }
       if (workspaceStamp(workspaceFields(current)) !== change.base) {
         throw new Error(`“${current.name}” changed in the browser while you edited it. Look again.`);
       }
@@ -237,9 +259,14 @@ export async function applyWorkspacesChange(deps: WorkspacesApplyDeps, change: W
       if (skipped) throw new Error('It moved in the browser since you looked. Look again.');
       return;
     }
-    case 'offer-accept':
+    case 'offer-accept': {
+      const offer = await deps.place.placement.getOffer(change.offerId);
+      // What is not ticked is declined for good: only an offer he saw whole is answered here
+      if (offer && !fitsApp(offer))
+        throw new Error('This offer is longer than the app shows: answer it in the browser.');
       await acceptOffer(deps.place, change.offerId, change.refs);
       return;
+    }
     case 'offer-dismiss': {
       const offer = await deps.place.placement.getOffer(change.offerId);
       if (!offer || offer.status !== 'open') return;
@@ -346,6 +373,7 @@ export class WorkspacesSync {
       ack: [],
       failed: [],
     };
+    await this.deps.setState(next);
     for (const queued of reply.changes) {
       try {
         await this.deps.apply(queued.change);
@@ -355,7 +383,8 @@ export class WorkspacesSync {
         next.failed.push({ id: queued.id, message: message.slice(0, 300) });
       }
       this.dirty = true;
+      // Kept at once: a worker stopped before the next one would otherwise make it again and call it failed
+      await this.deps.setState(next);
     }
-    await this.deps.setState(next);
   }
 }

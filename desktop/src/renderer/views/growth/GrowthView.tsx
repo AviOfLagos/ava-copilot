@@ -113,7 +113,7 @@ function Numbers({
             </thead>
             <tbody>
               {growth.metrics.map(metric => (
-                <tr key={metric.metric}>
+                <tr key={`${metric.source}:${metric.metric}`}>
                   <th scope="row">{metricName(metric.metric)}</th>
                   <td className={metric.total === null ? 'ws-no-reading' : ''}>{totalLine(metric)}</td>
                   {metric.days.map(day => {

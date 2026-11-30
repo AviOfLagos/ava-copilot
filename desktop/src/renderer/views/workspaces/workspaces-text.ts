@@ -113,7 +113,7 @@ export function undoLeft(move: MirrorMove, now: number): string {
 export const keywordsFromText = (text: string) =>
   text
     .split(',')
-    .map(word => word.trim())
+    .map(word => word.trim().slice(0, 60))
     .filter(Boolean);
 
 const sameName = (a: string, b: string) =>

@@ -3233,7 +3233,7 @@ export const workspacesChangeSchema = z.discriminatedUnion('kind', [
     base: z.string().max(12_000),
     name: z.string().trim().min(1).max(60),
     about: z.string().max(4000),
-    keywords: z.array(z.string().trim().max(30)).max(40),
+    keywords: z.array(z.string().trim().max(60)).max(40),
     accounts: workspaceAccountsSchema,
   }),
   // The star: where new chats and background runs fall back to (null: none)

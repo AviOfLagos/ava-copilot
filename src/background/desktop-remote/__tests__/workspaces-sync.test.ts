@@ -152,6 +152,33 @@ describe('applyWorkspacesChange', () => {
     expect((await deps.state()).offers[0].status).toBe('moved');
   });
 
+  it('shows and answers only an offer it can show whole: what is not ticked is declined for good', async () => {
+    const many = Array.from({ length: 45 }, (_, i) => item(`n${i}`, `Thing ${i}`));
+    const { deps, apply, mirror } = setup(many);
+    const offer = await makeOffer(deps, { kind: 'sheet', workspace: ORCHID, items: many });
+    expect((await mirror()).offers).toEqual([]);
+    await expect(
+      applyWorkspacesChange(apply, { kind: 'offer-accept', offerId: offer!.id, refs: [{ kind: 'task', id: 'n0' }] }),
+    ).rejects.toThrow(/answer it in the browser/);
+    expect((await deps.state()).declined).toEqual([]);
+  });
+
+  it('refuses an edit that would write back words the app shortened', async () => {
+    const { deps, apply } = setup();
+    deps.book[0] = { ...ORCHID, keywords: ['x'.repeat(70)] };
+    const change: WorkspacesChange = {
+      kind: 'workspace-edit',
+      id: 'orchid',
+      base: workspaceStamp(workspaceFields(deps.book[0])),
+      name: 'Orchid',
+      about: '',
+      keywords: ['x'.repeat(60)],
+      accounts: {},
+    };
+    await expect(applyWorkspacesChange(apply, change)).rejects.toThrow(/too long for the app/);
+    expect(deps.book[0].keywords[0]).toHaveLength(70);
+  });
+
   it('undoes a move, and dismisses an offer once', async () => {
     const { deps, apply, mirror } = setup([item('2', 'b')]);
     await applyWorkspacesChange(apply, { kind: 'item-move', ref: { kind: 'task', id: '2' }, from: null, to: 'harbor' });
