@@ -94,7 +94,14 @@ export function meetingsFreshness(view: {
   return null;
 }
 
-/** The words he asks Ava in the chat, about one meeting. */
+/**
+ * The words he asks Ava in the chat, about one meeting. The title can come from a calendar invite anyone can send, so
+ * it goes in short, on one line, and without quote marks of its own.
+ */
 export function askWords(meeting: Pick<BrainMeeting, 'title' | 'startedAt'>, question: string, now: number): string {
-  return `About my meeting “${meeting.title}” (${dayLabel(meeting.startedAt, now)}): ${question.trim()}`;
+  const title = meeting.title
+    .replace(/[\s“”"]+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return `About my meeting “${title}” (${dayLabel(meeting.startedAt, now)}): ${question.trim()}`;
 }

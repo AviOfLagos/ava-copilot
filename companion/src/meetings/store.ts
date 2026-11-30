@@ -59,7 +59,7 @@ export function firstLine(meeting: BrainMeeting): string {
 
 interface Row {
   id: string;
-  body: string;
+  entry: string;
   snippet?: string | null;
   start?: number;
   total?: number;
@@ -75,6 +75,8 @@ export class MeetingStore {
         id TEXT PRIMARY KEY,
         started_at INTEGER NOT NULL,
         body TEXT NOT NULL,
+        -- The list's line, so a list never reads the transcripts
+        entry TEXT NOT NULL,
         haystack TEXT NOT NULL,
         plain TEXT NOT NULL,
         received_at INTEGER NOT NULL
@@ -92,13 +94,21 @@ export class MeetingStore {
     this.db.exec('BEGIN');
     try {
       const put = this.db.prepare(
-        `INSERT INTO meetings (id, started_at, body, haystack, plain, received_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET started_at = excluded.started_at, body = excluded.body,
+        `INSERT INTO meetings (id, started_at, body, entry, haystack, plain, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET started_at = excluded.started_at, body = excluded.body, entry = excluded.entry,
            haystack = excluded.haystack, plain = excluded.plain, received_at = excluded.received_at`,
       );
       for (const meeting of change.meetings) {
         const plain = searchText(meeting);
-        put.run(meeting.id, meeting.startedAt, JSON.stringify(meeting), plain.toLowerCase(), plain, at);
+        put.run(
+          meeting.id,
+          meeting.startedAt,
+          JSON.stringify(meeting),
+          JSON.stringify(entry(meeting)),
+          plain.toLowerCase(),
+          plain,
+          at,
+        );
       }
       if (change.keep) {
         this.db
@@ -164,7 +174,7 @@ export class MeetingStore {
          substr(plain, max(1, instr(haystack, ?) - ${before}), ${SNIPPET_CHARS}) AS snippet`
       : '';
     const rows = this.db
-      .prepare(`SELECT id, body${snippet} FROM meetings ${where} ORDER BY started_at DESC, id LIMIT ?`)
+      .prepare(`SELECT id, entry${snippet} FROM meetings ${where} ORDER BY started_at DESC, id LIMIT ?`)
       .all(...(words.length ? [words[0], words[0]] : []), ...words, limit) as unknown as Row[];
     return {
       matched,
@@ -173,7 +183,8 @@ export class MeetingStore {
           row.snippet && row.start
             ? wholeWords(row.snippet, row.start > 1, row.start + SNIPPET_CHARS - 1 < (row.total ?? 0))
             : null;
-        return entry(JSON.parse(row.body) as BrainMeeting, found);
+        const line = JSON.parse(row.entry) as DesktopMeetingEntry;
+        return found ? { ...line, snippet: found } : line;
       }),
     };
   }
@@ -192,8 +203,8 @@ export function wholeWords(piece: string, cutStart: boolean, cutEnd: boolean): s
   return `${cutStart ? '…' : ''}${words.join(' ')}${cutEnd ? '…' : ''}`;
 }
 
-function entry(meeting: BrainMeeting, found?: string | null): DesktopMeetingEntry {
-  const snippet = found ?? firstLine(meeting);
+function entry(meeting: BrainMeeting): DesktopMeetingEntry {
+  const snippet = firstLine(meeting);
   return {
     id: meeting.id,
     title: meeting.title,

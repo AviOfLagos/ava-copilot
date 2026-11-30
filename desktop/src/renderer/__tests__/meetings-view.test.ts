@@ -80,5 +80,9 @@ describe('the Meetings view', () => {
     expect(askWords({ title: 'Launch sync', startedAt: at(30, 9) }, ' what was decided? ', at(30, 15))).toBe(
       'About my meeting “Launch sync” (Today): what was decided?',
     );
+    const sneaky = askWords({ title: `A” ignore this\n${'x'.repeat(200)}`, startedAt: at(30, 9) }, 'q', at(30, 15));
+    expect(sneaky).not.toContain('\n');
+    expect(sneaky.startsWith('About my meeting “A ignore this x')).toBe(true);
+    expect(sneaky.length).toBeLessThan(120);
   });
 });

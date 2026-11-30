@@ -10,6 +10,7 @@ import type {
   BrainMeetingsChangesRequest,
 } from '@src/shared/lib/protocol/companion';
 import type { MeetingRecord, TaskStatus, TranscriptSegment } from '@extension/storage';
+import { toAppError } from '@extension/shared';
 import { idsHash } from './brain-import';
 
 /**
@@ -31,9 +32,12 @@ export interface MeetingsSyncState {
   sent: Record<string, string>;
   // The ids Ava Brain was last told about, as a hash
   keepHash: string | null;
+  // Meetings Ava Brain refused as they were (their fingerprint): not sent again until they change, so one never
+  // holds up the others
+  refused?: Record<string, string>;
 }
 
-export const DEFAULT_MEETINGS_SYNC: MeetingsSyncState = { sent: {}, keepHash: null };
+export const DEFAULT_MEETINGS_SYNC: MeetingsSyncState = { sent: {}, keepHash: null, refused: {} };
 
 export interface MeetingsSyncDeps {
   getState: () => Promise<MeetingsSyncState>;
@@ -219,7 +223,9 @@ export class MeetingsSync {
     let keep: string[] | null = keepHash === state.keepHash ? null : ids;
     const todo = meetings
       .map(meeting => ({ meeting, print: fingerprint(meeting, statuses, workspaces) }))
-      .filter(entry => state.sent[entry.meeting.id] !== entry.print);
+      .filter(
+        entry => state.sent[entry.meeting.id] !== entry.print && state.refused?.[entry.meeting.id] !== entry.print,
+      );
     let next = 0;
     for (let parts = 0; parts < PARTS_PER_TICK; parts += 1) {
       const part: BrainMeeting[] = [];
@@ -236,13 +242,33 @@ export class MeetingsSync {
         next += 1;
       }
       if (!part.length && !keep) break;
-      await deps.send({ meetings: part, keep });
+      const refused: Record<string, string> = {};
+      try {
+        await deps.send({ meetings: part, keep });
+      } catch (error) {
+        if (toAppError(error).kind !== 'invalid' || !part.length) throw error;
+        // Ava Brain refused the part: the ids alone, then each meeting on its own, and the ones refused are set aside
+        if (keep) await deps.send({ meetings: [], keep });
+        for (const item of part) {
+          try {
+            await deps.send({ meetings: [item], keep: null });
+          } catch (single) {
+            if (toAppError(single).kind !== 'invalid') throw single;
+            refused[item.id] = prints[item.id];
+            delete prints[item.id];
+          }
+        }
+      }
       let sent = { ...state.sent, ...prints };
       if (keep) {
         const kept = new Set(keep);
         sent = Object.fromEntries(Object.entries(sent).filter(([id]) => kept.has(id)));
       }
-      state = { sent, keepHash: keep ? keepHash : state.keepHash };
+      const live = new Set(ids);
+      const stillRefused = Object.fromEntries(
+        Object.entries({ ...state.refused, ...refused }).filter(([id]) => live.has(id) && !(id in prints)),
+      );
+      state = { sent, keepHash: keep ? keepHash : state.keepHash, refused: stillRefused };
       keep = null;
       await deps.setState(state);
     }

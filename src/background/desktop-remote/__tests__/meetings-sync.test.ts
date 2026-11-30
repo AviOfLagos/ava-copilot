@@ -5,6 +5,7 @@ import {
   brainMeetingsChangesRequestSchema,
 } from '@src/shared/lib/protocol/companion';
 import type { BrainMeeting, BrainMeetingsChangesRequest } from '@src/shared/lib/protocol/companion';
+import { AppError } from '@extension/shared';
 import { newMeeting } from '@extension/storage/lib/meetings/meetings';
 import type { MeetingRecord, TaskStatus, TranscriptSegment } from '@extension/storage';
 import {
@@ -60,6 +61,9 @@ function setup(options: { imported?: boolean } = {}) {
     // Ava Brain as its route behaves: nothing kept before an import, a part written over, `keep` drops the rest
     send: async change => {
       brainMeetingsChangesRequestSchema.parse(change);
+      if (change.meetings.some(item => item.title === 'refuse me')) {
+        throw new AppError('invalid', 'The request is not valid.');
+      }
       if (!brain.imported) {
         brain.held.clear();
         return { ok: true, imported: false, count: 0 };
@@ -150,6 +154,25 @@ describe('meetings sent to Ava Brain', () => {
     expect(long.transcript.length).toBe(BRAIN_MEETING_TRANSCRIPT_MAX);
     expect(long.transcriptChars).toBeGreaterThan(BRAIN_MEETING_TRANSCRIPT_MAX);
     for (const part of sent) expect(new TextEncoder().encode(JSON.stringify(part)).length).toBeLessThan(3_100_000);
+  });
+});
+
+describe('a meeting Ava Brain refuses', () => {
+  it('is set aside, so the others and the deletions still go, and goes again once it changed', async () => {
+    const { sync, brain, records, later, state } = setup();
+    records.push(meeting('m1', 10), meeting('bad', 20, { title: 'refuse me' }), meeting('m3', 30));
+    await sync.tick();
+    expect([...brain.held.keys()].sort()).toEqual(['m1', 'm3']);
+    expect(Object.keys(state().refused ?? {})).toEqual(['bad']);
+    // Next tick: not tried again, and no full resend (Ava Brain holds what was sent)
+    later();
+    await sync.tick();
+    expect(Object.keys(state().sent).sort()).toEqual(['m1', 'm3']);
+    records[1] = meeting('bad', 20, { title: 'Fixed' });
+    later();
+    await sync.tick();
+    expect(brain.held.get('bad')?.title).toBe('Fixed');
+    expect(state().refused).toEqual({});
   });
 });
 

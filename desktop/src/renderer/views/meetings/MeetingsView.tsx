@@ -38,8 +38,9 @@ export function MeetingsView({ active, ask }: ViewProps) {
   const [typed, setTyped] = useState('');
   const query = useSettled(typed);
   const [openId, setOpenId] = useState<string | null>(null);
+  // The list is not read while one meeting is open
   const { loaded } = useView(DESKTOP_MEETINGS_ROUTES.list, desktopMeetingsListReplySchema, {
-    active,
+    active: active && !openId,
     everyMs: 30_000,
     body: { query },
   });
