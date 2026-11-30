@@ -19,6 +19,7 @@ export type SelectorKey =
   | 'chatHeader'
   | 'message'
   | 'messageText'
+  | 'messageMeta'
   | 'outgoing'
   | 'composer'
   | 'sendButton'

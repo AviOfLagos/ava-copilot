@@ -15,6 +15,7 @@ describe('WhatsApp selectors from the skill', () => {
       'chatHeader',
       'message',
       'messageText',
+      'messageMeta',
       'outgoing',
       'composer',
       'sendButton',
