@@ -59,6 +59,10 @@ export class AgentContext {
   private notesShown = 0;
   // The steps in which the task typed into a field or committed something (a send, a submit)
   private formSteps: number[] = [];
+  // Where this task's steps start in `history` (a finished executor is kept for follow-ups)
+  taskHistoryStart = 0;
+  // A "done" without the write the task asked for was already sent back once in this task (agents/writeCheck.ts)
+  writeCheckUsed = false;
 
   constructor(
     taskId: string,
@@ -115,6 +119,8 @@ export class AgentContext {
   startTask(): void {
     this.nSteps = 0;
     this.formSteps = [];
+    this.taskHistoryStart = this.history.history.length;
+    this.writeCheckUsed = false;
     this.dropStaleStateMessage();
   }
 

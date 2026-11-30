@@ -105,6 +105,8 @@ function assertTextReplyFinished(
   });
   throw new ResponseParseError(
     `Could not parse response from ${label}: the reply ended with finish reason ${rawFinishReason ?? finishReason}`,
+    undefined,
+    text,
   );
 }
 
@@ -236,6 +238,9 @@ export async function generateStructured<T>(args: GenerateStructuredArgs<T>): Pr
   );
 }
 
+// How much of a rejected reply the repair note shows back
+const REJECTED_REPLY_MAX = 4000;
+
 /**
  * The note that asks the model to answer again after a reply that couldn't be used, naming what was wrong with it,
  * e.g. Gemini's MALFORMED_FUNCTION_CALL when it tries to call an action as a function in text mode.
@@ -247,6 +252,15 @@ export function repairNote(error: ResponseParseError): string {
     'Reply again with only the JSON object described in the instructions, written as plain text: do not call any function or tool, no code fences, nothing before or after the JSON.',
   ];
   if (/truncated/i.test(reason)) lines.push('Keep it short: fewer actions, shorter text fields.');
+  const rejected = error.rawText?.trim();
+  if (rejected) {
+    // The model repairs what it meant to do instead of starting over and losing the intended action
+    const shown =
+      rejected.length > REJECTED_REPLY_MAX ? `${rejected.slice(0, REJECTED_REPLY_MAX)}\n[...cut]` : rejected;
+    lines.push(
+      `This was your previous reply:\n<rejected_reply>\n${shown}\n</rejected_reply>\nRepair it: keep the same intended actions and answer, and fix only the format.`,
+    );
+  }
   return lines.join(' ');
 }
 
@@ -300,7 +314,11 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
           if (!NoOutputGeneratedError.isInstance(error)) throw error;
           const parsed = await manuallyParse(result.text, schema);
           if (parsed !== undefined) return { output: parsed, rawText: result.text };
-          throw new ResponseParseError(`Could not parse response from ${label}: no output generated`, error);
+          throw new ResponseParseError(
+            `Could not parse response from ${label}: no output generated`,
+            error,
+            result.text,
+          );
         }
       } catch (error) {
         if (isSchemaTooComplexError(error)) {
@@ -323,7 +341,11 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
           return { output: parsed, rawText: error.text };
         }
         const cause = error.cause ?? error;
-        throw new ResponseParseError(`Could not parse response from ${label}: ${describeError(cause)}`, error);
+        throw new ResponseParseError(
+          `Could not parse response from ${label}: ${describeError(cause)}`,
+          error,
+          error.text,
+        );
       }
     }
 
@@ -359,7 +381,7 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
           toolCalls: error.content.flatMap(part => (part.type === 'tool-call' ? [part.toolName] : [])),
           text: text.slice(0, 500),
         });
-        throw new ResponseParseError(`Could not parse response from ${label}: no ${toolName} tool call`, error);
+        throw new ResponseParseError(`Could not parse response from ${label}: no ${toolName} tool call`, error, text);
       }
       const call = result.toolCalls.find(c => c.toolName === toolName);
       if (!call) {
@@ -376,12 +398,17 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
           const parsed = await manuallyParse(result.text, schema);
           if (parsed !== undefined) return { output: parsed, rawText: result.text };
         }
-        throw new ResponseParseError(`Could not parse response from ${label}: no ${toolName} tool call`);
+        throw new ResponseParseError(
+          `Could not parse response from ${label}: no ${toolName} tool call`,
+          undefined,
+          result.text,
+        );
       }
       if (call.invalid) {
         throw new ResponseParseError(
           `Could not parse response from ${label}: invalid ${toolName} tool call: ${describeError(call.error)}`,
           call.error,
+          typeof call.input === 'string' ? call.input : JSON.stringify(call.input),
         );
       }
       return { output: call.input as T, rawText: result.text };
@@ -420,12 +447,18 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
       // A reply that didn't finish normally is rejected even if part of it parses, so incomplete actions never run
       if (finishReason === 'length') {
         logger.warning(`[${label}] truncated reply`, details);
-        throw new ResponseParseError(`Could not parse response from ${label}: the reply was truncated`);
+        throw new ResponseParseError(
+          `Could not parse response from ${label}: the reply was truncated`,
+          undefined,
+          text,
+        );
       }
       if (!finished) {
         logger.warning(`[${label}] interrupted reply`, details);
         throw new ResponseParseError(
           `Could not parse response from ${label}: the reply ended with finish reason ${rawFinishReason ?? finishReason}`,
+          undefined,
+          text,
         );
       }
       if (!text.trim()) {
@@ -435,7 +468,7 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
       const parsed = await manuallyParse(text, schema);
       if (parsed === undefined) {
         logger.warning(`[${label}] reply without parseable JSON`, details);
-        throw new ResponseParseError(`Could not parse response from ${label}`);
+        throw new ResponseParseError(`Could not parse response from ${label}`, undefined, text);
       }
       return { output: parsed, rawText: text };
     }
