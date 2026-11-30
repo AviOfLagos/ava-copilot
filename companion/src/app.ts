@@ -72,6 +72,8 @@ import { SettingsStore } from './settings/store';
 import { settingsRoutes } from './settings/routes';
 import { connectionsRoutes } from './connections/routes';
 import { ConnectionsStore } from './connections/store';
+import { workspacesRoutes } from './workspaces/routes';
+import { WorkspacesStore } from './workspaces/store';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -291,6 +293,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
+  // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
+  server.add(...workspacesRoutes({ store: new WorkspacesStore(avaStore.database), now }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
