@@ -27,6 +27,7 @@ import { brainRoutes } from './routes';
 import { SandboxManager } from './sandbox/manager';
 import { hostToolEnv, runProcess } from './sandbox/process';
 import { fail } from './errors';
+import { BRAIN_DATA_KINDS } from '@protocol';
 import type { MacApp } from '@protocol';
 import type { ProcessRunner } from './sandbox/process';
 import { EveEngine } from './sessions/eve';
@@ -65,6 +66,8 @@ import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
+import { meetingRoutes } from './meetings/routes';
+import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
 import { settingsRoutes } from './settings/routes';
 import { connectionsRoutes } from './connections/routes';
@@ -268,6 +271,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
   server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
+  // His meeting notes from the browser, to read and search in the window; they come once he imported his data
+  server.add(
+    ...meetingRoutes({
+      store: new MeetingStore(avaStore.database),
+      imported: () => BRAIN_DATA_KINDS.some(kind => dataStore.importedAt(kind) !== null),
+      now,
+    }),
+  );
   server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));
   // Connections in the app (docs/desktop-port.md §3): the extension's connectors and choices, and what runs here
   server.add(
