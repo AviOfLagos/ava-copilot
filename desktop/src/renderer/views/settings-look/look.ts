@@ -32,10 +32,20 @@ const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)').match
 const mark = (settings: AppearanceSettingsConfig) =>
   localStorage.setItem(MARK_KEY, JSON.stringify(normalizeAppearance(settings)));
 
+// Everything that shows the look (the header's Look menu, Settings › Look) hears each new one at once
+const listeners = new Set<(look: AppearanceSettingsConfig) => void>();
+
+/** Calls `listener` with each look this window takes or makes; returns the way to stop. */
+export function onLook(listener: (look: AppearanceSettingsConfig) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 /** Shows `settings` in this window and keeps it as the window's own copy. */
 async function showLook(settings: AppearanceSettingsConfig): Promise<AppearanceSettingsConfig> {
   const record = await window.ava.setAppearance(settings);
   applyAppearance(record, systemDark());
+  for (const listener of listeners) listener(record);
   return record;
 }
 

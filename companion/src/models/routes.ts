@@ -43,6 +43,19 @@ const isLocal = (url: string) => {
   }
 };
 
+/** The names in a provider's list (`{ id }` or Ollama's `{ name }`), without Gemini's `models/` start. */
+export function modelIds(listed: unknown[]): string[] {
+  const ids = new Set<string>();
+  for (const item of listed) {
+    const entry = item as { id?: unknown; name?: unknown } | null;
+    const raw = typeof entry?.id === 'string' ? entry.id : typeof entry?.name === 'string' ? entry.name : '';
+    const id = raw.replace(/^models\//, '').trim();
+    if (id && id.length <= 200 && /^[\w.:/@-]+$/.test(id)) ids.add(id);
+    if (ids.size >= 500) break;
+  }
+  return [...ids];
+}
+
 /**
  * Asks Ava's model's own address which models it lists (`GET …/models`): it says whether the address and key answer,
  * and costs nothing. The key goes only to that address; the reply's body is never shown or kept.
@@ -59,7 +72,11 @@ export async function checkModel(
   try {
     const response = await fetchFn(`${model.baseUrl.replace(/\/+$/, '')}/models`, {
       method: 'GET',
-      headers: key ? { Authorization: `Bearer ${key}`, 'x-api-key': key } : {},
+      headers: {
+        ...(key ? { Authorization: `Bearer ${key}`, 'x-api-key': key } : {}),
+        // Anthropic's list refuses a request that does not name its API version
+        ...(originOf(model.baseUrl) === 'https://api.anthropic.com' ? { 'anthropic-version': '2023-06-01' } : {}),
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
@@ -70,8 +87,8 @@ export async function checkModel(
       return { ok: true, answering: false, models: 0, message: `The provider answered ${response.status}.` };
     }
     const body = (await response.json().catch(() => null)) as { data?: unknown[]; models?: unknown[] } | null;
-    const count = Array.isArray(body?.data) ? body.data.length : Array.isArray(body?.models) ? body.models.length : 0;
-    return { ok: true, answering: true, models: count, message: 'Answering.' };
+    const listed = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+    return { ok: true, answering: true, models: listed.length, message: 'Answering.', ids: modelIds(listed) };
   } catch (error) {
     const timedOut = error instanceof Error && error.name === 'TimeoutError';
     return {

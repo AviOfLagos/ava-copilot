@@ -1,9 +1,9 @@
 import { DENSITIES, TEXT_SCALES, THEME_CHOICES, normalizeAppearance } from '@appearance';
 import type { AppearanceSettingsConfig, Density, ThemeChoice } from '@appearance';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Section, Row } from '../ui';
 import { Choice, RecordStatus, useSettingsRecord } from '../settings-common/record';
-import { changeLook } from './look';
+import { changeLook, onLook } from './look';
 
 const THEME_LABEL: Record<ThemeChoice, string> = { dark: 'Dark', light: 'Light', system: 'System' };
 const DENSITY_LABEL: Record<Density, string> = { compact: 'Compact', comfortable: 'Comfortable', roomy: 'Roomy' };
@@ -12,6 +12,8 @@ const DENSITY_LABEL: Record<Density, string> = { compact: 'Compact', comfortable
 export function LookSection() {
   const { loaded, note, reload } = useSettingsRecord('appearance-settings');
   const [problem, setProblem] = useState<string | null>(null);
+  // A look from Chrome or the header's menu: read the shared record again so the choices show it
+  useEffect(() => onLook(() => reload()), [reload]);
   const change = (changes: Partial<AppearanceSettingsConfig>) => {
     setProblem(null);
     changeLook(changes)

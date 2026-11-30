@@ -2519,6 +2519,8 @@ export const desktopModelsCheckReplySchema = z.object({
   answering: z.boolean(),
   models: z.number().int().min(0),
   message: z.string().max(300),
+  // The model names the provider lists for this key, so the app can offer them (no other part of its answer)
+  ids: z.array(z.string().max(200)).max(500).optional(),
 });
 export type DesktopModelsCheckReply = z.infer<typeof desktopModelsCheckReplySchema>;
 
