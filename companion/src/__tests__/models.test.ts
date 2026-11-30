@@ -9,11 +9,19 @@ import {
   modelsPushReplySchema,
 } from '@protocol';
 import { checkModel, listsModel, modelIds } from '../models/routes';
-import { ModelsStore } from '../models/store';
+import { ModelsStore, USE_KEY_TTL_MS } from '../models/store';
 import { mirror } from './fixtures/models';
 import { startTestBrain } from './helpers';
 
 describe('ModelsStore', () => {
+  it('drops a key asked of the browser after 10 minutes, so an older or closed browser blocks nothing', () => {
+    const store = new ModelsStore(new DatabaseSync(':memory:'));
+    store.queue({ kind: 'useKey', providerId: 'openai', model: 'gpt-test' }, 1_000);
+    store.queue({ kind: 'setting', key: 'preferLocalLight', value: true }, 1_000);
+    expect(store.pending(1_000 + USE_KEY_TTL_MS - 1)).toHaveLength(2);
+    expect(store.pending(1_000 + USE_KEY_TTL_MS + 1).map(item => item.change.kind)).toEqual(['setting']);
+  });
+
   it('keeps the last picture and only the newest change per role or setting', () => {
     let ids = 0;
     const store = new ModelsStore(new DatabaseSync(':memory:'), () => `c${(ids += 1)}`);
@@ -121,6 +129,59 @@ describe('Models routes', () => {
     return modelsPushReplySchema.parse(await response.json());
   };
   const read = async () => desktopModelsReplySchema.parse(await (await desktop(DESKTOP_MODELS_ROUTES.read)).json());
+
+  it('takes a key from the browser only as the answer to his click, and never shows it', async () => {
+    test = await startTestBrain();
+    await test.pair();
+    await push({ mirror: mirror(), ack: [] });
+    const sendKey = (body: unknown) => test.api(MODELS_ROUTES.key, { method: 'POST', body: JSON.stringify(body) });
+
+    // A key nobody asked for is refused
+    expect((await sendKey({ changeId: 'made-up', key: 'sk-browser' })).status).toBe(404);
+    // A local provider needs none, and one with no key saved in Chrome cannot send one
+    const ask = (providerId: string) =>
+      desktop(DESKTOP_MODELS_ROUTES.use, { providerId, model: 'gpt-test', fromBrowser: true });
+    expect((await ask('ollama')).status).toBe(400);
+
+    expect((await ask('openai')).status).toBe(200);
+    const waiting = await read();
+    expect(waiting.pending.map(item => item.change)).toEqual([
+      { kind: 'useKey', providerId: 'openai', model: 'gpt-test' },
+    ]);
+    const { changes } = await push({ mirror: null, ack: [] });
+    expect((await sendKey({ changeId: changes[0].id, key: 'sk-browser' })).status).toBe(200);
+
+    const after = await read();
+    expect(after.pending).toEqual([]);
+    expect(after.brain).toMatchObject({
+      model: { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' },
+      keySet: true,
+      providerId: 'openai',
+    });
+    expect(after.keyNote).toMatchObject({ ok: true });
+    expect(JSON.stringify(after)).not.toContain('sk-browser');
+    // The same answer twice is refused: the change is gone
+    expect((await sendKey({ changeId: changes[0].id, key: 'sk-other' })).status).toBe(404);
+
+    // Chrome with no key says why, and Ava's model stays
+    await ask('openai');
+    const again = await push({ mirror: null, ack: [] });
+    await sendKey({ changeId: again.changes[0].id, problem: 'Chrome has no key saved for this provider.' });
+    expect((await read()).keyNote).toMatchObject({ ok: false, text: 'Chrome has no key saved for this provider.' });
+    expect((await read()).brain.keySet).toBe(true);
+
+    // The window cannot send a key this way
+    expect(
+      (
+        await test.api(MODELS_ROUTES.key, {
+          method: 'POST',
+          origin: null,
+          token: test.brain.desktopToken,
+          body: JSON.stringify({ changeId: 'x', key: 'k' }),
+        })
+      ).status,
+    ).not.toBe(200);
+  });
 
   it('shows the browser’s picture, queues his changes for it, and takes the browser’s Smart choice', async () => {
     test = await startTestBrain();

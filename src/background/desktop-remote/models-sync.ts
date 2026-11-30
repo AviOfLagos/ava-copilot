@@ -212,6 +212,8 @@ export interface ModelsSyncDeps {
   push: (request: ModelsPushRequest) => Promise<ModelsPushReply>;
   // Makes his change from the app (a role or a setting), the same as the Models page would
   apply: (change: ModelsChange, providers: Record<string, ProviderConfig>) => Promise<void>;
+  // His "use the key from Chrome" in the app: sends that provider's key to Ava Brain, for this change only
+  sendKey: (changeId: string, providerId: string) => Promise<void>;
   setSmart: (target: RoleTarget) => Promise<void>;
   getState: () => Promise<ModelsSyncState>;
   setState: (state: ModelsSyncState) => Promise<void>;
@@ -259,6 +261,16 @@ export class ModelsSync {
       lastBrainSetAt: reply.brain.setAt,
     };
     for (const queued of reply.changes) {
+      if (queued.change.kind === 'useKey') {
+        // Ava Brain drops the change once it has the answer; a send that failed is tried again next tick (Ava Brain
+        // drops it after 10 minutes), and never holds up his other changes
+        try {
+          await this.deps.sendKey(queued.id, queued.change.providerId);
+        } catch {
+          // Tried again next tick
+        }
+        continue;
+      }
       await this.deps.apply(queued.change, providers);
       next.ack.push(queued.id);
       this.dirty = true;

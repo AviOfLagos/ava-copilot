@@ -123,6 +123,17 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
     setChecking(false);
   };
 
+  // His click: the browser sends this provider's key to Ava Brain on its next round (Chrome must be open)
+  const takeBrowserKey = async (model: MirrorModel) => {
+    const ok = await act(
+      DESKTOP_MODELS_ROUTES.use,
+      { providerId: model.providerId, model: model.model, fromBrowser: true },
+      'Asked Chrome for the key. Ava switches as soon as Chrome sends it, in a few seconds while Chrome is open.',
+    );
+    if (ok) setKeyFor(null);
+  };
+  const waitingKey = reply.pending.some(item => item.change.kind === 'useKey');
+
   const use = async (model: MirrorModel, typed?: string) => {
     const ok = await act(
       DESKTOP_MODELS_ROUTES.use,
@@ -167,6 +178,11 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
       {check && !check.answering ? <div className="note note-error">{check.message}</div> : null}
       {stepNote ? <div className="note note-hold">{stepNote}</div> : null}
       <Section title="Ava on this Mac" hint="The model Ava Brain answers with when the browser is closed.">
+        {waitingKey ? (
+          <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
+        ) : reply.keyNote && Date.now() - reply.keyNote.at < 10 * 60_000 ? (
+          <div className={`note note-${reply.keyNote.ok ? 'ok' : 'error'}`}>{reply.keyNote.text}</div>
+        ) : null}
         <Row label={brainLine(reply.brain)} hint={check?.message}>
           <button type="button" className="ghost" disabled={!current || checking} onClick={() => void runCheck()}>
             {checking ? 'Checking…' : 'Check'}
@@ -237,6 +253,11 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
                           <button type="submit" className="primary" disabled={!key.trim()}>
                             Save
                           </button>
+                          {providerOf(model)?.hasKey ? (
+                            <button type="button" className="ghost" onClick={() => void takeBrowserKey(model)}>
+                              Use the key from Chrome
+                            </button>
+                          ) : null}
                           <button type="button" className="ghost" onClick={() => setKeyFor(null)}>
                             Cancel
                           </button>

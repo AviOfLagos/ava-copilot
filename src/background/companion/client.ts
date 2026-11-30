@@ -58,6 +58,7 @@ import {
   BRAIN_AGENT_ROUTES,
   MODELS_ROUTES,
   modelsPushReplySchema,
+  modelsKeyReplySchema,
   CONNECTIONS_ROUTES,
   connectionsPushReplySchema,
   WORKSPACES_ROUTES,
@@ -140,6 +141,7 @@ import type {
   WhatsAppSendFileRequest,
   WhatsAppVoiceRequest,
   ModelsPushRequest,
+  ModelsKeyRequest,
   ConnectionsPushRequest,
   WorkspacesPushRequest,
 } from '@src/shared/lib/protocol/companion';
@@ -927,6 +929,17 @@ export class CompanionClient {
       path: MODELS_ROUTES.push,
       body: request,
       schema: modelsPushReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** His "use the key from Chrome" in the app: one provider's key, only for that change. */
+  modelsKey(request: ModelsKeyRequest) {
+    return this.call({
+      method: 'POST',
+      path: MODELS_ROUTES.key,
+      body: request,
+      schema: modelsKeyReplySchema,
       timeoutMs: 8000,
     });
   }
