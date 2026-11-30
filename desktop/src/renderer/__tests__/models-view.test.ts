@@ -47,6 +47,7 @@ const reply = (over: Partial<DesktopModelsReply> = {}): DesktopModelsReply => ({
   receivedAt: 1000,
   pending: [],
   brain: { model: null, setAt: null, providerId: null, keySet: false, ready: false },
+  keyNote: null,
   ...over,
 });
 

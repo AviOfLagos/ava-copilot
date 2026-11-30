@@ -5,6 +5,7 @@ import {
   MIRROR_SETTINGS,
   MODELS_ROUTES,
   mirrorTargetSchema,
+  modelsKeyRequestSchema,
   modelsPushRequestSchema,
   MIRROR_ROLES,
 } from '@protocol';
@@ -168,7 +169,44 @@ export function modelsRoutes(deps: {
             }
           }
         }
-        return json({ ok: true, changes: deps.store.pending(), brain: brainState(), tookChoice });
+        return json({ ok: true, changes: deps.store.pending(deps.now()), brain: brainState(), tookChoice });
+      },
+    },
+    {
+      method: 'POST',
+      path: MODELS_ROUTES.key,
+      name: 'models.key',
+      auth: 'api',
+      rate: 'desktop',
+      maxBodyBytes: 4_000,
+      async handler({ body }) {
+        // Only the answer to his own click in the app: a key nobody asked for is refused, and never kept
+        const request = parse(modelsKeyRequestSchema, body);
+        const queued = deps.store.waiting(request.changeId, deps.now());
+        if (queued?.change.kind !== 'useKey') fail('not_found', 'No key was asked for.');
+        const { providerId, model: name } = queued.change;
+        deps.store.ack([queued.id]);
+        const provider = deps.store.mirror()?.mirror.providers.find(item => item.id === providerId);
+        const address = provider ? brainAddressFor(provider.type, provider.baseUrl) : null;
+        const note = (ok: boolean, text: string) => deps.store.setKeyNote({ at: deps.now(), ok, text });
+        if (!provider || !address) {
+          note(false, 'Chrome no longer has that provider.');
+          return json({ ok: true });
+        }
+        const key = request.key?.trim();
+        if (!key) {
+          note(false, request.problem?.trim() || `Chrome has no key saved for ${provider.name}.`);
+          return json({ ok: true });
+        }
+        try {
+          await deps.assistant.setModel({ provider: address.provider, baseUrl: address.baseUrl, model: name }, key);
+        } catch {
+          note(false, `Ava Brain could not keep the key for ${provider.name}.`);
+          return json({ ok: true });
+        }
+        deps.store.setChosenProvider(provider.id, deps.assistant.modelSetAt());
+        note(true, `Ava on this Mac uses ${name} now, with ${provider.name}'s key from Chrome.`);
+        return json({ ok: true });
       },
     },
     {
@@ -183,8 +221,9 @@ export function modelsRoutes(deps: {
           ok: true,
           mirror: kept?.mirror ?? null,
           receivedAt: kept?.receivedAt ?? null,
-          pending: deps.store.pending(),
+          pending: deps.store.pending(deps.now()),
           brain: { ...brainState(), keySet: deps.assistant.model().keySet, ready: deps.assistant.ready() },
+          keyNote: deps.store.keyNote(),
         });
       },
     },
@@ -232,6 +271,13 @@ export function modelsRoutes(deps: {
         const address = brainAddressFor(provider.type, provider.baseUrl);
         if (!address) fail('invalid', `Ava on this Mac cannot reach ${provider.name} yet. Choose another provider.`);
         const model = { provider: address.provider, baseUrl: address.baseUrl, model: request.model };
+        if (request.fromBrowser) {
+          if (provider.local) fail('invalid', `${provider.name} runs on this computer and needs no key.`);
+          if (!provider.hasKey) fail('invalid', `Chrome has no key saved for ${provider.name}. Type one here instead.`);
+          // The browser sends the key on its next round, to /v1/models/key, and only for this change
+          deps.store.queue({ kind: 'useKey', providerId: provider.id, model: request.model }, deps.now());
+          return json({ ok: true, waiting: true });
+        }
         const key = request.key?.trim() || null;
         const current = deps.assistant.model();
         const keptForIt =

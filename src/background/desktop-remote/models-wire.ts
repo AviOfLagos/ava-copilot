@@ -62,12 +62,25 @@ export const modelsSync = new ModelsSync({
       await modelSettingsStore.setRole(change.role, change.target);
       return;
     }
+    // A key is sent by sendKey, never applied here
+    if (change.kind === 'useKey') return;
     if (change.key === 'preferLocalLight') {
       await modelSettingsStore.updateSettings({ preferLocalLight: change.value });
       return;
     }
     const current = await modelSettingsStore.getSettings();
     await modelSettingsStore.updateSettings({ fallbackLocal: { ...current.fallbackLocal, enabled: change.value } });
+  },
+  sendKey: async (changeId, providerId) => {
+    // Decrypted only here, in the background, and sent only to Ava Brain on this computer for the change he made
+    const provider = await llmProviderStore.getProvider(providerId);
+    const key = provider?.apiKey?.trim();
+    const problem = !key
+      ? 'Chrome has no key saved for this provider.'
+      : key.length > 4000
+        ? 'The key saved in Chrome is too long to send. Paste it in the app.'
+        : null;
+    await companionClient.modelsKey(problem ? { changeId, problem } : { changeId, key });
   },
   setSmart: target => modelSettingsStore.setRole('smart', target),
   getState: async () => ({ ...DEFAULT_MODELS_SYNC_STATE, ...(await stateStorage.get()) }),

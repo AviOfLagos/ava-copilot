@@ -108,6 +108,7 @@ function harness(options: { smart?: RoleTarget | null; state?: Partial<ModelsSyn
     tookChoice: false,
   };
   const apply = vi.fn(async () => undefined);
+  const sendKey = vi.fn(async (_changeId: string, _providerId: string) => undefined);
   const setSmart = vi.fn(async (target: RoleTarget) => {
     smart = target;
   });
@@ -119,6 +120,7 @@ function harness(options: { smart?: RoleTarget | null; state?: Partial<ModelsSyn
       return reply;
     },
     apply,
+    sendKey,
     setSmart,
     getState: async () => state,
     setState: async next => {
@@ -130,6 +132,7 @@ function harness(options: { smart?: RoleTarget | null; state?: Partial<ModelsSyn
     sync,
     sent,
     apply,
+    sendKey,
     setSmart,
     state: () => state,
     setReply: (next: Partial<ModelsPushReply>) => (reply = { ...reply, ...next }),
@@ -163,6 +166,23 @@ describe('ModelsSync', () => {
     test.later(MIRROR_RESEND_MS);
     await test.sync.tick();
     expect(test.sent[2].mirror).not.toBeNull();
+  });
+
+  it('sends a provider’s key only for his "use the key from Chrome", and never applies it as a change', async () => {
+    const test = harness({ state: { lastSmart: 'openai:gpt-test', lastBrainSetAt: 7 } });
+    test.setReply({
+      changes: [
+        { id: 'c1', at: 1, change: { kind: 'useKey', providerId: 'openai', model: 'gpt-test' } },
+        { id: 'c2', at: 2, change: { kind: 'setting', key: 'preferLocalLight', value: false } },
+      ],
+      brain: { model: null, setAt: 7, providerId: null },
+    });
+    await test.sync.tick();
+    expect(test.sendKey).toHaveBeenCalledWith('c1', 'openai');
+    expect(test.apply).toHaveBeenCalledTimes(1);
+    expect(test.state().ack).toEqual(['c2']);
+    // No key ever goes in the picture or the push
+    expect(JSON.stringify(test.sent)).not.toContain('apiKey');
   });
 
   it('sends a changed Smart choice over the model it last saw', async () => {
