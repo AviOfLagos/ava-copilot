@@ -3030,3 +3030,123 @@ export const desktopWhatsAppRequestSchema = z.object({
   // Linking lets Ava write to him there: his second click
   confirmed: z.boolean().default(false),
 });
+
+// ── Meetings in the Ava window (docs/desktop-port.md §3, wave 2 "meetings") ──────────────────────────────────────────
+// His meeting notes from the browser, to read and search in the window. Recording stays in the browser: Ava Brain only
+// keeps finished meetings the paired extension sends on its tick (what changed, and every id when the set changed, so
+// a deleted meeting goes too), once he has imported his data (D7d), the same click that brought his knowledge base.
+export const BRAIN_MEETINGS_ROUTES = { changes: '/v1/meetings/changes' } as const;
+export const DESKTOP_MEETINGS_ROUTES = {
+  list: '/desktop/v1/meetings/list',
+  item: '/desktop/v1/meetings/item',
+} as const;
+// Meetings Ava Brain keeps (the newest), in one part, and the bytes of JSON in one part
+export const BRAIN_MEETINGS_MAX = 2000;
+export const BRAIN_MEETINGS_PART_MAX = 50;
+export const BRAIN_MEETINGS_PART_BYTES = 3_000_000;
+// A transcript longer than this is cut, and says so: the whole one stays in the browser
+export const BRAIN_MEETING_TRANSCRIPT_MAX = 120_000;
+const meetingLine = z.string().max(2000);
+const meetingLines = z.array(meetingLine).max(200);
+const meetingName = z.string().max(200);
+export const BRAIN_MEETING_ACTION_STATUSES = ['open', 'done', 'dropped'] as const;
+export const brainMeetingSchema = z.object({
+  id: z.string().min(1).max(200),
+  title: z.string().max(300),
+  platform: z.string().max(60),
+  url: z.string().max(2000),
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  status: z.enum(['done', 'failed']),
+  // Where the words came from: the tab's audio, or the call's captions
+  source: z.enum(['audio', 'captions']),
+  workspace: z.string().max(200).nullable(),
+  topic: z.string().max(500).nullable(),
+  // The note's lines (empty when no note was written, e.g. a failed one, which has `summary` so far)
+  tldr: meetingLines,
+  summary: z.string().max(4000),
+  decisions: meetingLines,
+  openQuestions: meetingLines,
+  participants: z.array(meetingName).max(200),
+  // The note's action items, with the task board's status when it is on the board
+  actions: z
+    .array(
+      z.object({
+        owner: meetingName,
+        task: meetingLine,
+        due: z.string().max(100).nullable(),
+        status: z.enum(BRAIN_MEETING_ACTION_STATUSES).nullable(),
+      }),
+    )
+    .max(200),
+  // Tasks he said on the call ("Ava, note a task for…"), with the board's status
+  callTasks: z
+    .array(
+      z.object({
+        owner: meetingName.nullable(),
+        said: meetingLine,
+        status: z.enum(BRAIN_MEETING_ACTION_STATUSES).nullable(),
+      }),
+    )
+    .max(200),
+  // What each person who gave an update said (follow-ups)
+  followUps: z
+    .array(
+      z.object({
+        name: meetingName,
+        did: meetingLines,
+        doing: meetingLines,
+        next: meetingLines,
+        by: z.string().max(100).nullable(),
+        blockers: meetingLines,
+      }),
+    )
+    .max(100),
+  error: z.string().max(500).nullable(),
+  transcript: z.string().max(BRAIN_MEETING_TRANSCRIPT_MAX),
+  // The whole transcript's length: more than `transcript` when it was cut
+  transcriptChars: z.number().int().nonnegative(),
+});
+export type BrainMeeting = z.infer<typeof brainMeetingSchema>;
+export const brainMeetingsChangesRequestSchema = z.object({
+  meetings: z.array(brainMeetingSchema).max(BRAIN_MEETINGS_PART_MAX),
+  // Every meeting id the extension sends (its newest BRAIN_MEETINGS_MAX finished): one not listed is gone.
+  // null: the ids did not change since they were last sent.
+  keep: z.array(z.string().min(1).max(200)).max(BRAIN_MEETINGS_MAX).nullable(),
+});
+export type BrainMeetingsChangesRequest = z.infer<typeof brainMeetingsChangesRequestSchema>;
+export const brainMeetingsChangesReplySchema = z.object({
+  ok: z.literal(true),
+  // Whether he imported his data: before that Ava Brain keeps no meeting, and the extension sends none
+  imported: z.boolean(),
+  count: z.number().int(),
+});
+export type BrainMeetingsChangesReply = z.infer<typeof brainMeetingsChangesReplySchema>;
+
+export const desktopMeetingsListRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const desktopMeetingEntrySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  platform: z.string(),
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  status: z.enum(['done', 'failed']),
+  workspace: z.string().nullable(),
+  // The first line of the note, or where the search found its words
+  snippet: z.string(),
+  actions: z.number().int(),
+});
+export type DesktopMeetingEntry = z.infer<typeof desktopMeetingEntrySchema>;
+export const desktopMeetingsListReplySchema = z.object({
+  ok: z.literal(true),
+  imported: z.boolean(),
+  // When the extension last sent its meetings (null: never), and whether it does so lately
+  receivedAt: z.number().nullable(),
+  live: z.boolean(),
+  total: z.number().int(),
+  matched: z.number().int(),
+  meetings: z.array(desktopMeetingEntrySchema),
+});
+export type DesktopMeetingsListReply = z.infer<typeof desktopMeetingsListReplySchema>;
+export const desktopMeetingItemRequestSchema = z.object({ id: z.string().min(1).max(200) });
+export const desktopMeetingItemReplySchema = z.object({ ok: z.literal(true), meeting: brainMeetingSchema });

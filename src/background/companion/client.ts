@@ -65,6 +65,8 @@ import {
   SETTINGS_ROUTES,
   settingsSyncReplySchema,
   BRAIN_DATA_SYNC_ROUTES,
+  BRAIN_MEETINGS_ROUTES,
+  brainMeetingsChangesReplySchema,
   brainDataChangesReplySchema,
   brainDataEditsReplySchema,
   brainDataImportReplySchema,
@@ -90,6 +92,7 @@ import type {
   BrowserDoneRequest,
   BrainAgent,
   BrainDataChangesRequest,
+  BrainMeetingsChangesRequest,
   BrainDataEditsRequest,
   BrainDataImportRequest,
   SettingsSyncRequest,
@@ -938,6 +941,18 @@ export class CompanionClient {
       path: BRAIN_DATA_SYNC_ROUTES.changes,
       body: change,
       schema: brainDataChangesReplySchema,
+      idempotent: true,
+      timeoutMs: 30_000,
+    });
+  }
+
+  /** His finished meetings that changed, for the Ava window (desktop-port, meetings). Safe to send again. */
+  meetingsChanges(change: BrainMeetingsChangesRequest) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_MEETINGS_ROUTES.changes,
+      body: change,
+      schema: brainMeetingsChangesReplySchema,
       idempotent: true,
       timeoutMs: 30_000,
     });
