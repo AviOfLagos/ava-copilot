@@ -10,6 +10,7 @@ import type { ChatLine, ChatState } from './chat';
 import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
+import { Ready } from './Ready';
 import { Settings } from './Settings';
 import { Updates } from './Updates';
 import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
@@ -127,6 +128,13 @@ export function App() {
   const [keys, setKeys] = useState<KeysView | null>(null);
   const [now, setNow] = useState(Date.now());
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
+  // First open: the window starts on "Get Ava ready" until he is past it (docs/desktop-app.md §7.11)
+  const [firstRun, setFirstRun] = useState(false);
+  useEffect(() => void window.ava.ready().then(view => setFirstRun(view.firstRun)), []);
+  const toModel = () => {
+    setTab('settings');
+    requestAnimationFrame(() => document.getElementById('model-title')?.scrollIntoView({ block: 'start' }));
+  };
   const setTab = useCallback((view: View) => {
     setTabState(view);
     setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
@@ -313,6 +321,9 @@ export function App() {
               <h2>Look</h2>
               <LookMenu settings={settings} onChange={changeLook} />
             </section>
+            <section className="card look-card">
+              <Ready brain={brain} first={false} onSettings={toModel} />
+            </section>
             <Settings status={model} onChanged={readModel} />
             <section className="card look-card">
               <Updates />
@@ -333,7 +344,14 @@ export function App() {
               <item.Component active={item.id === tab} go={setTab} ask={ask} />
             </div>
           ))}
-        <main className="chat" aria-live="polite" hidden={tab !== 'chat'}>
+        {firstRun && tab === 'chat' ? (
+          <div className="settings-view">
+            <section className="card look-card">
+              <Ready brain={brain} first onDone={() => setFirstRun(false)} onSettings={toModel} />
+            </section>
+          </div>
+        ) : null}
+        <main className="chat" aria-live="polite" hidden={tab !== 'chat' || firstRun}>
           {chat.lines.length === 0 ? (
             <div className="empty">
               <h1>What can I do for you?</h1>
@@ -354,7 +372,7 @@ export function App() {
           <div ref={bottom} />
         </main>
 
-        <footer className="composer" hidden={tab !== 'chat'}>
+        <footer className="composer" hidden={tab !== 'chat' || firstRun}>
           {browserClosed ? (
             <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
           ) : null}

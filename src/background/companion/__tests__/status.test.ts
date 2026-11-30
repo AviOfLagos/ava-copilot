@@ -87,3 +87,19 @@ describe('refreshStatus', () => {
     expect(status).toMatchObject({ state: 'error' });
   });
 });
+
+describe('with no Ava app on the Mac', () => {
+  beforeEach(async () => {
+    stub.local.clear();
+    await brainSettingsStore.set({ ...DEFAULT_BRAIN_SETTINGS });
+  });
+
+  it('leaves the extension as it is: unpaired, asking nothing of Ava Brain', async () => {
+    const health = vi.fn(async () => {
+      throw new Error('should not be called');
+    });
+    expect((await refreshStatus({ health } as unknown as CompanionClient)).state).toBe('unpaired');
+    expect(health).not.toHaveBeenCalled();
+    expect(await brainSettingsStore.getSettings()).toMatchObject({ paired: false });
+  });
+});

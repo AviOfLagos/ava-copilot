@@ -30,8 +30,11 @@ import { ITEM_TITLES, itemLine, useSetupState } from './useSetupState';
 
 type Api = Pick<PanelApi, 'request'>;
 
-// The command that installs Ava Brain from the repo (companion/README.md)
-export const BRAIN_INSTALL_COMMAND = 'cd <ava-copilot>/companion && pnpm install && sh scripts/install-launchagent.sh';
+// Ava Brain comes inside the Ava app for Mac (docs/desktop-app.md §7.11), which opens on its ava:// link. The extension
+// does not need the app: without it, Ava Brain installs from a fresh copy of the repository, as the command says
+export const OPEN_AVA_URL = 'ava://open';
+export const BRAIN_INSTALL_COMMAND =
+  'git clone https://github.com/AviOfLagos/ava-copilot.git && cd ava-copilot/companion && corepack enable && pnpm install && sh scripts/install-launchagent.sh';
 
 const openTab = (url: string) => void chrome.tabs.create({ url }).catch(() => {});
 
@@ -180,9 +183,11 @@ function ItemActions({ item, state, api, name, recheck }: RowProps) {
       break;
     case 'brain_unreachable':
     case 'brain_offline':
+      // Opening Ava starts Ava Brain, and the extension then pairs by itself (background/companion/status.ts)
+      button('openava', t('setup_action_openAva'), async () => openTab(OPEN_AVA_URL), 'default');
       extra = (
         <div className="basis-full">
-          <p className="text-muted-foreground text-[11.5px]">{t('setup_hint_brainInstall')}</p>
+          <p className="text-muted-foreground text-[11.5px]">{t('setup_hint_brainOpen')}</p>
           <CopyCommand command={BRAIN_INSTALL_COMMAND} />
         </div>
       );

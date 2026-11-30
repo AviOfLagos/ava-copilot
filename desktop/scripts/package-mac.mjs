@@ -1,5 +1,6 @@
 // Makes a local Ava.app from the built app (pnpm build) and the Electron already in node_modules: no packager, no
-// download. It copies Electron.app, renames it and its helpers to Ava, puts dist/ in Contents/Resources/app, gives it
+// download. It copies Electron.app, renames it and its helpers to Ava, puts dist/ in Contents/Resources/app and Ava
+// Brain in Contents/Resources/brain (docs/desktop-app.md §7.11: built here, run by the app with its own Node), gives it
 // the Ava icon and signs it (scripts/signing.mjs: a Developer ID certificate, else the self-signed "Ava Local Signing"
 // from `pnpm signing:setup`, else ad hoc). With a Developer ID and AVA_NOTARY_PROFILE (a notarytool profile in the
 // Keychain), it is also notarised and stapled. `--install` puts it in /Applications, replacing only an Ava.app this
@@ -97,6 +98,60 @@ writeFileSync(
   `${JSON.stringify({ name: pkg.name, productName: NAME, version: pkg.version, main: pkg.main, private: true }, null, 2)}\n`,
 );
 
+// 4b. Ava Brain, built from companion/ and carried inside the app: nothing to install apart, no Node needed on the Mac
+const companion = join(repo, 'companion');
+if (!existsSync(join(companion, 'node_modules/eve/bin/eve.js'))) {
+  console.error('Ava Brain’s packages are not installed: run pnpm install in companion/ first.');
+  process.exit(1);
+}
+const node = (args, cwd = companion) =>
+  execFileSync(process.execPath, args, {
+    cwd,
+    stdio: ['ignore', 'pipe', 'inherit'],
+    // eve reports usage to Vercel unless told not to
+    env: { ...process.env, EVE_TELEMETRY_DISABLED: '1' },
+  });
+node(['scripts/build.mjs']);
+node(['node_modules/eve/bin/eve.js', 'build', '--skip-sandbox-prewarm']);
+// Its packages for running only, in a flat node_modules with no links out of the app, from the same lockfile
+const stage = join(out, 'brain-stage');
+mkdirSync(stage, { recursive: true });
+for (const file of ['package.json', 'pnpm-lock.yaml', '.npmrc']) cpSync(join(companion, file), join(stage, file));
+execFileSync(
+  'pnpm',
+  ['install', '--prod', '--frozen-lockfile', '--prefer-offline', '--ignore-scripts', '--config.node-linker=hoisted'],
+  { cwd: stage, stdio: ['ignore', 'ignore', 'inherit'] },
+);
+const brainDir = join(resources, 'brain');
+mkdirSync(brainDir, { recursive: true });
+cpSync(join(companion, 'package.json'), join(brainDir, 'package.json'));
+// dist: Ava Brain; agent and .output: the eve agent, its source and its build (eve start reads both); sandbox: the
+// Dockerfile of the sandbox image
+for (const dir of ['dist', 'agent', '.output', 'sandbox']) {
+  cpSync(join(companion, dir), join(brainDir, dir), { recursive: true });
+}
+cpSync(join(stage, 'node_modules'), join(brainDir, 'node_modules'), { recursive: true, verbatimSymlinks: true });
+// The command shims name the staging folder; Ava runs eve's own script instead
+rmSync(join(brainDir, 'node_modules/.bin'), { recursive: true, force: true });
+rmSync(stage, { recursive: true, force: true });
+
+// 4c. What macOS shows when it asks for him, in Ava's name (Ava Brain runs as Ava's child), and the ava:// link
+plist(info, 'NSMicrophoneUsageDescription', 'Ava listens when you talk to it.');
+plist(info, 'NSCalendarsUsageDescription', 'Ava reads your calendar to know your meetings. It never changes it.');
+plist(
+  info,
+  'NSCalendarsFullAccessUsageDescription',
+  'Ava reads your calendar to know your meetings. It never changes it.',
+);
+plist(info, 'NSDocumentsFolderUsageDescription', 'Ava keeps the files it makes for you in Documents › Ava.');
+run('/usr/bin/plutil', [
+  '-replace',
+  'CFBundleURLTypes',
+  '-json',
+  JSON.stringify([{ CFBundleURLName: BUNDLE_ID, CFBundleURLSchemes: ['ava'] }]),
+  info,
+]);
+
 // 5. The icon, from the extension's (sips scales it; iconutil wants the full set)
 const iconset = join(out, `${NAME}.iconset`);
 mkdirSync(iconset);
@@ -121,6 +176,19 @@ rmSync(iconset, { recursive: true, force: true });
 // 6. Signed: Apple Silicon runs nothing unsigned, and the renamed files broke Electron's own signature
 const identity = chooseIdentity();
 const developerId = identity.kind === 'developer-id' || identity.name.startsWith('Developer ID Application:');
+// Ava Brain's native modules sit under Resources, where --deep does not reach: each is signed first, the same way, so
+// a Developer ID build notarises and the hardened runtime loads them
+const signArgs = [
+  '--force',
+  '--sign',
+  identity.sign,
+  ...(process.env.AVA_SIGN_KEYCHAIN ? ['--keychain', process.env.AVA_SIGN_KEYCHAIN] : []),
+  ...(developerId ? ['--options', 'runtime', '--timestamp'] : []),
+];
+const natives = run('/usr/bin/find', [brainDir, '-type', 'f', '(', '-name', '*.node', '-o', '-name', '*.dylib', ')'])
+  .split('\n')
+  .filter(Boolean);
+for (const file of natives) run('/usr/bin/codesign', [...signArgs, file]);
 run('/usr/bin/codesign', [
   '--force',
   '--deep',

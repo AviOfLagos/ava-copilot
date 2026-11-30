@@ -862,3 +862,20 @@ button.link {
   text-align: center;
   color: var(--color-muted-foreground);
 }
+
+/* Get Ava ready (docs/desktop-app.md §7.11) */
+.ready h3 {
+  margin: 16px 0 4px;
+  font-size: 14px;
+}
+.ready .ready-mark {
+  width: 1.2em;
+  text-align: center;
+  color: var(--color-muted-foreground);
+}
+.ready li[data-state='done'] .ready-mark {
+  color: rgb(var(--primary-rgb));
+}
+.ready .actions {
+  margin-top: 16px;
+}

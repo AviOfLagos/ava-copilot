@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALENDAR_LIMITS, CALENDAR_ROUTES, meetingLinkIn } from '@protocol';
+import { CALENDAR_LIMITS, CALENDAR_ROUTES, DESKTOP_CALENDAR_ROUTES, meetingLinkIn } from '@protocol';
 import { MacCalendarReader, OSASCRIPT, parseCalendarOutput, programName } from '../calendar/macos';
 import { memoryLogger } from '../log';
 import { dockerUp, fakeRunner, startTestBrain, tempDir } from './helpers';
@@ -244,6 +244,13 @@ describe('Calendar routes', () => {
         body: JSON.stringify({ from: 0, to: HOUR * 24 * 40 }),
       });
       expect(tooLong.status).toBe(400);
+
+      // The app's window sees whether access is given, with its own token, and never the events
+      const desktop = (path: string) =>
+        brain.api(path, { method: 'POST', origin: null, token: brain.brain.desktopToken, body: '{}' });
+      expect(await (await desktop(DESKTOP_CALENDAR_ROUTES.status)).json()).toMatchObject({ access: 'granted' });
+      expect((await desktop(CALENDAR_ROUTES.events)).status).not.toBe(200);
+      expect((await brain.api(DESKTOP_CALENDAR_ROUTES.status)).status).not.toBe(200);
     } finally {
       await brain.stop();
     }

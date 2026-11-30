@@ -149,6 +149,27 @@ export function modelsRoutes(deps: {
       const address = brainAddressFor(provider.type, provider.baseUrl);
       return address?.provider === model.provider && address.baseUrl === model.baseUrl;
     });
+  // Ava on the Mac with no model yet takes the browser's main cloud model, with the key Chrome keeps for it (as
+  // his "Use the key from Chrome" click does, docs/desktop-app.md §7.11). Once per model while Ava Brain runs: a key
+  // Chrome cannot give is not asked for again and again, and a model that works is never replaced.
+  const offered = new Set<string>();
+  const offerBrowserModel = () => {
+    // Only while no model was ever set here: his own choice, "forget the model" included, is never undone
+    if (deps.assistant.ready() || deps.assistant.modelSetAt() !== null) return;
+    const mirror = deps.store.mirror()?.mirror;
+    if (!mirror || deps.store.pending(deps.now()).some(item => item.change.kind === 'useKey')) return;
+    for (const role of ['smart', 'fast'] as const) {
+      const using = mirror.roles.find(item => item.role === role)?.using;
+      const provider = using ? mirror.providers.find(item => item.id === using.providerId) : undefined;
+      if (!using || !provider || provider.local || !provider.hasKey || provider.health?.status === 'error') continue;
+      if (!brainAddressFor(provider.type, provider.baseUrl)) continue;
+      const id = `${provider.id}:${using.model}`;
+      if (offered.has(id)) continue;
+      offered.add(id);
+      deps.store.queue({ kind: 'useKey', providerId: provider.id, model: using.model }, deps.now());
+      return;
+    }
+  };
   return [
     {
       method: 'POST',
@@ -187,6 +208,7 @@ export function modelsRoutes(deps: {
             }
           }
         }
+        offerBrowserModel();
         return json({ ok: true, changes: deps.store.pending(deps.now()), brain: brainState(), tookChoice });
       },
     },
