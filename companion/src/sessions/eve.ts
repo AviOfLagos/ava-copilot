@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
 import { chmod } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -42,6 +42,9 @@ export interface SessionEngine {
 
 export interface EveEngineOptions {
   packageDir: string;
+  // Where eve runs and keeps its store (.eve), when not packageDir: inside Ava.app the package is signed and read-only
+  // (docs/desktop-app.md §7.11), so eve works in Ava Brain's data folder, with a copy of the agent it runs
+  workDir?: string;
   log: Logger;
   internalUrl: () => string;
   internalSecret: string;
@@ -50,6 +53,34 @@ export interface EveEngineOptions {
 }
 
 const START_TIMEOUT_MS = 60_000;
+// What eve reads from its project. eve does not follow links for the agent, its build or the package file, so those are
+// copied (about 10 MB) at each start; the packages are linked
+const PROJECT_COPIED = ['agent', '.output', 'package.json'];
+const PROJECT_LINKED = ['node_modules'];
+
+/** A folder eve can write in, made from the read-only package: copies of what it reads, a link to its packages. */
+export function prepareEveProject(packageDir: string, workDir: string): void {
+  mkdirSync(workDir, { recursive: true, mode: 0o700 });
+  for (const part of PROJECT_COPIED) {
+    const from = join(packageDir, part);
+    const to = join(workDir, part);
+    rmSync(to, { recursive: true, force: true });
+    if (existsSync(from)) cpSync(from, to, { recursive: true });
+  }
+  for (const part of PROJECT_LINKED) {
+    const target = join(packageDir, part);
+    const link = join(workDir, part);
+    let current: string | null = null;
+    try {
+      current = lstatSync(link).isSymbolicLink() ? readlinkSync(link) : 'not a link';
+    } catch {
+      current = null;
+    }
+    if (current === target) continue;
+    if (current !== null) rmSync(link, { recursive: true, force: true });
+    if (existsSync(target)) symlinkSync(target, link);
+  }
+}
 const MAX_RESTARTS = 5;
 const RESTART_WINDOW_MS = 10 * 60_000;
 
@@ -96,11 +127,13 @@ export class EveEngine implements SessionEngine {
       };
       return;
     }
+    const cwd = this.options.workDir ?? this.options.packageDir;
+    if (this.options.workDir) prepareEveProject(this.options.packageDir, this.options.workDir);
     this.current = { kind: 'eve', state: 'starting', message: null };
     const port = await freePort();
     const spawnEve = this.options.spawnEve ?? spawn;
     const child = spawnEve(process.execPath, [bin, 'start', '--host', '127.0.0.1', '--port', String(port)], {
-      cwd: this.options.packageDir,
+      cwd,
       env: {
         ...hostToolEnv(),
         ...(process.env.ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
@@ -145,8 +178,8 @@ export class EveEngine implements SessionEngine {
       if (up) {
         this.base = base;
         this.current = { kind: 'eve', state: 'ready', message: null };
-        await chmod(join(this.options.packageDir, '.eve'), 0o700).catch(() => {});
-        await chmod(join(this.options.packageDir, '.eve', '.workflow-data'), 0o700).catch(() => {});
+        await chmod(join(cwd, '.eve'), 0o700).catch(() => {});
+        await chmod(join(cwd, '.eve', '.workflow-data'), 0o700).catch(() => {});
         this.options.log.info('eve ready');
         return;
       }

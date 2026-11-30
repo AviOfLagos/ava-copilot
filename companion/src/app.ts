@@ -154,6 +154,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     deps.engine === undefined
       ? new EveEngine({
           packageDir: config.packageDir,
+          // Inside an app bundle the package is signed and read-only: eve works in the data folder
+          workDir: /\.app\//.test(config.packageDir) ? join(config.dataDir, 'eve') : undefined,
           log,
           internalUrl: () => `${server.selfOrigin}/internal`,
           internalSecret,

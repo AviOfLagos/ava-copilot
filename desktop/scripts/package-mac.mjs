@@ -176,6 +176,19 @@ rmSync(iconset, { recursive: true, force: true });
 // 6. Signed: Apple Silicon runs nothing unsigned, and the renamed files broke Electron's own signature
 const identity = chooseIdentity();
 const developerId = identity.kind === 'developer-id' || identity.name.startsWith('Developer ID Application:');
+// Ava Brain's native modules sit under Resources, where --deep does not reach: each is signed first, the same way, so
+// a Developer ID build notarises and the hardened runtime loads them
+const signArgs = [
+  '--force',
+  '--sign',
+  identity.sign,
+  ...(process.env.AVA_SIGN_KEYCHAIN ? ['--keychain', process.env.AVA_SIGN_KEYCHAIN] : []),
+  ...(developerId ? ['--options', 'runtime', '--timestamp'] : []),
+];
+const natives = run('/usr/bin/find', [brainDir, '-type', 'f', '(', '-name', '*.node', '-o', '-name', '*.dylib', ')'])
+  .split('\n')
+  .filter(Boolean);
+for (const file of natives) run('/usr/bin/codesign', [...signArgs, file]);
 run('/usr/bin/codesign', [
   '--force',
   '--deep',

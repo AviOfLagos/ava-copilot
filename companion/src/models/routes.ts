@@ -149,12 +149,13 @@ export function modelsRoutes(deps: {
       const address = brainAddressFor(provider.type, provider.baseUrl);
       return address?.provider === model.provider && address.baseUrl === model.baseUrl;
     });
-  // Ava on the Mac with no model it can use takes the browser's main cloud model, with the key Chrome keeps for it (as
+  // Ava on the Mac with no model yet takes the browser's main cloud model, with the key Chrome keeps for it (as
   // his "Use the key from Chrome" click does, docs/desktop-app.md §7.11). Once per model while Ava Brain runs: a key
   // Chrome cannot give is not asked for again and again, and a model that works is never replaced.
   const offered = new Set<string>();
   const offerBrowserModel = () => {
-    if (deps.assistant.ready()) return;
+    // Only while no model was ever set here: his own choice, "forget the model" included, is never undone
+    if (deps.assistant.ready() || deps.assistant.modelSetAt() !== null) return;
     const mirror = deps.store.mirror()?.mirror;
     if (!mirror || deps.store.pending(deps.now()).some(item => item.change.kind === 'useKey')) return;
     for (const role of ['smart', 'fast'] as const) {

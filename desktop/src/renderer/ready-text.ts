@@ -108,7 +108,7 @@ export function readyRows({ brain, microphone, calendar }: ReadyInput): ReadyRow
           id: 'extension',
           title: 'Chrome',
           state: 'todo',
-          line: 'In Chrome, open Ava Copilot and click “Pair with Ava Brain on this Mac” once. After that it reconnects by itself.',
+          line: 'In Chrome, open Ava Copilot and click “Pair with Ava Brain on this Mac” once. It stays connected after that.',
           askable: false,
         },
   );

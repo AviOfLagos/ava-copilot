@@ -142,7 +142,7 @@ describe('Models routes', () => {
     await sendKey({ changeId: first.changes[0].id, problem: 'Chrome has no key saved for this provider.' });
     expect((await push({ mirror: mirror(), ack: [] })).changes).toEqual([]);
 
-    // A model that works is never replaced
+    // A model chosen here is never replaced, nor one he chose to forget
     await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'ollama', model: 'llama-test' });
     const other = mirror({
       roles: [{ ...mirror().roles[0], using: { providerId: 'openai', model: 'gpt-other' } }],

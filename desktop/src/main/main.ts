@@ -300,15 +300,21 @@ function registerIpc(): void {
   });
   // Get Ava ready (§7.11). Making the folders is what asks macOS for Documents and Movies, while the screen is open
   const readyFile = () => join(app.getPath('userData'), READY_FILE);
-  const readyView = async (): Promise<ReadyView> => ({
-    firstRun: !seenReady(await readFile(readyFile(), 'utf8').catch(() => null)),
-    folders: await makeFolders(
-      avaFolders(homedir(), process.env),
-      async (path, mode) => void (await mkdir(path, { recursive: true, mode })),
-      async path => (await stat(path).catch(() => null))?.isDirectory() ?? false,
-    ),
-    microphone: systemPreferences.getMediaAccessStatus('microphone'),
-  });
+  // Folders are made on first run and on Done only: one he removed later is not made again behind his back
+  const readyView = async (make = false): Promise<ReadyView> => {
+    const firstRun = !seenReady(await readFile(readyFile(), 'utf8').catch(() => null));
+    return {
+      firstRun,
+      folders: await makeFolders(
+        avaFolders(homedir(), process.env),
+        async (path, mode) => {
+          if (make || firstRun) await mkdir(path, { recursive: true, mode });
+        },
+        async path => (await stat(path).catch(() => null))?.isDirectory() ?? false,
+      ),
+      microphone: systemPreferences.getMediaAccessStatus('microphone'),
+    };
+  };
   ipcMain.handle(IPC.ready, () => readyView());
   ipcMain.handle(IPC.readyMicrophone, async () => {
     await systemPreferences.askForMediaAccess('microphone').catch(() => false);
@@ -319,8 +325,9 @@ function registerIpc(): void {
     if (folder) await shell.openPath(folder.path);
   });
   ipcMain.handle(IPC.readyDone, async () => {
+    const view = await readyView(true);
     await writeFile(readyFile(), JSON.stringify({ seen: true, at: Date.now() }), { mode: 0o600 });
-    return readyView();
+    return { ...view, firstRun: false };
   });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
 }

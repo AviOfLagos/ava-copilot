@@ -368,8 +368,13 @@ The plan:
    - eve starts from `process.execPath` too, so it uses the same Node.
    - macOS sees one app. Its permissions (Calendar, microphone) belong to Ava.
    - Data stays where it was (`~/Library/Application Support/Avi Brain`), so pairing, WhatsApp and settings carry on.
+   - The app is signed and read-only, so eve runs in `<data>/eve` and keeps its store there. At each start it gets a
+     fresh copy of the agent and its build (eve does not follow links for those), plus a link to the packages.
+   - Ava Brain's native modules are signed one by one before the app, so a Developer ID build notarises. They are
+     built for the Mac that packages the app (Apple silicon here).
    - An existing LaunchAgent is still stopped and put aside the first time, as in §7.7. The app then runs the copy
-     inside itself, not the repository's. "Give Ava Brain back to the LaunchAgent" stays for anyone who wants that.
+     inside itself, not the repository's. "Give Ava Brain back to the LaunchAgent" stays for anyone who wants that,
+     and a Mac where he chose it keeps the LaunchAgent's Ava Brain until he picks "Run Ava Brain in the app".
 2. **Folders made for him.** On first open Ava makes and shows its folders. None needs choosing:
    - Ava's data: `~/Library/Application Support/Avi Brain`, private (0700).
    - Ava's files: `~/Documents/Ava`, for what Ava saves for him.
@@ -387,26 +392,21 @@ The plan:
    - Chrome extension: connected, or how to get it.
 
    "Allow everything" asks macOS for each permission in turn. Every prompt is macOS's own, so his clicks stay his.
-4. **The extension connects with one click, then by itself.**
-   - The first time, "Pair with Ava Brain on this Mac" in the extension's setup list pairs it without a code. Ava
-     Brain only allows this for Ava's own extension.
-   - That first pairing stays a click because something else could listen on Ava Brain's port and pretend to be it.
-     A paired Ava Brain can ask Chrome for a key (step 5), so that must not happen with nobody choosing.
-   - After that, a rejected token (Ava Brain was reset) or a lost pairing pairs again by itself, but only with the
-     same Ava Brain (its `companionId`). Another one waits for his click. It never pairs again after he unpaired by
-     hand.
+4. **The extension stays as it is.** Pairing is still his click ("Pair with Ava Brain on this Mac", no code). Pairing
+   by itself was tried and dropped. Something else could listen on Ava Brain's port and pretend to be it, a paired
+   Ava Brain can ask Chrome for a key (step 5), and two browsers would keep taking the pairing from each other.
    - If Ava Brain does not answer, the setup list offers "Open Ava", which opens `ava://open` (Ava.app registers the
      scheme). Beside it is a Terminal command that works from scratch for a Mac without the app: a fresh clone, then
      `install-launchagent.sh`. The old command named a `<ava-copilot>` folder that does not exist.
-5. **A model that works, chosen for him.** When Ava on the Mac has no model it can use, and the extension's main
-   model is a cloud model whose key Chrome keeps, Ava Brain asks for that key once and uses it. This is #252's "Use
-   the key from Chrome", done for him. It is tried once per model, says in Settings what it did, and never replaces a
-   model that works.
+5. **A model that works, chosen for him.** When no model was ever set on the Mac, and the extension's main model is a
+   cloud model whose key Chrome keeps, Ava Brain asks the paired extension for that key once and uses it. This is
+   #252's "Use the key from Chrome", done for him. It is tried once per model and says in Settings what it did. It
+   never replaces a model he chose, nor undoes "forget the model".
 
 Not in this step:
 
-- The extension taking settings and connections from an installed Ava.app, and connections handled in the app. Next
-  step: the extension keeps its own either way.
+- The extension taking settings and connections from an installed Ava.app, and connections handled in the app. That
+  is the next step, and the extension keeps its own either way.
 
 - The website's install steps (`site/`). Changing the site deploys it, so that waits for his OK.
 - `ava-brain keys install`. It writes the Node path into the masker, and Ava's binary is not a plain `node`.

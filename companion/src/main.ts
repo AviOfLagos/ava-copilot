@@ -33,7 +33,7 @@ async function main(): Promise<void> {
       const status = await brain.pairing.status();
       if (!status.paired) {
         process.stdout.write(
-          'Not paired yet. Open Chrome with Ava Copilot: it pairs by itself (or run `ava-brain pair` for a code).\n',
+          'Not paired yet. In Ava Copilot, choose Pair with Ava Brain on this Mac (or run `ava-brain pair` for a code).\n',
         );
       }
       const stop = async () => {
