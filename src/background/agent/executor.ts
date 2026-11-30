@@ -235,6 +235,8 @@ export class Executor {
 
   addFollowUpTask(task: string, media?: TaskImages | null): void {
     this.tasks.push(task);
+    // The last turn's page state must go before the new task is added, or the next step removes the task instead
+    this.context.dropStaleStateMessage();
     this.context.messageManager.addNewTask(task, media);
 
     // need to reset previous action results that are not included in memory

@@ -5,7 +5,7 @@ import {
   desktopModelsReplySchema,
 } from '@protocol';
 import type { DesktopModelsCheckReply, DesktopModelsReply, MirrorModel, MirrorRole, ModelsMirror } from '@protocol';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { callView, Page, Row, Section, Status, Toggle, useView } from '../ui';
 import type { ViewProps } from '../registry';
@@ -107,13 +107,19 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [key, setKey] = useState('');
 
+  // Each check's number: an answer about a model that has since changed is dropped
+  const checkTicket = useRef(0);
   const runCheck = async () => {
+    const ticket = ++checkTicket.current;
     setChecking(true);
+    let result: DesktopModelsCheckReply;
     try {
-      setCheck(await callView(DESKTOP_MODELS_ROUTES.check, {}, desktopModelsCheckReplySchema));
+      result = await callView(DESKTOP_MODELS_ROUTES.check, {}, desktopModelsCheckReplySchema);
     } catch (error) {
-      setCheck({ ok: true, answering: false, models: 0, message: (error as Error).message });
+      result = { ok: true, answering: false, models: 0, message: (error as Error).message };
     }
+    if (ticket !== checkTicket.current) return;
+    setCheck(result);
     setChecking(false);
   };
 
@@ -141,6 +147,15 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
   };
 
   const current = reply.brain.model;
+  // Checked once when the view opens and when Ava's model changes: a model that is not there shows at once
+  useEffect(() => {
+    setCheck(null);
+    checkTicket.current += 1;
+    setChecking(false);
+    if (current) void runCheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current?.baseUrl, current?.model]);
+  const stepNote = outOfStep(reply);
   const providerOf = (model: MirrorModel) => mirror?.providers.find(item => item.id === model.providerId);
   const isCurrent = (model: MirrorModel) => {
     const provider = providerOf(model);
@@ -160,13 +175,15 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
 
   return (
     <>
+      {check && !check.answering ? <div className="note note-error">{check.message}</div> : null}
+      {stepNote ? <div className="note note-hold">{stepNote}</div> : null}
       <Section title="Ava on this Mac" hint="The model Ava Brain answers with when the browser is closed.">
         {waitingKey ? (
           <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
         ) : reply.keyNote && Date.now() - reply.keyNote.at < 10 * 60_000 ? (
           <div className={`note note-${reply.keyNote.ok ? 'ok' : 'error'}`}>{reply.keyNote.text}</div>
         ) : null}
-        <Row label={brainLine(reply.brain)} hint={check ? check.message : (outOfStep(reply) ?? undefined)}>
+        <Row label={brainLine(reply.brain)} hint={check?.message}>
           <button type="button" className="ghost" disabled={!current || checking} onClick={() => void runCheck()}>
             {checking ? 'Checking…' : 'Check'}
           </button>

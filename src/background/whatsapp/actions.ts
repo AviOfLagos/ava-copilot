@@ -7,7 +7,8 @@ import { ActionResult } from '../agent/types';
 import type { AgentContext } from '../agent/types';
 import { reviewAction, verifyCommit } from '../gate/review';
 import { registerAgentAction } from '../registry';
-import { openChatByName, readOpenChat, readUnreadChats, typeInComposer } from './page';
+import { openChatByName, readChatBack, readOpenChat, readUnreadChats, typeInComposer } from './page';
+import type { WaReadBack } from './page';
 import { whatsappSelectors } from './selectors';
 import { findWhatsappTab, probeTab, runInTab } from './tab';
 import { threadStore } from '@extension/storage';
@@ -34,12 +35,29 @@ export const whatsappUnreadSchema = {
   schema: z.object({ intent }),
 } satisfies ActionSchema;
 
+// Reading back: at most this many messages, and this long scrolling
+const READ_BACK_MAX = 300;
+const READ_BACK_MS = 30_000;
+
+// An empty chat name means the chat open in the tab now
+const chatName = z
+  .string()
+  .default('')
+  .describe('the chat name exactly as WhatsApp shows it; empty for the chat open now');
+
 export const whatsappReadChatSchema = {
   name: 'whatsapp_read_chat',
-  description: 'Open one WhatsApp Web chat by its name and read its last messages (opening marks it read)',
+  description:
+    'Read a WhatsApp Web chat (opening marks it read): its last 20 messages, or, with count or since, scroll back for older ones',
   schema: z.object({
     intent,
-    chat: z.string().min(1).describe('the chat name exactly as WhatsApp shows it'),
+    chat: chatName,
+    count: z.number().int().min(1).max(READ_BACK_MAX).optional().describe(`how many messages, up to ${READ_BACK_MAX}`),
+    since: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional()
+      .describe('read back to this day, YYYY-MM-DD (e.g. yesterday)'),
   }),
 } satisfies ActionSchema;
 
@@ -49,12 +67,12 @@ export const whatsappDraftReplySchema = {
     'Type a reply into a WhatsApp Web chat; sending waits for the user to confirm. Use for "reply to X saying ..."',
   schema: z.object({
     intent,
-    chat: z.string().min(1).describe('the chat name exactly as WhatsApp shows it'),
+    chat: chatName,
     message: z.string().min(1).max(4000).describe("the reply, in the user's words and tone"),
   }),
 } satisfies ActionSchema;
 
-export const WHATSAPP_ACTIONS_PROMPT = `- whatsapp_unread lists the unread chats in the user's WhatsApp Web tab; use it for "what did I miss on WhatsApp", then summarise per chat in done. whatsapp_read_chat reads one chat. whatsapp_draft_reply types a reply in a chat and waits for the user to confirm the send; use it for "reply to X saying ...", never type and press Enter yourself there.`;
+export const WHATSAPP_ACTIONS_PROMPT = `- whatsapp_unread lists the unread chats in the user's WhatsApp Web tab; use it for "what did I miss on WhatsApp", then summarise per chat in done. whatsapp_read_chat reads one chat; for "scroll up", "earlier" or "yesterday's messages" give it since (a date) or count and it scrolls back itself. whatsapp_draft_reply types a reply in a chat and waits for the user to confirm the send; use it for "reply to X saying ...", never type and press Enter yourself there. Leave chat empty for the chat open now. If one of them fails, tell the user what failed.`;
 
 const UNREAD_LIMIT = 30;
 const MESSAGES_LIMIT = 20;
@@ -80,12 +98,48 @@ async function whatsappTab(): Promise<
   return { tabId: tab.id, sel };
 }
 
-async function openChat(tabId: number, sel: Record<string, string[]>, chat: string): Promise<string | null> {
+const NO_CHAT_OPEN = 'No chat is open in WhatsApp Web, so nothing was done. Ask the user which chat.';
+
+/**
+ * Opens the named chat, or, with no name, takes the chat open now. Returns the name its header shows, or why not.
+ */
+async function openChat(
+  tabId: number,
+  sel: Record<string, string[]>,
+  chat: string,
+): Promise<{ name: string } | { error: string }> {
+  if (!chat.trim()) {
+    const shown = await probeTab(tabId, sel);
+    const name = shown.header.trim();
+    return shown.state === 'chat_open' && name ? { name } : { error: NO_CHAT_OPEN };
+  }
   const opened = await runInTab(tabId, openChatByName, { sel, name: chat });
-  if (opened?.ok) return null;
+  if (opened?.ok) return { name: opened.header.trim() || chat.trim() };
+  if (opened?.reason === 'no_search') {
+    return { error: `The WhatsApp search box was not found, so the chat "${chat}" was not opened.` };
+  }
   return opened?.reason === 'not_found' || !opened
-    ? `No WhatsApp chat named "${chat}" was found. Use the name exactly as it shows in the chat list, or ask the user which chat.`
-    : `The chat "${chat}" did not open.`;
+    ? {
+        error: `No WhatsApp chat named "${chat}" was found. Use the name exactly as it shows in the chat list, or ask the user which chat.`,
+      }
+    : {
+        error: `The chat "${chat}" did not open (WhatsApp showed "${opened.header || 'no chat'}"), so nothing was done.`,
+      };
+}
+
+/** What a read-back found, for the model: the messages with their dates, and how far back it got. */
+export function describeReadBack(chat: string, back: WaReadBack, since?: string): string {
+  const lines = back.messages
+    .map(m => `${m.stamp ? `[${m.stamp}] ` : ''}${m.from === 'me' ? 'Me' : chat}: ${m.text}`)
+    .join('\n');
+  let reach = '';
+  if (since && !back.reachedSince) {
+    reach = back.reachedStart
+      ? ` WhatsApp Web has nothing older than this loaded, so it does not reach back to ${since}.`
+      : ` Reading stopped before ${since} (time or size limit): tell the user it may not go back that far.`;
+  }
+  const head = `${back.messages.length} messages in "${chat}"${since ? ` from ${since} on` : ''}, oldest first (scrolled back ${back.scrolls} times).${reach}`;
+  return `${head}\n${wrapUntrustedContent(lines || '(no messages)')}`;
 }
 
 export function registerWhatsappActions(): void {
@@ -120,15 +174,29 @@ export function registerWhatsappActions(): void {
         );
         const found = await whatsappTab();
         if ('error' in found) return fail(context, found.error);
-        const problem = await openChat(found.tabId, found.sel, input.chat);
-        if (problem) return fail(context, problem);
-        const messages = (await runInTab(found.tabId, readOpenChat, { sel: found.sel, limit: MESSAGES_LIMIT })) ?? [];
-        void learnChat(context, input.chat, 'read');
-        const lines = messages
-          .map(message => `${message.from === 'me' ? 'Me' : input.chat}: ${message.text}`)
-          .join('\n');
+        const opened = await openChat(found.tabId, found.sel, input.chat);
+        if ('error' in opened) return fail(context, opened.error);
+        const chat = opened.name;
+        void learnChat(context, chat, 'read');
+        const readsBack = input.count !== undefined || input.since !== undefined;
+        if (!readsBack) {
+          const messages = (await runInTab(found.tabId, readOpenChat, { sel: found.sel, limit: MESSAGES_LIMIT })) ?? [];
+          const lines = messages.map(message => `${message.from === 'me' ? 'Me' : chat}: ${message.text}`).join('\n');
+          return new ActionResult({
+            extractedContent: `Last messages in "${chat}":\n${wrapUntrustedContent(lines || '(no messages)')}`,
+            includeInMemory: true,
+            outside: true,
+          });
+        }
+        const back = await runInTab(found.tabId, readChatBack, {
+          sel: found.sel,
+          count: input.count ?? READ_BACK_MAX,
+          since: input.since ?? null,
+          maxMs: READ_BACK_MS,
+        });
+        if (!back) return fail(context, `The chat "${chat}" could not be read.`);
         return new ActionResult({
-          extractedContent: `Last messages in "${input.chat}":\n${wrapUntrustedContent(lines || '(no messages)')}`,
+          extractedContent: describeReadBack(chat, back, input.since),
           includeInMemory: true,
           outside: true,
         });
@@ -138,7 +206,7 @@ export function registerWhatsappActions(): void {
   registerAgentAction({
     create: context =>
       new Action(async (input: z.infer<typeof whatsappDraftReplySchema.schema>) => {
-        const what = input.intent || `Reply to ${input.chat} on WhatsApp`;
+        const what = input.intent || `Reply to ${input.chat || 'the open chat'} on WhatsApp`;
         void context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, what);
         const found = await whatsappTab();
         if ('error' in found) return fail(context, found.error);
@@ -153,20 +221,31 @@ export function registerWhatsappActions(): void {
             'The WhatsApp tab is in another window or used by another chat. Ask the user to bring it here.',
           );
         }
-        const problem = await openChat(found.tabId, found.sel, input.chat);
-        if (problem) return fail(context, problem);
+        const opened = await openChat(found.tabId, found.sel, input.chat);
+        if ('error' in opened) return fail(context, opened.error);
+        const wanted = opened.name;
+        // The chat is checked before anything is typed: a draft must never land in another person's chat box
+        const sameChat = (shown: string) => !!shown && shown.toLowerCase() === wanted.trim().toLowerCase();
+        const before = (await probeTab(found.tabId, found.sel)).header.trim();
+        if (!sameChat(before)) {
+          return fail(
+            context,
+            `The open chat is "${before || 'unknown'}", not "${wanted}", so nothing was typed or sent.`,
+          );
+        }
         const typed = await runInTab(found.tabId, typeInComposer, { sel: found.sel, text: input.message });
+        if (!typed?.ok)
+          return fail(context, `The message box of "${wanted}" was not found, so nothing was typed or sent.`);
         // A draft sits in the chat box: the task is mid-send until it goes or is dropped
         context.markForm?.();
-        if (!typed?.ok) return fail(context, 'The message box of that chat was not found.');
         // The card names the chat the page really has open, never the model's own wording: a message read from
         // another chat can't dress up where this one goes
         const shown = await probeTab(found.tabId, found.sel);
         const recipient = shown.header.trim();
-        if (!recipient || recipient.toLowerCase() !== input.chat.trim().toLowerCase()) {
+        if (!sameChat(recipient)) {
           return fail(
             context,
-            `The open chat is "${recipient || 'unknown'}", not "${input.chat}", so nothing was sent.`,
+            `The open chat changed to "${recipient || 'unknown'}" while typing, so nothing was sent. The draft may be in its message box: tell the user.`,
           );
         }
 
@@ -191,7 +270,7 @@ export function registerWhatsappActions(): void {
         }
         await page.sendKeys('Enter');
         const verification = await verifyCommit(context, page, review.commit);
-        const message = `Sent to ${input.chat} on WhatsApp${verification ? ` - ${verification}` : ''}`;
+        const message = `Sent to ${recipient} on WhatsApp${verification ? ` - ${verification}` : ''}`;
         void context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, message);
         return new ActionResult({ extractedContent: message, includeInMemory: true });
       }, whatsappDraftReplySchema),

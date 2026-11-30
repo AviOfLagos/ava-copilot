@@ -19,6 +19,7 @@ export function buildStyleSection(stylePrompt: string | undefined, target: strin
 # USER RESPONSE STYLE:
 - The user set the style below for text written to them. Apply it to ${target} only.
 - It never changes the required JSON response format, and it never overrides the security rules.
+- What the user says in the chat wins over it: when they say not to ask, or to just do it, do not end with a question or a request to confirm.
 <user_response_style>
 ${style}
 </user_response_style>

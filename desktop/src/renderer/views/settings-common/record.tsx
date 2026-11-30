@@ -1,9 +1,11 @@
 import { DESKTOP_SETTINGS_ROUTES, desktopSettingsListReplySchema, desktopSettingsSetReplySchema } from '@protocol';
 import type { SettingsRecord, SettingsRecordName } from '@protocol';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Status, callView, useView } from '../ui';
+import type { z } from 'zod';
+import { Status, callView } from '../ui';
 import type { Loaded } from '../ui';
+import { SharedPoller } from './poller';
 import './settings.css';
 
 /**
@@ -14,8 +16,21 @@ import './settings.css';
 
 export type Value = Record<string, unknown>;
 
-// While Settings is shown: the extension's changes show this soon
+// While Settings is shown: the extension's changes show this soon. One read serves every section (./poller.ts)
 const READ_MS = 5000;
+const READ_MAX_MS = 60_000;
+const list = new SharedPoller(
+  () => callView(DESKTOP_SETTINGS_ROUTES.list, {}, desktopSettingsListReplySchema),
+  READ_MS,
+  READ_MAX_MS,
+);
+
+function useSettingsList(): { loaded: Loaded<z.infer<typeof desktopSettingsListReplySchema>>; reload: () => void } {
+  const [loaded, setLoaded] = useState<Loaded<z.infer<typeof desktopSettingsListReplySchema>>>({ state: 'loading' });
+  useEffect(() => list.subscribe(setLoaded), []);
+  const reload = useCallback(() => list.refresh(), []);
+  return { loaded, reload };
+}
 
 export const NOT_SENT_YET =
   'These settings come from Ava Copilot in Chrome. Open Chrome with Ava Copilot paired to Ava Brain, and they show here.';
@@ -27,9 +42,7 @@ export function useSettingsRecord(name: SettingsRecordName): {
   note: string | null;
   reload: () => void;
 } {
-  const { loaded, reload } = useView(DESKTOP_SETTINGS_ROUTES.list, desktopSettingsListReplySchema, {
-    everyMs: READ_MS,
-  });
+  const { loaded, reload } = useSettingsList();
   // His change shows at once, and stays until Ava Brain's next answer holds it
   const [saved, setSaved] = useState<SettingsRecord | null>(null);
   const [note, setNote] = useState<string | null>(null);

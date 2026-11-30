@@ -42,7 +42,7 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsConfig = {
   minWaitPageLoad: 250,
   replayHistoricalTasks: false,
   stylePrompt:
-    'Be short and direct. Give the answer first. End with action points when there is something for me to do.',
+    'Be short and direct. Give the answer first. End with action points only when there is something left for me to do.',
   dailyCostCapUsd: 5,
   maxConcurrentThreads: 3,
   assistantName: 'Ava',

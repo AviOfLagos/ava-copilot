@@ -10,7 +10,7 @@ import {
   toolResultMessage,
   userMessage,
 } from '@src/background/llm/messages';
-import { MessageHistory, MessageMetadata } from '@src/background/agent/messages/views';
+import { MessageHistory, MessageMetadata, STATE_MESSAGE_TYPE } from '@src/background/agent/messages/views';
 import type { ManagedMessage } from '@src/background/agent/messages/views';
 import { createLogger } from '@src/background/log';
 import {
@@ -331,7 +331,7 @@ export default class MessageManager {
    * @param stateMessage - The user message containing the state
    */
   public addStateMessage(stateMessage: UserModelMessage): void {
-    this.addMessageWithTokens(stateMessage);
+    this.addMessageWithTokens(stateMessage, STATE_MESSAGE_TYPE);
   }
 
   /**
@@ -351,8 +351,8 @@ export default class MessageManager {
   /**
    * Removes the last state message from the history
    */
-  public removeLastStateMessage(): void {
-    this.history.removeLastStateMessage();
+  public removeLastStateMessage(): boolean {
+    return this.history.removeLastStateMessage();
   }
 
   public getMessages(): ModelMessage[] {
@@ -515,12 +515,13 @@ export default class MessageManager {
     const charactersToRemove = Math.floor(content.length * proportionToRemove);
     const newContent = content.slice(0, -charactersToRemove);
 
-    // remove tokens and old long message
-    this.history.removeLastStateMessage();
+    // remove tokens and old long message, keeping what kind of message it was
+    const messageType = lastMsg.metadata.message_type;
+    this.history.removeMessage(-1);
 
     // new message with updated content
     const msg = userMessage(newContent);
-    this.addMessageWithTokens(msg);
+    this.addMessageWithTokens(msg, messageType);
 
     const finalMsg = this.history.messages[this.history.messages.length - 1];
     logger.debug(

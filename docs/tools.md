@@ -132,11 +132,11 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `vocab_add` (vocab add) | both | Memory and knowledge | panel, voice, whatsapp, agent, routine | 580 / 637 | Teaches Ava how to write a name or term she keeps getting wrong. |
 | `wait` (wait) | chat | Screen and tabs | panel, whatsapp, agent, routine | 222 / - | Wait for x seconds default 3, do NOT use this action unless user asks to wait explicitly |
 | `what_can_you_do` (what can you do) | both | Settings and checks | panel, voice, whatsapp, agent, routine | 177 / 277 | List everything the assistant can do (tools, places, settings), to answer "what can you do?" |
-| `whatsapp_draft_reply` (whatsapp draft reply) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 363 / - | Type a reply into a WhatsApp Web chat; sending waits for the user to confirm. |
+| `whatsapp_draft_reply` (whatsapp draft reply) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 392 / - | Type a reply into a WhatsApp Web chat; sending waits for the user to confirm. |
 | `whatsapp_groups` (whatsapp groups) | chat | Conversation | whatsapp | 596 / - | In a WhatsApp chat only: the WhatsApp groups Ava's number is in. |
 | `whatsapp_guests` (whatsapp guests) | chat | Conversation | whatsapp | 543 / - | In a WhatsApp chat only: the people the owner let talk to Ava with a join code. |
 | `whatsapp_message` (whatsapp message) | chat | Conversation | panel, whatsapp, agent, routine | 600 / - | Send a WhatsApp message to someone other than the owner, only because his own message asks for it ("tell Tunde…"). |
-| `whatsapp_read_chat` (whatsapp read chat) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 259 / - | Open one WhatsApp Web chat by its name and read its last messages (opening marks it read) |
+| `whatsapp_read_chat` (whatsapp read chat) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 482 / - | Read a WhatsApp Web chat (opening marks it read): its last 20 messages, or, with count or since, scroll back for older ones |
 | `whatsapp_unread` (whatsapp unread) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 191 / - | List the unread chats in the user's open WhatsApp Web tab (name, last message, count) without opening them |
 | `where_are_we` (where are we) | voice | Memory and knowledge | voice | - / 339 | Says where a workspace is at: recent work, decisions, open threads and next actions. |
 | `workspace_context` (workspace context) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 543 / - | The current workspace's "where we are": recent work, decisions, open threads and next actions, from its chats, meetings, notes and the user's sessions with oth… |

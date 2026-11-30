@@ -128,5 +128,5 @@ export function outOfStep(reply: DesktopModelsReply): string | null {
   const provider = mirror.providers.find(item => item.id === smart.providerId);
   const address = provider ? brainAddressFor(provider.type, provider.baseUrl) : null;
   if (address && address.baseUrl === reply.brain.model.baseUrl && smart.model === reply.brain.model.model) return null;
-  return `The browser’s Smart role uses ${modelName(mirror, smart)}. Choose it below to use it here too.`;
+  return `Ava on this Mac uses ${reply.brain.model.model}, but the browser’s Smart role uses ${modelName(mirror, smart)}. Choose ${modelName(mirror, smart)} below so both use one model (a cloud model asks for its key once).`;
 }

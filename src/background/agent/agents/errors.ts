@@ -311,10 +311,12 @@ export class ResponseParseError extends Error {
    *
    * @param message - The error message describing the parsing failure
    * @param cause - The original error that caused this error
+   * @param rawText - The rejected reply, when there was one: a repair round shows it back so the model fixes it
    */
   constructor(
     message: string,
     public readonly cause?: unknown,
+    public readonly rawText?: string,
   ) {
     super(message);
     this.name = 'ResponseParseError';

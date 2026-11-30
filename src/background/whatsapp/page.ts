@@ -147,12 +147,14 @@ export const openChatByName = async (arg: {
   const search = find('searchBox') as HTMLElement | null;
   if (!search) return { ok: false, reason: 'no_search', header: '' };
   search.focus();
-  if (search instanceof HTMLInputElement) {
-    search.value = arg.name;
+  // Typed the way a person types, so the page's own handlers see it: a value set on a React-controlled <input>
+  // (WhatsApp's newer search box) is undone on the next render and filters nothing
+  if (search instanceof HTMLInputElement) search.select();
+  else document.execCommand('selectAll', false);
+  if (!document.execCommand('insertText', false, arg.name) && search instanceof HTMLInputElement) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(search, arg.name);
     search.dispatchEvent(new Event('input', { bubbles: true }));
-  } else {
-    document.execCommand('selectAll', false);
-    document.execCommand('insertText', false, arg.name);
   }
 
   const clickRow = (row: Element) => {
@@ -217,6 +219,162 @@ export const readOpenChat = (arg: { sel: Sel; limit: number }): WaMessage[] => {
     }
     return { from: mine ? 'me' : 'them', text: (textEl.textContent || '').trim().slice(0, 1000) };
   });
+};
+
+export interface WaDatedMessage extends WaMessage {
+  /** The date and time WhatsApp gives the message, as the page writes it (e.g. "10:15, 29/11/2026"); may be empty. */
+  stamp: string;
+}
+
+export interface WaReadBack {
+  messages: WaDatedMessage[];
+  /** No older messages loaded: the start of the chat (or of what WhatsApp Web keeps). */
+  reachedStart: boolean;
+  /** A message older than `since` came into view. */
+  reachedSince: boolean;
+  scrolls: number;
+}
+
+/**
+ * Reads back through the open chat: scrolls its message pane up, letting WhatsApp load older messages, until it holds
+ * `count` messages, or one older than `since` (YYYY-MM-DD), or nothing more loads, or `maxMs` runs out. Returns at
+ * most `count` messages, oldest first; with `since`, only those from that day on. Async: chrome.scripting waits.
+ */
+export const readChatBack = async (arg: {
+  sel: Sel;
+  count: number;
+  since: string | null;
+  maxMs: number;
+}): Promise<WaReadBack> => {
+  const findIn = (key: string, root: ParentNode): Element | null => {
+    for (const selector of arg.sel[key] ?? []) {
+      try {
+        const found = root.querySelector(selector);
+        if (found) return found;
+      } catch {
+        // Next selector
+      }
+    }
+    return null;
+  };
+  const nodesOf = (): Element[] => {
+    const selectors = (arg.sel.message ?? []).join(', ');
+    try {
+      return selectors ? [...document.querySelectorAll(selectors)] : [];
+    } catch {
+      return [];
+    }
+  };
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  // "[10:15, 29/11/2026] Name: " -> "10:15, 29/11/2026" (the sender's name is not kept)
+  const stampOf = (node: Element): string => {
+    let meta: Element | null = findIn('messageMeta', node);
+    if (!meta && node.hasAttribute('data-pre-plain-text')) meta = node;
+    const raw = meta?.getAttribute('data-pre-plain-text') || '';
+    const match = /^\s*\[([^\]]{1,40})\]/.exec(raw);
+    return match ? match[1].trim() : '';
+  };
+  // The day a stamp may mean, in ms: d/m/y and m/d/y both, when the numbers allow both
+  const daysOf = (stamp: string): number[] => {
+    const match = /(\d{1,4})[./-](\d{1,2})[./-](\d{1,4})/.exec(stamp);
+    if (!match) return [];
+    const [a, b, c] = match.slice(1).map(Number);
+    if (a > 999) return [Date.UTC(a, b - 1, c)];
+    const year = c < 100 ? 2000 + c : c;
+    const out: number[] = [];
+    if (b <= 12 && a <= 31) out.push(Date.UTC(year, b - 1, a));
+    if (a <= 12 && b <= 31 && a !== b) out.push(Date.UTC(year, a - 1, b));
+    // A message is never from the future: a reading after tomorrow is the wrong order of day and month
+    const latest = Date.now() + 86_400_000;
+    const possible = out.filter(day => day <= latest);
+    return possible.length ? possible : out;
+  };
+  const sinceMs = arg.since ? Date.parse(`${arg.since}T00:00:00Z`) : NaN;
+  const hasSince = Number.isFinite(sinceMs);
+  // Older than `since` only when every reading of the stamp is: an unclear date keeps reading
+  const before = (stamp: string) => {
+    const days = daysOf(stamp);
+    return days.length > 0 && days.every(day => day < sinceMs);
+  };
+  const scrollerOf = (node: Element): HTMLElement | null => {
+    for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
+      const overflow = getComputedStyle(el).overflowY;
+      if ((overflow === 'auto' || overflow === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+    }
+    return null;
+  };
+
+  const deadline = Date.now() + arg.maxMs;
+  let scrolls = 0;
+  let reachedStart = false;
+  let reachedSince = false;
+  let stalls = 0;
+  for (;;) {
+    const nodes = nodesOf();
+    if (nodes.length === 0) {
+      reachedStart = true;
+      break;
+    }
+    if (hasSince) {
+      const oldest = nodes.map(stampOf).find(Boolean) ?? '';
+      if (oldest && before(oldest)) {
+        reachedSince = true;
+        break;
+      }
+    } else if (nodes.length >= arg.count) {
+      break;
+    }
+    if (Date.now() >= deadline) break;
+    const pane = scrollerOf(nodes[0]);
+    if (!pane) {
+      reachedStart = true;
+      break;
+    }
+    const countBefore = nodes.length;
+    const firstBefore = nodes[0];
+    pane.scrollTop = 0;
+    pane.dispatchEvent(new Event('scroll'));
+    scrolls++;
+    // Older messages load a moment after the pane reaches its top
+    let grew = false;
+    const waitUntil = Math.min(Date.now() + 3000, deadline);
+    while (Date.now() < waitUntil) {
+      await sleep(250);
+      const now = nodesOf();
+      if (now.length > countBefore || now[0] !== firstBefore) {
+        grew = true;
+        break;
+      }
+    }
+    if (grew) stalls = 0;
+    else if (++stalls >= 2) {
+      reachedStart = true;
+      break;
+    }
+  }
+
+  const outgoing = (arg.sel.outgoing ?? []).join(', ');
+  let picked = nodesOf().map(node => {
+    const textEl = findIn('messageText', node) ?? node;
+    let mine = false;
+    try {
+      mine = outgoing ? node.matches(outgoing) || node.closest(outgoing) !== null : false;
+    } catch {
+      mine = false;
+    }
+    return {
+      from: (mine ? 'me' : 'them') as 'me' | 'them',
+      text: (textEl.textContent || '').trim().slice(0, 1000),
+      stamp: stampOf(node),
+    };
+  });
+  // Dates the page did not give (selectors out of date) can't filter: all that was read stays
+  if (hasSince && picked.some(message => message.stamp)) {
+    // From the first message on or after the day: undated ones in between (pictures, notices) stay
+    const first = picked.findIndex(message => message.stamp && !before(message.stamp));
+    picked = first < 0 ? [] : picked.slice(first);
+  }
+  return { messages: picked.slice(-arg.count), reachedStart, reachedSince, scrolls };
 };
 
 /** Puts text in the open chat's message box, replacing what is there, and leaves the box focused. Sends nothing. */

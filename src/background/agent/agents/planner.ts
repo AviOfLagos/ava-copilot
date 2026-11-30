@@ -18,6 +18,7 @@ import {
 import { filterExternalContent } from '../messages/utils';
 import { getApiCallErrorDetails } from '@src/background/llm/errors';
 import { t } from '@extension/i18n';
+import { WRITE_NOT_DONE_STEPS, asksForWrite, wroteThisTask } from './writeCheck';
 const logger = createLogger('PlannerAgent');
 
 // Models replying in text may omit a field the prompt lets be empty, or send a list (e.g. next_steps) as an array.
@@ -122,7 +123,7 @@ export class PlannerAgent extends BaseAgent<typeof plannerOutputSchema, PlannerO
       const challenges = filterExternalContent(modelOutput.challenges);
       const reasoning = filterExternalContent(modelOutput.reasoning);
 
-      const cleanedPlan: PlannerOutput = {
+      let cleanedPlan: PlannerOutput = {
         ...modelOutput,
         observation,
         challenges,
@@ -130,6 +131,20 @@ export class PlannerAgent extends BaseAgent<typeof plannerOutputSchema, PlannerO
         final_answer,
         next_steps,
       };
+
+      // "Done" for a task that asked to send or write something, when nothing was: plan again, once per task
+      const task = this.context.tasks?.at(-1);
+      if (
+        cleanedPlan.done &&
+        cleanedPlan.web_task &&
+        !this.context.writeCheckUsed &&
+        asksForWrite(task) &&
+        !wroteThisTask(this.context)
+      ) {
+        logger.warning('Planner said done, but nothing was sent or written: planning again');
+        this.context.writeCheckUsed = true;
+        cleanedPlan = { ...cleanedPlan, done: false, final_answer: '', next_steps: WRITE_NOT_DONE_STEPS };
+      }
 
       // If task is done, emit the final answer; otherwise emit next steps
       const eventMessage = cleanedPlan.done ? cleanedPlan.final_answer : cleanedPlan.next_steps;
