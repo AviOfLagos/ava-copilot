@@ -19,6 +19,10 @@ const bridge: AvaBridge = {
   agentCommand: command => ipcRenderer.invoke(IPC.agentCommand, command),
   model: () => ipcRenderer.invoke(IPC.model),
   setModel: (model, key) => ipcRenderer.invoke(IPC.setModel, model, key),
+  update: () => ipcRenderer.invoke(IPC.update),
+  updateCheck: () => ipcRenderer.invoke(IPC.updateCheck),
+  updateInstall: () => ipcRenderer.invoke(IPC.updateInstall),
+  updateAuto: on => ipcRenderer.invoke(IPC.updateAuto, on),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);

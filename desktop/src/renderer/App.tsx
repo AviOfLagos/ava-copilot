@@ -11,6 +11,7 @@ import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
 import { Settings } from './Settings';
+import { Updates } from './Updates';
 import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { listSettingsSections, listViews } from './views/registry';
 import './views/register';
@@ -313,6 +314,9 @@ export function App() {
               <LookMenu settings={settings} onChange={changeLook} />
             </section>
             <Settings status={model} onChanged={readModel} />
+            <section className="card look-card">
+              <Updates />
+            </section>
             {listSettingsSections().map(section => (
               <section key={section.id} className="card look-card">
                 <h2>{section.title}</h2>

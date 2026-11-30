@@ -12,6 +12,7 @@ import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } fro
 import { BrainHost, hostLine } from './host';
 import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
+import { Updater } from './updater';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -127,6 +128,7 @@ function startHost(): void {
   void host.start().catch(error => refreshTray({ kind: 'failed', message: (error as Error).message.slice(0, 200) }));
 }
 let appearance: AppearanceStore;
+let updater: Updater;
 let window: BrowserWindow | null = null;
 
 async function brainView(): Promise<BrainView> {
@@ -241,6 +243,13 @@ function registerIpc(): void {
       return null;
     }
   });
+  ipcMain.handle(IPC.update, () => updater.view());
+  ipcMain.handle(IPC.updateCheck, () => updater.check());
+  // Only his click in the window installs; nothing else calls this
+  ipcMain.handle(IPC.updateInstall, () => updater.install());
+  ipcMain.handle(IPC.updateAuto, (_event, on: unknown) =>
+    typeof on === 'boolean' ? updater.setAuto(on) : updater.view(),
+  );
   ipcMain.handle(IPC.setModel, async (_event, model: unknown, key: unknown) => {
     const request = checkModelSet(model, key);
     if (!request) return { ok: false, message: 'That model is not one Ava can use: check the address and the key.' };
@@ -288,6 +297,8 @@ function createWindow(): void {
 app.setName('Ava');
 app.whenReady().then(() => {
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
+  updater = new Updater();
+  void updater.start();
   // No camera, microphone, notifications or anything else for the page until a feature asks for it on purpose
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   registerIpc();
