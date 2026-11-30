@@ -2368,7 +2368,8 @@ export const brainDataImportReplySchema = z.object({
 // (never a key: only whether one is saved) and takes the changes he made in the app's Models view. Ava's model on this
 // Mac (D7a) and the extension's Smart role stay in step: a change on either side is copied to the other, the later
 // one winning. A key reaches Ava Brain's Keychain only from his click in the app.
-export const MODELS_ROUTES = { push: '/v1/models/push' } as const;
+// key: the browser sends one provider's key, only for a change he queued in the app (kind 'useKey')
+export const MODELS_ROUTES = { push: '/v1/models/push', key: '/v1/models/key' } as const;
 export const DESKTOP_MODELS_ROUTES = {
   read: '/desktop/v1/models',
   role: '/desktop/v1/models/role',
@@ -2466,6 +2467,8 @@ export const MIRROR_SETTINGS = ['preferLocalLight', 'fallbackLocal'] as const;
 export const modelsChangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('role'), role: z.enum(MIRROR_ROLES), target: mirrorTargetSchema.nullable() }),
   z.object({ kind: z.literal('setting'), key: z.enum(MIRROR_SETTINGS), value: z.boolean() }),
+  // His click in the app: Ava's model here becomes this browser model, with the key the browser keeps for its provider
+  z.object({ kind: z.literal('useKey'), providerId: z.string().min(1).max(100), model: shortText.min(1) }),
 ]);
 export type ModelsChange = z.infer<typeof modelsChangeSchema>;
 export const queuedModelsChangeSchema = z.object({
@@ -2499,6 +2502,14 @@ export const modelsPushReplySchema = z.object({
   tookChoice: z.boolean(),
 });
 export type ModelsPushReply = z.infer<typeof modelsPushReplySchema>;
+// The browser's answer to a 'useKey' change: the provider's key, or why it has none
+export const modelsKeyRequestSchema = z.object({
+  changeId: z.string().min(1).max(64),
+  key: z.string().min(1).max(4000).optional(),
+  problem: z.string().max(200).optional(),
+});
+export type ModelsKeyRequest = z.infer<typeof modelsKeyRequestSchema>;
+export const modelsKeyReplySchema = z.object({ ok: z.literal(true) });
 export const desktopModelsReplySchema = z.object({
   ok: z.literal(true),
   mirror: modelsMirrorSchema.nullable(),
@@ -2506,6 +2517,11 @@ export const desktopModelsReplySchema = z.object({
   receivedAt: z.number().nullable(),
   pending: z.array(queuedModelsChangeSchema),
   brain: brainModelStateSchema.extend({ keySet: z.boolean(), ready: z.boolean() }),
+  // What came of his last "use the key from Chrome" (null: nothing yet)
+  keyNote: z
+    .object({ at: z.number(), ok: z.boolean(), text: z.string().max(300) })
+    .nullable()
+    .default(null),
 });
 export type DesktopModelsReply = z.infer<typeof desktopModelsReplySchema>;
 export const desktopModelsUseRequestSchema = z.object({
@@ -2513,6 +2529,8 @@ export const desktopModelsUseRequestSchema = z.object({
   model: shortText.min(1),
   // Typed by him for this provider; absent: keep the one Ava Brain has for the same address
   key: z.string().max(500).optional(),
+  // Take the key the browser keeps for this provider instead: it comes on the browser's next round
+  fromBrowser: z.boolean().optional(),
 });
 export const desktopModelsCheckReplySchema = z.object({
   ok: z.literal(true),

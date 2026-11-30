@@ -8,6 +8,9 @@ import { fail } from '../errors';
  * yet (docs/desktop-port.md §3, models). In ava.db beside the conversations. Never a key: the picture says only
  * whether one is saved.
  */
+// How long a "use the key from Chrome" waits for the browser
+export const USE_KEY_TTL_MS = 10 * 60_000;
+
 export class ModelsStore {
   constructor(
     private readonly db: DatabaseSync,
@@ -56,7 +59,8 @@ export class ModelsStore {
    */
   queue(change: ModelsChange, at: number): QueuedModelsChange {
     const parsed = modelsChangeSchema.parse(change);
-    const target = parsed.kind === 'role' ? `role:${parsed.role}` : `setting:${parsed.key}`;
+    const target =
+      parsed.kind === 'role' ? `role:${parsed.role}` : parsed.kind === 'setting' ? `setting:${parsed.key}` : 'use-key';
     this.db.prepare('DELETE FROM models_changes WHERE target = ?').run(target);
     const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM models_changes').get() as { n: number }).n);
     if (count >= MIRROR_CHANGES_MAX) fail('rate_limit', 'Too many changes wait for the browser. Open Chrome first.');
@@ -67,7 +71,12 @@ export class ModelsStore {
     return queued;
   }
 
-  pending(): QueuedModelsChange[] {
+  /**
+   * The changes waiting. A key asked of the browser waits at most USE_KEY_TTL_MS: an older browser that does not know
+   * the kind, or one that stays closed, never leaves it in the way of the rest.
+   */
+  pending(now = Date.now()): QueuedModelsChange[] {
+    this.db.prepare("DELETE FROM models_changes WHERE target = 'use-key' AND at < ?").run(now - USE_KEY_TTL_MS);
     const rows = this.db.prepare('SELECT id, at, change FROM models_changes ORDER BY at, id').all() as {
       id: string;
       at: number;
@@ -95,6 +104,30 @@ export class ModelsStore {
       { value: string } | undefined;
     try {
       return row ? (JSON.parse(row.value) as { providerId: string; setAt: number | null }) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A change still waiting, by its id. */
+  waiting(id: string, now = Date.now()): QueuedModelsChange | null {
+    return this.pending(now).find(item => item.id === id) ?? null;
+  }
+
+  /** What came of his last "use the key from Chrome": never the key, only whether it worked and why not. */
+  setKeyNote(note: { at: number; ok: boolean; text: string }): void {
+    this.db
+      .prepare(
+        'INSERT INTO models_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      )
+      .run('key-note', JSON.stringify(note));
+  }
+
+  keyNote(): { at: number; ok: boolean; text: string } | null {
+    const row = this.db.prepare("SELECT value FROM models_meta WHERE key = 'key-note'").get() as
+      { value: string } | undefined;
+    try {
+      return row ? (JSON.parse(row.value) as { at: number; ok: boolean; text: string }) : null;
     } catch {
       return null;
     }

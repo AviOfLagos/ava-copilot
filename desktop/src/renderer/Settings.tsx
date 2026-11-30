@@ -1,8 +1,16 @@
-import { DESKTOP_MODELS_ROUTES, desktopModelsCheckReplySchema, desktopModelsReplySchema } from '@protocol';
+import {
+  brainAddressFor,
+  DESKTOP_MODELS_ROUTES,
+  desktopModelsCheckReplySchema,
+  desktopModelsReplySchema,
+} from '@protocol';
 import type { ModelStatusReply } from '@protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MODEL_PRESETS, modelChoices, modelFromForm, originOf, presetFor, retiringNote } from './model-presets';
+import { z } from 'zod';
 import { callView, useView } from './views/ui';
+
+const okSchema = z.object({ ok: z.literal(true) });
 
 // The dropdown's last choice: a model name typed by hand
 const OTHER = '__other__';
@@ -34,6 +42,20 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
 
   // Each read's number: a slow answer for an older address is dropped
   const ticket = useRef(0);
+  // While Chrome's key is awaited, look again every few seconds; once it came, the model shown here is the new one
+  const waitingKey =
+    browser.loaded.state === 'ok' && browser.loaded.data.pending.some(item => item.change.kind === 'useKey');
+  const { reload: reloadBrowser } = browser;
+  useEffect(() => {
+    if (!waitingKey) return;
+    const timer = setInterval(reloadBrowser, 3000);
+    return () => {
+      clearInterval(timer);
+      // Answered: Ava's model may be the new one
+      onChanged();
+    };
+  }, [waitingKey, reloadBrowser, onChanged]);
+
   const readList = useCallback(async () => {
     const mine = (ticket.current += 1);
     setListing(true);
@@ -99,6 +121,17 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
   const browserIds = (mirror?.models ?? [])
     .filter(item => mirror?.providers.find(provider => provider.id === item.providerId)?.type === provider)
     .map(item => item.model);
+  // The browser's provider of this kind with a saved key: its key can come from Chrome instead of being pasted
+  // Only one at the address the form shows, so the key goes where he sees
+  const browserProvider =
+    mirror?.providers.find(
+      item =>
+        item.type === provider &&
+        item.hasKey &&
+        !item.local &&
+        originOf(brainAddressFor(item.type, item.baseUrl)?.baseUrl ?? '') === originOf(baseUrl),
+    ) ?? null;
+  const keyNote = browser.loaded.state === 'ok' ? browser.loaded.data.keyNote : null;
   const listedIds = listed && listed.origin === originOf(baseUrl) ? listed.ids : [];
   const choices = modelChoices(preset, listedIds, browserIds);
   const known = choices.some(item => item.id === model);
@@ -125,6 +158,26 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
     if (status?.keySet || key.trim()) void readList();
   };
 
+  const takeChromeKey = async () => {
+    if (!browserProvider) return;
+    const chosen = modelFromForm({ provider, baseUrl, model });
+    if (typeof chosen === 'string') return setNote({ tone: 'error', text: chosen });
+    setBusy(true);
+    setNote(null);
+    try {
+      await callView(
+        DESKTOP_MODELS_ROUTES.use,
+        { providerId: browserProvider.id, model: chosen.model, fromBrowser: true },
+        okSchema,
+      );
+      setNote({ tone: 'ok', text: 'Asked Chrome for the key. Ava switches as soon as Chrome sends it.' });
+    } catch (error) {
+      setNote({ tone: 'error', text: (error as Error).message });
+    }
+    setBusy(false);
+    browser.reload();
+  };
+
   const forget = async () => {
     setBusy(true);
     const result = await window.ava.setModel(null);
@@ -145,6 +198,11 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
             : 'Set the model Ava thinks with. Until then, chat waits for the browser.'}
         </p>
         {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
+        {waitingKey ? (
+          <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
+        ) : keyNote && Date.now() - keyNote.at < 10 * 60_000 ? (
+          <div className={`note note-${keyNote.ok ? 'ok' : 'error'}`}>{keyNote.text}</div>
+        ) : null}
         <form
           className="card settings-form"
           onSubmit={event => {
@@ -226,6 +284,9 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
                 }
               />
               {KEY_FROM[provider] ? <span className="muted">{`From ${KEY_FROM[provider]}.`}</span> : null}
+              {browserProvider ? (
+                <span className="muted">{`Or use the ${browserProvider.name} key Chrome already has: the button below.`}</span>
+              ) : null}
             </label>
           ) : (
             <p className="muted">Runs on this Mac: no key, and nothing leaves it.</p>
@@ -234,6 +295,15 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
             <button type="submit" className="primary" disabled={busy}>
               Save
             </button>
+            {preset.needsKey && browserProvider ? (
+              <button
+                type="button"
+                className="ghost"
+                disabled={busy || waitingKey}
+                onClick={() => void takeChromeKey()}>
+                {`Use the ${browserProvider.name} key saved in Chrome`}
+              </button>
+            ) : null}
             {current ? (
               <button type="button" className="ghost" disabled={busy} onClick={() => void forget()}>
                 Forget
