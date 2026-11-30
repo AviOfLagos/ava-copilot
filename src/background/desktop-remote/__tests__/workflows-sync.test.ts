@@ -7,6 +7,7 @@ import type { SkillsChange, WorkflowsChange, WorkflowsMirror } from '@src/shared
 const fake = vi.hoisted(() => ({
   workflows: new Map<string, { id: string; name: string; status: string }>(),
   skills: [] as SkillRecord[],
+  runs: [] as { workflowId: string; firingKey: string | null }[],
   setPaused: vi.fn(),
   start: vi.fn(),
   save: vi.fn(),
@@ -17,7 +18,14 @@ vi.mock('@extension/storage', async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    db: { workflows: { get: async (id: string) => fake.workflows.get(id) } },
+    db: {
+      workflows: { get: async (id: string) => fake.workflows.get(id) },
+      runs: {
+        where: () => ({
+          equals: (id: string) => ({ toArray: async () => fake.runs.filter(run => run.workflowId === id) }),
+        }),
+      },
+    },
     skillStore: {
       all: async () => fake.skills,
       get: async (id: string) => fake.skills.find(skill => skill.id === id && skill.source !== 'builtin'),
@@ -124,6 +132,7 @@ const skill = (changes: Partial<SkillRecord> = {}): SkillRecord => ({
 beforeEach(() => {
   fake.workflows.clear();
   fake.skills = [];
+  fake.runs = [];
   for (const mock of [fake.setPaused, fake.start, fake.save, fake.remove, fake.setEnabled]) mock.mockReset();
 });
 
@@ -213,9 +222,32 @@ describe('buildSkillsMirror', () => {
   });
 });
 
+describe('buildSkillsMirror, cut to fit', () => {
+  it('says when a skill is cut short, and leaves out the text past the budget', () => {
+    const mirror = buildSkillsMirror(
+      [
+        skill({ name: 'n'.repeat(120) }),
+        skill({ id: 'b', name: 'b', body: 'x'.repeat(10) }),
+        skill({ id: 'c', name: 'c', body: 'x'.repeat(10) }),
+      ],
+      1,
+      // Room for the first two bodies only
+      30,
+    );
+    expect(skillsMirrorSchema.parse(mirror)).toEqual(mirror);
+    expect(mirror.skills.map(item => item.truncated)).toEqual([true, false, true]);
+    expect(mirror.skills.reduce((sum, item) => sum + item.body.length, 0)).toBeLessThanOrEqual(30);
+    expect(mirror.skills.at(-1)).toMatchObject({ body: '', truncated: true });
+  });
+});
+
 describe('MirrorSync', () => {
   const mirror: WorkflowsMirror = { workflows: [], updatedAt: 1 };
-  const setUp = (changes: { id: string; at: number; change: WorkflowsChange }[], apply = vi.fn()) => {
+  const setUp = (
+    changes: { id: string; at: number; change: WorkflowsChange }[],
+    apply = vi.fn(),
+    refuse: (request: { mirror: unknown }) => boolean = () => false,
+  ) => {
     let state: MirrorSyncState = { sentHash: null, sentAt: 0, ack: [], failed: [] };
     let now = 1000;
     const pushes: unknown[] = [];
@@ -223,6 +255,7 @@ describe('MirrorSync', () => {
       read: async () => ({ ...mirror, updatedAt: now }),
       push: async request => {
         pushes.push(request);
+        if (refuse(request)) throw new Error('Too big.');
         const reply = { changes: [...changes] };
         changes.length = 0;
         return reply;
@@ -261,21 +294,53 @@ describe('MirrorSync', () => {
     later(MIRROR_RESEND_MS);
     await sync.tick();
     expect(pushes[2]).toMatchObject({ mirror: { workflows: [] }, ack: [] });
+    // Nothing to send or report: Ava Brain is not asked again at once
+    await sync.tick();
+    expect(pushes).toHaveLength(3);
+    later(5_000);
+    await sync.tick();
+    expect(pushes).toHaveLength(4);
+    expect(apply).toHaveBeenCalledWith({ kind: 'run', id: 'w1' }, 1, 'c2');
+  });
+
+  it('still makes his changes when Ava Brain refuses the picture', async () => {
+    const apply = vi.fn().mockResolvedValue(undefined);
+    const { sync, pushes, state } = setUp(
+      [{ id: 'c1', at: 1, change: { kind: 'paused', id: 'w1', paused: true } }],
+      apply,
+      request => request.mirror !== null,
+    );
+    await expect(sync.tick()).rejects.toThrow('Too big.');
+    expect(pushes).toMatchObject([{ mirror: { workflows: [] } }, { mirror: null }]);
+    expect(apply).toHaveBeenCalledOnce();
+    expect(state().ack).toEqual(['c1']);
   });
 });
 
 describe('his changes from the app', () => {
   it('pauses and runs a workflow the browser has, unattended, but not a "Run now" that waited too long', async () => {
     fake.workflows.set('w1', { id: 'w1', name: 'Morning news', status: 'active' });
-    await applyWorkflowChange({ kind: 'paused', id: 'w1', paused: false }, 1, 2);
+    await applyWorkflowChange({ kind: 'paused', id: 'w1', paused: false }, 1, 'c1', 2);
     expect(fake.setPaused).not.toHaveBeenCalled();
-    await applyWorkflowChange({ kind: 'paused', id: 'w1', paused: true }, 1, 2);
+    await applyWorkflowChange({ kind: 'paused', id: 'w1', paused: true }, 1, 'c2', 2);
     expect(fake.setPaused).toHaveBeenCalledWith('w1', true);
 
-    await applyWorkflowChange({ kind: 'run', id: 'w1' }, 1000, 2000);
-    expect(fake.start).toHaveBeenCalledWith('w1', { trigger: { type: 'manual', detail: 'desktop' }, attended: false });
-    await expect(applyWorkflowChange({ kind: 'run', id: 'w1' }, 0, 60 * 60_000)).rejects.toThrow(/Click Run now again/);
-    await expect(applyWorkflowChange({ kind: 'run', id: 'gone' }, 1, 2)).rejects.toThrow(/no longer in the browser/);
+    await applyWorkflowChange({ kind: 'run', id: 'w1' }, 1000, 'c3', 2000);
+    expect(fake.start).toHaveBeenCalledWith('w1', {
+      trigger: { type: 'manual', detail: 'desktop' },
+      attended: false,
+      firingKey: 'desktop:c3',
+    });
+    // The same click again (a tick that stopped before it said so) finds its run
+    fake.runs.push({ workflowId: 'w1', firingKey: 'desktop:c3' });
+    await applyWorkflowChange({ kind: 'run', id: 'w1' }, 1000, 'c3', 2000);
+    expect(fake.start).toHaveBeenCalledOnce();
+    await expect(applyWorkflowChange({ kind: 'run', id: 'w1' }, 0, 'c4', 60 * 60_000)).rejects.toThrow(
+      /Click Run now again/,
+    );
+    await expect(applyWorkflowChange({ kind: 'run', id: 'gone' }, 1, 'c5', 2)).rejects.toThrow(
+      /no longer in the browser/,
+    );
   });
 
   const markdown = (name: string, body: string) =>
@@ -306,10 +371,38 @@ describe('his changes from the app', () => {
     fake.save.mockResolvedValueOnce({ id: 'kept-notes' });
     await edit({ markdown: markdown('kept-notes', 'Shorter.') });
     expect(fake.remove).toHaveBeenCalledWith('my-notes');
+    expect(fake.setEnabled).not.toHaveBeenCalled();
+  });
+
+  it('keeps a skill he turned off off, and never edits one the app showed cut short', async () => {
+    fake.skills = [skill({ enabled: false })];
+    fake.save.mockResolvedValue({ id: 'my-notes' });
+    await applySkillChange({ kind: 'edit', id: 'my-notes', markdown: markdown('my-notes', 'Shorter.'), base: 5 });
+    expect(fake.setEnabled).toHaveBeenCalledWith('my-notes', false);
+    fake.skills = [skill({ body: 'x'.repeat(25_000) })];
+    await expect(
+      applySkillChange({ kind: 'edit', id: 'my-notes', markdown: markdown('my-notes', 'Short.'), base: 5 }),
+    ).rejects.toThrow(/too long/);
+  });
+
+  it('takes a rename it made already as made, and an edit whose keywords differ as not made', async () => {
+    // The renamed skill is there, the old one too: the tick stopped between saving and removing
+    fake.skills = [
+      skill(),
+      skill({ id: 'kept-notes', name: 'kept-notes', body: 'Shorter.', keywords: [], updatedAt: 9 }),
+    ];
+    await applySkillChange({ kind: 'edit', id: 'my-notes', markdown: markdown('kept-notes', 'Shorter.'), base: 5 });
+    expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.remove).toHaveBeenCalledWith('my-notes');
+    // Same text, but the browser's copy has keywords the edit does not: changed since he looked
+    fake.skills = [skill({ body: 'Shorter.', updatedAt: 9 })];
+    await expect(
+      applySkillChange({ kind: 'edit', id: 'my-notes', markdown: markdown('my-notes', 'Shorter.'), base: 5 }),
+    ).rejects.toThrow(/changed in the browser/);
   });
 
   it('takes an edit it made already as made', async () => {
-    fake.skills = [skill({ body: 'Shorter.', updatedAt: 9 })];
+    fake.skills = [skill({ body: 'Shorter.', keywords: [], updatedAt: 9 })];
     await applySkillChange({ kind: 'edit', id: 'my-notes', markdown: markdown('my-notes', 'Shorter.'), base: 5 });
     expect(fake.save).not.toHaveBeenCalled();
   });

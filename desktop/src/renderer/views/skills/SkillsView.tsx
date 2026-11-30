@@ -264,6 +264,11 @@ function SkillDetail({
         <Section title="What it says">
           {/* Shown as text, never as markup: an installed skill is someone else's words */}
           <div className="skill-body">{skill.body}</div>
+          {skill.truncated ? (
+            <p className="muted">
+              This skill is too long to show whole here. Read and edit it in the browser’s Skills.
+            </p>
+          ) : null}
           {canEdit(skill) ? (
             <div className="actions">
               <button

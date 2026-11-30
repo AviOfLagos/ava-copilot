@@ -69,6 +69,7 @@ const skill = (changes: Partial<MirrorSkill> = {}): MirrorSkill => ({
   awaitingReview: false,
   from: null,
   references: 0,
+  truncated: false,
   ...changes,
 });
 
@@ -130,7 +131,12 @@ describe('Workflows and Skills views', () => {
     const { yours, builtin: built } = ordered([builtin, skill(), installed]);
     expect(yours.map(item => item.id).sort()).toEqual(['my-notes', 'theirs']);
     expect(built.map(item => item.id)).toEqual(['gmail']);
-    expect([canEdit(skill()), canEdit(builtin), canEdit(installed)]).toEqual([true, false, false]);
+    expect([canEdit(skill()), canEdit(builtin), canEdit(installed), canEdit(skill({ truncated: true }))]).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
     expect(appliesTo(skill())).toBe('Any page, when the task says: notes');
     expect(appliesTo(builtin)).toBe('When you call it');
     const parsed = parseSkill(markdownOf(skill()));

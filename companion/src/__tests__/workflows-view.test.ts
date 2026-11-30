@@ -50,6 +50,7 @@ const skill = (changes: Partial<MirrorSkill> = {}): MirrorSkill => ({
   awaitingReview: false,
   from: null,
   references: 0,
+  truncated: false,
   ...changes,
 });
 const skills = (...items: MirrorSkill[]): SkillsMirror => ({ skills: items, updatedAt: 1 });
@@ -134,6 +135,8 @@ describe('Workflow and skill changes from the app', () => {
     expect(hasHiddenCharacters(hidden.markdown)).toBe(true);
     expect(refusal(() => checkSkillChange(hidden, skills(skill()), true))).toBe('invalid');
     expect(refusal(() => checkSkillChange(edit, null, true))).toBe('not_found');
+    // Shown cut short: an edit made on it would cut the real one
+    expect(refusal(() => checkSkillChange(edit, skills(skill({ truncated: true })), true))).toBe('forbidden');
   });
 
   it('turns a skill on, but never one someone else wrote that waits for its review', () => {

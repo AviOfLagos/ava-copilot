@@ -33,7 +33,8 @@ export function skillLine(skill: MirrorSkill): string {
 }
 
 /** Only a skill he wrote (or taught) is edited here; an installed one's review, and the built-ins, stay as they are. */
-export const canEdit = (skill: MirrorSkill) => skill.source !== 'builtin' && !skill.external;
+// A skill shown cut short is edited in the browser, so an edit here never cuts the real one
+export const canEdit = (skill: MirrorSkill) => skill.source !== 'builtin' && !skill.external && !skill.truncated;
 
 /** The Markdown file an edit starts from, as the browser's Skills settings show it. */
 export const markdownOf = (skill: MirrorSkill) => skillToMarkdown(skill);

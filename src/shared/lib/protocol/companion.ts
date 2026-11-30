@@ -3550,6 +3550,8 @@ export const mirrorSkillSchema = z.object({
   from: z.string().max(300).nullable(),
   // How many extra files it carries (installed ones only)
   references: z.number().int().min(0),
+  // Something was cut to fit the picture: read it whole, and edit it, in the browser
+  truncated: z.boolean().default(false),
 });
 export type MirrorSkill = z.infer<typeof mirrorSkillSchema>;
 export const skillsMirrorSchema = z.object({

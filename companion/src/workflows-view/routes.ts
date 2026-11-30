@@ -72,6 +72,7 @@ export function checkSkillChange(change: SkillsChange, mirror: SkillsMirror | nu
   if (skill.source === 'builtin')
     fail('forbidden', 'A built-in skill is not edited here. Turn it off, or write your own.');
   if (skill.external) fail('forbidden', 'Someone else wrote this skill: edit it in the browser, where its review is.');
+  if (skill.truncated) fail('forbidden', 'This skill is too long to edit here: edit it in the browser’s Skills.');
   if (change.base !== skill.updatedAt) fail('invalid', 'This skill changed in the browser a moment ago. Look again.');
   if (hasHiddenCharacters(change.markdown)) {
     fail('invalid', 'The text has characters a reader cannot see. Take them out and save again.');

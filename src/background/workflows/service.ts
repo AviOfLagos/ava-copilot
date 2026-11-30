@@ -226,7 +226,7 @@ export class WorkflowService {
   /** Starts a run now, for the user (Run now, chat, voice). One run of a workflow at a time. */
   async start(
     workflowId: string,
-    options: { trigger: { type: string; detail: string }; attended: boolean },
+    options: { trigger: { type: string; detail: string }; attended: boolean; firingKey?: string },
   ): Promise<RunRecord> {
     const workflow = await this.require(workflowId);
     if (workflow.status === 'draft') {

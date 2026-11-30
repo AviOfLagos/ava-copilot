@@ -125,12 +125,39 @@ export function buildWorkflowsMirror(inputs: WorkflowsInputs): WorkflowsMirror {
   };
 }
 
+// All skill bodies in one picture, together (Ava Brain takes a push of up to 3 MB)
+export const MIRROR_SKILL_BODIES_BUDGET = 2_000_000;
+
+/** Whether the picture of this skill cuts anything, so an edit made on it would cut the real one. */
+export function skillClipped(skill: SkillRecord): boolean {
+  return (
+    skill.id.length > 100 ||
+    skill.name.length > 100 ||
+    skill.description.length > 500 ||
+    skill.urls.length > 30 ||
+    skill.urls.some(url => url.length > 300) ||
+    skill.keywords.length > 50 ||
+    skill.keywords.some(word => word.length > 100) ||
+    skill.body.length > MIRROR_SKILL_BODY_MAX
+  );
+}
+
 /** His own skills and the built-in ones, as the browser's Skills lists them. An installed one's hidden characters show. */
-export function buildSkillsMirror(skills: SkillRecord[], now: number): SkillsMirror {
+export function buildSkillsMirror(
+  skills: SkillRecord[],
+  now: number,
+  bodies = MIRROR_SKILL_BODIES_BUDGET,
+): SkillsMirror {
+  let budget = bodies;
   return {
     skills: skills.slice(0, MIRROR_SKILLS_MAX).map((skill): MirrorSkill => {
       const external = skill.trust === 'external';
-      const body = external ? revealInvisible(skill.body) : skill.body;
+      const whole = external ? revealInvisible(skill.body) : skill.body;
+      let body = whole.length > MIRROR_SKILL_BODY_MAX ? `${whole.slice(0, MIRROR_SKILL_BODY_MAX)}\n…` : whole;
+      // Past the budget a skill is listed without its text
+      const over = body.length > budget;
+      if (over) body = '';
+      budget -= body.length;
       return {
         id: clip(skill.id, 100),
         name: clip(skill.name, 100),
@@ -140,11 +167,12 @@ export function buildSkillsMirror(skills: SkillRecord[], now: number): SkillsMir
         updatedAt: skill.updatedAt,
         urls: skill.urls.slice(0, 30).map(url => clip(url, 300)),
         keywords: skill.keywords.slice(0, 50).map(word => clip(word, 100)),
-        body: body.length > MIRROR_SKILL_BODY_MAX ? `${body.slice(0, MIRROR_SKILL_BODY_MAX)}\n…` : body,
+        body,
         external,
         awaitingReview: awaitingReview(skill),
         from: external ? clipOrNull(skill.origin?.url, 300) : null,
         references: skill.references?.length ?? 0,
+        truncated: over || skillClipped(skill),
       };
     }),
     updatedAt: now,
@@ -164,6 +192,8 @@ export const DEFAULT_MIRROR_SYNC_STATE: MirrorSyncState = { sentHash: null, sent
 
 export const MIRROR_READ_MS = 10_000;
 export const MIRROR_RESEND_MS = 60_000;
+// With nothing to send or report, Ava Brain is asked for his changes at most this often
+export const PULL_IDLE_MS = 5_000;
 
 export interface MirrorSyncDeps<M extends { updatedAt: number }, C> {
   read: () => Promise<M>;
@@ -173,7 +203,7 @@ export interface MirrorSyncDeps<M extends { updatedAt: number }, C> {
     failed: { id: string; message: string }[];
   }) => Promise<{ changes: { id: string; at: number; change: C }[] }>;
   // Makes his change the way the browser's own page would; throws a plain sentence when it cannot
-  apply: (change: C, queuedAt: number) => Promise<void>;
+  apply: (change: C, queuedAt: number, id: string) => Promise<void>;
   getState: () => Promise<MirrorSyncState>;
   setState: (state: MirrorSyncState) => Promise<void>;
   now: () => number;
@@ -190,6 +220,7 @@ export class MirrorSync<M extends { updatedAt: number }, C> {
   private dirty = true;
   private last: M | null = null;
   private running = false;
+  private pulledAt = 0;
 
   constructor(private readonly deps: MirrorSyncDeps<M, C>) {}
 
@@ -218,7 +249,21 @@ export class MirrorSync<M extends { updatedAt: number }, C> {
     }
     const hash = hashOf(this.last);
     const send = hash !== state.sentHash || now - state.sentAt >= MIRROR_RESEND_MS;
-    const reply = await this.deps.push({ mirror: send ? this.last : null, ack: state.ack, failed: state.failed });
+    const report = state.ack.length > 0 || state.failed.length > 0;
+    if (!send && !report && now - this.pulledAt < PULL_IDLE_MS) return;
+    const request = { ack: state.ack, failed: state.failed };
+    let reply: Awaited<ReturnType<MirrorSyncDeps<M, C>['push']>>;
+    // A picture Ava Brain refuses (too big, or not as it expects) must not hold his changes back
+    let refused: unknown = null;
+    try {
+      reply = await this.deps.push({ ...request, mirror: send ? this.last : null });
+    } catch (error) {
+      if (!send) throw error;
+      reply = await this.deps.push({ ...request, mirror: null });
+      refused = error;
+    }
+    this.pulledAt = now;
+    // A refused picture is tried again after the resend window, not on every tick
     const next: MirrorSyncState = {
       sentHash: send ? hash : state.sentHash,
       sentAt: send ? now : state.sentAt,
@@ -227,7 +272,7 @@ export class MirrorSync<M extends { updatedAt: number }, C> {
     };
     for (const queued of reply.changes) {
       try {
-        await this.deps.apply(queued.change, queued.at);
+        await this.deps.apply(queued.change, queued.at, queued.id);
         next.ack.push(queued.id);
       } catch (error) {
         const message = error instanceof Error && error.message ? error.message : 'The browser could not make it.';
@@ -238,5 +283,6 @@ export class MirrorSync<M extends { updatedAt: number }, C> {
       await this.deps.setState({ ...next, ack: [...next.ack], failed: [...next.failed] });
     }
     await this.deps.setState(next);
+    if (refused) throw refused;
   }
 }
