@@ -194,11 +194,11 @@ registerJobHandler(HEALTH_JOB, async () => {
   await refreshStatus(companionClient);
 });
 
-// After a restart: keep checking while paired, and while it may pair by itself (scheduling the same key again
-// replaces the job)
+// After a restart: keep checking while paired, and while it may pair again by itself with the Ava Brain it knew
+// (scheduling the same key again replaces the job). A browser never paired waits for his click
 registerRecovery('companion', async () => {
   const settings = await brainSettingsStore.getSettings();
-  if (settings.paired || !settings.unpairedByUser) await scheduleHealth();
+  if (settings.paired || (settings.companionId && !settings.unpairedByUser)) await scheduleHealth();
 });
 
 // Routines' step.sandbox runs in Ava Brain's sandbox

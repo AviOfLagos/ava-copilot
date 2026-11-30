@@ -60,17 +60,18 @@ export async function refreshStatus(
 }
 
 /**
- * Pairs by itself with the Ava Brain on this Mac, which Ava.app starts (docs/desktop-app.md §7.11), so there is no
- * code to type. Never after he unpaired by hand. Something else could listen on the port, so once this browser has
- * paired, only that same Ava Brain (its companionId) is paired again by itself; another one waits for his click. The
- * first pairing is trusted on first use. True when it paired.
+ * Pairs again by itself with the Ava Brain this browser was paired with (docs/desktop-app.md §7.11): after Ava Brain
+ * was reset, or its token was lost, there is no code to type. Something else could listen on the port and pretend to be
+ * Ava Brain, and a paired Ava Brain can ask for a key from Chrome, so the first pairing stays his click ("Connect" in
+ * the setup list) and only that same Ava Brain (its companionId) is paired again by itself; another one waits for his
+ * click. Never after he unpaired by hand. True when it paired.
  */
 export async function pairQuietly(
   client: Pick<CompanionClient, 'reachable' | 'autoPair' | 'unpair'>,
   now: () => number = Date.now,
 ): Promise<boolean> {
   const settings = await brainSettingsStore.getSettings();
-  if (settings.paired || settings.unpairedByUser) return false;
+  if (settings.paired || settings.unpairedByUser || !settings.companionId) return false;
   if (!(await client.reachable().catch(() => false))) return false;
   let reply: Awaited<ReturnType<CompanionClient['autoPair']>>;
   try {
@@ -79,7 +80,7 @@ export async function pairQuietly(
     // Automatic pairing is off on that Mac, or it did not answer: the setup list offers his click
     return false;
   }
-  if (settings.companionId && reply.companionId !== settings.companionId) {
+  if (reply.companionId !== settings.companionId) {
     // Its token goes again, here and there
     await client.unpair().catch(() => {});
     await brainStatusStore.update({

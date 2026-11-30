@@ -100,9 +100,11 @@ describe('pairQuietly', () => {
     await brainSettingsStore.set({ ...DEFAULT_BRAIN_SETTINGS });
   });
 
-  it('pairs with the Ava Brain on this Mac the first time, and keeps which one it is', async () => {
-    expect(await pairQuietly(pairing('mac-1').client)).toBe(true);
-    expect(await brainSettingsStore.getSettings()).toMatchObject({ paired: true, companionId: 'mac-1' });
+  it('never pairs a browser that was never paired: the first time is his click', async () => {
+    const first = pairing('mac-1');
+    expect(await pairQuietly(first.client)).toBe(false);
+    expect(first.autoPair).not.toHaveBeenCalled();
+    expect((await brainSettingsStore.getSettings()).paired).toBe(false);
   });
 
   it('pairs again by itself only with the same Ava Brain', async () => {
@@ -117,6 +119,7 @@ describe('pairQuietly', () => {
   });
 
   it('never pairs after he unpaired by hand, nor when nothing answers', async () => {
+    await brainSettingsStore.update({ companionId: 'mac-1' });
     const quiet = pairing('mac-1', false);
     expect(await pairQuietly(quiet.client)).toBe(false);
     expect(quiet.autoPair).not.toHaveBeenCalled();

@@ -383,10 +383,14 @@ The plan:
    - Chrome extension: connected, or how to get it.
 
    "Allow everything" asks macOS for each permission in turn. Every prompt is macOS's own, so his clicks stay his.
-4. **The extension connects by itself.**
-   - When Ava Brain answers and the extension is not paired, it pairs without a code. Ava Brain only allows this for
-     Ava's own extension. It is skipped if he unpaired by hand.
-   - A rejected token (Ava Brain was reset) pairs again the same way.
+4. **The extension connects with one click, then by itself.**
+   - The first time, "Pair with Ava Brain on this Mac" in the extension's setup list pairs it without a code. Ava Brain only allows this for
+     Ava's own extension.
+   - That first pairing stays a click because something else could listen on Ava Brain's port and pretend to be it.
+     A paired Ava Brain can ask Chrome for a key (step 5), so that must not happen with nobody choosing.
+   - After that, a rejected token (Ava Brain was reset) or a lost pairing pairs again by itself, but only with the
+     same Ava Brain (its `companionId`). Another one waits for his click. It never pairs again after he unpaired by
+     hand.
    - The setup list no longer shows terminal commands. If Ava Brain does not answer, it offers "Open Ava", which opens
      `ava://open` (Ava.app registers the scheme), and a link to get Ava for Mac.
 5. **A model that works, chosen for him.** When Ava on the Mac has no model it can use, and the extension's main
