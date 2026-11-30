@@ -1,5 +1,8 @@
 import type { ModelMessage } from '@src/background/llm/types';
 
+/** The metadata type of the page-state message the navigator adds before each model call and removes after it. */
+export const STATE_MESSAGE_TYPE = 'state';
+
 export class MessageMetadata {
   tokens: number;
   message_type: string | null = null;
@@ -46,16 +49,16 @@ export class MessageHistory {
   }
 
   /**
-   * Removes the last message from the history if it is a user message.
-   * This is used to remove the state message from the history.
+   * Removes the last message if it is the page-state message (tagged STATE_MESSAGE_TYPE). Any other message, a task
+   * or the user's follow-up above all, is left alone: removing "the last user message" once dropped a follow-up the
+   * user had just typed, because the state message of the previous turn was no longer last.
    */
-  removeLastStateMessage(): void {
-    if (this.messages.length > 2 && this.messages[this.messages.length - 1].message.role === 'user') {
-      const msg = this.messages.pop();
-      if (msg) {
-        this.totalTokens -= msg.metadata.tokens;
-      }
-    }
+  removeLastStateMessage(): boolean {
+    const last = this.messages[this.messages.length - 1];
+    if (!last || last.metadata.message_type !== STATE_MESSAGE_TYPE) return false;
+    this.messages.pop();
+    this.totalTokens -= last.metadata.tokens;
+    return true;
   }
 
   /**

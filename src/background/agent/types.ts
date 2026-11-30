@@ -115,6 +115,18 @@ export class AgentContext {
   startTask(): void {
     this.nSteps = 0;
     this.formSteps = [];
+    this.dropStaleStateMessage();
+  }
+
+  /**
+   * A turn that ended on the planner's "done" leaves its page-state message last in the history, flagged as added.
+   * Left so, the next turn adds no fresh page state, and the step's clean-up removes the user's new instruction in
+   * its place. Called when a follow-up arrives and when a task starts: the old state goes, the next step adds a new one.
+   */
+  dropStaleStateMessage(): void {
+    if (!this.stateMessageAdded) return;
+    this.messageManager.removeLastStateMessage();
+    this.stateMessageAdded = false;
   }
 
   /** Notes that this step typed into a field or committed something. */
