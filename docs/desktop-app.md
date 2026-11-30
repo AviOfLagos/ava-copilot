@@ -348,7 +348,11 @@ Updates in the app (`src/main/updater.ts`, rules in `src/main/update-rules.ts`, 
 
 ### 7.11 One app: install, open, done
 
-What Avi asked for (30 Nov): Ava.app is the one product. He installs it, opens it, allows what macOS asks, and
+What Avi asked for (30 Nov), with his correction the same day: both stay self-sufficient. The extension keeps
+working on its own exactly as it does today, with its own settings, models and connections; nothing in it is removed
+or waits for the app. Ava.app is complete on first open, and does more than the extension (connections handled in
+the app). When the app is installed, the extension can take settings and connections from it; without it, nothing
+changes. Ava.app is the one product for the Mac. He installs it, opens it, allows what macOS asks, and
 everything is ready. Ava Brain is part of it, not something set up apart. The Chrome extension only gives Ava the
 browser. What is left to him is his API keys and, if he wants, his own folders.
 
@@ -384,21 +388,25 @@ The plan:
 
    "Allow everything" asks macOS for each permission in turn. Every prompt is macOS's own, so his clicks stay his.
 4. **The extension connects with one click, then by itself.**
-   - The first time, "Pair with Ava Brain on this Mac" in the extension's setup list pairs it without a code. Ava Brain only allows this for
-     Ava's own extension.
+   - The first time, "Pair with Ava Brain on this Mac" in the extension's setup list pairs it without a code. Ava
+     Brain only allows this for Ava's own extension.
    - That first pairing stays a click because something else could listen on Ava Brain's port and pretend to be it.
      A paired Ava Brain can ask Chrome for a key (step 5), so that must not happen with nobody choosing.
    - After that, a rejected token (Ava Brain was reset) or a lost pairing pairs again by itself, but only with the
      same Ava Brain (its `companionId`). Another one waits for his click. It never pairs again after he unpaired by
      hand.
-   - The setup list no longer shows terminal commands. If Ava Brain does not answer, it offers "Open Ava", which opens
-     `ava://open` (Ava.app registers the scheme), and a link to get Ava for Mac.
+   - If Ava Brain does not answer, the setup list offers "Open Ava", which opens `ava://open` (Ava.app registers the
+     scheme). Beside it is a Terminal command that works from scratch for a Mac without the app: a fresh clone, then
+     `install-launchagent.sh`. The old command named a `<ava-copilot>` folder that does not exist.
 5. **A model that works, chosen for him.** When Ava on the Mac has no model it can use, and the extension's main
    model is a cloud model whose key Chrome keeps, Ava Brain asks for that key once and uses it. This is #252's "Use
    the key from Chrome", done for him. It is tried once per model, says in Settings what it did, and never replaces a
    model that works.
 
 Not in this step:
+
+- The extension taking settings and connections from an installed Ava.app, and connections handled in the app. Next
+  step: the extension keeps its own either way.
 
 - The website's install steps (`site/`). Changing the site deploys it, so that waits for his OK.
 - `ava-brain keys install`. It writes the Node path into the masker, and Ava's binary is not a plain `node`.

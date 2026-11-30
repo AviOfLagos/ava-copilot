@@ -100,6 +100,18 @@ describe('pairQuietly', () => {
     await brainSettingsStore.set({ ...DEFAULT_BRAIN_SETTINGS });
   });
 
+  it('leaves a browser with no Ava app on the Mac as it is: unpaired, asking nothing of it', async () => {
+    const none = pairing('mac-1', false);
+    const health = vi.fn(async () => {
+      throw new Error('should not be called');
+    });
+    expect(await pairQuietly(none.client)).toBe(false);
+    expect((await refreshStatus({ health } as unknown as CompanionClient)).state).toBe('unpaired');
+    expect(health).not.toHaveBeenCalled();
+    expect(none.autoPair).not.toHaveBeenCalled();
+    expect(await brainSettingsStore.getSettings()).toMatchObject({ paired: false, unpairedByUser: false });
+  });
+
   it('never pairs a browser that was never paired: the first time is his click', async () => {
     const first = pairing('mac-1');
     expect(await pairQuietly(first.client)).toBe(false);
