@@ -8,7 +8,7 @@ const stub = await vi.hoisted(async () => {
 import { AppError } from '@extension/shared';
 import type { CompanionClient } from '../client';
 import { brainSettingsStore, brainStatusStore, DEFAULT_BRAIN_SETTINGS } from '../state';
-import { refreshStatus } from '../status';
+import { pairQuietly, refreshStatus } from '../status';
 
 const health = (docker: Record<string, unknown> = {}) => ({
   ok: true,
@@ -85,5 +85,44 @@ describe('refreshStatus', () => {
   it('notices a different companion on the same port', async () => {
     const status = await refreshStatus(fakeClient(async () => ({ ...health(), companionId: 'someone-else' })).client);
     expect(status).toMatchObject({ state: 'error' });
+  });
+});
+
+describe('pairQuietly', () => {
+  const pairing = (companionId: string, reachable = true) => {
+    const unpair = vi.fn(async () => {});
+    const autoPair = vi.fn(async () => ({ ok: true, token: 't', companionId, version: '0.1.0', protocol: 1 }));
+    const client = { reachable: async () => reachable, autoPair, unpair } as unknown as CompanionClient;
+    return { client, autoPair, unpair };
+  };
+  beforeEach(async () => {
+    stub.local.clear();
+    await brainSettingsStore.set({ ...DEFAULT_BRAIN_SETTINGS });
+  });
+
+  it('pairs with the Ava Brain on this Mac the first time, and keeps which one it is', async () => {
+    expect(await pairQuietly(pairing('mac-1').client)).toBe(true);
+    expect(await brainSettingsStore.getSettings()).toMatchObject({ paired: true, companionId: 'mac-1' });
+  });
+
+  it('pairs again by itself only with the same Ava Brain', async () => {
+    await brainSettingsStore.update({ companionId: 'mac-1' });
+    const other = pairing('someone-else');
+    expect(await pairQuietly(other.client)).toBe(false);
+    expect(other.unpair).toHaveBeenCalled();
+    expect(await brainSettingsStore.getSettings()).toMatchObject({ paired: false, companionId: 'mac-1' });
+    expect((await brainStatusStore.getStatus()).state).toBe('error');
+
+    expect(await pairQuietly(pairing('mac-1').client)).toBe(true);
+  });
+
+  it('never pairs after he unpaired by hand, nor when nothing answers', async () => {
+    const quiet = pairing('mac-1', false);
+    expect(await pairQuietly(quiet.client)).toBe(false);
+    expect(quiet.autoPair).not.toHaveBeenCalled();
+    await brainSettingsStore.update({ unpairedByUser: true });
+    const asked = pairing('mac-1');
+    expect(await pairQuietly(asked.client)).toBe(false);
+    expect(asked.autoPair).not.toHaveBeenCalled();
   });
 });

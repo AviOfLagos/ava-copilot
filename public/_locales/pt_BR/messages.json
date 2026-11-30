@@ -10181,8 +10181,14 @@
   "setup_hint_lmStudioEmbed": {
     "message": "Baixe o nomic-embed-text na aba Discover do LM Studio e verifique de novo."
   },
-  "setup_hint_brainInstall": {
-    "message": "Instale o Ava Brain uma vez pela pasta do Ava Copilot no Terminal e verifique de novo:"
+  "setup_hint_brainOpen": {
+    "message": "O Ava Brain vem com o app Ava para Mac. Abra o Ava, e o Ava Copilot se conecta a ele sozinho."
+  },
+  "setup_action_openAva": {
+    "message": "Abrir o Ava"
+  },
+  "setup_action_getAva": {
+    "message": "Baixar o Ava para Mac"
   },
   "setup_info_docker": {
     "message": "Docker: $MESSAGE$ (só execuções isoladas precisam dele)",

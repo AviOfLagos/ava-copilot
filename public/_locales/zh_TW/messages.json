@@ -10181,8 +10181,14 @@
   "setup_hint_lmStudioEmbed": {
     "message": "請在 LM Studio 的 Discover 分頁下載 nomic-embed-text，再重新檢查。"
   },
-  "setup_hint_brainInstall": {
-    "message": "在終端機中從 Ava Copilot 資料夾安裝一次 Ava Brain，再重新檢查："
+  "setup_hint_brainOpen": {
+    "message": "Ava Brain 隨附於 Mac 版 Ava App。開啟 Ava，Ava Copilot 會自動連線。"
+  },
+  "setup_action_openAva": {
+    "message": "開啟 Ava"
+  },
+  "setup_action_getAva": {
+    "message": "取得 Mac 版 Ava"
   },
   "setup_info_docker": {
     "message": "Docker：$MESSAGE$（僅沙箱執行需要）",

@@ -1,15 +1,28 @@
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, nativeTheme, session, shell, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  session,
+  shell,
+  systemPreferences,
+  Tray,
+} from 'electron';
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
 import type { BrainView, ViewReply } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
+import { avaFolders, makeFolders, READY_FILE, seenReady } from './ready';
+import type { FolderId, ReadyView } from './ready';
 import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 import { Updater } from './updater';
@@ -97,8 +110,34 @@ function refreshTray(state: HostState): void {
   );
 }
 
+/**
+ * Ava Brain inside Ava.app (docs/desktop-app.md §7.11, made by scripts/package-mac.mjs): run with Ava's own binary as
+ * Node, so nothing else is needed on the Mac. null when run from source: the LaunchAgent's command is used then.
+ */
+function bundledBrain(): BrainCommand | null {
+  if (!app.isPackaged) return null;
+  const dir = join(process.resourcesPath, 'brain');
+  const script = join(dir, 'dist', 'nex-brain.mjs');
+  if (!existsSync(script)) return null;
+  return {
+    program: process.execPath,
+    args: [script, 'start'],
+    cwd: dir,
+    env: {
+      ELECTRON_RUN_AS_NODE: '1',
+      // Every eve command reports usage to Vercel unless told not to
+      EVE_TELEMETRY_DISABLED: '1',
+      AVI_BRAIN_PACKAGE_DIR: dir,
+      // As the LaunchAgent had it: Docker and the CLIs Ava Brain may run
+      PATH: '/opt/homebrew/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin:/usr/bin:/bin',
+    },
+    log: null,
+  };
+}
+
 function startHost(): void {
   host = new BrainHost({
+    bundled: bundledBrain(),
     home: homedir(),
     uid: process.getuid?.() ?? 501,
     appData: app.getPath('userData'),
@@ -259,6 +298,30 @@ function registerIpc(): void {
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not take it.' };
     }
   });
+  // Get Ava ready (§7.11). Making the folders is what asks macOS for Documents and Movies, while the screen is open
+  const readyFile = () => join(app.getPath('userData'), READY_FILE);
+  const readyView = async (): Promise<ReadyView> => ({
+    firstRun: !seenReady(await readFile(readyFile(), 'utf8').catch(() => null)),
+    folders: await makeFolders(
+      avaFolders(homedir(), process.env),
+      async (path, mode) => void (await mkdir(path, { recursive: true, mode })),
+      async path => (await stat(path).catch(() => null))?.isDirectory() ?? false,
+    ),
+    microphone: systemPreferences.getMediaAccessStatus('microphone'),
+  });
+  ipcMain.handle(IPC.ready, () => readyView());
+  ipcMain.handle(IPC.readyMicrophone, async () => {
+    await systemPreferences.askForMediaAccess('microphone').catch(() => false);
+    return systemPreferences.getMediaAccessStatus('microphone');
+  });
+  ipcMain.handle(IPC.readyShow, async (_event, id: unknown) => {
+    const folder = avaFolders(homedir(), process.env).find(item => item.id === (id as FolderId));
+    if (folder) await shell.openPath(folder.path);
+  });
+  ipcMain.handle(IPC.readyDone, async () => {
+    await writeFile(readyFile(), JSON.stringify({ seen: true, at: Date.now() }), { mode: 0o600 });
+    return readyView();
+  });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
 }
 
@@ -295,6 +358,14 @@ function createWindow(): void {
 }
 
 app.setName('Ava');
+// ava:// opens Ava (the extension's "Open Ava" when Ava Brain does not answer). Nothing in the link is acted on
+app.setAsDefaultProtocolClient('ava');
+app.on('open-url', event => {
+  event.preventDefault();
+  if (!app.isReady()) return;
+  if (window) window.show();
+  else createWindow();
+});
 app.whenReady().then(() => {
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
   updater = new Updater();

@@ -11,7 +11,7 @@ import { registerStepExecutor } from '../workflows/executors';
 import { companionClient } from './client';
 import { sandboxStepExecutor } from './executor';
 import { brainSettingsStore, brainStatusStore, isValidPort } from './state';
-import { refreshStatus } from './status';
+import { pairQuietly, refreshStatus } from './status';
 import {
   each,
   importIntoBrain,
@@ -190,14 +190,15 @@ command(
 );
 
 registerJobHandler(HEALTH_JOB, async () => {
+  if (await pairQuietly(companionClient)) logger.info('Paired with Ava Brain by itself');
   await refreshStatus(companionClient);
 });
 
-// After a restart: keep checking while paired (scheduling the same key again replaces the job)
-// Never pairs on its own here: whatever listens on the port could be pretending to be Ava Brain, so pairing waits for
-// the user's click (the Ava Brain card, or Restore on a fresh install)
+// After a restart: keep checking while paired, and while it may pair by itself (scheduling the same key again
+// replaces the job)
 registerRecovery('companion', async () => {
-  if ((await brainSettingsStore.getSettings()).paired) await scheduleHealth();
+  const settings = await brainSettingsStore.getSettings();
+  if (settings.paired || !settings.unpairedByUser) await scheduleHealth();
 });
 
 // Routines' step.sandbox runs in Ava Brain's sandbox

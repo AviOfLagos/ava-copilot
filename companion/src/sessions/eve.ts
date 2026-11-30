@@ -81,7 +81,9 @@ export class EveEngine implements SessionEngine {
 
   async start(): Promise<void> {
     this.stopping = false;
-    const bin = join(this.options.packageDir, 'node_modules', '.bin', 'eve');
+    // eve's own script, run with this process's Node: inside Ava.app that is Ava's binary (ELECTRON_RUN_AS_NODE), and
+    // eve starts its server with process.execPath too, so no other Node is needed on the Mac
+    const bin = join(this.options.packageDir, 'node_modules', 'eve', 'bin', 'eve.js');
     if (!existsSync(bin)) {
       this.current = { kind: 'eve', state: 'off', message: 'eve is not installed: run `pnpm install` in companion/.' };
       return;
@@ -97,10 +99,11 @@ export class EveEngine implements SessionEngine {
     this.current = { kind: 'eve', state: 'starting', message: null };
     const port = await freePort();
     const spawnEve = this.options.spawnEve ?? spawn;
-    const child = spawnEve(bin, ['start', '--host', '127.0.0.1', '--port', String(port)], {
+    const child = spawnEve(process.execPath, [bin, 'start', '--host', '127.0.0.1', '--port', String(port)], {
       cwd: this.options.packageDir,
       env: {
         ...hostToolEnv(),
+        ...(process.env.ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
         NODE_ENV: 'production',
         // Every eve command reports usage to Vercel unless told not to
         EVE_TELEMETRY_DISABLED: '1',

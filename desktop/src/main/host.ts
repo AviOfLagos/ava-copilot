@@ -58,6 +58,8 @@ export interface HostDeps {
   uid: number;
   // The app's own data folder (Electron's userData)
   appData: string;
+  // Ava Brain inside Ava.app (docs/desktop-app.md §7.11), run with Ava's own Node; null when run from source
+  bundled?: BrainCommand | null;
   exec: (command: string, args: string[]) => Promise<{ code: number; stdout: string }>;
   spawn: (command: BrainCommand) => ChildLike;
   readFile: (path: string) => Promise<string | null>;
@@ -174,15 +176,16 @@ export class BrainHost {
       this.set({ kind: 'launchagent' });
       return;
     }
-    // A plist there now wins over the command kept before (he ran the installer again: a new node or folder)
-    const fresh = await this.readPlist(this.plist);
-    if (fresh) await this.save({ mode: 'app', command: fresh });
+    // The Ava Brain inside Ava.app wins: one app, nothing set up apart (§7.11). Run from source, a plist there now wins
+    // over the command kept before (he ran the installer again: a new node or folder)
+    const fresh = this.deps.bundled ? null : await this.readPlist(this.plist);
+    if (this.deps.bundled) await this.save({ mode: 'app', command: this.deps.bundled });
+    else if (fresh) await this.save({ mode: 'app', command: fresh });
     else if (record?.command) this.record = record;
     else {
       this.set({
         kind: 'missing',
-        message:
-          'Ava Brain is not installed on this Mac yet: run companion/scripts/install-launchagent.sh once, then open Ava again.',
+        message: 'This copy of Ava has no Ava Brain inside it. Install Ava again from its download.',
       });
       return;
     }
@@ -267,8 +270,7 @@ export class BrainHost {
     if (error && /ENOENT|EACCES/.test(error.message)) {
       this.set({
         kind: 'failed',
-        message:
-          'Ava Brain’s program or folder is not there any more: run companion/scripts/install-launchagent.sh again.',
+        message: 'Ava Brain’s program or folder is not there any more. Install Ava again from its download.',
       });
       return;
     }

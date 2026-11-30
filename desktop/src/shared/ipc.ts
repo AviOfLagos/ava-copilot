@@ -7,6 +7,7 @@ import type {
   KeysView,
   ModelStatusReply,
 } from '@protocol';
+import type { FolderId, ReadyView } from '../main/ready';
 import type { UpdateView } from '../main/update-rules';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
@@ -62,6 +63,12 @@ export interface AvaBridge {
   updateCheck: () => Promise<UpdateView>;
   updateInstall: () => Promise<UpdateView>;
   updateAuto: (on: boolean) => Promise<UpdateView>;
+  // "Get Ava ready" (§7.11): his folders (made on the way), the microphone, and whether he is past the screen
+  ready: () => Promise<ReadyView>;
+  // macOS's own microphone prompt; the answer it gave
+  readyMicrophone: () => Promise<string>;
+  readyShow: (id: FolderId) => Promise<void>;
+  readyDone: () => Promise<ReadyView>;
 }
 
 export const IPC = {
@@ -85,4 +92,8 @@ export const IPC = {
   updateCheck: 'ava:update-check',
   updateInstall: 'ava:update-install',
   updateAuto: 'ava:update-auto',
+  ready: 'ava:ready',
+  readyMicrophone: 'ava:ready-microphone',
+  readyShow: 'ava:ready-show',
+  readyDone: 'ava:ready-done',
 } as const;

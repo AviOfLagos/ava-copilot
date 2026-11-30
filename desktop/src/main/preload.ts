@@ -23,6 +23,10 @@ const bridge: AvaBridge = {
   updateCheck: () => ipcRenderer.invoke(IPC.updateCheck),
   updateInstall: () => ipcRenderer.invoke(IPC.updateInstall),
   updateAuto: on => ipcRenderer.invoke(IPC.updateAuto, on),
+  ready: () => ipcRenderer.invoke(IPC.ready),
+  readyMicrophone: () => ipcRenderer.invoke(IPC.readyMicrophone),
+  readyShow: id => ipcRenderer.invoke(IPC.readyShow, id),
+  readyDone: () => ipcRenderer.invoke(IPC.readyDone),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);

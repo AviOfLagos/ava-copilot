@@ -130,6 +130,26 @@ describe('Models routes', () => {
   };
   const read = async () => desktopModelsReplySchema.parse(await (await desktop(DESKTOP_MODELS_ROUTES.read)).json());
 
+  it('takes the browser’s main cloud model for itself when Ava has none that works, once', async () => {
+    test = await startTestBrain();
+    await test.pair();
+    const first = await push({ mirror: mirror(), ack: [] });
+    expect(first.changes.map(item => item.change)).toEqual([
+      { kind: 'useKey', providerId: 'openai', model: 'gpt-test' },
+    ]);
+    const sendKey = (body: unknown) => test.api(MODELS_ROUTES.key, { method: 'POST', body: JSON.stringify(body) });
+    // Chrome could not give it: not asked again for the same model
+    await sendKey({ changeId: first.changes[0].id, problem: 'Chrome has no key saved for this provider.' });
+    expect((await push({ mirror: mirror(), ack: [] })).changes).toEqual([]);
+
+    // A model that works is never replaced
+    await desktop(DESKTOP_MODELS_ROUTES.use, { providerId: 'ollama', model: 'llama-test' });
+    const other = mirror({
+      roles: [{ ...mirror().roles[0], using: { providerId: 'openai', model: 'gpt-other' } }],
+    });
+    expect((await push({ mirror: other, ack: [] })).changes).toEqual([]);
+  });
+
   it('takes a key from the browser only as the answer to his click, and never shows it', async () => {
     test = await startTestBrain();
     await test.pair();
@@ -188,7 +208,9 @@ describe('Models routes', () => {
     await test.pair();
     expect((await read()).mirror).toBeNull();
 
-    const first = await push({ mirror: mirror(), ack: [] });
+    // No key in Chrome: Ava Brain does not ask for one by itself
+    const noKey = mirror({ providers: mirror().providers.map(item => ({ ...item, hasKey: false })) });
+    const first = await push({ mirror: noKey, ack: [] });
     expect(first).toMatchObject({ changes: [], brain: { model: null, setAt: null }, tookChoice: false });
     expect((await read()).mirror?.providers.map(item => item.id)).toEqual(['openai', 'ollama']);
 

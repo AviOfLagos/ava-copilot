@@ -343,7 +343,62 @@ Updates in the app (`src/main/updater.ts`, rules in `src/main/update-rules.ts`, 
 - **Moving between certificates.** Going from "Ava Local Signing" to a Developer ID changes the signer: that one
   update is installed by hand (`pnpm package:mac -- --install`), and later ones then come through Settings.
 - **When it refuses.** An Ava signed ad hoc, or run from source, says why it cannot update.
-- **Ava Brain** is not part of the app's update: the LaunchAgent's program stays where `install-launchagent.sh` put it.
+- **Ava Brain** is part of the app's update since §7.11: it is inside Ava.app. A Mac that still runs it from a
+  LaunchAgent he chose to keep updates it with `install-launchagent.sh`.
+
+### 7.11 One app: install, open, done
+
+What Avi asked for (30 Nov): Ava.app is the one product. He installs it, opens it, allows what macOS asks, and
+everything is ready. Ava Brain is part of it, not something set up apart. The Chrome extension only gives Ava the
+browser. What is left to him is his API keys and, if he wants, his own folders.
+
+What it was before: Ava Brain ran from a checkout of the repository (`pnpm install`, `install-launchagent.sh`, a
+LaunchAgent and Homebrew's `node`). The extension's setup list showed that terminal command, and pairing needed a click.
+
+The plan:
+
+1. **Ava Brain inside Ava.app.** `pnpm package:mac` builds Ava Brain and its agent, and puts them in
+   `Ava.app/Contents/Resources/brain` (`dist/`, the agent's `.output/`, a flat production `node_modules`).
+   - Ava runs it with its own Node: Electron's binary with `ELECTRON_RUN_AS_NODE=1` (Node 24, with `node:sqlite`).
+     Nothing is needed on the Mac beforehand: no Node, no pnpm, no checkout.
+   - eve starts from `process.execPath` too, so it uses the same Node.
+   - macOS sees one app. Its permissions (Calendar, microphone) belong to Ava.
+   - Data stays where it was (`~/Library/Application Support/Avi Brain`), so pairing, WhatsApp and settings carry on.
+   - An existing LaunchAgent is still stopped and put aside the first time, as in §7.7. The app then runs the copy
+     inside itself, not the repository's. "Give Ava Brain back to the LaunchAgent" stays for anyone who wants that.
+2. **Folders made for him.** On first open Ava makes and shows its folders. None needs choosing:
+   - Ava's data: `~/Library/Application Support/Avi Brain`, private (0700).
+   - Ava's files: `~/Documents/Ava`, for what Ava saves for him.
+   - Recordings: `~/Movies/Ava recordings`.
+   - Logs: `~/Library/Logs/Avi Brain`.
+
+   No folder is shared with WhatsApp or anything else by default. Widening access stays his click.
+3. **One "Get Ava ready" screen** on first open, and from Settings. Each row shows its real state, and a row that is
+   done says so:
+   - Ava Brain: running.
+   - Folders: made, each with Show in Finder.
+   - Microphone: asks macOS.
+   - Calendar: asks macOS, through Ava Brain.
+   - Model: ready, or one place to type a key.
+   - Chrome extension: connected, or how to get it.
+
+   "Allow everything" asks macOS for each permission in turn. Every prompt is macOS's own, so his clicks stay his.
+4. **The extension connects by itself.**
+   - When Ava Brain answers and the extension is not paired, it pairs without a code. Ava Brain only allows this for
+     Ava's own extension. It is skipped if he unpaired by hand.
+   - A rejected token (Ava Brain was reset) pairs again the same way.
+   - The setup list no longer shows terminal commands. If Ava Brain does not answer, it offers "Open Ava", which opens
+     `ava://open` (Ava.app registers the scheme), and a link to get Ava for Mac.
+5. **A model that works, chosen for him.** When Ava on the Mac has no model it can use, and the extension's main
+   model is a cloud model whose key Chrome keeps, Ava Brain asks for that key once and uses it. This is #252's "Use
+   the key from Chrome", done for him. It is tried once per model, says in Settings what it did, and never replaces a
+   model that works.
+
+Not in this step:
+
+- The website's install steps (`site/`). Changing the site deploys it, so that waits for his OK.
+- `ava-brain keys install`. It writes the Node path into the masker, and Ava's binary is not a plain `node`.
+- Docker for sandboxes. It stays optional, and Settings says when it is missing.
 
 ### 7.9 His data in Ava Brain (D7d)
 

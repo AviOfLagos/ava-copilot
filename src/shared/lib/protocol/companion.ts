@@ -1756,6 +1756,12 @@ export const CALENDAR_ROUTES = {
   events: '/v1/calendar/events',
 } as const;
 
+// The Ava app's "Get Ava ready" (docs/desktop-app.md §7.11): the same status and prompt, for the app's window
+export const DESKTOP_CALENDAR_ROUTES = {
+  status: '/desktop/v1/calendar/status',
+  request: '/desktop/v1/calendar/request',
+} as const;
+
 export const CALENDAR_LIMITS = {
   events: 500,
   calendars: 300,

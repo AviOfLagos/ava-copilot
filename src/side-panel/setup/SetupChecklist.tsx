@@ -9,7 +9,6 @@ import type { SetupItemState, SetupState } from '@src/background/setup/state';
 import { openSettingsPage } from '@src/shared/lib/settings-page';
 import { Button } from '../components/ui/button';
 import { useAssistantName } from '../hooks/useAssistant';
-import { CopyCommand } from '../models/LocalSection';
 import { shareable } from '../models/useProviders';
 import type { PanelApi } from '../registry';
 import {
@@ -30,8 +29,10 @@ import { ITEM_TITLES, itemLine, useSetupState } from './useSetupState';
 
 type Api = Pick<PanelApi, 'request'>;
 
-// The command that installs Ava Brain from the repo (companion/README.md)
-export const BRAIN_INSTALL_COMMAND = 'cd <ava-copilot>/companion && pnpm install && sh scripts/install-launchagent.sh';
+// Ava Brain comes inside the Ava app for Mac (docs/desktop-app.md §7.11): the app opens on its ava:// link, and is
+// downloaded from the project's releases
+export const OPEN_AVA_URL = 'ava://open';
+export const GET_AVA_URL = 'https://github.com/AviOfLagos/ava-copilot/releases';
 
 const openTab = (url: string) => void chrome.tabs.create({ url }).catch(() => {});
 
@@ -180,12 +181,16 @@ function ItemActions({ item, state, api, name, recheck }: RowProps) {
       break;
     case 'brain_unreachable':
     case 'brain_offline':
-      extra = (
-        <div className="basis-full">
-          <p className="text-muted-foreground text-[11.5px]">{t('setup_hint_brainInstall')}</p>
-          <CopyCommand command={BRAIN_INSTALL_COMMAND} />
-        </div>
+      // Opening Ava starts Ava Brain, and the extension then pairs by itself (background/companion/status.ts)
+      button('openava', t('setup_action_openAva'), async () => openTab(OPEN_AVA_URL), 'default');
+      add(
+        'getava',
+        <Button size="sm" variant="glass" onClick={() => openTab(GET_AVA_URL)}>
+          {t('setup_action_getAva')}
+          <ExternalLink className="size-3.5" aria-hidden />
+        </Button>,
       );
+      extra = <p className="text-muted-foreground basis-full text-[11.5px]">{t('setup_hint_brainOpen')}</p>;
       break;
     case 'brain_unpaired':
       button('pair', t('setup_action_pair'), () => api.request({ type: 'brain_auto_pair' }, 20_000), 'default');

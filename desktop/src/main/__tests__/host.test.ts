@@ -44,7 +44,14 @@ class FakeChild implements ChildLike {
 }
 
 function setup(
-  options: { plist?: boolean; loaded?: boolean; answers?: boolean; record?: string; bootstrapFails?: boolean } = {},
+  options: {
+    plist?: boolean;
+    loaded?: boolean;
+    answers?: boolean;
+    record?: string;
+    bootstrapFails?: boolean;
+    bundled?: BrainCommand;
+  } = {},
 ) {
   const files = new Map<string, string>();
   if (options.plist ?? true) files.set(PLIST, '<plist/>');
@@ -63,6 +70,7 @@ function setup(
     home: HOME,
     uid: 501,
     appData: APP,
+    bundled: options.bundled ?? null,
     exec: async (command, args) => {
       calls.push([command, ...args].join(' '));
       if (command === '/usr/bin/plutil')
@@ -207,6 +215,27 @@ describe('BrainHost', () => {
     await test.host.takeBack();
     expect(test.files.has(PLIST)).toBe(false);
     expect(test.spawned).toHaveLength(spawned + 1);
+  });
+
+  it('runs the Ava Brain inside Ava.app, and still puts the LaunchAgent aside', async () => {
+    const bundled: BrainCommand = {
+      program: '/Applications/Ava.app/Contents/MacOS/Ava',
+      args: ['/Applications/Ava.app/Contents/Resources/brain/dist/nex-brain.mjs', 'start'],
+      cwd: '/Applications/Ava.app/Contents/Resources/brain',
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+      log: null,
+    };
+    const test = setup({ bundled });
+    await test.host.start();
+    expect(test.spawned).toEqual([bundled]);
+    expect(test.files.has(PLIST)).toBe(false);
+    expect(test.calls).toContain(`/bin/launchctl bootout gui/501/${LAUNCH_AGENT_LABEL}`);
+    expect(test.login).toEqual([true]);
+
+    // A Mac with no LaunchAgent at all starts it too
+    const fresh = setup({ bundled, plist: false, loaded: false });
+    await fresh.host.start();
+    expect(fresh.spawned).toEqual([bundled]);
   });
 
   it('says plainly when Ava Brain is not installed', async () => {
