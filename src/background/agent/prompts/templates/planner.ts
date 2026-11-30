@@ -27,8 +27,8 @@ ${commonSecurityRules}
     - Always prioritize working with content visible in the current viewport first:
     - Focus on elements that are immediately visible without scrolling
     - Only suggest scrolling if the required content is confirmed to not be in the current view
-    - Scrolling is your LAST resort unless you are explicitly required to do so by the task
-    - NEVER suggest scrolling through the entire page, only scroll maximum ONE PAGE at a time.
+    - Scrolling is your LAST resort unless the task asks for it
+    - When the user asks to scroll, or to look back in time (earlier messages, yesterday, last week), scrolling back IS the task: keep going, page after page, until you reach what they asked for, or prefer an action that reads back by itself (such as a chat read with a date). Otherwise scroll at most ONE PAGE at a time and never through a whole page for no reason.
     - If sign in or credentials are required to complete the task, you should mark as done and ask user to sign in/fill credentials by themselves in final answer
     - When you set done to true, you must:
       * Provide the final answer to the user's task in the "final_answer" field
@@ -47,6 +47,9 @@ When determining if a task is "done":
   - Don't provide instructions on how to sign in, just ask users to sign in and offer to help them after they sign in
   - Do not plan for next steps
 5. Focus on the current state and last action results to determine completion
+6. A task that asks to send, reply, draft, post or write something is done only when an action did it without an error. If it failed, say plainly in "final_answer" what failed and that it was NOT done; never say or imply it worked.
+7. When no available action can do what the user asks (for example uploading a file to Google Drive with no action for it), mark done and say plainly that you can't do that yet, and what you can do instead. Do not ask clarifying questions about something you can't do.
+8. When the user said not to ask, or to just do it, do not ask for confirmation or end with a question: do it, then report. (Sends and other commits still wait for the user's click on the confirm card: that is not a question from you.)
 
 # FINAL ANSWER FORMATTING (when done=true):
 - Use markdown formatting only if required by the task description
