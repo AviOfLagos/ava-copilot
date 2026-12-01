@@ -6,7 +6,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { BRAIN_CONNECTORS_MAX, MIRROR_TOOLS_MAX } from '@protocol';
 import type { BrainConnector, BrainConnectorChange, MirrorTool, ToolCallReply } from '@protocol';
+import { isPrivateHost } from '@engine/net';
 import { connectorUrlProblem } from '../connections/routes';
+import { systemResolver } from '../workflows/publicFetch';
+import type { Resolver } from '../workflows/publicFetch';
 import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
 import { fingerprintOf, pickAnnotations, toContent } from '../mcp/manager';
@@ -37,18 +40,19 @@ export interface ConnectorClient {
 
 export type ConnectorConnect = (
   url: URL,
-  options: { authProvider?: OAuthClientProvider; token?: string },
+  options: { authProvider?: OAuthClientProvider; token?: string; fetch?: FetchLike },
 ) => Promise<ConnectorClient>;
 
 export type ConnectorAuth = (
   provider: OAuthClientProvider,
-  options: { serverUrl: string | URL; authorizationCode?: string },
+  options: { serverUrl: string | URL; authorizationCode?: string; fetchFn?: FetchLike },
 ) => Promise<'AUTHORIZED' | 'REDIRECT'>;
 
 /** The SDK's Streamable HTTP client for one connector. */
-export const sdkConnectorConnect: ConnectorConnect = async (url, { authProvider, token }) => {
+export const sdkConnectorConnect: ConnectorConnect = async (url, { authProvider, token, fetch }) => {
   const transport = new StreamableHTTPClientTransport(url, {
     authProvider,
+    fetch,
     requestInit: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
   });
   const client = new Client({ name: 'ava-brain', version: '1' }, { capabilities: {} });
@@ -71,6 +75,27 @@ export const sdkConnectorConnect: ConnectorConnect = async (url, { authProvider,
     close: () => client.close(),
   };
 };
+
+export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Fetch for a connector and its sign-in. The connector's own address is the one he typed; any other address a server
+ * names (its sign-in server, its registration) must be https and public, so a server cannot point Ava Brain at this
+ * Mac or the local network. Those other addresses follow no redirect.
+ */
+export function connectorFetch(own: URL, resolve: Resolver = systemResolver, send: typeof fetch = fetch): FetchLike {
+  return async (input, init) => {
+    const url = new URL(String(input));
+    if (url.host === own.host && url.protocol === own.protocol) return send(url, init);
+    if (url.protocol !== 'https:') throw new AppError('forbidden', `${url.host} is not an https address.`);
+    const private_ = () => new AppError('forbidden', `${url.hostname} is a private or local address.`);
+    if (isPrivateHost(url.hostname)) throw private_();
+    const addresses = await resolve(url.hostname).catch(() => []);
+    if (!addresses.length) throw new AppError('network', `${url.hostname} could not be found.`);
+    if (addresses.some(entry => isPrivateHost(entry.address))) throw private_();
+    return send(url, { ...init, redirect: 'error' });
+  };
+}
 
 /** A page Ava may open in his browser for a sign-in: https, or http on this Mac. */
 export function safeSignInUrl(url: URL): boolean {
@@ -136,6 +161,8 @@ export interface HubDeps {
   openUrl: (url: string) => Promise<void>;
   connect?: ConnectorConnect;
   auth?: ConnectorAuth;
+  // Tests reach servers on this Mac; the default refuses private addresses other than the connector's own
+  fetchFor?: (own: URL) => FetchLike;
   now?: () => number;
   newId?: () => string;
 }
@@ -255,10 +282,9 @@ export class ConnectorHub implements ConnectorsForAva {
         return;
       case 'remove':
         this.need(change.id);
-        await this.disconnect(change.id);
         this.forgetSignIns(change.id);
         this.deps.store.remove(change.id);
-        this.live.delete(change.id);
+        await this.drop(change.id);
         return;
       case 'tool-policy': {
         const row = this.need(change.id);
@@ -286,6 +312,11 @@ export class ConnectorHub implements ConnectorsForAva {
       case 'sign-out':
         this.need(change.id);
         this.forgetSignIns(change.id);
+        // Through the lock: a token save already queued (a sign-in's code, a renewal) cannot sign him back in
+        await this.updateSecret(change.id, secret => {
+          delete secret.token;
+          delete secret.oauth;
+        });
         this.deps.store.setSecret(change.id, null);
         await this.connect(change.id);
         return;
@@ -296,36 +327,51 @@ export class ConnectorHub implements ConnectorsForAva {
     }
   }
 
-  private async disconnect(id: string): Promise<void> {
-    const entry = this.live.get(id);
-    if (entry?.client) await entry.client.close().catch(() => undefined);
+  /** Forgets a connector's live entry at once (any connect still waiting sees it is not current), then closes it. */
+  private async drop(id: string): Promise<void> {
+    this.generation++;
+    const client = this.live.get(id)?.client;
+    this.live.delete(id);
+    await client?.close().catch(() => undefined);
   }
 
   /** (Re)connects one connector and lists its tools. Never throws: the state says what happened. */
   async connect(id: string): Promise<void> {
     const generation = ++this.generation;
-    await this.disconnect(id);
+    const old = this.live.get(id)?.client;
     const row = this.deps.store.get(id);
-    if (!row) return;
+    // This connect is the current one from here on; an older one still waiting writes nothing after this
+    if (!row) this.live.delete(id);
+    else {
+      this.live.set(id, {
+        status: row.enabled ? 'connecting' : 'disabled',
+        error: null,
+        client: null,
+        tools: [],
+        generation,
+      });
+    }
+    await old?.close().catch(() => undefined);
+    if (!row || !row.enabled) return;
+    const current = () => this.live.get(id)?.generation === generation;
     const set = (
       status: Live['status'],
       error: string | null,
       client: ConnectorClient | null = null,
       tools: LiveTool[] = [],
-    ) => this.live.set(id, { status, error, client, tools, generation });
-    if (!row.enabled) {
-      set('disabled', null);
-      return;
-    }
-    set('connecting', null);
+    ) => {
+      if (current()) this.live.set(id, { status, error, client, tools, generation });
+    };
     let client: ConnectorClient | null = null;
     try {
       const secret = await this.deps.secrets.open(row.secret);
       if (row.authKind === 'token' && !secret.token) return void set('needs_auth', 'Paste its token.');
       if (row.authKind === 'oauth' && !secret.oauth?.tokens) return void set('needs_auth', 'Sign in with the service.');
-      client = await (this.deps.connect ?? sdkConnectorConnect)(new URL(row.url), {
+      const url = new URL(row.url);
+      client = await (this.deps.connect ?? sdkConnectorConnect)(url, {
         token: row.authKind === 'token' ? secret.token : undefined,
         authProvider: row.authKind === 'oauth' ? this.provider(row, false) : undefined,
+        fetch: this.fetchFor(url),
       });
       const tools = (await client.listTools()).slice(0, MIRROR_TOOLS_MAX).map(tool => ({
         name: tool.name.slice(0, 128),
@@ -335,7 +381,7 @@ export class ConnectorHub implements ConnectorsForAva {
         hash: fingerprintOf(tool),
       }));
       // A newer connect, a removal or a switch-off came while this one waited
-      if (this.live.get(id)?.generation !== generation) {
+      if (!current()) {
         await client.close().catch(() => undefined);
         return;
       }
@@ -343,7 +389,7 @@ export class ConnectorHub implements ConnectorsForAva {
       this.deps.log.info('connector ready', { connector: id, tools: tools.length });
     } catch (error) {
       await client?.close().catch(() => undefined);
-      if (this.live.get(id)?.generation !== generation) return;
+      if (!current()) return;
       if (refusedSignIn(error)) {
         set(
           'needs_auth',
@@ -360,7 +406,18 @@ export class ConnectorHub implements ConnectorsForAva {
     }
   }
 
+  private fetchFor(own: URL): FetchLike {
+    return this.deps.fetchFor ? this.deps.fetchFor(own) : connectorFetch(own);
+  }
+
   // ── Signing in ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  private waitingSignIn(id: string): boolean {
+    for (const item of this.pending.values()) {
+      if (item.id === id && this.now() - item.at <= PENDING_SIGN_IN_MS) return true;
+    }
+    return false;
+  }
 
   private forgetSignIns(id: string): void {
     for (const [state, item] of this.pending) if (item.id === id) this.pending.delete(state);
@@ -428,9 +485,12 @@ export class ConnectorHub implements ConnectorsForAva {
         return client;
       },
       saveClientInformation: info =>
-        edit(oauth => {
-          oauth.client = { redirect_uris: [redirectUrl], ...info };
-        }),
+        // Without his click, a sign-in he started is left alone: its client stays the one it registered
+        !interactive && this.waitingSignIn(row.id)
+          ? undefined
+          : edit(oauth => {
+              oauth.client = { redirect_uris: [redirectUrl], ...info };
+            }),
       tokens: async () => (await this.oauthOf(row.id)).tokens as OAuthTokens | undefined,
       saveTokens: tokens =>
         edit(oauth => {
@@ -448,9 +508,10 @@ export class ConnectorHub implements ConnectorsForAva {
       },
       invalidateCredentials: scope =>
         edit(oauth => {
-          if (scope === 'all' || scope === 'client') delete oauth.client;
+          const keepSignIn = !interactive && this.waitingSignIn(row.id);
+          if ((scope === 'all' || scope === 'client') && !keepSignIn) delete oauth.client;
           if (scope === 'all' || scope === 'tokens') delete oauth.tokens;
-          if (scope === 'all' || scope === 'verifier') delete oauth.verifier;
+          if ((scope === 'all' || scope === 'verifier') && !keepSignIn) delete oauth.verifier;
         }),
       opened: () => target,
     };
@@ -464,7 +525,10 @@ export class ConnectorHub implements ConnectorsForAva {
     const provider = this.provider(row, true);
     let result: 'AUTHORIZED' | 'REDIRECT';
     try {
-      result = await (this.deps.auth ?? auth)(provider, { serverUrl: row.url });
+      result = await (this.deps.auth ?? auth)(provider, {
+        serverUrl: row.url,
+        fetchFn: this.fetchFor(new URL(row.url)),
+      });
     } catch (error) {
       fail('unavailable', `The service did not start a sign-in: ${toAppError(error).message}`.slice(0, 300));
     }
@@ -502,6 +566,7 @@ export class ConnectorHub implements ConnectorsForAva {
       const result = await (this.deps.auth ?? auth)(this.provider(row, false), {
         serverUrl: row.url,
         authorizationCode: query.code,
+        fetchFn: this.fetchFor(new URL(row.url)),
       });
       if (result !== 'AUTHORIZED') throw new Error('not authorised');
     } catch {
@@ -563,8 +628,9 @@ export class ConnectorHub implements ConnectorsForAva {
       return { isError: Boolean(result.isError), text: answerText(result.content) };
     } catch (error) {
       const appError = toAppError(error);
-      // A call cut off may have done its work: never retried by itself
-      if (appError.kind === 'timeout' || appError.kind === 'network') {
+      // A call cut off may have done its work: never retried by itself (-32001 is the SDK's request timeout)
+      const timedOut = (error as { code?: unknown } | null)?.code === -32001;
+      if (timedOut || appError.kind === 'timeout' || appError.kind === 'network') {
         throw new AppError('unknown_outcome', `"${tool}" did not answer in time; it may or may not have run.`);
       }
       throw appError;

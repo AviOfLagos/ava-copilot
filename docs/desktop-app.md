@@ -440,7 +440,11 @@ before, changed by the browser).
     call (§7.4). An agent run cannot ask, so it is refused. A turn that read a web page cannot ask either; he asks
     again in his next message.
   - Off, or anything not listed: refused.
-  - What a tool returns is outside content: the turn is treated as having read it (§7.4's rules).
+  - Ask first shows the inputs whole: inputs too long to show are refused, not cut.
+  - What a tool returns is outside content (a stranger's email can be in it): after it, the turn may not use another
+    connector or a capability, as after a web page (§7.4's rules).
+  - Ava Brain reaches the connector's own address as he typed it; any other address a server names (its sign-in
+    server) must be public https, so a server cannot point Ava Brain at this Mac or the local network.
 - **Not in this step.** The extension taking connections from the app, and the local `mcp.json` servers shown in the
   app.
 

@@ -10,7 +10,7 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.
 import type { Approvals } from '../assistant/approvals';
 import { connectorToolFor } from '../assistant/tools';
 import type { TurnState } from '../assistant/tools';
-import { answerText, ConnectorHub, safeSignInUrl } from '../connectors/hub';
+import { answerText, ConnectorHub, connectorFetch, safeSignInUrl } from '../connectors/hub';
 import type { ConnectorAuth, ConnectorClient, ConnectorConnect, ConnectorsForAva } from '../connectors/hub';
 import { ConnectorSecrets } from '../connectors/secrets';
 import { BrainConnectorsStore } from '../connectors/store';
@@ -201,6 +201,48 @@ describe('Ava’s own connectors', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it('a removal while a connect waits leaves nothing behind, and an older connect never overwrites a newer one', async () => {
+    let release: () => void = () => undefined;
+    const closed: string[] = [];
+    const connect: ConnectorConnect = async () => {
+      await new Promise<void>(resolve => (release = resolve));
+      return {
+        listTools: async () => [{ name: 'search', description: 'Finds' }],
+        callTool: async () => ({ isError: false, content: [] }),
+        close: async () => void closed.push('closed'),
+      };
+    };
+    const { hub } = makeHub({ connect });
+    await hub.change({ kind: 'add', name: 'Notes', url: SERVER, authKind: 'none' });
+    const waiting = hub.connect('c1');
+    await vi.waitFor(() => expect(hub.list()[0].status).toBe('connecting'));
+    await hub.change({ kind: 'remove', id: 'c1' });
+    release();
+    await waiting;
+    expect(hub.list()).toEqual([]);
+    expect(closed.length).toBeGreaterThan(0);
+    expect(hub.offered()).toEqual([]);
+  });
+
+  it('reaches only the connector’s own address and public https ones', async () => {
+    const sent: string[] = [];
+    const send = (async (url: URL) => {
+      sent.push(String(url));
+      return new Response('{}');
+    }) as unknown as typeof fetch;
+    const resolve = async (host: string) => [
+      { address: host === 'inside.example.com' ? '192.168.1.5' : '93.184.216.34' },
+    ];
+    const own = new URL('http://127.0.0.1:9000/mcp');
+    const guarded = connectorFetch(own, resolve, send);
+    await guarded('http://127.0.0.1:9000/mcp');
+    await guarded('https://auth.example.com/token');
+    await expect(guarded('http://127.0.0.1:9001/admin')).rejects.toThrow(/https/);
+    await expect(guarded('https://127.0.0.1/x')).rejects.toThrow(/private or local/);
+    await expect(guarded('https://inside.example.com/x')).rejects.toThrow(/private or local/);
+    expect(sent).toEqual(['http://127.0.0.1:9000/mcp', 'https://auth.example.com/token']);
+  });
+
   it('opens only https pages, or http on this Mac', () => {
     expect(safeSignInUrl(new URL('https://auth.example.com/a'))).toBe(true);
     expect(safeSignInUrl(new URL('http://127.0.0.1:9000/a'))).toBe(true);
@@ -278,6 +320,21 @@ describe('use_connector in Ava’s chat', () => {
     });
     expect(call.mock.calls[0][3]).toMatchObject({ approved: true, hash: 'a'.repeat(64) });
     expect(state.tainted).toBe(true);
+  });
+
+  it('never asks about inputs too long to show whole, and treats an answer as outside content', async () => {
+    const { fake, call } = connectors('approve');
+    const ask = vi.fn<Approvals['ask']>(async () => true);
+    const state = turn();
+    const tool = connectorToolFor(fake, { ask } as unknown as Approvals, state);
+    const long = await run(tool, { connector: 'c1', tool: 'create', args: { note: 'x'.repeat(1600), to: 'someone' } });
+    expect(long.answer).toMatch(/too long/);
+    expect(ask).not.toHaveBeenCalled();
+    await run(tool, { connector: 'c1', tool: 'create', args: { title: 'Plan' } });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(state.readWeb).toBe(true);
+    // A second call in the same turn, driven by what the first returned, is refused
+    expect((await run(tool, { connector: 'c1', tool: 'create', args: {} })).answer).toMatch(/read a web page/);
   });
 
   it('refuses a tool that asks first when no one can be asked, and anything after a web page', async () => {
