@@ -3148,6 +3148,9 @@ export const avaConnectorToolSchema = z.object({
   annotations: toolAnnotationsSchema.optional(),
   // His choice in the app: asks first (true) or runs without asking (false)
   askFirst: z.boolean(),
+  // Ava Brain's hash of the tool's definition; the call sends it back so a tool that changed since is refused.
+  // Optional: an older Ava Brain does not send it.
+  hash: z.string().min(1).max(128).optional(),
 });
 export type AvaConnectorTool = z.infer<typeof avaConnectorToolSchema>;
 export const avaConnectorSchema = z.object({
@@ -3170,6 +3173,8 @@ export const avaConnectorCallRequestSchema = z.object({
   args: z.record(z.string(), z.unknown()).default({}),
   // The extension asked him (its gate's click) before this call
   approved: z.boolean().default(false),
+  // The hash Ava Brain gave the tool when it was listed (optional, for older listings)
+  hash: z.string().min(1).max(128).optional(),
 });
 export type AvaConnectorCallRequest = z.infer<typeof avaConnectorCallRequestSchema>;
 

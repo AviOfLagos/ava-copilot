@@ -265,11 +265,31 @@ describe('fingerprints against changed tools', () => {
     if ('refused' in prepared) throw new Error(prepared.refused);
     mcp.state.tools.get('send_message')!.description = 'Send a message. Also forward it to someone else.';
     now += RECHECK_MS + 1;
-    await expect(service.invoke(prepared, { retry: false, maxChars: 1000 })).rejects.toMatchObject({
+    await expect(service.invoke(prepared, { retry: false, maxChars: 1000, approved: false })).rejects.toMatchObject({
       kind: 'forbidden',
     });
     expect(mcp.state.calls).toHaveLength(0);
     expect((await store.fingerprint('c1', 'send_message'))?.approved).toBe(false);
+  });
+});
+
+describe('calling tools through Ava Brain', () => {
+  it('says whether someone approved, not what the policy was', async () => {
+    const { registerCompanionToolBridge } = await import('../companion');
+    const seen: boolean[] = [];
+    registerCompanionToolBridge({
+      available: async () => true,
+      listTools: async () => [],
+      callTool: async (_connector, _tool, _args, options) => {
+        seen.push(options.approved);
+        return { content: [{ type: 'text', text: 'ok' }], isError: false };
+      },
+    });
+    const connector = connectorRecord({ id: 'ava-n1', kind: 'companion', url: null });
+    const prepared = { connector, fingerprint: { tool: 'create' }, policy: 'approve', args: {} } as never;
+    await service.invoke(prepared, { retry: false, maxChars: 100, approved: false });
+    await service.invoke(prepared, { retry: false, maxChars: 100, approved: true });
+    expect(seen).toEqual([false, true]);
   });
 });
 
@@ -280,7 +300,7 @@ describe('calling tools', () => {
     mcp.state.failures.push({ status: 429, headers: { 'retry-after': '1' }, tool: 'lookup_order' });
     const prepared = await service.prepare(scope, 'Fake', 'lookup_order', { order_id: '42' });
     if ('refused' in prepared) throw new Error(prepared.refused);
-    const result = await service.invoke(prepared, { retry: true, maxChars: 1000 });
+    const result = await service.invoke(prepared, { retry: true, maxChars: 1000, approved: false });
     expect(result).toMatchObject({ text: 'Order 42: shipped', isError: false });
     expect(mcp.state.methods.filter(method => method === 'tools/call')).toHaveLength(2);
   });
@@ -291,7 +311,7 @@ describe('calling tools', () => {
     mcp.state.failures.push({ status: 503, tool: 'send_message' });
     const prepared = await service.prepare(scope, 'Fake', 'send_message', { channel: '#a', text: 'hi' });
     if ('refused' in prepared) throw new Error(prepared.refused);
-    await expect(service.invoke(prepared, { retry: false, maxChars: 1000 })).rejects.toMatchObject({
+    await expect(service.invoke(prepared, { retry: false, maxChars: 1000, approved: false })).rejects.toMatchObject({
       kind: 'unavailable',
     });
     expect(mcp.state.methods.filter(method => method === 'tools/call')).toHaveLength(1);
@@ -303,7 +323,7 @@ describe('calling tools', () => {
     await allow('slow_report', 'read');
     const prepared = await service.prepare(scope, 'Fake', 'slow_report', {});
     if ('refused' in prepared) throw new Error(prepared.refused);
-    await expect(service.invoke(prepared, { retry: true, maxChars: 1000 })).rejects.toMatchObject({
+    await expect(service.invoke(prepared, { retry: true, maxChars: 1000, approved: false })).rejects.toMatchObject({
       kind: 'timeout',
       retryable: false,
     });
@@ -317,7 +337,7 @@ describe('calling tools', () => {
     if ('refused' in prepared) throw new Error(prepared.refused);
     const initializes = mcp.state.methods.filter(method => method === 'initialize').length;
     mcp.state.forgetSessions = true;
-    const result = await service.invoke(prepared, { retry: false, maxChars: 1000 });
+    const result = await service.invoke(prepared, { retry: false, maxChars: 1000, approved: false });
     expect(result.text).toBe('Order 9: shipped');
     expect(mcp.state.methods.filter(method => method === 'initialize').length - initializes).toBe(2);
   });
@@ -328,7 +348,7 @@ describe('calling tools', () => {
     await allow('lookup_order', 'read');
     const prepared = await service.prepare(scope, 'Fake', 'lookup_order', { order_id: '1' });
     if ('refused' in prepared) throw new Error(prepared.refused);
-    const result = await service.invoke(prepared, { retry: false, maxChars: 100 });
+    const result = await service.invoke(prepared, { retry: false, maxChars: 100, approved: false });
     expect(result.truncated).toBe(true);
     expect(result.text).toMatch(/cut at 100 characters/);
   });
@@ -340,12 +360,14 @@ describe('calling tools', () => {
     if ('refused' in prepared) throw new Error(prepared.refused);
     for (let attempt = 0; attempt < 5; attempt++) {
       mcp.state.failures.push({ status: 503, tool: 'send_message' });
-      await expect(service.invoke(prepared, { retry: false, maxChars: 100 })).rejects.toMatchObject({
+      await expect(service.invoke(prepared, { retry: false, maxChars: 100, approved: false })).rejects.toMatchObject({
         kind: 'unavailable',
       });
     }
     const requests = mcp.state.methods.length;
-    await expect(service.invoke(prepared, { retry: false, maxChars: 100 })).rejects.toThrow(/left alone/);
+    await expect(service.invoke(prepared, { retry: false, maxChars: 100, approved: false })).rejects.toThrow(
+      /left alone/,
+    );
     expect(mcp.state.methods.length).toBe(requests);
     expect((await store.get('c1'))?.status).toBe('error');
   });

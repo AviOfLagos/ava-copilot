@@ -673,12 +673,14 @@ export class ConnectorService {
   /**
    * Calls a prepared tool and returns its answer as text, cut to `maxChars`. The caller has already done what
    * the policy asks (the user's click for a tool that asks first). Reads retry; writes run once.
+   * `approved` says whether someone was actually asked and agreed (a Chrome "always allow" rule counts); Ava Brain
+   * refuses a tool that asks first in the app unless it is true.
    *
    * @throws AppError — a write cut off mid-call ('timeout', 'network') may or may not have happened
    */
   async invoke(
     prepared: PreparedCall,
-    options: { signal?: AbortSignal; retry: boolean; maxChars: number },
+    options: { signal?: AbortSignal; retry: boolean; maxChars: number; approved: boolean },
   ): Promise<FormattedResult> {
     const { connector, fingerprint, args } = prepared;
     const timeoutMs = clampTimeout(connector.timeoutMs);
@@ -688,7 +690,7 @@ export class ConnectorService {
           return await this.companion().callTool(connector, fingerprint.tool, args, {
             signal: options.signal,
             timeoutMs,
-            approved: prepared.policy === 'approve',
+            approved: options.approved,
           });
         }
         const { value } = await this.guarded(connector, () =>

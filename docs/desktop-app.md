@@ -462,7 +462,9 @@ extension's own connectors work as before, and nothing waits for Ava Brain.
   (`/v1/ava-connectors/call`, paired browsers only), which runs them with the sign-in it keeps.
 - **The stricter choice wins.** A call needs both: the extension's own policy and gate as for any connector, and the
   app's choice, which Ava Brain checks again at every call. A tool that asks first in the app runs only when the
-  extension asked him (its gate's click); otherwise Ava Brain refuses it.
+  extension asked him (its gate's click); otherwise Ava Brain refuses it. A Chrome "always allow" rule of his counts
+  as asked. Each call carries Ava Brain's hash of the tool as listed; a tool that changed in the app since is refused.
+  When the browser is no longer paired, or Ava Brain refuses its token, the app's connectors are removed from here.
 - **Kept in step on the paired tick.** Names, states and tools follow the app. A connector removed in the app goes
   from the extension. One he removes in the extension stays away until he adds it in the app again (as a new one).
   Ava's connectors are not sent back to the app as "Connectors in Chrome".

@@ -20,17 +20,18 @@ vi.hoisted(() => {
 
 const { AviCopilotDb, effectiveToolPolicy } = await import('@extension/storage');
 const { ConnectorStore } = await import('../../integrations/store');
-const { avaIdOf, syncAvaConnectors } = await import('../ava-connectors');
+const { avaIdOf, forgetAvaConnectors, syncAvaConnectors } = await import('../ava-connectors');
 const { buildConnectionsMirror } = await import('../connections-sync');
 type State = AvaConnectorsState;
 
 // A made-up service: the repo is public
-const tool = (name: string, askFirst: boolean, description = `Does ${name}`) => ({
+const tool = (name: string, askFirst: boolean, description = `Does ${name}`, hash = `h-${name}`) => ({
   name,
   title: null,
   description,
   inputSchema: { type: 'object' },
   askFirst,
+  hash,
 });
 const notes = (over: Partial<AvaConnector> = {}): AvaConnector => ({
   id: 'c1',
@@ -165,5 +166,72 @@ describe('the Ava app’s connectors in the extension', () => {
     await sync();
     expect(await store.get('ava-c1')).toMatchObject({ status: 'error', lastError: 'Ava is connecting to it.' });
     expect(await store.fingerprints('ava-c1')).toEqual([]);
+  });
+
+  it('keeps off as off when a tool he turned off changes in the app, and takes the app’s choice only for new tools', async () => {
+    await sync();
+    const search = (await store.fingerprints('ava-c1')).find(print => print.tool === 'search')!;
+    await store.approveTools('ava-c1', [{ tool: 'search', hash: search.hash, policy: 'off' }]);
+    // search changes (new description) and a new tool arrives that asks first in the app
+    offered = [
+      notes({ tools: [tool('search', false, 'Does search, better'), tool('create', true), tool('share', true)] }),
+    ];
+    await sync();
+    expect(await policies()).toEqual({ search: 'off', create: 'approve', share: 'approve' });
+    // Approved again under his own choice: it is off because he chose that, not because it waits to be looked at
+    expect((await store.fingerprints('ava-c1')).find(print => print.tool === 'search')?.approved).toBe(true);
+  });
+
+  it('takes the stricter of his choice and the app’s for a tool that changed', async () => {
+    await sync();
+    offered = [notes({ tools: [tool('search', true, 'Does search, now writing'), tool('create', true)] })];
+    await sync();
+    expect((await policies()).search).toBe('approve');
+  });
+
+  it('keeps his Disable and never loosens his choice, deciding inside the store', async () => {
+    await sync();
+    await store.update('ava-c1', { status: 'disabled' });
+    // The tick read the record before he pressed Disable: both writes still keep it
+    await store.updateAppState('ava-c1', { status: 'error', lastError: 'Turned off in the Ava app.' });
+    expect((await store.get('ava-c1'))?.status).toBe('disabled');
+    offered = [notes()];
+    await sync();
+    expect((await store.get('ava-c1'))?.status).toBe('disabled');
+
+    // His read -> off between the app asking for the stricter choice and the write: stays off
+    const create = (await store.fingerprints('ava-c1')).find(print => print.tool === 'create')!;
+    await store.approveTools('ava-c1', [{ tool: 'create', hash: create.hash, policy: 'off' }]);
+    await sync();
+    expect((await store.get('ava-c1'))?.toolPolicy.create).toBe('off');
+  });
+
+  it('keeps the app’s hash of each tool for the call, and drops it with the connector', async () => {
+    await sync();
+    expect(state.hashes).toEqual({ 'ava-c1:search': 'h-search', 'ava-c1:create': 'h-create' });
+    offered = [];
+    await sync();
+    expect(state.hashes).toEqual({});
+  });
+
+  it('removes the app’s connectors, and only those, when the browser is no longer paired', async () => {
+    await store.put({
+      id: 'own',
+      name: 'Mine',
+      kind: 'mcp_http',
+      url: 'https://mcp.example.com/mcp',
+      authKind: 'none',
+      secretRef: null,
+      workspaceIds: [],
+      status: 'connected',
+      toolPolicy: {},
+      lastError: null,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await sync();
+    await forgetAvaConnectors({ store, getState: async () => state, setState: async next => void (state = next) });
+    expect((await store.list()).map(record => record.id)).toEqual(['own']);
+    expect(state).toEqual({ seen: [], hashes: {} });
   });
 });

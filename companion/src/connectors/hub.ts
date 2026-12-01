@@ -651,6 +651,7 @@ export class ConnectorHub implements ConnectorsForAva {
               inputSchema: tool.inputSchema,
               ...(tool.annotations ? { annotations: tool.annotations } : {}),
               askFirst: item.policy === 'approve',
+              hash: item.hash,
             },
           ];
         }),
@@ -663,10 +664,14 @@ export class ConnectorHub implements ConnectorsForAva {
     id: string,
     tool: string,
     args: Record<string, unknown>,
-    options: { signal: AbortSignal; approved: boolean },
+    options: { signal: AbortSignal; approved: boolean; hash?: string },
   ): Promise<{ isError: boolean; text: string }> {
     const item = this.offered().find(entry => entry.id === id && entry.tool === tool);
     if (!item) fail('forbidden', `"${tool}" is not allowed in the Ava app, or it is not connected there.`);
+    // The extension approved the tool as listed then: one that changed since is looked at again first
+    if (options.hash !== undefined && options.hash !== item.hash) {
+      fail('forbidden', 'This tool changed in the Ava app; look at it again.');
+    }
     if (item.policy === 'approve' && !options.approved) {
       fail('forbidden', `"${tool}" asks first in the Ava app: set it to Ask first in Chrome too.`);
     }

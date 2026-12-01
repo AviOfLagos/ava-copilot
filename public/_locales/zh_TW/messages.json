@@ -7450,6 +7450,9 @@
   "conn_setup_finish": {
     "message": "完成"
   },
+  "conn_detail_fromApp": {
+    "message": "由 Ava 應用程式管理：請在應用程式中登入、新增或移除。"
+  },
   "conn_setup_withAva": {
     "message": "讓 Ava 幫你設定"
   },

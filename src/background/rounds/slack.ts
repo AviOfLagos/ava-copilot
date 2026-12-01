@@ -103,7 +103,15 @@ export async function slackCounts(
     try {
       const prepared = await service.prepare(scope, reader.connector.id, reader.fingerprint.tool, args);
       if ('refused' in prepared) return { ok: false, reason: 'failed', detail: prepared.refused };
-      const result = await service.invoke(prepared, { retry: true, maxChars: 200_000 });
+      // Nobody is there to click: a tool that asks first (it may have changed since) is not run
+      if (prepared.policy !== 'read') {
+        return {
+          ok: false,
+          reason: 'asks_first',
+          detail: `The Slack tool "${reader.fingerprint.tool}" asks before it runs.`,
+        };
+      }
+      const result = await service.invoke(prepared, { retry: true, maxChars: 200_000, approved: false });
       if (result.isError) return { ok: false, reason: 'failed', detail: 'Slack answered with an error.' };
       partial ||= result.truncated;
       for (const [kind, count] of Object.entries(countKinds(result.text))) counts[kind] = (counts[kind] ?? 0) + count;

@@ -7450,6 +7450,9 @@
   "conn_setup_finish": {
     "message": "Done"
   },
+  "conn_detail_fromApp": {
+    "message": "Managed in the Ava app: sign in, add or remove it there."
+  },
   "conn_setup_withAva": {
     "message": "Set it up with Ava"
   },

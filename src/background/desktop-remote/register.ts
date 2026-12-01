@@ -20,7 +20,7 @@ import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
 import { brainAgentsSync } from './brain-sync';
 import { modelsSync } from './models-wire';
 import { connectionsSync } from './connections-wire';
-import { avaConnectorsTick } from './ava-connectors-wire';
+import { avaConnectorsTick, avaConnectorsUnpaired } from './ava-connectors-wire';
 import { workspacesSync } from './workspaces-wire';
 import { skillsViewSync, workflowsViewSync } from './workflows-wire';
 import { brainDataSync } from './brain-data';
@@ -161,7 +161,11 @@ const agentsRelay = new AgentsRelay({
 });
 
 async function tick(): Promise<void> {
-  if (!(await brainSettingsStore.getSettings()).paired) return;
+  if (!(await brainSettingsStore.getSettings()).paired) {
+    // No longer paired: the app's connectors must not stay offered to the model
+    await avaConnectorsUnpaired().catch(() => undefined);
+    return;
+  }
   await desktopBridge.poll().catch(error => {
     const appError = toAppError(error);
     // Ava Brain closed, or an older Ava Brain without the desktop routes: the next tick tries again

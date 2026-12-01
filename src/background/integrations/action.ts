@@ -162,6 +162,8 @@ export async function callToolAction(
       // Only a tool that just reads is tried again after a failure that may pass
       retry: policy === 'read',
       maxChars: AGENT_RESULT_CHARS,
+      // A tool that asks first got here only through the user's click (or an always-allow rule of his)
+      approved: policy === 'approve',
     });
     // The tool answered: the step is done. An error it reports may still have done part of the work, so it is
     // not run again by itself either; the model is told what it said and can ask to run it again.

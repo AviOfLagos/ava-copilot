@@ -1,4 +1,4 @@
-import { db as defaultDb } from '@extension/storage';
+import { chosenToolPolicy, db as defaultDb } from '@extension/storage';
 import type { AgentProfile, AviCopilotDb, ConnectorRecord, ToolFingerprint, ToolPolicy } from '@extension/storage';
 import { reconcileHashed } from './fingerprint';
 import type { HashedTool, Reconciled } from './fingerprint';
@@ -8,6 +8,8 @@ import type { HashedTool, Reconciled } from './fingerprint';
  * connector's tool choices and writes them back does it in one transaction, so two quick choices in the panel,
  * or a choice made while the tools are being read again, never undo each other.
  */
+const STRICTNESS: Record<ToolPolicy, number> = { read: 0, approve: 1, off: 2 };
+
 export class ConnectorStore {
   constructor(private readonly database: AviCopilotDb = defaultDb) {}
 
@@ -106,6 +108,73 @@ export class ConnectorStore {
           record.updatedAt = Date.now();
         });
       return result;
+    });
+  }
+
+  /**
+   * The Ava app's connector: stores the listing and carries his choices from the app, all in one transaction, so a
+   * choice he makes in Chrome meanwhile is read here and never overwritten (docs/desktop-app.md §7.13).
+   *
+   * - A tool he had approved here keeps the stricter of his choice and the app's (off, then ask first, then free), even
+   *   when its definition changed: a tool he turned off stays off.
+   * - A tool new here takes the app's choice. One that asks first in the app never runs free here.
+   * - His own "disabled" switch is kept whatever `changes.status` says.
+   */
+  async applyAppListing(
+    connectorId: string,
+    listed: HashedTool[],
+    now: number,
+    appPolicy: Record<string, ToolPolicy>,
+    changes: Partial<ConnectorRecord>,
+  ): Promise<Reconciled> {
+    const { connectors, toolFingerprints } = this.database;
+    return this.database.transaction('rw', connectors, toolFingerprints, async () => {
+      const stored = await toolFingerprints.where('connectorId').equals(connectorId).toArray();
+      const record = await connectors.get(connectorId);
+      if (!record) return { records: [], added: [], changed: [], removed: [] };
+      const result = reconcileHashed(connectorId, listed, stored, now);
+      const before = new Map(stored.map(print => [print.tool, print]));
+      const toolPolicy: Record<string, ToolPolicy> = { ...record.toolPolicy };
+      const records = result.records.map(print => {
+        if (print.missing) return print;
+        const app = appPolicy[print.tool] ?? 'approve';
+        const prior = before.get(print.tool);
+        if (prior?.approved) {
+          // Approved here before: his choice stays, tightened to the app's when the app is stricter
+          const chosen = chosenToolPolicy(record, print.tool);
+          toolPolicy[print.tool] = STRICTNESS[app] > STRICTNESS[chosen] ? app : chosen;
+          return print.approved
+            ? print
+            : { ...print, approved: true, everApproved: true, previous: null, changedAt: null };
+        }
+        if (print.approved) return print;
+        toolPolicy[print.tool] = app;
+        return { ...print, approved: true, everApproved: true, previous: null, changedAt: null };
+      });
+      if (records.length) await toolFingerprints.bulkPut(records);
+      await connectors.update(connectorId, {
+        ...changes,
+        status: record.status === 'disabled' ? 'disabled' : (changes.status ?? record.status),
+        toolPolicy,
+        updatedAt: Date.now(),
+      });
+      return { ...result, records };
+    });
+  }
+
+  /** Changes the state of the Ava app's connector, keeping his own "disabled" switch whatever the app says. */
+  async updateAppState(
+    id: string,
+    changes: Pick<ConnectorRecord, 'status' | 'lastError'> & Partial<ConnectorRecord>,
+  ): Promise<void> {
+    await this.database.transaction('rw', this.database.connectors, async () => {
+      const record = await this.database.connectors.get(id);
+      if (!record) return;
+      await this.database.connectors.update(id, {
+        ...changes,
+        status: record.status === 'disabled' ? 'disabled' : changes.status,
+        updatedAt: Date.now(),
+      });
     });
   }
 

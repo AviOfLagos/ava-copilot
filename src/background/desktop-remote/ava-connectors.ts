@@ -1,4 +1,4 @@
-import type { ConnectorRecord, ToolFingerprint, ToolPolicy } from '@extension/storage';
+import type { ConnectorRecord, ToolPolicy } from '@extension/storage';
 import type { AvaConnector, AvaConnectorTool } from '@src/shared/lib/protocol/companion';
 import { hashTools } from '../integrations/fingerprint';
 import type { HashedTool, ListedTool } from '../integrations/fingerprint';
@@ -57,22 +57,27 @@ export function stateOf(connector: AvaConnector): Pick<ConnectorRecord, 'status'
 export interface AvaConnectorsState {
   // Connectors that came here once: one he removed in Chrome stays away
   seen: string[];
+  // Ava Brain's hash of each tool as last listed, by `<record id>:<tool>`; sent back with every call
+  hashes?: Record<string, string>;
 }
-export const DEFAULT_AVA_CONNECTORS_STATE: AvaConnectorsState = { seen: [] };
+export const DEFAULT_AVA_CONNECTORS_STATE: AvaConnectorsState = { seen: [], hashes: {} };
 
 export interface AvaConnectorsStore {
   list(): Promise<ConnectorRecord[]>;
   put(record: ConnectorRecord): Promise<void>;
-  update(id: string, changes: Partial<ConnectorRecord>): Promise<ConnectorRecord | undefined>;
   remove(id: string): Promise<void>;
-  fingerprints(connectorId: string): Promise<ToolFingerprint[]>;
-  applyListing(
+  // Decide inside one transaction, so a switch or choice he makes in Chrome meanwhile is never overwritten
+  updateAppState(
+    id: string,
+    changes: Pick<ConnectorRecord, 'status' | 'lastError'> & Partial<ConnectorRecord>,
+  ): Promise<void>;
+  applyAppListing(
     connectorId: string,
     listed: HashedTool[],
     now: number,
+    appPolicy: Record<string, ToolPolicy>,
     changes: Partial<ConnectorRecord>,
   ): Promise<unknown>;
-  approveTools(connectorId: string, choices: { tool: string; hash: string; policy: ToolPolicy }[]): Promise<string[]>;
 }
 
 export interface AvaConnectorsDeps {
@@ -93,6 +98,7 @@ export async function syncAvaConnectors(deps: AvaConnectorsDeps): Promise<void> 
     (await deps.store.list()).filter(record => avaIdOf(record) !== null).map(record => [record.id, record]),
   );
   const seen = new Set(state.seen);
+  const hashes = { ...state.hashes };
   const now = deps.now();
 
   for (const connector of offered) {
@@ -125,56 +131,46 @@ export async function syncAvaConnectors(deps: AvaConnectorsDeps): Promise<void> 
     }
     const next = stateOf(connector);
     if (!next) continue;
-    // His own switch in Chrome stays as he set it
-    const status = record.status === 'disabled' ? 'disabled' : next.status;
+    // His own switch in Chrome stays as he set it: the store keeps "disabled" inside its transaction
     if (next.status !== 'connected') {
-      if (record.name !== connector.name || record.status !== status || record.lastError !== next.lastError) {
-        await deps.store.update(id, { name: connector.name, status, lastError: next.lastError });
+      if (record.name !== connector.name || record.status !== next.status || record.lastError !== next.lastError) {
+        await deps.store.updateAppState(id, { name: connector.name, status: next.status, lastError: next.lastError });
       }
       continue;
     }
     const hashed = await hashTools(connector.tools.map(toListed));
-    await deps.store.applyListing(id, hashed, now, {
-      name: connector.name,
-      status,
-      lastError: null,
-      lastErrorKind: null,
-      toolsCheckedAt: now,
-    });
-    await carryChoices(deps.store, id, connector, hashed);
+    await deps.store.applyAppListing(
+      id,
+      hashed,
+      now,
+      Object.fromEntries(connector.tools.map(tool => [tool.name, tool.askFirst ? 'approve' : 'read'] as const)),
+      { name: connector.name, status: 'connected', lastError: null, lastErrorKind: null, toolsCheckedAt: now },
+    );
+    for (const key of Object.keys(hashes)) if (key.startsWith(`${id}:`)) delete hashes[key];
+    for (const tool of connector.tools) if (tool.hash) hashes[`${id}:${tool.name}`] = tool.hash;
   }
 
   // Gone from the app: gone from here
   for (const id of records.keys()) {
     await deps.store.remove(id);
     seen.delete(id);
+    for (const key of Object.keys(hashes)) if (key.startsWith(`${id}:`)) delete hashes[key];
   }
   for (const id of [...seen]) if (!offered.some(item => avaRecordId(item.id) === id)) seen.delete(id);
-  await deps.setState({ seen: [...seen] });
+  await deps.setState({ seen: [...seen], hashes });
 }
 
 /**
- * His choices in the app, here: a tool he allowed there and has not chosen for here takes the app's choice; one that
- * asks first in the app never runs here without asking. A choice he made here is otherwise kept (off stays off).
+ * The browser is no longer paired with Ava Brain (or it refused the token): the app's connectors go from here, so
+ * the model is never offered a tool that cannot be called. Pairing again brings them back.
  */
-async function carryChoices(
-  store: AvaConnectorsStore,
-  id: string,
-  connector: AvaConnector,
-  hashed: HashedTool[],
+export async function forgetAvaConnectors(
+  deps: Pick<AvaConnectorsDeps, 'store' | 'getState' | 'setState'>,
 ): Promise<void> {
-  const prints = new Map((await store.fingerprints(id)).map(print => [print.tool, print]));
-  const record = (await store.list()).find(item => item.id === id);
-  const askFirst = new Map(connector.tools.map(tool => [tool.name, tool.askFirst]));
-  const choices: { tool: string; hash: string; policy: ToolPolicy }[] = [];
-  for (const tool of hashed) {
-    const print = prints.get(tool.name);
-    if (!print || print.missing || print.hash !== tool.hash) continue;
-    const appPolicy: ToolPolicy = askFirst.get(tool.name) ? 'approve' : 'read';
-    if (!print.approved) choices.push({ tool: tool.name, hash: tool.hash, policy: appPolicy });
-    else if (appPolicy === 'approve' && record?.toolPolicy[tool.name] === 'read') {
-      choices.push({ tool: tool.name, hash: tool.hash, policy: 'approve' });
-    }
+  const ours = (await deps.store.list()).filter(record => avaIdOf(record) !== null);
+  for (const record of ours) await deps.store.remove(record.id);
+  const state = await deps.getState();
+  if (ours.length || state.seen.length || Object.keys(state.hashes ?? {}).length) {
+    await deps.setState({ seen: [], hashes: {} });
   }
-  if (choices.length) await store.approveTools(id, choices);
 }

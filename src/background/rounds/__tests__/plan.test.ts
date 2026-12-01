@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkInDue, dueRound, localDay, localTime, whatChanged } from '../plan';
 import type { CheckInFacts } from '../plan';
 import { countKinds, readArgs, slackCounts } from '../slack';
@@ -173,6 +173,11 @@ describe('Slack notification counts', () => {
     const asks = service([tool('approve')]);
     expect(await slackCounts(profile, 0, asks)).toMatchObject({ ok: false, reason: 'asks_first' });
     expect(asks.calls).toHaveLength(0);
+    // The tool changed to ask first between listing and the call: it is not run, and nobody is claimed to have agreed
+    const changed = { ...service([tool('read')]), prepare: async () => ({ policy: 'approve' }) as never };
+    const invoke = vi.fn(changed.invoke);
+    expect(await slackCounts(profile, 0, { ...changed, invoke })).toMatchObject({ ok: false, reason: 'asks_first' });
+    expect(invoke).not.toHaveBeenCalled();
     expect(await slackCounts({ ...profile, slackChannels: [] }, 0, service([tool('read')]))).toMatchObject({
       ok: false,
       reason: 'no_channels',

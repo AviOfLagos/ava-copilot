@@ -486,6 +486,15 @@ describe('Ava’s connectors for the paired extension', () => {
     expect((await hub.callForBrowser('c1', 'create', {}, { signal, approved: true })).text).toBe('ran create');
     await expect(hub.callForBrowser('c1', 'delete', {}, { signal, approved: true })).rejects.toThrow(/not allowed/);
     expect(server.calls.map(call => call.name)).toEqual(['search', 'create']);
+
+    // The hash he was shown comes with the listing and goes back with the call: a different one is refused
+    expect(view.tools.every(tool => typeof tool.hash === 'string')).toBe(true);
+    const hash = view.tools[0].hash!;
+    expect((await hub.callForBrowser('c1', 'search', {}, { signal, approved: false, hash })).text).toBe('ran search');
+    await expect(
+      hub.callForBrowser('c1', 'search', {}, { signal, approved: false, hash: `${hash}-old` }),
+    ).rejects.toThrow(/changed in the Ava app; look at it again/);
+    expect(server.calls.map(call => call.name)).toEqual(['search', 'create', 'search']);
   });
 
   it('answers only a paired browser', async () => {
