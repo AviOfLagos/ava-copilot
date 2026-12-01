@@ -403,6 +403,14 @@ The plan:
    #252's "Use the key from Chrome", done for him. It is tried once per model and says in Settings what it did. It
    never replaces a model he chose, nor undoes "forget the model".
 
+**Fixed where he is.** A chat that cannot answer because of Ava's model never sends him away. With no model set, or
+when an answer failed on the model (refused key, unknown model, a request the model refuses, an address it cannot
+reach), Ava Brain marks the error reply `fix: 'model'` (`turnErrorFix` in `assistant/loop.ts`). The window then shows
+the model form right under it, with the key Chrome already has as a choice. Saving asks his last message again. A busy
+or failing provider is not marked, because trying again fixes it. The header has one Back for the whole window: it
+returns to the page he came from, wherever that was (the sidebar, Help, the chat's buttons). A page's own detail keeps
+its own Back.
+
 Not in this step:
 
 - The extension taking settings and connections from an installed Ava.app, and connections handled in the app. The

@@ -27,7 +27,20 @@ const KEY_FROM: Record<string, string> = {
  * Ava's model on this Mac (docs/desktop-app.md §7, D7a). With one set, Ava Brain answers the chat itself and the
  * browser is only needed for pages. The key goes to the Keychain through Ava Brain; the window never reads it back.
  */
-export function Settings({ status, onChanged }: { status: ModelStatusReply | null; onChanged: () => void }) {
+export function Settings({
+  status,
+  onChanged,
+  inline = false,
+  onSaved,
+}: {
+  status: ModelStatusReply | null;
+  onChanged: () => void;
+  // In the chat, under the message that needs it: the model form only, no page around it
+  inline?: boolean;
+  // A model was saved here and answers now
+  onSaved?: () => void;
+}) {
+  const titleId = inline ? 'chat-model-title' : 'model-title';
   const current = status?.model ?? null;
   const [provider, setProvider] = useState(current?.provider ?? MODEL_PRESETS[0].provider);
   const [baseUrl, setBaseUrl] = useState(current?.baseUrl ?? MODEL_PRESETS[0].baseUrl);
@@ -95,11 +108,8 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
   }, [loaded]);
 
   if (!status) {
-    return (
-      <main className="keys">
-        <div className="note note-hold">Ava Brain is not answering, so Ava’s model cannot be set now.</div>
-      </main>
-    );
+    const words = <div className="note note-hold">Ava Brain is not answering, so Ava’s model cannot be set now.</div>;
+    return inline ? words : <main className="keys">{words}</main>;
   }
 
   const preset = presetFor(provider);
@@ -154,6 +164,7 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
     if (!result.ok) return setNote({ tone: 'error', text: result.message ?? 'Ava Brain did not take it.' });
     setNote({ tone: 'ok', text: 'Saved. Ava answers here now, with the browser open or closed.' });
     onChanged();
+    onSaved?.();
     // A new key can reach other models: ask the provider again
     if (status?.keySet || key.trim()) void readList();
   };
@@ -188,131 +199,127 @@ export function Settings({ status, onChanged }: { status: ModelStatusReply | nul
     onChanged();
   };
 
-  return (
-    <main className="keys">
-      <section aria-labelledby="model-title">
-        <h2 id="model-title">Ava’s model</h2>
-        <p className="muted">
-          {status.ready
-            ? `Ava answers on this Mac with ${current?.model}. The browser is used only when a task needs a page.`
-            : 'Set the model Ava thinks with. Until then, chat waits for the browser.'}
-        </p>
-        {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
-        {waitingKey ? (
-          <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
-        ) : keyNote && Date.now() - keyNote.at < 10 * 60_000 ? (
-          <div className={`note note-${keyNote.ok ? 'ok' : 'error'}`}>{keyNote.text}</div>
-        ) : null}
-        <form
-          className="card settings-form"
-          onSubmit={event => {
-            event.preventDefault();
-            void save();
-          }}>
+  const form = (
+    <section aria-labelledby={titleId}>
+      <h2 id={titleId}>Ava’s model</h2>
+      <p className="muted">
+        {status.ready
+          ? `Ava answers on this Mac with ${current?.model}. The browser is used only when a task needs a page.`
+          : 'Set the model Ava thinks with. Until then, chat waits for the browser.'}
+      </p>
+      {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
+      {waitingKey ? (
+        <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
+      ) : keyNote && Date.now() - keyNote.at < 10 * 60_000 ? (
+        <div className={`note note-${keyNote.ok ? 'ok' : 'error'}`}>{keyNote.text}</div>
+      ) : null}
+      <form
+        className="card settings-form"
+        onSubmit={event => {
+          event.preventDefault();
+          void save();
+        }}>
+        <label>
+          Provider
+          <select value={provider} onChange={event => choose(event.target.value)}>
+            {MODEL_PRESETS.map(item => (
+              <option key={item.provider} value={item.provider}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Address
+          <input
+            value={baseUrl}
+            onChange={event => setBaseUrl(event.target.value)}
+            placeholder="https://…/v1"
+            spellCheck={false}
+          />
+        </label>
+        <label>
+          Model
+          <select
+            value={typing ? OTHER : model}
+            onChange={event => {
+              const next = event.target.value;
+              setTyping(next === OTHER);
+              if (next !== OTHER) setModel(next);
+            }}>
+            {!typing && model && !known && model !== kept ? <option value={model}>{model}</option> : null}
+            {kept ? <option value={kept}>{`${kept} (kept now)`}</option> : null}
+            {choices.map(item => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+            <option value={OTHER}>Another model…</option>
+          </select>
+        </label>
+        {typing ? (
           <label>
-            Provider
-            <select value={provider} onChange={event => choose(event.target.value)}>
-              {MODEL_PRESETS.map(item => (
-                <option key={item.provider} value={item.provider}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Address
+            Model name
             <input
-              value={baseUrl}
-              onChange={event => setBaseUrl(event.target.value)}
-              placeholder="https://…/v1"
+              value={model}
+              onChange={event => setModel(event.target.value)}
+              placeholder="As the provider writes it"
               spellCheck={false}
             />
           </label>
-          <label>
-            Model
-            <select
-              value={typing ? OTHER : model}
-              onChange={event => {
-                const next = event.target.value;
-                setTyping(next === OTHER);
-                if (next !== OTHER) setModel(next);
-              }}>
-              {!typing && model && !known && model !== kept ? <option value={model}>{model}</option> : null}
-              {kept ? <option value={kept}>{`${kept} (kept now)`}</option> : null}
-              {choices.map(item => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-              <option value={OTHER}>Another model…</option>
-            </select>
-          </label>
-          {typing ? (
-            <label>
-              Model name
-              <input
-                value={model}
-                onChange={event => setModel(event.target.value)}
-                placeholder="As the provider writes it"
-                spellCheck={false}
-              />
-            </label>
-          ) : null}
-          {retiring ? (
-            <div className="note note-hold">{`${retiring} Choose another so Ava keeps answering.`}</div>
-          ) : null}
-          {canList && originOf(current!.baseUrl) === originOf(baseUrl) ? (
-            <p className="muted">
-              {listing ? 'Asking the provider which models this key can use…' : (listed?.note ?? '')}{' '}
-              <button type="button" className="ghost" disabled={listing} onClick={() => void readList()}>
-                Refresh the list
-              </button>
-            </p>
-          ) : null}
-          {preset.needsKey ? (
-            <label>
-              API key
-              <input
-                type="password"
-                value={key}
-                autoComplete="off"
-                onChange={event => setKey(event.target.value)}
-                placeholder={
-                  sameProvider && status.keySet
-                    ? 'Kept in the Keychain. Paste a new one to change it.'
-                    : 'Paste it here'
-                }
-              />
-              {KEY_FROM[provider] ? <span className="muted">{`From ${KEY_FROM[provider]}.`}</span> : null}
-              {browserProvider ? (
-                <span className="muted">{`Or use the ${browserProvider.name} key Chrome already has: the button below.`}</span>
-              ) : null}
-            </label>
-          ) : (
-            <p className="muted">Runs on this Mac: no key, and nothing leaves it.</p>
-          )}
-          <div className="actions">
-            <button type="submit" className="primary" disabled={busy}>
-              Save
+        ) : null}
+        {retiring ? <div className="note note-hold">{`${retiring} Choose another so Ava keeps answering.`}</div> : null}
+        {canList && originOf(current!.baseUrl) === originOf(baseUrl) ? (
+          <p className="muted">
+            {listing ? 'Asking the provider which models this key can use…' : (listed?.note ?? '')}{' '}
+            <button type="button" className="ghost" disabled={listing} onClick={() => void readList()}>
+              Refresh the list
             </button>
-            {preset.needsKey && browserProvider ? (
-              <button
-                type="button"
-                className="ghost"
-                disabled={busy || waitingKey}
-                onClick={() => void takeChromeKey()}>
-                {`Use the ${browserProvider.name} key saved in Chrome`}
-              </button>
+          </p>
+        ) : null}
+        {preset.needsKey ? (
+          <label>
+            API key
+            <input
+              type="password"
+              value={key}
+              autoComplete="off"
+              onChange={event => setKey(event.target.value)}
+              placeholder={
+                sameProvider && status.keySet ? 'Kept in the Keychain. Paste a new one to change it.' : 'Paste it here'
+              }
+            />
+            {KEY_FROM[provider] ? <span className="muted">{`From ${KEY_FROM[provider]}.`}</span> : null}
+            {browserProvider ? (
+              <span className="muted">{`Or use the ${browserProvider.name} key Chrome already has: the button below.`}</span>
             ) : null}
-            {current ? (
-              <button type="button" className="ghost" disabled={busy} onClick={() => void forget()}>
-                Forget
-              </button>
-            ) : null}
-          </div>
-        </form>
-      </section>
+          </label>
+        ) : (
+          <p className="muted">Runs on this Mac: no key, and nothing leaves it.</p>
+        )}
+        <div className="actions">
+          <button type="submit" className="primary" disabled={busy}>
+            Save
+          </button>
+          {preset.needsKey && browserProvider ? (
+            <button type="button" className="ghost" disabled={busy || waitingKey} onClick={() => void takeChromeKey()}>
+              {`Use the ${browserProvider.name} key saved in Chrome`}
+            </button>
+          ) : null}
+          {current && !inline ? (
+            <button type="button" className="ghost" disabled={busy} onClick={() => void forget()}>
+              Forget
+            </button>
+          ) : null}
+        </div>
+      </form>
+    </section>
+  );
+  if (inline) return form;
 
+  return (
+    <main className="keys">
+      {form}
       <section aria-labelledby="capabilities-title">
         <h2 id="capabilities-title">What Ava can use</h2>
         <ul className="rows">

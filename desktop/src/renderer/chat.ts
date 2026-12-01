@@ -8,7 +8,8 @@ import type { DesktopReply } from '@protocol';
 export type ChatLine =
   | { id: string; role: 'you'; text: string; at: number; failed?: string }
   | { id: string; role: 'ava'; text: string; at: number }
-  | { id: string; role: 'note'; tone: 'hold' | 'error' | 'info'; text: string; at: number };
+  // `fix`: an error his model setting fixes; the chat shows that setting under it
+  | { id: string; role: 'note'; tone: 'hold' | 'error' | 'info'; text: string; at: number; fix?: 'model' };
 
 export interface ChatState {
   chatId: string;
@@ -100,13 +101,43 @@ export function applyReplies(state: ChatState, replies: DesktopReply[], restarte
           working: false,
           lines: keep([
             ...next.lines,
-            { id, role: 'note', tone: 'error', text: reply.text || 'The chat stopped.', at: reply.at },
+            {
+              id,
+              role: 'note',
+              tone: 'error',
+              text: reply.text || 'The chat stopped.',
+              at: reply.at,
+              ...(reply.fix ? { fix: reply.fix } : {}),
+            },
           ]),
         };
         break;
     }
   }
   return next;
+}
+
+/** The setting the newest line asks him to fix, shown right under it in the chat; null when nothing waits on one. */
+export function pendingFix(state: ChatState): 'model' | null {
+  const last = state.lines.at(-1);
+  return last?.role === 'note' && last.fix ? last.fix : null;
+}
+
+/** He fixed it: the note stays as it was said, without the setting under it. */
+export function clearFix(state: ChatState): ChatState {
+  return {
+    ...state,
+    lines: state.lines.map(line => (line.role === 'note' && line.fix ? { ...line, fix: undefined } : line)),
+  };
+}
+
+/** His newest words, to ask again once the setting is fixed. */
+export function lastSent(state: ChatState): string | null {
+  for (let i = state.lines.length - 1; i >= 0; i--) {
+    const line = state.lines[i];
+    if (line.role === 'you') return line.text;
+  }
+  return null;
 }
 
 /** The chat kept between launches, repaired when it is not what this version writes. */

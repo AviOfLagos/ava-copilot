@@ -12,7 +12,7 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { WhatsAppService } from '../whatsapp/service';
-import { plainTurnError } from '../assistant/loop';
+import { plainTurnError, turnErrorFix } from '../assistant/loop';
 import type { DesktopChannel } from './channel';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -43,7 +43,7 @@ export function desktopRoutes(deps: {
     deps
       .assistant!.answer(chatId, text)
       .then(answer => channel.reply(chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX)))
-      .catch(error => channel.reply(chatId, 'error', plainTurnError(error)));
+      .catch(error => channel.reply(chatId, 'error', plainTurnError(error), turnErrorFix(error)));
   };
   return [
     {

@@ -5,12 +5,23 @@ import type { DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
-import { addSent, applyReplies, emptyChat, markFailed, newChatId, restoreChat } from './chat';
+import {
+  addSent,
+  applyReplies,
+  clearFix,
+  emptyChat,
+  lastSent,
+  markFailed,
+  newChatId,
+  pendingFix,
+  restoreChat,
+} from './chat';
 import type { ChatLine, ChatState } from './chat';
 import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
 import { Ready } from './Ready';
+import { back, moved } from './history';
 import { Settings } from './Settings';
 import { Updates } from './Updates';
 import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
@@ -135,11 +146,25 @@ export function App() {
     setTab('settings');
     requestAnimationFrame(() => document.getElementById('model-title')?.scrollIntoView({ block: 'start' }));
   };
+  // Where Back goes: the pages he came from
+  const [history, setHistory] = useState<string[]>([]);
+  const tabRef = useRef<View>('chat');
   const setTab = useCallback((view: View) => {
+    setHistory(current => moved(current, tabRef.current, view));
+    tabRef.current = view;
     setTabState(view);
     setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
     setDrawer(false);
   }, []);
+  const goBack = () => {
+    const step = back(history);
+    if (!step) return;
+    tabRef.current = step.to as View;
+    setTabState(step.to as View);
+    setHistory(step.history);
+    setOpened(current => (current.has(step.to) ? current : new Set(current).add(step.to)));
+    setDrawer(false);
+  };
   useEffect(() => {
     const query = window.matchMedia(NARROW);
     const change = () => {
@@ -282,6 +307,20 @@ export function App() {
   // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
   const browserClosed = brain?.state === 'on' && !brain.browserOpen && !brain.assistantReady;
   const needsModel = brain?.state === 'on' && !brain.assistantReady;
+  // A model to set, or an answer that failed on it: the form is right in the chat, not a trip to Settings
+  const fix = pendingFix(chat);
+  const showModelForm = !firstRun && (needsModel || fix === 'model');
+  useEffect(() => {
+    if (showModelForm) readModel();
+  }, [showModelForm, readModel]);
+  const savedInChat = () => {
+    readModel();
+    if (!fix) return;
+    // Fixed: his last words are asked again, so he does not type them twice
+    const words = lastSent(chatRef.current);
+    setChat(current => clearFix(current));
+    if (words) void send(words);
+  };
 
   return (
     <div className="app" data-narrow={narrow || undefined}>
@@ -308,6 +347,15 @@ export function App() {
             onClick={toggleRail}>
             <Icon name="rail" />
           </button>
+          {history.length ? (
+            <button
+              type="button"
+              className="ghost pane-back"
+              aria-label={`Back to ${viewTitle(history[history.length - 1])}`}
+              onClick={goBack}>
+              ← Back
+            </button>
+          ) : null}
           <h1>{viewTitle(tab)}</h1>
         </header>
 
@@ -357,17 +405,25 @@ export function App() {
               <h1>What can I do for you?</h1>
               <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
               {needsModel ? (
-                <div className="card setup">
-                  <span>Set the model I think with, and I answer here even with the browser closed.</span>
-                  <button type="button" className="primary" onClick={() => setTab('settings')}>
-                    Set Ava’s model
-                  </button>
-                </div>
+                <p className="muted">
+                  Set the model I think with below, and I answer here even with the browser closed.
+                </p>
               ) : null}
             </div>
           ) : (
             chat.lines.map(line => <Line key={line.id} line={line} />)
           )}
+          {showModelForm ? (
+            <div className="card chat-fix">
+              <Settings inline status={model} onChanged={readModel} onSaved={savedInChat} />
+              <p className="muted">
+                {fix ? 'Saving asks your last message again. ' : ''}
+                <button type="button" className="ghost" onClick={toModel}>
+                  Open Settings › Model
+                </button>
+              </p>
+            </div>
+          ) : null}
           {chat.working ? <div className="working">Ava is working…</div> : null}
           <div ref={bottom} />
         </main>

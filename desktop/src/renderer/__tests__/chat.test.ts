@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { DesktopReply } from '@protocol';
-import { LINES_MAX, addSent, applyReplies, emptyChat, markFailed, newChatId, restoreChat } from '../chat';
+import {
+  LINES_MAX,
+  addSent,
+  applyReplies,
+  clearFix,
+  emptyChat,
+  lastSent,
+  markFailed,
+  newChatId,
+  pendingFix,
+  restoreChat,
+} from '../chat';
 
 const CHAT = 'dc_abcdefgh12';
 const reply = (seq: number, kind: DesktopReply['kind'], text = '', chatId = CHAT): DesktopReply => ({
@@ -72,5 +83,32 @@ describe('an ask from Ava Brain (D7b)', () => {
     state = applyReplies(state, [reply(1, 'working'), reply(2, 'ask', 'Reply YES 4821 to allow it.')], false);
     expect(state.lines.at(-1)).toMatchObject({ role: 'note', tone: 'hold', text: 'Reply YES 4821 to allow it.' });
     expect(state.working).toBe(true);
+  });
+});
+
+describe('an error his model setting fixes', () => {
+  const reply = (seq: number, over: Partial<DesktopReply>): DesktopReply => ({
+    seq,
+    chatId: 'dc_aaaaaaaaaaaaaaaa',
+    kind: 'answer',
+    text: '',
+    at: seq,
+    ...over,
+  });
+
+  it('shows the setting under the newest error only, until he fixes it, and asks his words again', () => {
+    let chat = addSent(emptyChat('dc_aaaaaaaaaaaaaaaa'), 'Hello', 1, 'm1');
+    chat = applyReplies(chat, [reply(1, { kind: 'error', text: 'The model refused the key.', fix: 'model' })]);
+    expect(pendingFix(chat)).toBe('model');
+    expect(lastSent(chat)).toBe('Hello');
+    expect(pendingFix(clearFix(chat))).toBeNull();
+    expect(clearFix(chat).lines.at(-1)).toMatchObject({ role: 'note', text: 'The model refused the key.' });
+
+    // An error a setting does not fix, or one already answered, shows no setting
+    chat = applyReplies(chat, [reply(2, { kind: 'answer', text: 'Hi' })]);
+    expect(pendingFix(chat)).toBeNull();
+    chat = applyReplies(chat, [reply(3, { kind: 'error', text: 'Too many requests.' })]);
+    expect(pendingFix(chat)).toBeNull();
+    expect(lastSent(emptyChat('dc_aaaaaaaaaaaaaaaa'))).toBeNull();
   });
 });
