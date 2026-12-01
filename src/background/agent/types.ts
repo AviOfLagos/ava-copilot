@@ -63,6 +63,8 @@ export class AgentContext {
   taskHistoryStart = 0;
   // A "done" without the write the task asked for was already sent back once in this task (agents/writeCheck.ts)
   writeCheckUsed = false;
+  // Same, for a "done" without the read the task asked for (agents/readCheck.ts, #262)
+  readCheckUsed = false;
 
   constructor(
     taskId: string,
@@ -121,6 +123,7 @@ export class AgentContext {
     this.formSteps = [];
     this.taskHistoryStart = this.history.history.length;
     this.writeCheckUsed = false;
+    this.readCheckUsed = false;
     this.dropStaleStateMessage();
   }
 
