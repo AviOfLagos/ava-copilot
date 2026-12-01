@@ -243,6 +243,21 @@ describe('Ava’s own connectors', () => {
     expect(sent).toEqual(['http://127.0.0.1:9000/mcp', 'https://auth.example.com/token']);
   });
 
+  it('follows the connector’s own redirects along its own address only', async () => {
+    const send = (async (url: URL) =>
+      String(url).endsWith('/mcp')
+        ? new Response(null, { status: 307, headers: { location: '/mcp/' } })
+        : String(url).endsWith('/mcp/')
+          ? new Response('ok')
+          : new Response(null, {
+              status: 302,
+              headers: { location: 'http://192.168.1.5/admin' },
+            })) as unknown as typeof fetch;
+    const guarded = connectorFetch(new URL('https://mcp.example.com/mcp'), async () => [], send);
+    expect(await (await guarded('https://mcp.example.com/mcp')).text()).toBe('ok');
+    await expect(guarded('https://mcp.example.com/other')).rejects.toThrow(/another address/);
+  });
+
   it('opens only https pages, or http on this Mac', () => {
     expect(safeSignInUrl(new URL('https://auth.example.com/a'))).toBe(true);
     expect(safeSignInUrl(new URL('http://127.0.0.1:9000/a'))).toBe(true);

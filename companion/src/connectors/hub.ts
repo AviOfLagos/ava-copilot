@@ -86,7 +86,19 @@ export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Res
 export function connectorFetch(own: URL, resolve: Resolver = systemResolver, send: typeof fetch = fetch): FetchLike {
   return async (input, init) => {
     const url = new URL(String(input));
-    if (url.host === own.host && url.protocol === own.protocol) return send(url, init);
+    const isOwn = (target: URL) => target.host === own.host && target.protocol === own.protocol;
+    if (isOwn(url)) {
+      // Its own server may move it along its own address (a trailing slash), never elsewhere
+      let target = url;
+      for (let hop = 0; hop <= 3; hop++) {
+        const response = await send(target, { ...init, redirect: 'manual' });
+        const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
+        if (!location) return response;
+        target = new URL(location, target);
+        if (!isOwn(target)) throw new AppError('forbidden', 'The connector sent Ava Brain to another address.');
+      }
+      throw new AppError('network', 'The connector redirected too many times.');
+    }
     if (url.protocol !== 'https:') throw new AppError('forbidden', `${url.host} is not an https address.`);
     const private_ = () => new AppError('forbidden', `${url.hostname} is a private or local address.`);
     if (isPrivateHost(url.hostname)) throw private_();
