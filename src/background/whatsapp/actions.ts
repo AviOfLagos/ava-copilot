@@ -13,11 +13,18 @@ import { whatsappSelectors } from './selectors';
 import { findWhatsappTab, probeTab, runInTab } from './tab';
 import { threadStore } from '@extension/storage';
 import { learnFromWhatsapp } from '../people/sources';
+import { indexWhatsappChat } from './kb';
 
 /** Learns the name of a chat the user read or wrote to, in the chat's workspace (docs/pm-desk.md Part 5). */
 async function learnChat(context: AgentContext, chat: string, kind: 'read' | 'draft'): Promise<void> {
   const thread = await threadStore.get(context.taskId).catch(() => undefined);
   await learnFromWhatsapp(chat, thread?.workspaceId ?? null, kind);
+}
+
+/** Indexes what was read in a chat into the knowledge base, so it can be recalled in a later session (#259). */
+async function indexChat(context: AgentContext, chat: string, text: string): Promise<void> {
+  const thread = await threadStore.get(context.taskId).catch(() => undefined);
+  await indexWhatsappChat(chat, text, thread?.workspaceId ?? null);
 }
 
 /**
@@ -182,6 +189,7 @@ export function registerWhatsappActions(): void {
         if (!readsBack) {
           const messages = (await runInTab(found.tabId, readOpenChat, { sel: found.sel, limit: MESSAGES_LIMIT })) ?? [];
           const lines = messages.map(message => `${message.from === 'me' ? 'Me' : chat}: ${message.text}`).join('\n');
+          void indexChat(context, chat, lines);
           return new ActionResult({
             extractedContent: `Last messages in "${chat}":\n${wrapUntrustedContent(lines || '(no messages)')}`,
             includeInMemory: true,
@@ -195,6 +203,10 @@ export function registerWhatsappActions(): void {
           maxMs: READ_BACK_MS,
         });
         if (!back) return fail(context, `The chat "${chat}" could not be read.`);
+        const backLines = back.messages
+          .map(m => `${m.stamp ? `[${m.stamp}] ` : ''}${m.from === 'me' ? 'Me' : chat}: ${m.text}`)
+          .join('\n');
+        void indexChat(context, chat, backLines);
         return new ActionResult({
           extractedContent: describeReadBack(chat, back, input.since),
           includeInMemory: true,

@@ -3014,6 +3014,24 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
   panel shows the voice screen and pill only for its own chat.
 - Tests: `voice/__tests__/presence.test.ts`, `voice-per-chat.test.ts`; E2E `voice-per-chat.e2e.mjs`.
 
+### WhatsApp reads reach the knowledge base (2026-12-01, #259)
+
+- `whatsapp_read_chat` (`src/background/whatsapp/actions.ts`) now indexes what it read into the KB through a new
+  `src/background/whatsapp/kb.ts` helper, `indexWhatsappChat`, which calls `KnowledgeBase.saveDocument` under a
+  stable `whatsapp:<chat, lowercased>` source id — re-reading the same chat replaces its transcript instead of
+  duplicating it. Fire-and-forget, same shape as `learnFromWhatsapp`: a failed save never fails the read.
+  Covers both the plain "last messages" read and a scrolled-back read (`readChatBack`).
+- Checked the companion side before adding to it: `companion/src/whatsapp/service.ts` keeps the owner's own chat
+  with Ava only — every other chat's text, id and log line is dropped on arrival, by design. So there is no WhatsApp
+  message text on the companion side to carry across a bridge except what it already has. That content already
+  reaches the KB: owner↔Ava turns index through the ordinary thread pipeline (`db.threads.hook('updating')` →
+  `kb.scheduleSweep()` in `src/background/index.ts`), and files the owner sends are saved via the existing
+  `saveDocument` call in `src/background/whatsapp-remote/bridge.ts`'s `documentOf`. Group digests
+  (`whatsapp-remote/group-digest.ts`) are counts only — never message content — also by design. No companion-side
+  change is needed; #259 is fully closed by the extension-side fix above.
+- Tests: `src/background/whatsapp/__tests__/kb.test.ts` (stable id, lowercasing, empty input, no KB yet, a failed
+  save never throws).
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.
