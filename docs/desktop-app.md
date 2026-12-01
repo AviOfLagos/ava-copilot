@@ -404,10 +404,10 @@ The plan:
    never replaces a model he chose, nor undoes "forget the model".
 
 **Fixed where he is.** A chat that cannot answer because of Ava's model never sends him away. With no model set, or
-when an answer failed on the model (refused key, unknown model, a request the model refuses, an address it cannot
-reach), Ava Brain marks the error reply `fix: 'model'` (`turnErrorFix` in `assistant/loop.ts`). The window then shows
-the model form right under it, with the key Chrome already has as a choice. Saving asks his last message again. A busy
-or failing provider is not marked, because trying again fixes it. The header has one Back for the whole window: it
+when an answer failed on the model (refused key, unknown model, an address that does not exist), Ava Brain marks the error reply `fix: 'model'` (`turnErrorFix` in `assistant/loop.ts`). The window then shows
+the model form right under it, with the key Chrome already has as a choice. Saving asks his last message again. A busy or
+failing provider, a dropped connection or a chat too long for the model is not marked, because the same model would
+answer once that passes. With a chat going and no model (the browser answers), the form waits behind one button. The header has one Back for the whole window: it
 returns to the page he came from, wherever that was (the sidebar, Help, the chat's buttons). A page's own detail keeps
 its own Back.
 

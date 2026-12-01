@@ -154,5 +154,11 @@ export function restoreChat(saved: unknown, fallbackId: string): ChatState {
       )
     : [];
   // A restart forgets what was working: Ava Brain's answers are read again from where it is now
-  return { chatId, lines: keep(lines), working: false, seq: 0 };
+  // A setting asked for before a restart may be fixed by now: the note stays, the setting under it does not
+  return {
+    chatId,
+    lines: keep(lines).map(line => (line.role === 'note' && line.fix ? { ...line, fix: undefined } : line)),
+    working: false,
+    seq: 0,
+  };
 }

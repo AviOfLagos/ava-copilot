@@ -59,13 +59,25 @@ export function Settings({
   const waitingKey =
     browser.loaded.state === 'ok' && browser.loaded.data.pending.some(item => item.change.kind === 'useKey');
   const { reload: reloadBrowser } = browser;
+  // Gone from the window: a wait that ends now is not an answer from Chrome
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
+  const savedRef = useRef(onSaved);
+  savedRef.current = onSaved;
   useEffect(() => {
     if (!waitingKey) return;
     const timer = setInterval(reloadBrowser, 3000);
     return () => {
       clearInterval(timer);
-      // Answered: Ava's model may be the new one
+      if (unmounted.current) return;
+      // Answered: Ava's model may be the new one, and the chat may ask again with it
       onChanged();
+      savedRef.current?.();
     };
   }, [waitingKey, reloadBrowser, onChanged]);
 

@@ -150,7 +150,9 @@ export function App() {
   const [history, setHistory] = useState<string[]>([]);
   const tabRef = useRef<View>('chat');
   const setTab = useCallback((view: View) => {
-    setHistory(current => moved(current, tabRef.current, view));
+    // Read before the update runs: React may run it later, when the ref already holds the new page
+    const from = tabRef.current;
+    setHistory(current => moved(current, from, view));
     tabRef.current = view;
     setTabState(view);
     setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
@@ -309,10 +311,24 @@ export function App() {
   const needsModel = brain?.state === 'on' && !brain.assistantReady;
   // A model to set, or an answer that failed on it: the form is right in the chat, not a trip to Settings
   const fix = pendingFix(chat);
-  const showModelForm = !firstRun && (needsModel || fix === 'model');
+  // With no model and a chat going (the browser answers it), the form waits behind one button
+  const [modelOpen, setModelOpen] = useState(false);
+  const formWanted = !firstRun && tab === 'chat' && (fix === 'model' || needsModel);
+  const showModelForm = formWanted && (fix === 'model' || chat.lines.length === 0 || modelOpen);
   useEffect(() => {
-    if (showModelForm) readModel();
-  }, [showModelForm, readModel]);
+    if (formWanted) readModel();
+  }, [formWanted, readModel]);
+  // Fixed somewhere else (Settings, Chrome's key): the setting under the error goes, nothing is asked again
+  const modelSign = model
+    ? `${model.model?.provider}|${model.model?.baseUrl}|${model.model?.model}|${model.keySet}`
+    : '';
+  const seenSign = useRef(modelSign);
+  useEffect(() => {
+    if (seenSign.current && modelSign && seenSign.current !== modelSign && pendingFix(chatRef.current)) {
+      setChat(current => clearFix(current));
+    }
+    seenSign.current = modelSign;
+  }, [modelSign]);
   const savedInChat = () => {
     readModel();
     if (!fix) return;
@@ -413,6 +429,14 @@ export function App() {
           ) : (
             chat.lines.map(line => <Line key={line.id} line={line} />)
           )}
+          {formWanted && !showModelForm ? (
+            <p className="muted chat-fix">
+              <button type="button" className="ghost" onClick={() => setModelOpen(true)}>
+                Set Ava’s model
+              </button>{' '}
+              and I answer here even with the browser closed.
+            </p>
+          ) : null}
           {showModelForm ? (
             <div className="card chat-fix">
               <Settings inline status={model} onChanged={readModel} onSaved={savedInChat} />

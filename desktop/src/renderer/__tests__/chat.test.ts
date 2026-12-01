@@ -111,4 +111,12 @@ describe('an error his model setting fixes', () => {
     expect(pendingFix(chat)).toBeNull();
     expect(lastSent(emptyChat('dc_aaaaaaaaaaaaaaaa'))).toBeNull();
   });
+
+  it('does not ask for the setting again after a restart: it may be fixed by now', () => {
+    let chat = addSent(emptyChat('dc_aaaaaaaaaaaaaaaa'), 'Hello', 1, 'm1');
+    chat = applyReplies(chat, [reply(1, { kind: 'error', text: 'The model refused the key.', fix: 'model' })]);
+    const restored = restoreChat(JSON.parse(JSON.stringify(chat)), 'dc_bbbbbbbbbbbbbbbb');
+    expect(pendingFix(restored)).toBeNull();
+    expect(restored.lines.at(-1)).toMatchObject({ text: 'The model refused the key.' });
+  });
 });

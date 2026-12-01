@@ -191,8 +191,13 @@ describe('plainTurnError', () => {
 
   it('says which failures his model setting fixes, so the chat shows it there', async () => {
     const api = (statusCode?: number) => Object.assign(new Error('x'), { name: 'AI_APICallError', statusCode });
-    for (const status of [400, 401, 403, 404]) expect(turnErrorFix(api(status))).toBe('model');
-    expect(turnErrorFix(api())).toBe('model');
+    for (const status of [401, 403, 404]) expect(turnErrorFix(api(status))).toBe('model');
+    expect(
+      turnErrorFix(Object.assign(new Error('getaddrinfo ENOTFOUND api.example.com'), { name: 'AI_APICallError' })),
+    ).toBe('model');
+    // A too-long chat, or a dropped connection: the same model again would not help
+    expect(turnErrorFix(api(400))).toBeUndefined();
+    expect(turnErrorFix(api())).toBeUndefined();
     expect(turnErrorFix({ name: 'AI_RetryError', lastError: api(404) })).toBe('model');
     for (const status of [429, 500, 503]) expect(turnErrorFix(api(status))).toBeUndefined();
     expect(turnErrorFix(Object.assign(new Error('x'), { name: 'AbortError' }))).toBeUndefined();

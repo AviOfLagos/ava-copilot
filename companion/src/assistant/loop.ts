@@ -343,8 +343,10 @@ export function turnErrorFix(error: unknown): 'model' | undefined {
   }
   const inner = innerError(error);
   const status = inner?.statusCode;
-  if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) return 'model';
-  return unreachable(inner) ? 'model' : undefined;
+  // 400 is as often a too-long chat as a model that refuses tools: saving the same model would not fix it
+  if (status === 401 || status === 403 || status === 404) return 'model';
+  // A wrong address, not a dropped connection (trying again fixes that)
+  return !status && /ENOTFOUND|ECONNREFUSED|Invalid URL/i.test(String(inner?.message ?? '')) ? 'model' : undefined;
 }
 
 function isLocal(baseUrl: string): boolean {
