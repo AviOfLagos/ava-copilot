@@ -1,6 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AVA_CONNECTORS_ROUTES,
+  avaConnectorsReplySchema,
   BRAIN_CONNECTOR_CALLBACK_PATH,
   brainConnectorWidens,
   DESKTOP_BRAIN_CONNECTORS_ROUTES,
@@ -453,6 +455,57 @@ describe('Ava’s connectors with the real MCP client', () => {
     } finally {
       await hub.stop();
       await new Promise(resolve => http.close(resolve));
+    }
+  });
+});
+
+describe('Ava’s connectors for the paired extension', () => {
+  it('offers only the tools he allowed in the app, and an ask-first tool runs only when the browser asked him', async () => {
+    const server = fakeServer([
+      { name: 'search', description: 'Finds notes' },
+      { name: 'create', description: 'Makes a note' },
+      { name: 'delete', description: 'Deletes a note' },
+    ]);
+    const { hub } = makeHub({ connect: server.connect });
+    await hub.change({ kind: 'add', name: 'Notes', url: SERVER, authKind: 'none' });
+    await hub.connect('c1');
+    const [search, create] = hub.list()[0].tools;
+    await hub.change({ kind: 'tool-policy', id: 'c1', tool: 'search', hash: search.hash, policy: 'read' });
+    await hub.change({ kind: 'tool-policy', id: 'c1', tool: 'create', hash: create.hash, policy: 'approve' });
+
+    const [view] = hub.forBrowser();
+    expect(view.tools.map(tool => [tool.name, tool.askFirst])).toEqual([
+      ['search', false],
+      ['create', true],
+    ]);
+    expect(JSON.stringify(view)).not.toContain(SERVER);
+
+    const signal = new AbortController().signal;
+    expect((await hub.callForBrowser('c1', 'search', {}, { signal, approved: false })).text).toBe('ran search');
+    await expect(hub.callForBrowser('c1', 'create', {}, { signal, approved: false })).rejects.toThrow(/asks first/);
+    expect((await hub.callForBrowser('c1', 'create', {}, { signal, approved: true })).text).toBe('ran create');
+    await expect(hub.callForBrowser('c1', 'delete', {}, { signal, approved: true })).rejects.toThrow(/not allowed/);
+    expect(server.calls.map(call => call.name)).toEqual(['search', 'create']);
+  });
+
+  it('answers only a paired browser', async () => {
+    const test = await startTestBrain({
+      connectConnector: fakeServer([{ name: 'search', description: 'Finds' }]).connect,
+    });
+    try {
+      expect((await test.api(AVA_CONNECTORS_ROUTES.list, { method: 'POST', token: null })).status).toBe(401);
+      await test.pair();
+      const reply = avaConnectorsReplySchema.parse(
+        await (await test.api(AVA_CONNECTORS_ROUTES.list, { method: 'POST' })).json(),
+      );
+      expect(reply.connectors).toEqual([]);
+      const call = await test.api(AVA_CONNECTORS_ROUTES.call, {
+        method: 'POST',
+        body: JSON.stringify({ requestId: 'request-1', id: 'nope', tool: 'search', args: {} }),
+      });
+      expect(call.status).toBe(403);
+    } finally {
+      await test.stop();
     }
   });
 });

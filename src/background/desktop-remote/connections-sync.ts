@@ -42,29 +42,33 @@ const clip = (text: string | null | undefined, max: number) => (text ? text.slic
 export function buildConnectionsMirror(inputs: ConnectionsInputs): ConnectionsMirror {
   const { calendar, obsidian, obsidianSync } = inputs;
   return {
-    connectors: inputs.connectors.slice(0, MIRROR_CONNECTORS_MAX).map(connector => ({
-      id: connector.id,
-      name: connector.name.slice(0, 200),
-      host: hostOf(connector.url),
-      kind: connector.kind,
-      authKind: connector.authKind,
-      status: connector.status,
-      lastError: clip(connector.lastError, 300),
-      workspaces: connector.workspaceIds.length,
-      tools: inputs.fingerprints
-        .filter(print => print.connectorId === connector.id)
-        .sort((a, b) => a.tool.localeCompare(b.tool))
-        .slice(0, MIRROR_TOOLS_MAX)
-        .map(print => ({
-          tool: print.tool.slice(0, 128),
-          title: clip(print.title, 200),
-          description: (print.description ?? '').slice(0, 400),
-          hash: print.hash,
-          state: connectorToolState(print),
-          policy: effectiveToolPolicy(connector, print),
-          readOnly: toolClaimsReadOnly(print),
-        })),
-    })),
+    // The app's own connectors (kind companion, from ava-connectors.ts) are the app's already: not sent back
+    connectors: inputs.connectors
+      .filter(connector => connector.kind !== 'companion')
+      .slice(0, MIRROR_CONNECTORS_MAX)
+      .map(connector => ({
+        id: connector.id,
+        name: connector.name.slice(0, 200),
+        host: hostOf(connector.url),
+        kind: connector.kind,
+        authKind: connector.authKind,
+        status: connector.status,
+        lastError: clip(connector.lastError, 300),
+        workspaces: connector.workspaceIds.length,
+        tools: inputs.fingerprints
+          .filter(print => print.connectorId === connector.id)
+          .sort((a, b) => a.tool.localeCompare(b.tool))
+          .slice(0, MIRROR_TOOLS_MAX)
+          .map(print => ({
+            tool: print.tool.slice(0, 128),
+            title: clip(print.title, 200),
+            description: (print.description ?? '').slice(0, 400),
+            hash: print.hash,
+            state: connectorToolState(print),
+            policy: effectiveToolPolicy(connector, print),
+            readOnly: toolClaimsReadOnly(print),
+          })),
+      })),
     calendar: {
       macEnabled: calendar.macEnabled,
       macCalendarIds: calendar.macCalendarIds,

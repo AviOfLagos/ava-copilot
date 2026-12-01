@@ -688,6 +688,7 @@ export class ConnectorService {
           return await this.companion().callTool(connector, fingerprint.tool, args, {
             signal: options.signal,
             timeoutMs,
+            approved: prepared.policy === 'approve',
           });
         }
         const { value } = await this.guarded(connector, () =>

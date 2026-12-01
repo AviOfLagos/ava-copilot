@@ -18,7 +18,8 @@ export interface CompanionToolBridge {
     connector: ConnectorRecord,
     tool: string,
     args: Record<string, unknown>,
-    options: { signal?: AbortSignal; timeoutMs: number },
+    // approved: the user was asked and said yes (the tool's policy is "ask first")
+    options: { signal?: AbortSignal; timeoutMs: number; approved: boolean },
   ): Promise<unknown>;
 }
 

@@ -1,4 +1,6 @@
 import {
+  AVA_CONNECTORS_ROUTES,
+  avaConnectorCallRequestSchema,
   BRAIN_CONNECTOR_CALLBACK_PATH,
   brainConnectorWidens,
   DESKTOP_BRAIN_CONNECTORS_ROUTES,
@@ -59,6 +61,32 @@ export function brainConnectorsRoutes(deps: { hub: ConnectorHub }): Route[] {
         }
         await hub.change(change);
         return json({ ok: true, connectors: hub.list() });
+      },
+    },
+    // The paired extension (docs/desktop-app.md §7.13): Ava's connectors as it may use them, and a call through them
+    {
+      method: 'POST',
+      path: AVA_CONNECTORS_ROUTES.list,
+      name: 'avaConnectors.list',
+      auth: 'api',
+      rate: 'read',
+      handler: async () => json({ ok: true, connectors: hub.forBrowser() }),
+    },
+    {
+      method: 'POST',
+      path: AVA_CONNECTORS_ROUTES.call,
+      name: 'avaConnectors.call',
+      auth: 'api',
+      rate: 'run',
+      dedupe: true,
+      maxBodyBytes: 1_000_000,
+      handler: async ({ body, signal }) => {
+        const parsed = avaConnectorCallRequestSchema.safeParse(body);
+        if (!parsed.success) fail('invalid', 'The request is not valid.');
+        const { id, tool, args, approved } = parsed.data;
+        const result = await hub.callForBrowser(id, tool, args, { signal, approved });
+        // Untrusted: the extension wraps it before any model sees it
+        return json({ ok: true, isError: result.isError, content: [{ type: 'text', text: result.text }] });
       },
     },
     {

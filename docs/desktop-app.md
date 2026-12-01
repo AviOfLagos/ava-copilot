@@ -445,8 +445,28 @@ before, changed by the browser).
     connector or a capability, as after a web page (§7.4's rules).
   - Ava Brain reaches the connector's own address as he typed it; any other address a server names (its sign-in
     server) must be public https, so a server cannot point Ava Brain at this Mac or the local network.
-- **Not in this step.** The extension taking connections from the app, and the local `mcp.json` servers shown in the
-  app.
+- **Not in this step.** The extension taking connections from the app (§7.13), and the local `mcp.json` servers
+  shown in the app.
+
+### 7.13 The extension takes connections from the app
+
+The step after §7.12. When the extension is paired with Ava Brain (the app is installed), Ava's own connectors show up
+in the extension's Connectors by themselves, so he never sets a service up twice. Without the app nothing changes: the
+extension's own connectors work as before, and nothing waits for Ava Brain.
+
+- **What comes across.** Each of Ava's connectors becomes a connector in the extension ("Ava", kind `companion`, id
+  `ava-<id>`), with its name, its state and the tools he allowed in the app. A tool he set to Ask first or Always
+  allow arrives with the same choice; a tool that is Off in the app does not come at all. It is put in every
+  workspace that exists when it first arrives; he can narrow that in the extension.
+- **No secret moves.** The extension never gets a connector's token or sign-in. Its calls go to Ava Brain
+  (`/v1/ava-connectors/call`, paired browsers only), which runs them with the sign-in it keeps.
+- **The stricter choice wins.** A call needs both: the extension's own policy and gate as for any connector, and the
+  app's choice, which Ava Brain checks again at every call. A tool that asks first in the app runs only when the
+  extension asked him (its gate's click); otherwise Ava Brain refuses it.
+- **Kept in step on the paired tick.** Names, states and tools follow the app. A connector removed in the app goes
+  from the extension. One he removes in the extension stays away until he adds it in the app again (as a new one).
+  Ava's connectors are not sent back to the app as "Connectors in Chrome".
+- **Signing in** stays in the app: the extension says "Sign in to it in the Ava app".
 
 ### 7.9 His data in Ava Brain (D7d)
 
