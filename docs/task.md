@@ -3021,10 +3021,14 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
   stable `whatsapp:<chat, lowercased>` source id — re-reading the same chat replaces its transcript instead of
   duplicating it. Fire-and-forget, same shape as `learnFromWhatsapp`: a failed save never fails the read.
   Covers both the plain "last messages" read and a scrolled-back read (`readChatBack`).
-- Not done: the desktop companion's Baileys driver (`companion/src/whatsapp/`) still does not write to the KB —
-  the companion is a separate process from the extension's in-memory `KnowledgeBase`, so this needs a bridge
-  message type (`src/background/companion/*`, WS7 territory) rather than a direct call. Left as the remaining
-  part of #259.
+- Checked the companion side before adding to it: `companion/src/whatsapp/service.ts` keeps the owner's own chat
+  with Ava only — every other chat's text, id and log line is dropped on arrival, by design. So there is no WhatsApp
+  message text on the companion side to carry across a bridge except what it already has. That content already
+  reaches the KB: owner↔Ava turns index through the ordinary thread pipeline (`db.threads.hook('updating')` →
+  `kb.scheduleSweep()` in `src/background/index.ts`), and files the owner sends are saved via the existing
+  `saveDocument` call in `src/background/whatsapp-remote/bridge.ts`'s `documentOf`. Group digests
+  (`whatsapp-remote/group-digest.ts`) are counts only — never message content — also by design. No companion-side
+  change is needed; #259 is fully closed by the extension-side fix above.
 - Tests: `src/background/whatsapp/__tests__/kb.test.ts` (stable id, lowercasing, empty input, no KB yet, a failed
   save never throws).
 
