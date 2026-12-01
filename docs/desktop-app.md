@@ -405,12 +405,44 @@ The plan:
 
 Not in this step:
 
-- The extension taking settings and connections from an installed Ava.app, and connections handled in the app. That
-  is the next step, and the extension keeps its own either way.
+- The extension taking settings and connections from an installed Ava.app, and connections handled in the app. The
+  second is §7.12; the extension keeps its own either way.
 
 - The website's install steps (`site/`). Changing the site deploys it, so that waits for his OK.
 - `ava-brain keys install`. It writes the Node path into the masker, and Ava's binary is not a plain `node`.
 - Docker for sandboxes. It stays optional, and Settings says when it is missing.
+
+### 7.12 Connections in the app
+
+The step after §7.11. Ava.app gets connectors of its own, so Ava on the Mac can use a service's tools with Chrome
+closed. The extension's connectors stay exactly as they are and keep working without the app. The Connections page
+shows both: "Connectors in Ava" (this Mac's, run by Ava Brain) and "Connectors in Chrome" (the browser's, mirrored as
+before, changed by the browser).
+
+- **Adding one.** He gives a name and the server's MCP address. Like the browser, the address is https (or
+  http://localhost), has no name, password, `?` or `#` in it, and adding it is his second click. Sign-in is one of:
+  - none;
+  - a token he pastes;
+  - "Sign in with the service". Ava Brain opens the service's sign-in page in his default browser (OAuth 2.1 with PKCE,
+    the service's own page). The service sends him back to Ava Brain on this Mac (`http://127.0.0.1:47615/v1/connectors/callback`).
+    Ava Brain checks the one-time state and trades the code for tokens. A sign-in not finished in 15 minutes is
+    forgotten.
+- **Secrets.** Tokens and sign-ins are kept encrypted (AES-256-GCM) in `ava.db`, under one random key in the macOS
+  Keychain. They are never sent to the window, the extension or a log. The window only sees whether one is saved.
+  Renewing a sign-in happens by itself. When renewal fails, the connector says "Needs sign-in" and nothing opens
+  without his click.
+- **Tools.** Each tool is Off, Ask first or Always allow, as in the browser. A new tool, or one whose name,
+  description or inputs changed since he chose, is Off until he looks again. A server calling a tool read-only is
+  shown, never trusted. Allowing more is his second click.
+- **Using them.** Ava's chat in the app and on WhatsApp gets one tool, `use_connector`, listing the tools he allowed.
+  - Always allow: runs.
+  - Ask first: Ava asks with the tool, the service and the exact inputs, and his YES with the code allows that one
+    call (§7.4). An agent run cannot ask, so it is refused. A turn that read a web page cannot ask either; he asks
+    again in his next message.
+  - Off, or anything not listed: refused.
+  - What a tool returns is outside content: the turn is treated as having read it (§7.4's rules).
+- **Not in this step.** The extension taking connections from the app, and the local `mcp.json` servers shown in the
+  app.
 
 ### 7.9 His data in Ava Brain (D7d)
 

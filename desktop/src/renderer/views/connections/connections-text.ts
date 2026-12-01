@@ -15,7 +15,7 @@ import type {
  */
 
 export const SECTIONS = {
-  connectors: 'Connectors',
+  connectors: 'Connectors in Chrome',
   obsidian: 'Obsidian',
   calendar: 'Calendar',
   brain: 'Ava Brain (Mac)',

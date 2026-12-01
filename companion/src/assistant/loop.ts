@@ -6,6 +6,7 @@ import { assistantModelSchema } from '@protocol';
 import { AppError, fail } from '../errors';
 import { redact } from '../log';
 import type { KeyStore } from '../workflows/keys';
+import type { ConnectorsForAva } from '../connectors/hub';
 import type { Approvals } from './approvals';
 import type { Capabilities } from './capabilities/capability';
 import type { DataStore } from '../data/store';
@@ -38,6 +39,8 @@ export interface AssistantDeps {
   capabilities: Capabilities;
   fetch: typeof fetch;
   approvals?: Approvals;
+  // Ava's own connectors (docs/desktop-app.md §7.12)
+  connectors?: ConnectorsForAva;
   people?: PeopleOnWhatsApp;
   now?: () => number;
   timeZone?: string;
@@ -264,6 +267,7 @@ export class Assistant {
           approvals: agent ? undefined : this.deps.approvals,
           people: agent ? undefined : this.deps.people,
           capabilities: this.deps.capabilities,
+          connectors: this.deps.connectors,
           fetch: this.deps.fetch,
           now: this.now,
           timeZone: this.timeZone,
