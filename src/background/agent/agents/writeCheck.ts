@@ -22,9 +22,11 @@ export function asksForWrite(task: string | undefined): boolean {
   return WRITE_TASK.test(splitUserTextAndAttachments(task).userText.trim());
 }
 
-/** Whether an action of this task typed, wrote or sent something (one that ran without an error). */
-export function wroteThisTask(context: Pick<AgentContext, 'isMidForm' | 'history' | 'taskHistoryStart'>): boolean {
-  if (context.isMidForm(Number.MAX_SAFE_INTEGER)) return true;
+/** Whether an action of this task matching `actionName`, this run or a prior one, ran without an error. */
+export function ranAnActionThisTask(
+  context: Pick<AgentContext, 'history' | 'taskHistoryStart'>,
+  actionName: RegExp,
+): boolean {
   for (const record of context.history.history.slice(context.taskHistoryStart)) {
     if (!record.modelOutput) continue;
     let actions: unknown = [];
@@ -40,11 +42,17 @@ export function wroteThisTask(context: Pick<AgentContext, 'isMidForm' | 'history
       // appeared" (the step stopped there because the page changed)
       const result = record.result[i];
       const skipped = !result || /^Something new appeared after action/.test(result.extractedContent ?? '');
-      return !!name && WRITE_ACTION.test(name) && !skipped && !result.error;
+      return !!name && actionName.test(name) && !skipped && !result.error;
     });
     if (ok) return true;
   }
   return false;
+}
+
+/** Whether an action of this task typed, wrote or sent something (one that ran without an error). */
+export function wroteThisTask(context: Pick<AgentContext, 'isMidForm' | 'history' | 'taskHistoryStart'>): boolean {
+  if (context.isMidForm(Number.MAX_SAFE_INTEGER)) return true;
+  return ranAnActionThisTask(context, WRITE_ACTION);
 }
 
 export const WRITE_NOT_DONE_STEPS =

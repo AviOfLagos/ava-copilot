@@ -3032,6 +3032,16 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
 - Tests: `src/background/whatsapp/__tests__/kb.test.ts` (stable id, lowercasing, empty input, no KB yet, a failed
   save never throws).
 
+### Planner catches a claimed read, not just a claimed write (2026-12-01, #262)
+
+- `agents/writeCheck.ts` already sent the Planner's "done" back for replanning, once per task, when the task asked
+  to send/reply/draft/post and no write action had run. Added the mirror for the read side: a task asking to
+  find/search/check/read/look-up/summarise that finishes "done" with no read/search/extract action in its history
+  (`agents/readCheck.ts`) is sent back the same way, via a new `readCheckUsed` flag on `AgentContext` alongside the
+  existing `writeCheckUsed`. Factored the shared "did an action matching this name pattern run, without an error"
+  loop out of `writeCheck.ts` into `ranAnActionThisTask`, reused by both checks.
+- Tests: `agents/__tests__/readCheck.test.ts`, mirroring `writeCheck.test.ts`'s cases (which still pass unchanged).
+
 ### A contenteditable search box reads Enter as send (2026-12-01, #264)
 
 - Root cause of over-confirming on ordinary browser tasks (e.g. "send a WhatsApp message"): `classifyKeys()` in
