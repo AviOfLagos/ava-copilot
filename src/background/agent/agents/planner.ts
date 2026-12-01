@@ -19,6 +19,7 @@ import { filterExternalContent } from '../messages/utils';
 import { getApiCallErrorDetails } from '@src/background/llm/errors';
 import { t } from '@extension/i18n';
 import { WRITE_NOT_DONE_STEPS, asksForWrite, wroteThisTask } from './writeCheck';
+import { READ_NOT_DONE_STEPS, asksForRead, readThisTask } from './readCheck';
 const logger = createLogger('PlannerAgent');
 
 // Models replying in text may omit a field the prompt lets be empty, or send a list (e.g. next_steps) as an array.
@@ -144,6 +145,20 @@ export class PlannerAgent extends BaseAgent<typeof plannerOutputSchema, PlannerO
         logger.warning('Planner said done, but nothing was sent or written: planning again');
         this.context.writeCheckUsed = true;
         cleanedPlan = { ...cleanedPlan, done: false, final_answer: '', next_steps: WRITE_NOT_DONE_STEPS };
+      }
+
+      // "Done" for a task that asked to find, read or look something up, when nothing was: plan again, once per
+      // task (#262, the read-side mirror of the write check above)
+      if (
+        cleanedPlan.done &&
+        cleanedPlan.web_task &&
+        !this.context.readCheckUsed &&
+        asksForRead(task) &&
+        !readThisTask(this.context)
+      ) {
+        logger.warning('Planner said done, but nothing was read or found: planning again');
+        this.context.readCheckUsed = true;
+        cleanedPlan = { ...cleanedPlan, done: false, final_answer: '', next_steps: READ_NOT_DONE_STEPS };
       }
 
       // If task is done, emit the final answer; otherwise emit next steps

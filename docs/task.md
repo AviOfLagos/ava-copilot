@@ -3032,6 +3032,16 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
 - Tests: `src/background/whatsapp/__tests__/kb.test.ts` (stable id, lowercasing, empty input, no KB yet, a failed
   save never throws).
 
+### Planner catches a claimed read, not just a claimed write (2026-12-01, #262)
+
+- `agents/writeCheck.ts` already sent the Planner's "done" back for replanning, once per task, when the task asked
+  to send/reply/draft/post and no write action had run. Added the mirror for the read side: a task asking to
+  find/search/check/read/look-up/summarise that finishes "done" with no read/search/extract action in its history
+  (`agents/readCheck.ts`) is sent back the same way, via a new `readCheckUsed` flag on `AgentContext` alongside the
+  existing `writeCheckUsed`. Factored the shared "did an action matching this name pattern run, without an error"
+  loop out of `writeCheck.ts` into `ranAnActionThisTask`, reused by both checks.
+- Tests: `agents/__tests__/readCheck.test.ts`, mirroring `writeCheck.test.ts`'s cases (which still pass unchanged).
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.
