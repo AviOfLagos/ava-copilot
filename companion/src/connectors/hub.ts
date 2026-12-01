@@ -5,7 +5,14 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { BRAIN_CONNECTORS_MAX, MIRROR_TOOLS_MAX } from '@protocol';
-import type { BrainConnector, BrainConnectorChange, MirrorTool, ToolCallReply } from '@protocol';
+import type {
+  AvaConnector,
+  BrainConnector,
+  BrainConnectorChange,
+  MirrorTool,
+  ToolCallReply,
+  ToolDescriptor,
+} from '@protocol';
 import { isPrivateHost } from '@engine/net';
 import { connectorUrlProblem } from '../connections/routes';
 import { systemResolver } from '../workflows/publicFetch';
@@ -132,6 +139,8 @@ interface LiveTool {
   description: string;
   readOnly: boolean;
   hash: string;
+  inputSchema: Record<string, unknown>;
+  annotations: ToolDescriptor['annotations'];
 }
 
 interface Live {
@@ -391,6 +400,8 @@ export class ConnectorHub implements ConnectorsForAva {
         description: (tool.description ?? '').slice(0, 4000),
         readOnly: pickAnnotations(tool.annotations ?? {})?.readOnlyHint === true,
         hash: fingerprintOf(tool),
+        inputSchema: tool.inputSchema ?? { type: 'object' },
+        annotations: tool.annotations ? pickAnnotations(tool.annotations) : undefined,
       }));
       // A newer connect, a removal or a switch-off came while this one waited
       if (!current()) {
@@ -609,6 +620,62 @@ export class ConnectorHub implements ConnectorsForAva {
         ];
       });
     });
+  }
+
+  /**
+   * The paired extension's view (docs/desktop-app.md §7.13): every connector, with only the tools he allowed in the
+   * app as they are now. Never an address or a secret.
+   */
+  forBrowser(): AvaConnector[] {
+    return this.deps.store.list().map(row => {
+      const view = this.view(row);
+      const entry = this.live.get(row.id);
+      const offered = new Map(
+        this.offered()
+          .filter(item => item.id === row.id)
+          .map(item => [item.tool, item]),
+      );
+      return {
+        id: row.id,
+        name: row.name,
+        status: view.status,
+        lastError: view.lastError,
+        tools: (entry?.tools ?? []).flatMap(tool => {
+          const item = offered.get(tool.name);
+          if (!item) return [];
+          return [
+            {
+              name: tool.name,
+              title: tool.title,
+              description: tool.description,
+              inputSchema: tool.inputSchema,
+              ...(tool.annotations ? { annotations: tool.annotations } : {}),
+              askFirst: item.policy === 'approve',
+              hash: item.hash,
+            },
+          ];
+        }),
+      };
+    });
+  }
+
+  /** A call from the paired extension: the tool as it is now, with his choice in the app checked again. */
+  async callForBrowser(
+    id: string,
+    tool: string,
+    args: Record<string, unknown>,
+    options: { signal: AbortSignal; approved: boolean; hash?: string },
+  ): Promise<{ isError: boolean; text: string }> {
+    const item = this.offered().find(entry => entry.id === id && entry.tool === tool);
+    if (!item) fail('forbidden', `"${tool}" is not allowed in the Ava app, or it is not connected there.`);
+    // The extension approved the tool as listed then: one that changed since is looked at again first
+    if (options.hash !== undefined && options.hash !== item.hash) {
+      fail('forbidden', 'This tool changed in the Ava app; look at it again.');
+    }
+    if (item.policy === 'approve' && !options.approved) {
+      fail('forbidden', `"${tool}" asks first in the Ava app: set it to Ask first in Chrome too.`);
+    }
+    return this.call(id, tool, args, { signal: options.signal, hash: item.hash, approved: options.approved });
   }
 
   async call(

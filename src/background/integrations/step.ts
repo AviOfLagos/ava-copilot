@@ -105,7 +105,12 @@ export function toolStepExecutor(service: ConnectorService, database: AviCopilot
         );
       }
       // A step that is not read-only gets here only after the user's click on its approval
-      const result = await service.invoke(prepared, { signal, retry: false, maxChars: STEP_RESULT_CHARS });
+      const result = await service.invoke(prepared, {
+        signal,
+        retry: false,
+        maxChars: STEP_RESULT_CHARS,
+        approved: prepared.policy === 'approve',
+      });
       if (result.isError) {
         const said = filterExternalContent(result.text).replace(/\s+/g, ' ').slice(0, 300);
         throw new AppError('invalid', `${name} reported an error: ${said}`, { retryable: false });

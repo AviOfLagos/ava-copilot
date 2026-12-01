@@ -5,6 +5,7 @@ import { connectorCatalogEntry, connectorToolState, db } from '@extension/storag
 import type { ConnectorRecord, ToolFingerprint, ToolPolicy } from '@extension/storage';
 import { cn } from '@extension/ui';
 import { Badge } from '../components/ui/badge';
+import { avaIdOf } from '../../background/desktop-remote/ava-connectors';
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
 import { useLive } from '../hooks/useLive';
@@ -86,6 +87,8 @@ export default function ConnectorDetail({
       </div>
     );
   }
+
+  const fromApp = avaIdOf(connector) !== null;
 
   const run = async (label: string, work: () => Promise<string | null>) => {
     setBusy(label);
@@ -187,7 +190,7 @@ export default function ConnectorDetail({
                   : t('conn_signIn_start')}
             </Button>
           )}
-          {connector.authKind === 'token' && (
+          {!fromApp && connector.authKind === 'token' && (
             <Button size="sm" variant="glass" disabled={busy !== null} onClick={() => setReplacingToken(open => !open)}>
               <KeyRound className="size-3.5" />
               {connector.credential ? t('conn_token_replace') : t('conn_token_add')}
@@ -201,14 +204,15 @@ export default function ConnectorDetail({
             <RefreshCw className={cn('size-3.5', busy === 'refresh' && 'animate-spin')} />
             {t('conn_detail_refresh')}
           </Button>
-          {(connector.status === 'needs_auth' || connector.status === 'error') && !guide && (
+          {!fromApp && (connector.status === 'needs_auth' || connector.status === 'error') && !guide && (
             <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setGuide(true)}>
               <Sparkles className="size-3.5" aria-hidden />
               {t('conn_setup_withAva')}
             </Button>
           )}
         </div>
-        {!connector.catalogId && (
+        {fromApp && <p className="text-muted-foreground mt-2.5 text-[11.5px]">{t('conn_detail_fromApp')}</p>}
+        {!fromApp && !connector.catalogId && (
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground text-[11px]">{t('conn_add_auth')}</span>
             <Segmented
@@ -225,7 +229,7 @@ export default function ConnectorDetail({
             />
           </div>
         )}
-        {replacingToken && (
+        {!fromApp && replacingToken && (
           <form
             className="mt-2 flex items-center gap-1.5"
             onSubmit={event => {

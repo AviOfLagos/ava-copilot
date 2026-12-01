@@ -3139,6 +3139,47 @@ export const desktopBrainConnectorsReplySchema = z.object({
 });
 export type DesktopBrainConnectorsReply = z.infer<typeof desktopBrainConnectorsReplySchema>;
 
+// The paired extension's view of Ava's own connectors (docs/desktop-app.md §7.13): only the tools he allowed in the
+// app, with whether each asks first. Calls run in Ava Brain with the sign-in it keeps; no secret leaves it.
+export const AVA_CONNECTORS_ROUTES = { list: '/v1/ava-connectors', call: '/v1/ava-connectors/call' } as const;
+export const avaConnectorToolSchema = z.object({
+  name: z.string().min(1).max(128),
+  title: z.string().max(200).nullable(),
+  description: z.string().max(4000),
+  inputSchema: z.record(z.string(), z.unknown()),
+  annotations: toolAnnotationsSchema.optional(),
+  // His choice in the app: asks first (true) or runs without asking (false)
+  askFirst: z.boolean(),
+  // Ava Brain's hash of the tool's definition; the call sends it back so a tool that changed since is refused.
+  // Optional: an older Ava Brain does not send it.
+  hash: z.string().min(1).max(128).optional(),
+});
+export type AvaConnectorTool = z.infer<typeof avaConnectorToolSchema>;
+export const avaConnectorSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(80),
+  status: brainConnectorSchema.shape.status,
+  lastError: z.string().max(300).nullable(),
+  tools: z.array(avaConnectorToolSchema).max(MIRROR_TOOLS_MAX),
+});
+export type AvaConnector = z.infer<typeof avaConnectorSchema>;
+export const avaConnectorsReplySchema = z.object({
+  ok: z.literal(true),
+  connectors: z.array(avaConnectorSchema).max(BRAIN_CONNECTORS_MAX),
+});
+export type AvaConnectorsReply = z.infer<typeof avaConnectorsReplySchema>;
+export const avaConnectorCallRequestSchema = z.object({
+  requestId: requestIdSchema,
+  id: z.string().min(1).max(64),
+  tool: z.string().min(1).max(128),
+  args: z.record(z.string(), z.unknown()).default({}),
+  // The extension asked him (its gate's click) before this call
+  approved: z.boolean().default(false),
+  // The hash Ava Brain gave the tool when it was listed (optional, for older listings)
+  hash: z.string().min(1).max(128).optional(),
+});
+export type AvaConnectorCallRequest = z.infer<typeof avaConnectorCallRequestSchema>;
+
 // ── Workspaces, product profile and growth in the Ava app (docs/desktop-port.md §3, wave 2) ───────────────────────────
 // The extension's workspaces (what is in each, Ava's sort offers and recent moves), each workspace's product profile
 // and its growth numbers, sent here on the paired tick; his changes from the app wait here until the extension makes

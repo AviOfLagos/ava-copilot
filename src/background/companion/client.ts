@@ -48,6 +48,8 @@ import {
   sessionEventSchema,
   toolCallReplySchema,
   toolListReplySchema,
+  AVA_CONNECTORS_ROUTES,
+  avaConnectorsReplySchema,
   workflowRunReplySchema,
   workflowSyncReplySchema,
   WHATSAPP_ROUTES,
@@ -95,6 +97,7 @@ import {
   whatsappGroupAdminReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  AvaConnectorCallRequest,
   BrowserDoneRequest,
   BrainAgent,
   BrainDataChangesRequest,
@@ -386,6 +389,30 @@ export class CompanionClient {
       schema: toolListReplySchema,
       idempotent: true,
       signal,
+    });
+  }
+
+  // ── Ava's own connectors (docs/desktop-app.md §7.13) ──
+
+  avaConnectors(signal?: AbortSignal) {
+    return this.call({
+      method: 'POST',
+      path: AVA_CONNECTORS_ROUTES.list,
+      body: {},
+      schema: avaConnectorsReplySchema,
+      idempotent: true,
+      signal,
+    });
+  }
+
+  avaConnectorCall(request: AvaConnectorCallRequest, signal?: AbortSignal) {
+    return this.call({
+      method: 'POST',
+      path: AVA_CONNECTORS_ROUTES.call,
+      schema: toolCallReplySchema,
+      body: request,
+      signal,
+      timeoutMs: 90_000,
     });
   }
 

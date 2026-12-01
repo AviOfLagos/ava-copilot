@@ -20,6 +20,7 @@ import { BrowserHandsWorker, DEFAULT_HANDS_STATE } from './hands';
 import { brainAgentsSync } from './brain-sync';
 import { modelsSync } from './models-wire';
 import { connectionsSync } from './connections-wire';
+import { avaConnectorsTick, avaConnectorsUnpaired } from './ava-connectors-wire';
 import { workspacesSync } from './workspaces-wire';
 import { skillsViewSync, workflowsViewSync } from './workflows-wire';
 import { brainDataSync } from './brain-data';
@@ -160,7 +161,11 @@ const agentsRelay = new AgentsRelay({
 });
 
 async function tick(): Promise<void> {
-  if (!(await brainSettingsStore.getSettings()).paired) return;
+  if (!(await brainSettingsStore.getSettings()).paired) {
+    // No longer paired: the app's connectors must not stay offered to the model
+    await avaConnectorsUnpaired().catch(() => undefined);
+    return;
+  }
   await desktopBridge.poll().catch(error => {
     const appError = toAppError(error);
     // Ava Brain closed, or an older Ava Brain without the desktop routes: the next tick tries again
@@ -194,6 +199,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`Connections not sent to Ava Brain (${appError.kind})`);
+    }
+  });
+  // The app's own connectors, used here through Ava Brain (docs/desktop-app.md §7.13); an older one answers not_found
+  await avaConnectorsTick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`The Ava app's connectors were not read (${appError.kind})`);
     }
   });
   // Workspaces, products and numbers in the app (desktop-port, wave 2); an older Ava Brain answers not_found
