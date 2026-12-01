@@ -269,6 +269,13 @@ describe('spreadsheet grids', () => {
   it('keeps holding Enter in a chat box outside a grid', () => {
     expect(classifyKeys('Enter', target({ tagName: 'div', editable: true }))).toBe('send');
   });
+
+  it("lets Enter through in a contenteditable search box, like WhatsApp Web's own (#264)", () => {
+    expect(classifyKeys('Enter', target({ tagName: 'div', editable: true, searchLike: true }))).toBeNull();
+    expect(classifyKeys('Control+Enter', target({ tagName: 'div', editable: true, searchLike: true }))).toBeNull();
+    // A textarea search box is exempted the same way
+    expect(classifyKeys('Enter', target({ tagName: 'textarea', searchLike: true }))).toBeNull();
+  });
 });
 
 describe('money words', () => {

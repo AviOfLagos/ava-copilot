@@ -3032,6 +3032,23 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
 - Tests: `src/background/whatsapp/__tests__/kb.test.ts` (stable id, lowercasing, empty input, no KB yet, a failed
   save never throws).
 
+### A contenteditable search box reads Enter as send (2026-12-01, #264)
+
+- Root cause of over-confirming on ordinary browser tasks (e.g. "send a WhatsApp message"): `classifyKeys()` in
+  `src/background/gate/classify.ts` had an `isTextArea` branch — covering `<textarea>` and `contenteditable` divs,
+  which is how WhatsApp Web's own search field is built — that classified Enter as `'send'` unconditionally (aside
+  from Shift+Enter), unlike the parallel `isTextInput` branch, which already exempted search boxes via
+  `if (focus.searchLike) return null;`. So typing a name into WhatsApp's search and pressing Enter to open the
+  chat was gated as if it were a send, on top of the real send later in the flow.
+- Fix: `isTextArea` now checks `focus.searchLike` first, same as `isTextInput` does, before falling through to the
+  send classification. `isSearchLike` (`src/background/gate/target.ts`) already computed the flag correctly from
+  attributes regardless of tag type, so this fix is generic — it covers any contenteditable or textarea search box
+  the same way, not just WhatsApp's.
+- Not Auto Mode: Auto Mode being on didn't help here, because `ALWAYS_ASK_KINDS` makes this unrelated to Auto
+  Mode's own skip logic — the step was misclassified as `'send'` before Auto Mode's allow/deny check ever ran.
+- Tests: `src/background/gate/__tests__/classify.test.ts` — Enter and Ctrl+Enter in a `searchLike` contenteditable
+  div, and in a `searchLike` textarea, all now `null` (no gate). Full suite: 71/71 passing, no regressions.
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.

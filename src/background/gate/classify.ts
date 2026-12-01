@@ -195,6 +195,9 @@ export function classifyKeys(keys: string, focus: GateTarget | null): CommitKind
   }
 
   if (isTextArea) {
+    // A search box built from a contenteditable div or a textarea (WhatsApp Web's own search field is one) is
+    // still just a search box: Enter in it filters, it does not send anything (#264)
+    if (focus.searchLike) return null;
     // Shift+Enter is a new line. Plain Enter and Ctrl/Cmd+Enter send in chat apps and editors.
     return modifiers.includes('shift') && modifiers.length === 1 ? null : 'send';
   }
