@@ -24,6 +24,7 @@ import {
   waiting,
   whatsappLine,
 } from './connections-text';
+import { BrainConnectors } from './BrainConnectors';
 import './connections.css';
 
 const okSchema = z.object({ ok: z.literal(true) }).passthrough();
@@ -85,6 +86,7 @@ export function ConnectionsView({ active }: ViewProps) {
   return (
     <Page>
       <h1 className="conn-title">Connections</h1>
+      <BrainConnectors active={active} />
       <Status loaded={loaded}>
         {reply => (
           <>
@@ -149,7 +151,7 @@ function Connectors({ reply, change }: { reply: DesktopConnectionsReply; change:
   return (
     <Section
       title={SECTIONS.connectors}
-      hint={`${connectors.length} set up. Signing in and choosing workspaces are in the browser’s Connectors.`}>
+      hint={`${connectors.length} set up in Chrome. Signing in and choosing workspaces are in the browser’s Connectors.`}>
       {connectors.map(connector => (
         <div key={connector.id} className="conn-connector">
           <Row label={connector.name} hint={connectorHint(connector)}>

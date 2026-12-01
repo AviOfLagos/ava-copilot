@@ -60,7 +60,7 @@ export function fingerprintOf(tool: { name: string; description?: string; inputS
     .digest('hex');
 }
 
-interface ToolLike {
+export interface ToolLike {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
@@ -244,7 +244,7 @@ export class McpManager {
   }
 }
 
-function pickAnnotations(raw: Record<string, unknown>): ToolDescriptor['annotations'] {
+export function pickAnnotations(raw: Record<string, unknown>): ToolDescriptor['annotations'] {
   const out: NonNullable<ToolDescriptor['annotations']> = {};
   if (typeof raw.title === 'string') out.title = raw.title.slice(0, 200);
   for (const key of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'] as const) {

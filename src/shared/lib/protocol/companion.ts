@@ -3057,6 +3057,86 @@ export const desktopWhatsAppRequestSchema = z.object({
   confirmed: z.boolean().default(false),
 });
 
+// ── Ava's own connectors (docs/desktop-app.md §7.12) ─────────────────────────────────────────────────────────────────
+// Remote MCP servers that Ava Brain itself connects to, so Ava on the Mac uses them with Chrome closed. Apart from the
+// extension's connectors (mirrored above), which stay the browser's. Tokens and sign-ins stay in Ava Brain, encrypted
+// under a Keychain key: the window sees only whether one is saved. Adding one, turning one on or letting a tool run
+// more freely is his second click (`confirmed`).
+export const DESKTOP_BRAIN_CONNECTORS_ROUTES = {
+  list: '/desktop/v1/brain-connectors',
+  change: '/desktop/v1/brain-connectors/change',
+} as const;
+// Where a service sends him back after signing in, on Ava Brain's own port
+export const BRAIN_CONNECTOR_CALLBACK_PATH = '/v1/connectors/callback';
+export const BRAIN_CONNECTORS_MAX = 30;
+export const brainConnectorAuthSchema = z.enum(['none', 'token', 'oauth']);
+export type BrainConnectorAuth = z.infer<typeof brainConnectorAuthSchema>;
+export const brainConnectorSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(80),
+  // The address he gave (https, with no key in it: see connectorUrlProblem)
+  url: z.string().max(2048),
+  host: z.string().max(300),
+  authKind: brainConnectorAuthSchema,
+  enabled: z.boolean(),
+  status: z.enum(['connecting', 'connected', 'needs_auth', 'error', 'disabled']),
+  lastError: z.string().max(300).nullable(),
+  // A token or a sign-in is kept (never the thing itself)
+  secretSaved: z.boolean(),
+  tools: z.array(mirrorToolSchema).max(MIRROR_TOOLS_MAX),
+});
+export type BrainConnector = z.infer<typeof brainConnectorSchema>;
+const brainConnectorIdSchema = z.string().min(1).max(64);
+export const brainConnectorChangeSchema = z.discriminatedUnion('kind', [
+  // Widening: only with his second click
+  z.object({
+    kind: z.literal('add'),
+    name: z.string().trim().min(1).max(80),
+    url: z.url().max(2048),
+    authKind: brainConnectorAuthSchema,
+  }),
+  z.object({ kind: z.literal('enabled'), id: brainConnectorIdSchema, enabled: z.boolean() }),
+  z.object({ kind: z.literal('remove'), id: brainConnectorIdSchema }),
+  z.object({
+    kind: z.literal('tool-policy'),
+    id: brainConnectorIdSchema,
+    tool: z.string().min(1).max(128),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    policy: toolPolicySchema,
+  }),
+  // A token he pasted, for a connector added with "token"
+  z.object({ kind: z.literal('token'), id: brainConnectorIdSchema, token: z.string().trim().min(1).max(8000) }),
+  // Opens the service's sign-in page in his default browser
+  z.object({ kind: z.literal('sign-in'), id: brainConnectorIdSchema }),
+  // Forgets the token or sign-in
+  z.object({ kind: z.literal('sign-out'), id: brainConnectorIdSchema }),
+  z.object({ kind: z.literal('reconnect'), id: brainConnectorIdSchema }),
+]);
+export type BrainConnectorChange = z.infer<typeof brainConnectorChangeSchema>;
+
+/** Whether a change to Ava's own connectors widens what Ava may reach (`before`: the tool's policy now). */
+export function brainConnectorWidens(
+  change: BrainConnectorChange,
+  before: MirrorTool['policy'] | null = null,
+): boolean {
+  if (change.kind === 'add') return true;
+  if (change.kind === 'enabled') return change.enabled;
+  if (change.kind === 'tool-policy') {
+    const rank = { off: 0, approve: 1, read: 2 } as const;
+    return rank[change.policy] > rank[before ?? 'off'];
+  }
+  return false;
+}
+export const desktopBrainConnectorsChangeRequestSchema = z.object({
+  change: brainConnectorChangeSchema,
+  confirmed: z.boolean().default(false),
+});
+export const desktopBrainConnectorsReplySchema = z.object({
+  ok: z.literal(true),
+  connectors: z.array(brainConnectorSchema).max(BRAIN_CONNECTORS_MAX),
+});
+export type DesktopBrainConnectorsReply = z.infer<typeof desktopBrainConnectorsReplySchema>;
+
 // ── Workspaces, product profile and growth in the Ava app (docs/desktop-port.md §3, wave 2) ───────────────────────────
 // The extension's workspaces (what is in each, Ava's sort offers and recent moves), each workspace's product profile
 // and its growth numbers, sent here on the paired tick; his changes from the app wait here until the extension makes

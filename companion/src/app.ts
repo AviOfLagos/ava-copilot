@@ -18,6 +18,11 @@ import { BrainServer } from './http/server';
 import type { Logger } from './log';
 import { createLogger } from './log';
 import { McpManager } from './mcp/manager';
+import { ConnectorHub } from './connectors/hub';
+import type { ConnectorConnect } from './connectors/hub';
+import { brainConnectorsRoutes } from './connectors/routes';
+import { ConnectorSecrets } from './connectors/secrets';
+import { BrainConnectorsStore } from './connectors/store';
 import type { McpConnect } from './mcp/manager';
 import { MeetBot } from './meet/bot';
 import { obsidianRoutes } from './obsidian/routes';
@@ -27,7 +32,7 @@ import { brainRoutes } from './routes';
 import { SandboxManager } from './sandbox/manager';
 import { hostToolEnv, runProcess } from './sandbox/process';
 import { fail } from './errors';
-import { BRAIN_DATA_KINDS } from '@protocol';
+import { BRAIN_CONNECTOR_CALLBACK_PATH, BRAIN_DATA_KINDS } from '@protocol';
 import type { MacApp } from '@protocol';
 import type { ProcessRunner } from './sandbox/process';
 import { EveEngine } from './sessions/eve';
@@ -81,6 +86,8 @@ export interface BrainDeps {
   log?: Logger;
   run?: ProcessRunner;
   connectMcp?: McpConnect;
+  // Tests give a fake for Ava's own connectors
+  connectConnector?: ConnectorConnect;
   keys?: KeyStore;
   now?: () => number;
   fetch?: MacWorkflowsDeps['fetch'];
@@ -227,6 +234,22 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
+  // Ava's own connectors (docs/desktop-app.md §7.12): his sign-ins encrypted under a Keychain key
+  const isMac = (deps.platform ?? process.platform) === 'darwin';
+  const connectorHub = new ConnectorHub({
+    store: new BrainConnectorsStore(avaStore.database),
+    secrets: new ConnectorSecrets({ keys, persist: isMac }),
+    log: log.child({ part: 'connectors' }),
+    redirectUrl: () => `${server.selfOrigin}${BRAIN_CONNECTOR_CALLBACK_PATH}`,
+    openUrl: async url => {
+      if (!isMac) fail('unavailable', 'Opening the sign-in page works on a Mac only.');
+      const result = await run('/usr/bin/open', [url], { env: hostToolEnv(), timeoutMs: 15_000 });
+      if (result.code !== 0) fail('unavailable', 'The sign-in page did not open in your browser.');
+    },
+    connect: deps.connectConnector,
+    now,
+  });
+  server.add(...brainConnectorsRoutes({ hub: connectorHub }));
   const approvals = new Approvals({ tell, now });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);
@@ -237,6 +260,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     capabilities,
     fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
     approvals,
+    connectors: connectorHub,
     people: {
       find: query => whatsapp.findPeople(query),
       check: number => void whatsapp.outreachCheck(number, 2),
@@ -357,6 +381,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
+      void connectorHub
+        .start()
+        .catch(error => log.warn('Connectors did not start', { error: (error as Error).message }));
       void engine
         ?.start()
         .catch(error => log.warn('The agent engine did not start', { error: (error as Error).message }));
@@ -369,6 +396,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();
       await mcp.stop();
+      await connectorHub.stop();
       await server.close();
       // After the server: no sync or click can start a run on a closed database
       await agentRunner.stop();
