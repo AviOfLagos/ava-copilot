@@ -3014,6 +3014,20 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
   panel shows the voice screen and pill only for its own chat.
 - Tests: `voice/__tests__/presence.test.ts`, `voice-per-chat.test.ts`; E2E `voice-per-chat.e2e.mjs`.
 
+### WhatsApp reads reach the knowledge base (2026-12-01, #259)
+
+- `whatsapp_read_chat` (`src/background/whatsapp/actions.ts`) now indexes what it read into the KB through a new
+  `src/background/whatsapp/kb.ts` helper, `indexWhatsappChat`, which calls `KnowledgeBase.saveDocument` under a
+  stable `whatsapp:<chat, lowercased>` source id — re-reading the same chat replaces its transcript instead of
+  duplicating it. Fire-and-forget, same shape as `learnFromWhatsapp`: a failed save never fails the read.
+  Covers both the plain "last messages" read and a scrolled-back read (`readChatBack`).
+- Not done: the desktop companion's Baileys driver (`companion/src/whatsapp/`) still does not write to the KB —
+  the companion is a separate process from the extension's in-memory `KnowledgeBase`, so this needs a bridge
+  message type (`src/background/companion/*`, WS7 territory) rather than a direct call. Left as the remaining
+  part of #259.
+- Tests: `src/background/whatsapp/__tests__/kb.test.ts` (stable id, lowercasing, empty input, no KB yet, a failed
+  save never throws).
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.
