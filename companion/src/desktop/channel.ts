@@ -43,10 +43,10 @@ export class DesktopChannel {
   }
 
   /** An answer, or a "working", from the extension. */
-  reply(chatId: string, kind: DesktopReplyKind, text: string): DesktopReply {
+  reply(chatId: string, kind: DesktopReplyKind, text: string, fix?: DesktopReply['fix']): DesktopReply {
     this.browserSeenAt = this.now();
     this.seq += 1;
-    const reply: DesktopReply = { seq: this.seq, chatId, kind, text, at: this.now() };
+    const reply: DesktopReply = { seq: this.seq, chatId, kind, text, at: this.now(), ...(fix ? { fix } : {}) };
     this.replies.push(reply);
     if (this.replies.length > DESKTOP_REPLIES_MAX) this.replies.splice(0, this.replies.length - DESKTOP_REPLIES_MAX);
     return reply;

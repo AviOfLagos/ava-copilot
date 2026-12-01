@@ -210,6 +210,10 @@ body {
 .pane-top button {
   -webkit-app-region: no-drag;
 }
+.pane-back {
+  padding: 2px 8px;
+  font-size: 13px;
+}
 .rail-toggle {
   display: inline-flex;
   align-items: center;
@@ -765,10 +769,18 @@ button.link {
   background: transparent;
   color: inherit;
 }
-.setup {
+/* Ava's model, right in the chat when a message needs it */
+.chat-fix {
+  align-self: stretch;
+  max-width: 560px;
+  width: 100%;
+  margin: 0 auto;
   display: grid;
   gap: 8px;
-  justify-items: center;
+}
+.chat-fix h2 {
+  margin: 0;
+  font-size: 15px;
 }
 
 /* Feature views (docs/desktop-port.md, views/ui.tsx) */

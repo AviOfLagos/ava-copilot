@@ -1989,6 +1989,8 @@ export const desktopReplySchema = z.object({
   kind: z.enum(DESKTOP_REPLY_KINDS),
   text: z.string().max(DESKTOP_TEXT_MAX),
   at: z.number().int().nonnegative(),
+  // An error he fixes with a setting: the window shows that setting right in the chat ('model': Ava's model and key)
+  fix: z.enum(['model']).optional(),
 });
 export type DesktopReply = z.infer<typeof desktopReplySchema>;
 

@@ -5,7 +5,7 @@ import { CAPABILITY_ROUTES, DESKTOP_ROUTES, modelStatusReplySchema } from '@prot
 import { BrowserHands } from '../assistant/capabilities/browser';
 import { Capabilities } from '../assistant/capabilities/capability';
 import type { Capability } from '../assistant/capabilities/capability';
-import { Assistant, MODEL_KEY_REF, plainTurnError } from '../assistant/loop';
+import { Assistant, MODEL_KEY_REF, plainTurnError, turnErrorFix } from '../assistant/loop';
 import { BROWSER_RESEND_MS } from '../assistant/capabilities/browser';
 import { AppError } from '../errors';
 import { AvaStore } from '../assistant/store';
@@ -183,10 +183,35 @@ describe('plainTurnError', () => {
   it('never shows a provider’s own words', () => {
     expect(
       plainTurnError(Object.assign(new Error('bad key sk-abc123'), { name: 'AI_APICallError', statusCode: 401 })),
-    ).toBe('The model refused the key. Set it again in Settings.');
+    ).toBe('The model refused the key. Paste it again in Settings › Model.');
     expect(plainTurnError(Object.assign(new Error('x'), { name: 'AbortError' }))).toMatch(/too long/);
     expect(plainTurnError(new AppError('invalid', 'Set Ava’s model first.'))).toBe('Set Ava’s model first.');
     expect(plainTurnError(new Error('Authorization: Bearer sk-live-secret-value'))).not.toContain('sk-live');
+  });
+
+  it('says which failures his model setting fixes, so the chat shows it there', async () => {
+    const api = (statusCode?: number) => Object.assign(new Error('x'), { name: 'AI_APICallError', statusCode });
+    for (const status of [401, 403, 404]) expect(turnErrorFix(api(status))).toBe('model');
+    expect(
+      turnErrorFix(Object.assign(new Error('getaddrinfo ENOTFOUND api.example.com'), { name: 'AI_APICallError' })),
+    ).toBe('model');
+    // A too-long chat, or a dropped connection: the same model again would not help
+    expect(turnErrorFix(api(400))).toBeUndefined();
+    expect(turnErrorFix(api())).toBeUndefined();
+    expect(turnErrorFix({ name: 'AI_RetryError', lastError: api(404) })).toBe('model');
+    for (const status of [429, 500, 503]) expect(turnErrorFix(api(status))).toBeUndefined();
+    expect(turnErrorFix(Object.assign(new Error('x'), { name: 'AbortError' }))).toBeUndefined();
+    expect(turnErrorFix(new AppError('invalid', 'Something else.'))).toBeUndefined();
+    // No model, or its key gone from the Keychain
+    const assistant = new Assistant({
+      store: new AvaStore(':memory:'),
+      keys: memoryKeys(),
+      capabilities: new Capabilities(),
+      fetch,
+    });
+    const noModel = await assistant.answer('dc_x', 'hi').catch(error => error);
+    expect(turnErrorFix(noModel)).toBe('model');
+    expect(plainTurnError(noModel)).toMatch(/Settings › Model/);
   });
 });
 
@@ -367,6 +392,21 @@ describe('Ava Brain answers the app with the browser closed', () => {
     await test.pair();
     const inbox = (await (await test.api(DESKTOP_ROUTES.inbox)).json()) as { messages: unknown[] };
     expect(inbox.messages).toEqual([]);
+  });
+
+  it('marks an answer that failed on the model setting, so the window shows that setting in the chat', async () => {
+    const refused = Object.assign(new Error('API key not valid'), { name: 'AI_APICallError', statusCode: 401 });
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw refused;
+      },
+    });
+    test = await startTestBrain({ assistantModelFor: () => model });
+    await desktop(DESKTOP_ROUTES.modelSet, { requestId: 'req-00001', model: MODEL, key: 'sk-test' });
+    await desktop(DESKTOP_ROUTES.send, { requestId: 'req-00002', chatId: CHAT, text: 'Hello' });
+    const got = await replies();
+    expect(got.at(-1)).toMatchObject({ kind: 'error', fix: 'model' });
+    expect(got.at(-1)!.text).not.toContain('API key not valid');
   });
 
   it('hands a page task to the paired extension and gives its answer to the model', async () => {
