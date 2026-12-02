@@ -134,6 +134,15 @@ cpSync(join(stage, 'node_modules'), join(brainDir, 'node_modules'), { recursive:
 // The command shims name the staging folder; Ava runs eve's own script instead
 rmSync(join(brainDir, 'node_modules/.bin'), { recursive: true, force: true });
 rmSync(stage, { recursive: true, force: true });
+// The speech runtime (docs/desktop-voice.md, V2) ships every platform's library; this app runs on this Mac's only
+const onnxBin = join(brainDir, 'node_modules/onnxruntime-node/bin/napi-v6');
+if (existsSync(onnxBin)) {
+  for (const platform of readdirSync(onnxBin)) {
+    for (const arch of readdirSync(join(onnxBin, platform))) {
+      if (platform !== 'darwin' || arch !== process.arch) rmSync(join(onnxBin, platform, arch), { recursive: true });
+    }
+  }
+}
 
 // 4c. What macOS shows when it asks for him, in Ava's name (Ava Brain runs as Ava's child), and the ava:// link
 plist(info, 'NSMicrophoneUsageDescription', 'Ava listens when you talk to it.');

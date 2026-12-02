@@ -5,6 +5,7 @@ import type {
   DesktopAgentsView,
   DesktopReply,
   KeysView,
+  ListenModelId,
   ModelStatusReply,
 } from '@protocol';
 import type { FolderId, ReadyView } from '../main/ready';
@@ -69,6 +70,12 @@ export interface AvaBridge {
   readyMicrophone: () => Promise<string>;
   readyShow: (id: FolderId) => Promise<void>;
   readyDone: () => Promise<ReadyView>;
+  // His recorded words (16 kHz mono samples), written down by the local speech model in Ava Brain (V2)
+  transcribe: (
+    id: ListenModelId,
+    language: string,
+    samples: Float32Array,
+  ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
 }
 
 export const IPC = {
@@ -96,4 +103,5 @@ export const IPC = {
   readyMicrophone: 'ava:ready-microphone',
   readyShow: 'ava:ready-show',
   readyDone: 'ava:ready-done',
+  transcribe: 'ava:transcribe',
 } as const;

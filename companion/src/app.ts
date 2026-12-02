@@ -50,6 +50,9 @@ import { TraceStore } from './traces/store';
 import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
+import { ListenModels } from './voice/models';
+import { voiceRoutes } from './voice/routes';
+import { Transcriber } from './voice/transcribe';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
 import { keysRoutes } from './keys/routes';
@@ -330,6 +333,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
+  // Voice in the app (docs/desktop-voice.md, V2): local speech models, fetched only from the pinned catalog on his click
+  const listenModels = new ListenModels({
+    dir: join(config.dataDir, 'voice-models'),
+    fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+  });
+  server.add(...voiceRoutes({ models: listenModels, transcriber: new Transcriber({ models: listenModels }) }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

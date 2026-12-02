@@ -8,8 +8,8 @@ the plan for giving the app its own voice. It works with Chrome closed, and it d
 
 - **Free and local by default.** Speaking uses the Mac's own voices, and listening uses a local model. No audio leaves
   the Mac unless Avi turns on a model that runs elsewhere. Nothing new is paid for without his OK.
-- **It runs in the window.** Audio is caught and played in the app's window, which is Chromium. Ava Brain only ever
-  sees text: his words once they are written down, and the answer it writes.
+- **It stays on this Mac.** Audio is caught and played in the app's window, which is Chromium. To be written down, a
+  recording goes to Ava Brain on this Mac (V2) and is dropped once the words are out. Nothing is kept or sent on.
 - **One conversation.** What he says goes into the chat on screen as an ordinary message, and what Ava answers is the
   ordinary answer. Spoken and typed Ava are the same Ava with the same history (as in the extension,
   `docs/voice-per-chat.md`).
@@ -35,18 +35,27 @@ the plan for giving the app its own voice. It works with Chrome closed, and it d
 
 ## V2: Ava listens (voice to text)
 
-- A mic button in the chat box. Hold it, or click to start and click to stop, and the words land in the box to read
-  over before sending. Pressing Enter while it listens sends at once.
-- Engine: a local speech model through transformers.js in a worker: Moonshine base for English, Whisper base for his
-  other languages. These are the extension's own pinned models (`src/shared/lib/voice-models/catalog.ts`): exact
-  revisions and sha256 sums.
-- The models are fetched once, on first use, after he says yes to the size shown. The app's main process downloads
-  them from the catalog's addresses, checks every sum, and keeps them in Ava's data folder. The window reads them
-  through an app-only `ava-model:` address, so its strict CSP (`connect-src 'none'`) stays as it is.
-- This needs `@huggingface/transformers` in the desktop app. The extension already uses the same library and the same
-  version, so it adds no new supplier to the project. It is still a new dependency for the app, so it waits for an OK.
-- Fallback with no model yet: if he has set a Gemini key, "Transcribe with Gemini" can be offered as a choice. It is
-  off by default, it says the audio goes to Google, and it uses his own key.
+- A Talk button in the chat box. Click to start, click Stop (or press Enter to send at once), and the words land in
+  the box to read over before sending. Escape drops the recording. It stops by itself just before a minute.
+- Engine: a local speech model in Ava Brain (`companion/src/voice`), through transformers.js on onnxruntime-node:
+  Moonshine base for English, Whisper base for his other languages. These are the extension's own pinned models
+  (`src/shared/lib/voice-models/catalog.ts`): exact revisions and sha256 sums. It runs in Ava Brain, not the window,
+  because the window's strict CSP (`connect-src 'none'`, no wasm from file://) stays as it is, and native code is
+  several times faster. Measured: a 4-second sentence is written down in under a second, model load included.
+- The window records with MediaRecorder, decodes at 16 kHz mono, and sends the samples over its own IPC
+  (`ava.transcribe`, a minute at most) to `/desktop/v1/voice/transcribe`. The window's permission handler grants
+  `media` for sound only, and only to the app's own page.
+- The models are fetched once, after he clicks a button that shows the size (in the chat on the first click of Talk,
+  or Settings › Voice › Voice input). The route refuses a download without `confirmed: true`. Ava Brain fetches only
+  the catalog's addresses, checks each file's size and sum as it streams, and keeps them in
+  `<data folder>/voice-models/<model>/`. A file that does not match is deleted with the rest of that model.
+  transformers.js is set to never fetch anything itself.
+- `@huggingface/transformers` 4.3.1 in companion/, the same version the extension pins (OK'd 2026-12-02). The app
+  ships only this Mac's onnxruntime library (`package-mac.mjs` drops the others: 287 MB → about 85 MB), signed with
+  Ava Brain's other native modules.
+- "Read answers aloud: when I used voice" now reads the answer to a message he spoke.
+- Fallback with no model: Gemini transcription, opt-in and off by default, labelled "audio goes to Google", on his
+  own key. Not built yet: the local model is the default and works offline.
 
 ## V3: talking with Ava (voice to voice)
 
@@ -63,7 +72,7 @@ the plan for giving the app its own voice. It works with Chrome closed, and it d
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.
-2. V2 once the dependency is OK'd: the model download in the main process, the worker, and the mic button.
+2. V2: the model store and transcription in Ava Brain, the Talk button, and Settings › Voice › Voice input.
 3. V3 on top of V1 and V2.
 
 Each is its own PR: a review subagent, green CI, merge, install, then a check on the installed app.

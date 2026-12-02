@@ -503,6 +503,43 @@ button:disabled {
   color: var(--color-muted-foreground);
 }
 
+/* Listening (docs/desktop-voice.md, V2) */
+.composer .mic {
+  border: 1px solid var(--color-border);
+  background: transparent;
+  border-radius: 10px;
+  padding: calc(var(--s) * 0.75) calc(var(--s) * 1.25);
+  color: var(--color-foreground);
+}
+.composer .mic-on {
+  border-color: rgb(var(--primary-rgb) / 0.6);
+  background: rgb(var(--primary-rgb) / 0.12);
+  animation: mic-pulse 1.6s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  50% {
+    box-shadow: 0 0 0 4px rgb(var(--primary-rgb) / 0.15);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .mic-on {
+    animation: none;
+  }
+}
+.note.listening {
+  border-color: rgb(var(--primary-rgb) / 0.4);
+}
+.listen-ask p {
+  margin: 0 0 var(--s);
+}
+.listen-error {
+  color: rgb(var(--destructive-rgb));
+}
+.listen-actions {
+  display: flex;
+  gap: var(--s);
+}
+
 /* Views and Ava Keys (#61) */
 .badge {
   margin-left: 6px;

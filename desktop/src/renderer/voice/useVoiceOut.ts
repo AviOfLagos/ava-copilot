@@ -40,6 +40,8 @@ export interface VoiceOut {
   resume: () => void;
   skip: () => void;
   stop: () => void;
+  // His language (voice-identity), which listening uses too
+  lang: string;
 }
 
 /** Ava's voice for the chat (docs/desktop-voice.md, V1), with his rate, language and Mac voice. */
@@ -87,5 +89,7 @@ export function useVoiceOut(): VoiceOut {
     resume: useCallback(() => speaker?.resume(), [speaker]),
     skip: useCallback(() => speaker?.skip(), [speaker]),
     stop: useCallback(() => speaker?.stop(), [speaker]),
+    // His language (voice-identity), which listening uses too
+    lang,
   };
 }

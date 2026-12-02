@@ -23,10 +23,12 @@ await build({
   alias: {
     '@protocol': resolve(repo, 'src/shared/lib/protocol/companion.ts'),
     '@engine': resolve(repo, 'src/background/workflows'),
+    // The extension's pinned voice models (docs/desktop-voice.md, V2): the same files and sums
+    '@voice-catalog': resolve(repo, 'src/shared/lib/voice-models/catalog.ts'),
     '@extension/shared': resolve(here, 'src/engine/shared.ts'),
     '@extension/storage': resolve(here, 'src/engine/storage-types.ts'),
   },
-  external: ['zod', 'croner', 'ai', '@ai-sdk/*', '@modelcontextprotocol/*', 'eve', 'eve/*', 'baileys'],
+  external: ['zod', 'croner', 'ai', '@ai-sdk/*', '@modelcontextprotocol/*', 'eve', 'eve/*', 'baileys', '@huggingface/transformers'],
   banner: { js: '#!/usr/bin/env node' },
   legalComments: 'none',
   logLevel: 'warning',

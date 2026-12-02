@@ -27,6 +27,7 @@ const bridge: AvaBridge = {
   readyMicrophone: () => ipcRenderer.invoke(IPC.readyMicrophone),
   readyShow: id => ipcRenderer.invoke(IPC.readyShow, id),
   readyDone: () => ipcRenderer.invoke(IPC.readyDone),
+  transcribe: (id, language, samples) => ipcRenderer.invoke(IPC.transcribe, id, language, samples),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);
