@@ -3059,6 +3059,26 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
 - Tests: `src/background/gate/__tests__/classify.test.ts` — Enter and Ctrl+Enter in a `searchLike` contenteditable
   div, and in a `searchLike` textarea, all now `null` (no gate). Full suite: 71/71 passing, no regressions.
 
+### Vendoring upstream's rebuilt browser-control layer, phase 1 (2026-12-02, #267)
+
+- Confirmed with Avi: adopt upstream's `snapshot`/`find`/`ref` browser-control system wholesale rather than
+  patching our own click/scroll model (issue #267 has the options and why). This is risk 2 below materializing —
+  upstream moved far past our v0.2.0 fork point — so this is the first real repayment of that risk, not a new one.
+- Phase 1, this change: vendored `nanobrowser/nanobrowser`'s `src/browser-control/**` (commit `f24c0cb`,
+  2026-11-23) unmodified into `src/background/browser-control/`, under its own `NOTICE.md` and
+  `LICENSE-APACHE-2.0` (upstream is Apache 2.0; ours is PolyForm Noncommercial — Apache 2.0 allows this as long as
+  the notice and license text travel with it, which they do). Depends only on `puppeteer-core` and `zod`, both
+  already in our `package.json` at compatible versions — no new dependencies added.
+- **Not wired to anything yet.** It type-checks, lints and its own 216 tests pass alongside our existing 4095, but
+  nothing in `agent/actions/builder.ts` or the gate calls into it. Upstream also has its own parallel
+  `core/interaction/gate.ts` and `core/interaction/classify.ts` — reconciling those with our
+  `src/background/gate/**` (which the WhatsApp-search-box fix above just touched) is real design work, not a
+  rename, and is scoped as a later phase in #267, not this change.
+- Next phases (tracked in #267, not started): point `agent/actions/builder.ts` at the new `snapshot`/`find`/`click`
+  tools instead of today's DOM-walk; decide which gate (ours or upstream's) owns commit classification, or how
+  they compose; port `upload`/`handle_dialog`/`ask_user` into the agent's action set; remove the old
+  `src/background/browser/**` DOM-walk once nothing calls it.
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.
