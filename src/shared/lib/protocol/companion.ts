@@ -2949,6 +2949,47 @@ export const DESKTOP_CONNECTIONS_ROUTES = {
   calendar: '/desktop/v1/connections/calendar',
   whatsapp: '/desktop/v1/connections/whatsapp',
 } as const;
+
+// ── Desktop: WhatsApp settings in the app (docs/desktop-parity.md) ──
+// The extension's Settings › Connections › WhatsApp, for the window: his number, a code to text Ava, a test message,
+// the folders Ava may send files from, guests and join codes, and the groups Ava is on in. Everything that lets
+// someone new reach Ava, or Ava reach more, needs his second click (`confirmed`).
+export const DESKTOP_WHATSAPP_ROUTES = {
+  read: '/desktop/v1/whatsapp',
+  owner: '/desktop/v1/whatsapp/owner',
+  connect: '/desktop/v1/whatsapp/connect',
+  test: '/desktop/v1/whatsapp/test',
+  folders: '/desktop/v1/whatsapp/folders',
+  guests: '/desktop/v1/whatsapp/guests',
+  codes: '/desktop/v1/whatsapp/codes',
+  groups: '/desktop/v1/whatsapp/groups',
+} as const;
+export const desktopWhatsAppOwnerRequestSchema = whatsappOwnerRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppFoldersRequestSchema = whatsappFoldersRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppGuestsRequestSchema = whatsappGuestsRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppCodesRequestSchema = whatsappJoinCodesRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppGroupsRequestSchema = whatsappGroupsRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppReplySchema = z.object({
+  ok: z.literal(true),
+  status: whatsappStatusSchema,
+  folders: z.array(whatsappFolderSchema),
+  guests: z.array(whatsappGuestSchema),
+  codes: z.array(whatsappJoinCodeSchema),
+  groups: z.array(whatsappGroupSchema),
+  // What could not be read this time (e.g. groups while WhatsApp starts), in plain words
+  problems: z.array(z.string().max(300)).max(5).default([]),
+});
+export type DesktopWhatsAppReply = z.infer<typeof desktopWhatsAppReplySchema>;
 export const MIRROR_CONNECTORS_MAX = 50;
 export const MIRROR_TOOLS_MAX = 200;
 export const toolPolicySchema = z.enum(['read', 'approve', 'off']);

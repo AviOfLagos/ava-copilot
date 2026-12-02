@@ -25,6 +25,7 @@ import {
   whatsappLine,
 } from './connections-text';
 import { BrainConnectors } from './BrainConnectors';
+import { WhatsAppMore } from '../whatsapp/WhatsAppMore';
 import './connections.css';
 
 const okSchema = z.object({ ok: z.literal(true) }).passthrough();
@@ -123,6 +124,7 @@ export function ConnectionsView({ active }: ViewProps) {
           </>
         )}
       </Status>
+      <WhatsAppMore active={active} />
     </Page>
   );
 }
