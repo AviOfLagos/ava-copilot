@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import { DESKTOP_WORK_ROUTES, desktopInboxViewReplySchema } from '@protocol';
 import type { DesktopInboxItem } from '@protocol';
 import { useEffect, useState } from 'react';
@@ -7,6 +8,7 @@ import { Page, Status, callView, useView } from '../ui';
 import './work.css';
 import { PENDING, ago, filterInbox, freshness, inboxWaiting, sourceLabel, waitsForAnswer } from './work-text';
 import type { InboxFilter } from './work-text';
+import { Icon } from '../../icons';
 
 // What the rail's badge shows between reads
 let waiting: number | null = null;
@@ -153,7 +155,8 @@ function InboxDetail({
   return (
     <article className="work-detail">
       <button type="button" className="ghost" onClick={onBack}>
-        ← Back
+        <Icon icon={ArrowLeft} size={14} />
+        Back
       </button>
       <h1>{item.title}</h1>
       <p className="muted">

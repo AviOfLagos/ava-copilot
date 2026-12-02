@@ -1,4 +1,7 @@
+import { Bot, KeyRound, MessageSquare, Plus, SlidersHorizontal } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { BrainView } from '../shared/ipc';
+import { Icon } from './icons';
 import { listViews } from './views/registry';
 
 /** The window's left rail (Nextmail's shell, docs/desktop-app.md): views, New chat, and how Ava Brain is. */
@@ -58,41 +61,18 @@ export function statusLines(brain: BrainView | null): { label: string; tone: Sta
   ];
 }
 
-const paths: Record<BuiltIn | 'plus' | 'rail', string> = {
-  chat: 'M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5z',
-  keys: 'M14.5 4a5.5 5.5 0 1 1-4.9 8L4 17.6V20h3v-2h2v-2h2l1.1-1.1A5.5 5.5 0 0 1 14.5 4zm1.5 3.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
-  agents:
-    'M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z',
-  settings:
-    'M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM10.6 3h2.8l.5 2.3 1.6.9 2.2-.8 1.4 2.4-1.7 1.6v1.8l1.7 1.6-1.4 2.4-2.2-.8-1.6.9-.5 2.3h-2.8l-.5-2.3-1.6-.9-2.2.8-1.4-2.4 1.7-1.6v-1.8L4.9 8.8l1.4-2.4 2.2.8 1.6-.9z',
-  plus: 'M12 5v14M5 12h14',
-  rail: 'M4 5h16v14H4zM9.5 5v14',
+const BUILT_IN_ICON: Record<BuiltIn, LucideIcon> = {
+  chat: MessageSquare,
+  keys: KeyRound,
+  agents: Bot,
+  settings: SlidersHorizontal,
 };
-
-export function Icon({ name, path }: { name?: keyof typeof paths; path?: string }) {
-  const stroke = name === 'plus' || name === 'rail';
-  return (
-    <svg
-      className="icon-svg"
-      viewBox="0 0 24 24"
-      width="16"
-      height="16"
-      aria-hidden
-      fill={stroke ? 'none' : 'currentColor'}
-      stroke={stroke ? 'currentColor' : 'none'}
-      strokeWidth={stroke ? 1.8 : undefined}
-      strokeLinecap="round"
-      strokeLinejoin="round">
-      <path d={path ?? (name ? paths[name] : '')} />
-    </svg>
-  );
-}
 
 interface RailItem {
   id: View;
   title: string;
   builtIn?: BuiltIn;
-  icon?: string;
+  icon?: LucideIcon;
   count?: () => number | null;
 }
 
@@ -144,7 +124,7 @@ export function Rail({
         <span className="rail-label">Ava</span>
       </div>
       <button type="button" className="primary rail-new" onClick={onNewChat} title="New chat">
-        <Icon name="plus" />
+        <Icon icon={Plus} />
         <span className="rail-label">New chat</span>
       </button>
       <nav className="rail-nav" aria-label="Views">
@@ -158,7 +138,11 @@ export function Rail({
               aria-current={view === item.id ? 'page' : undefined}
               title={count ? `${item.title} (${count} waiting)` : item.title}
               onClick={() => onView(item.id)}>
-              {item.builtIn ? <Icon name={item.builtIn} /> : <Icon path={item.icon} />}
+              {item.builtIn ? (
+                <Icon icon={BUILT_IN_ICON[item.builtIn]} />
+              ) : item.icon ? (
+                <Icon icon={item.icon} />
+              ) : null}
               <span className="rail-label">{item.title}</span>
               {count ? (
                 <span className="badge" aria-label={`${count} waiting for you`}>

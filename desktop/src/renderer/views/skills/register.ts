@@ -1,3 +1,4 @@
+import { ScrollText } from 'lucide-react';
 import { registerView } from '../registry';
 import { SkillsView } from './SkillsView';
 
@@ -5,8 +6,7 @@ import { SkillsView } from './SkillsView';
 registerView({
   id: 'skills',
   title: 'Skills',
-  // A page with lines
-  icon: 'M6 2h9l5 5v15H6zm8 1.5V8h4.5zM9 11h8v2H9zm0 4h8v2H9zm0-8h4v2H9z',
+  icon: ScrollText,
   order: 55,
   Component: SkillsView,
 });

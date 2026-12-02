@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react';
 import { workspaceStamp } from '@protocol';
 import type {
   DesktopWorkspacesReply,
@@ -24,6 +25,7 @@ import {
   workspaceHint,
   WORKSPACES_HINT,
 } from './workspaces-text';
+import { Icon } from '../../icons';
 
 type Change = (next: WorkspacesChange, confirm?: string, done?: string) => Promise<boolean>;
 
@@ -83,7 +85,7 @@ function Picture({ reply, change }: { reply: DesktopWorkspacesReply; change: Cha
                 onClick={() =>
                   void change({ kind: 'workspace-default', id: workspace.isDefault ? null : workspace.id })
                 }>
-                {workspace.isDefault ? '★' : '☆'}
+                <Icon icon={Star} fill={workspace.isDefault ? 'currentColor' : 'none'} />
               </button>
               <button
                 type="button"
