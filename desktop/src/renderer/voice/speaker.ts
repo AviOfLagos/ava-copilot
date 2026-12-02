@@ -39,6 +39,8 @@ export class Speaker {
   private options: SpeakOptions | null = null;
   // Each utterance's number: the end of one that was cancelled or skipped is not the end of the current one
   private ticket = 0;
+  // Held until it ends: Chrome drops an utterance nothing refers to, and then its end never comes
+  private live: SpeechSynthesisUtterance | null = null;
   private readonly listeners = new Set<(state: SpeakerState) => void>();
 
   constructor(
@@ -81,6 +83,8 @@ export class Speaker {
   skip(): void {
     if (this.state.status === 'idle') return;
     this.ticket += 1;
+    // Paused, the next sentence would be queued behind the pause and never heard
+    if (this.state.status === 'paused') this.synth.resume();
     this.synth.cancel();
     this.advance();
   }
@@ -96,6 +100,7 @@ export class Speaker {
     // A paused synthesizer keeps the pause for the next words unless resumed first
     if (this.state.status === 'paused') this.synth.resume();
     this.synth.cancel();
+    this.live = null;
   }
 
   private advance(): void {
@@ -113,11 +118,22 @@ export class Speaker {
     utterance.lang = options.voice?.lang ?? options.lang;
     if (options.voice) utterance.voice = options.voice;
     const done = () => {
-      if (mine === this.ticket) this.advance();
+      if (mine !== this.ticket) return;
+      this.live = null;
+      this.advance();
     };
     utterance.onend = done;
-    // A voice that fails moves on rather than leaving the player stuck
-    utterance.onerror = done;
+    utterance.onerror = event => {
+      // Cancelled from elsewhere (another sample, the system): she was stopped, not finished with the sentence
+      const reason = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+      if (reason === 'canceled' || reason === 'interrupted') {
+        if (mine === this.ticket) this.stop();
+        return;
+      }
+      // A voice that fails moves on rather than leaving the player stuck
+      done();
+    };
+    this.live = utterance;
     this.synth.speak(utterance);
   }
 

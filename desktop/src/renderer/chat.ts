@@ -131,11 +131,20 @@ export function clearFix(state: ChatState): ChatState {
   };
 }
 
-/** The newest answer's line, to read a new one aloud as it arrives (and not the ones already there). */
-export function lastAnswerId(state: ChatState): string | null {
-  for (let i = state.lines.length - 1; i >= 0; i--) if (state.lines[i].role === 'ava') return state.lines[i].id;
+/**
+ * The newest answer and a key for it that stays unique: line ids repeat after Ava Brain restarts (it numbers its
+ * answers from 1 again), so the key holds the line's place too. Used to read a new answer aloud once, and to mark the
+ * one being read.
+ */
+export function lastAnswer(state: ChatState): { key: string; line: ChatLine } | null {
+  for (let i = state.lines.length - 1; i >= 0; i--) {
+    const line = state.lines[i];
+    if (line.role === 'ava') return { key: lineKey(i, line), line };
+  }
   return null;
 }
+
+export const lineKey = (index: number, line: ChatLine) => `${index}:${line.id}`;
 
 /** His newest words, to ask again once the setting is fixed. */
 export function lastSent(state: ChatState): string | null {

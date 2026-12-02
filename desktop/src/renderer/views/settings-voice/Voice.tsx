@@ -3,7 +3,7 @@ import { Row, Section } from '../ui';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
 import { voicesFor } from '../../voice/speaker';
-import { chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
+import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -93,6 +93,7 @@ function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
     utterance.rate = rate;
     utterance.lang = voice?.lang ?? lang;
     if (voice) utterance.voice = voice;
+    window.dispatchEvent(new Event(VOICE_STOP_EVENT));
     synth.cancel();
     synth.speak(utterance);
   };

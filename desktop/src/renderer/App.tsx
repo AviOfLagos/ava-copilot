@@ -10,7 +10,8 @@ import {
   applyReplies,
   clearFix,
   emptyChat,
-  lastAnswerId,
+  lastAnswer,
+  lineKey,
   lastSent,
   markFailed,
   newChatId,
@@ -68,9 +69,9 @@ function loadChat(): ChatState {
   }
 }
 
-function Line({ line, voice }: { line: ChatLine; voice: VoiceOut }) {
+function Line({ line, voice, speakKey }: { line: ChatLine; voice: VoiceOut; speakKey: string }) {
   if (line.role === 'note') return <div className={`note note-${line.tone}`}>{line.text}</div>;
-  const reading = line.role === 'ava' && voice.state.lineId === line.id;
+  const reading = line.role === 'ava' && voice.state.lineId === speakKey;
   return (
     <div className={`bubble bubble-${line.role}`}>
       <div className="bubble-text">{line.text}</div>
@@ -79,9 +80,8 @@ function Line({ line, voice }: { line: ChatLine; voice: VoiceOut }) {
         <button
           type="button"
           className="ghost bubble-read"
-          aria-label={reading ? 'Stop reading this answer' : 'Read this answer aloud'}
-          onClick={() => (reading ? voice.stop() : voice.speak(line.id, line.text))}>
-          {reading ? 'Stop' : 'Read aloud'}
+          onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}>
+          {reading ? 'Stop reading' : 'Read aloud'}
         </button>
       ) : null}
     </div>
@@ -94,7 +94,9 @@ function Player({ voice }: { voice: VoiceOut }) {
   if (state.status === 'idle') return null;
   return (
     <div className="player" role="group" aria-label="Ava is speaking">
-      <span className="muted">{`Speaking · ${state.index + 1} of ${state.total}`}</span>
+      <span className="muted" aria-live="polite">
+        {`${state.status === 'paused' ? 'Paused' : 'Speaking'} · ${state.index + 1} of ${state.total}`}
+      </span>
       {state.status === 'paused' ? (
         <button type="button" className="ghost" onClick={voice.resume}>
           Resume
@@ -332,25 +334,32 @@ export function App() {
 
   // Ava's voice (docs/desktop-voice.md, V1): read aloud on request, or as answers arrive when he set Always
   const voice = useVoiceOut();
-  const { stop: stopVoice, speak: speakVoice, readAloud } = voice;
-  // Answers already in the chat when it opened are not read
-  const heard = useRef<string | null>(lastAnswerId(chat));
+  const { stop: stopVoice, speak: speakVoice, readAloud, ready: voiceReady } = voice;
+  // Answers already in the chat when it opened, or in a chat switched to, are not read
+  const heard = useRef<string | null>(lastAnswer(chat)?.key ?? null);
+  const heardChat = useRef(chat.chatId);
   useEffect(() => {
-    const newest = lastAnswerId(chat);
-    if (!newest || newest === heard.current) return;
-    heard.current = newest;
-    const line = chat.lines.find(item => item.id === newest);
-    if (line && readsAloud(readAloud, false)) speakVoice(line.id, line.text);
-  }, [chat, readAloud, speakVoice]);
-  // Escape quiets her
+    const newest = lastAnswer(chat);
+    if (heardChat.current !== chat.chatId) {
+      heardChat.current = chat.chatId;
+      heard.current = newest?.key ?? null;
+      return;
+    }
+    // Until his settings are read, an answer waits: it is not marked heard unread
+    if (!newest || newest.key === heard.current || !voiceReady) return;
+    heard.current = newest.key;
+    // V1 has no listening yet, so "when I used voice" reads nothing here; V2 passes whether he spoke
+    if (readsAloud(readAloud, false)) speakVoice(newest.key, newest.line.text);
+  }, [chat, readAloud, speakVoice, voiceReady]);
+  // Escape quiets her (while the drawer is open, Escape closes the drawer only)
   useEffect(() => {
-    if (voice.state.status === 'idle') return;
+    if (voice.state.status === 'idle' || drawer) return;
     const quiet = (event: KeyboardEvent) => {
       if (event.key === 'Escape') stopVoice();
     };
     window.addEventListener('keydown', quiet);
     return () => window.removeEventListener('keydown', quiet);
-  }, [voice.state.status, stopVoice]);
+  }, [voice.state.status, stopVoice, drawer]);
 
   const send = async (words?: string) => {
     const text = (words ?? draft).trim();
@@ -437,6 +446,8 @@ export function App() {
             </button>
           ) : null}
           <h1>{viewTitle(tab)}</h1>
+          {/* On every page: she keeps speaking when he moves away from the chat */}
+          <Player voice={voice} />
         </header>
 
         {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
@@ -491,7 +502,9 @@ export function App() {
               ) : null}
             </div>
           ) : (
-            chat.lines.map(line => <Line key={line.id} line={line} voice={voice} />)
+            chat.lines.map((line, index) => (
+              <Line key={lineKey(index, line)} line={line} voice={voice} speakKey={lineKey(index, line)} />
+            ))
           )}
           {formWanted && !showModelForm ? (
             <p className="muted chat-fix">
@@ -517,7 +530,6 @@ export function App() {
         </main>
 
         <footer className="composer" hidden={tab !== 'chat' || firstRun}>
-          <Player voice={voice} />
           {browserClosed ? (
             <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
           ) : null}

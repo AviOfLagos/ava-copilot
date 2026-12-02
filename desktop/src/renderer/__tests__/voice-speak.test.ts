@@ -5,7 +5,7 @@ import type { SpeakerState, Synth } from '../voice/speaker';
 
 // A stand-in synthesizer: it keeps what it was asked to say, and the test says when each one ends
 class FakeSynth implements Synth {
-  said: { text: string; rate: number; lang: string; end: () => void; error: () => void }[] = [];
+  said: { text: string; rate: number; lang: string; end: () => void; error: (reason?: string) => void }[] = [];
   paused = false;
   cancelled = 0;
   speak(utterance: SpeechSynthesisUtterance) {
@@ -14,7 +14,7 @@ class FakeSynth implements Synth {
       rate: utterance.rate,
       lang: utterance.lang,
       end: () => utterance.onend?.({} as SpeechSynthesisEvent),
-      error: () => utterance.onerror?.({} as SpeechSynthesisErrorEvent),
+      error: (reason?: string) => utterance.onerror?.({ error: reason } as SpeechSynthesisErrorEvent),
     });
   }
   cancel() {
@@ -43,6 +43,11 @@ describe('what Ava’s answer sounds like', () => {
       'snake_case_name stays, this loses its marks',
     );
     expect(speechChunks('One. Two? Three!')).toEqual(['One.', 'Two?', 'Three!']);
+    // A dot inside a number or a name does not end the sentence
+    expect(speechChunks('Version 3.5 is out on example.com today. Try it.')).toEqual([
+      'Version 3.5 is out on example.com today.',
+      'Try it.',
+    ]);
   });
 
   it('reads an answer aloud as it arrives only when he asked for that', () => {
@@ -109,6 +114,23 @@ describe('the speaker', () => {
     expect(speaker.current.lineId).toBe('r2');
     speaker.speak('r3', '```\ncode only\n```', { ...OPTIONS, rate: 9 });
     expect(synth.said.at(-1)).toMatchObject({ text: 'The code is in the chat.', rate: 2 });
+  });
+});
+
+describe('the speaker, when Chrome is in the way', () => {
+  it('stops, not skips, when something else cancels her, and resumes before skipping a paused sentence', () => {
+    const synth = new FakeSynth();
+    const speaker = new Speaker(synth, utterance);
+    speaker.speak('r1', 'One. Two. Three.', OPTIONS);
+    synth.said[0].error('canceled');
+    expect(speaker.current).toEqual(IDLE);
+    expect(synth.said).toHaveLength(1);
+
+    speaker.speak('r2', 'One. Two.', OPTIONS);
+    speaker.pause();
+    speaker.skip();
+    expect(synth.paused).toBe(false);
+    expect(speaker.current).toMatchObject({ status: 'speaking', index: 1 });
   });
 });
 

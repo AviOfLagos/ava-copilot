@@ -29,7 +29,10 @@ export function speakable(text: string): string {
 }
 
 /** The answer in sentence-sized pieces, the first one short so speech starts at once. */
-export const speechChunks = (text: string): string[] => splitSentences(speakable(text));
+// A dot inside a word or number ("3.5", "v1.2", "example.com") is not the end of a sentence
+const INNER_DOT = '\u2024';
+export const speechChunks = (text: string): string[] =>
+  splitSentences(speakable(text).replace(/(?<=\w)\.(?=\w)/g, INNER_DOT)).map(chunk => chunk.replaceAll(INNER_DOT, '.'));
 
 /** Whether an answer is read as it arrives: always, or only after he spoke. */
 export const readsAloud = (mode: ReadAloud, spoken: boolean): boolean =>

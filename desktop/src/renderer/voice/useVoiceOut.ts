@@ -27,8 +27,13 @@ export function useMacVoices(): SpeechSynthesisVoice[] {
   return voices;
 }
 
+// "Hear it" in Settings speaks on the same Mac voice: it asks the chat's voice to stop first
+export const VOICE_STOP_EVENT = 'ava-voice-stop';
+
 export interface VoiceOut {
   state: SpeakerState;
+  // His voice settings were read (until then, nothing is read aloud by itself)
+  ready: boolean;
   readAloud: ReadAloud;
   speak: (lineId: string, words: string) => void;
   pause: () => void;
@@ -53,6 +58,11 @@ export function useVoiceOut(): VoiceOut {
       speaker.stop();
     };
   }, [speaker]);
+  useEffect(() => {
+    const stop = () => speaker?.stop();
+    window.addEventListener(VOICE_STOP_EVENT, stop);
+    return () => window.removeEventListener(VOICE_STOP_EVENT, stop);
+  }, [speaker]);
   const tts = useSettingsRecord('tts-settings');
   const identity = useSettingsRecord('voice-identity');
   const ttsValue = tts.loaded.state === 'ok' ? (tts.loaded.data ?? {}) : {};
@@ -70,6 +80,7 @@ export function useVoiceOut(): VoiceOut {
   );
   return {
     state,
+    ready: tts.loaded.state !== 'loading',
     readAloud: readAloudOf(ttsValue.readAloud),
     speak,
     pause: useCallback(() => speaker?.pause(), [speaker]),
