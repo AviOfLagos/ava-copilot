@@ -9,6 +9,7 @@ import type {
   ModelStatusReply,
 } from '@protocol';
 import type { FolderId, ReadyView } from '../main/ready';
+import type { StartupView } from '../main/startup';
 import type { UpdateView } from '../main/update-rules';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
@@ -70,6 +71,9 @@ export interface AvaBridge {
   readyMicrophone: () => Promise<string>;
   readyShow: (id: FolderId) => Promise<void>;
   readyDone: () => Promise<ReadyView>;
+  // Settings › Startup: open at login, and reopen if it stops without being quit
+  startup: () => Promise<StartupView>;
+  setStartup: (on: boolean) => Promise<StartupView>;
   // His recorded words (16 kHz mono samples), written down by the local speech model in Ava Brain (V2)
   transcribe: (
     id: ListenModelId,
@@ -104,4 +108,6 @@ export const IPC = {
   readyShow: 'ava:ready-show',
   readyDone: 'ava:ready-done',
   transcribe: 'ava:transcribe',
+  startup: 'ava:startup',
+  setStartup: 'ava:set-startup',
 } as const;

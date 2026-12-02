@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -30,6 +30,10 @@ import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 import { Updater } from './updater';
 import { allowPermission } from './permissions';
+import { appLog } from './applog';
+import { Startup } from './startup';
+import type { LoginItems } from './startup';
+import { RUNNING_MARK } from './watch';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -37,6 +41,8 @@ import { allowPermission } from './permissions';
  */
 
 const location = brainLocation();
+// Ava's diary: when it opened, why it quit, when Ava Brain stopped (~/Library/Logs/Ava/app.log)
+const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
 const brain = new BrainClient({ location });
 let tray: Tray | null = null;
 let host: BrainHost | null = null;
@@ -163,14 +169,27 @@ function startHost(): void {
         return false;
       }
     },
-    loginItem: open => app.setLoginItemSettings({ openAtLogin: open }),
-    onState: refreshTray,
+    // His choice in Settings › Startup decides; giving Ava Brain back to the LaunchAgent turns opening at login off
+    loginItem: open => {
+      // The host runs Ava Brain: his switch decides. He gave it back to the LaunchAgent: Ava does not need to
+      // open at login, and his switch says so
+      void (open ? startup.apply() : startup.set(false)).then(view =>
+        log('startup', { on: view.on, login: view.login, watcher: view.watcher }),
+      );
+    },
+    onState: state => {
+      if (state.kind === 'restarting' || state.kind === 'failed') {
+        log(`Ava Brain ${state.kind}`, state.kind === 'failed' ? { message: state.message } : { inMs: state.inMs });
+      }
+      refreshTray(state);
+    },
   });
   tray = new Tray(nativeImage.createEmpty());
   refreshTray(host.current());
   void host.start().catch(error => refreshTray({ kind: 'failed', message: (error as Error).message.slice(0, 200) }));
 }
 let appearance: AppearanceStore;
+let startup: Startup;
 let updater: Updater;
 let window: BrowserWindow | null = null;
 
@@ -333,6 +352,12 @@ function registerIpc(): void {
     await writeFile(readyFile(), JSON.stringify({ seen: true, at: Date.now() }), { mode: 0o600 });
     return { ...view, firstRun: false };
   });
+  ipcMain.handle(IPC.startup, async () => startup.view(await startup.wanted()));
+  ipcMain.handle(IPC.setStartup, async (_event, on: unknown) => {
+    if (typeof on !== 'boolean') return startup.view(await startup.wanted());
+    log('startup set', { on });
+    return startup.set(on);
+  });
   ipcMain.handle(IPC.transcribe, async (_event, id: unknown, language: unknown, samples: unknown) => {
     if (!isListenModelId(id) || typeof language !== 'string' || language.length > 20) {
       return { ok: false, message: 'That recording could not be sent.' };
@@ -386,6 +411,14 @@ function createWindow(): void {
 }
 
 app.setName('Ava');
+// One Ava: a second copy (a double click, or opened again by its watcher) hands over to the first and leaves
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.exit(0);
+app.on('second-instance', () => {
+  if (!app.isReady()) return;
+  if (window) window.show();
+  else createWindow();
+});
 // ava:// opens Ava (the extension's "Open Ava" when Ava Brain does not answer). Nothing in the link is acted on
 app.setAsDefaultProtocolClient('ava');
 app.on('open-url', event => {
@@ -395,15 +428,32 @@ app.on('open-url', event => {
   else createWindow();
 });
 app.whenReady().then(() => {
+  if (!primary) return;
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
   updater = new Updater();
   void updater.start();
-  // No camera, microphone, notifications or anything else for the page until a feature asks for it on purpose
   // Only the microphone, only for Ava's own page (docs/desktop-voice.md, V2); everything else is refused
   const appPage = pathToFileURL(join(__dirname, 'renderer', 'index.html')).href;
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
     callback(allowPermission(permission, details as { requestingUrl?: string; mediaTypes?: string[] }, appPage)),
   );
+  const settings = app.getLoginItemSettings();
+  log('opened', { version: app.getVersion(), atLogin: settings.wasOpenedAtLogin, pid: process.pid });
+  // The mark the watcher reads: there while Ava runs, gone once he quits it
+  mark = join(app.getPath('userData'), RUNNING_MARK);
+  void writeFile(mark, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
+  app.on('will-quit', () => {
+    dropMark();
+    log('quit');
+  });
+  startup = new Startup({
+    file: join(app.getPath('userData'), 'startup.json'),
+    items: {
+      set: options => app.setLoginItemSettings(options),
+      get: options => app.getLoginItemSettings(options),
+    } as LoginItems,
+    packaged: app.isPackaged,
+  });
   registerIpc();
   startHost();
   createWindow();
@@ -417,8 +467,29 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 let quitting = false;
+// The watcher's mark (watch.ts): there while Ava runs, gone as soon as he quits it
+let mark: string | null = null;
+function dropMark(): void {
+  if (!mark) return;
+  try {
+    unlinkSync(mark);
+  } catch {
+    // Already gone
+  }
+}
+for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    log('stopped by a signal', { signal });
+    app.quit();
+  });
+}
+app.on('child-process-gone', (_event, details) => log('helper ended', { type: details.type, reason: details.reason }));
+app.on('render-process-gone', (_event, _contents, details) => log('window ended', { reason: details.reason }));
 app.on('before-quit', event => {
+  // A quit he chose: even if stopping Ava Brain then hangs and he forces it, the watcher leaves Ava closed
+  dropMark();
   if (quitting || !host) return;
+  log('quitting');
   event.preventDefault();
   quitting = true;
   void host.close().finally(() => app.quit());

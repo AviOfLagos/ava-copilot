@@ -30,6 +30,7 @@ import { megabytes, MODEL_NAMES, useVoiceIn } from './voice/useVoiceIn';
 import type { VoiceIn } from './voice/useVoiceIn';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
+import { Startup } from './Startup';
 import { Updates } from './Updates';
 import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { listSettingsSections, listViews } from './views/registry';
@@ -557,6 +558,9 @@ export function App() {
             <Settings status={model} onChanged={readModel} />
             <section className="card look-card">
               <Updates />
+            </section>
+            <section className="card look-card">
+              <Startup />
             </section>
             {listSettingsSections().map(section => (
               <section key={section.id} className="card look-card">

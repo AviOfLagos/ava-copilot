@@ -37,7 +37,7 @@ const plistRead = (file, key) => {
   }
 };
 
-for (const built of ['dist/main.cjs', 'dist/preload.cjs', 'dist/renderer/index.html']) {
+for (const built of ['dist/main.cjs', 'dist/preload.cjs', 'dist/watch.cjs', 'dist/renderer/index.html']) {
   if (!existsSync(join(here, built))) {
     console.error(`${built} is missing: run pnpm build first.`);
     process.exit(1);
@@ -160,6 +160,34 @@ run('/usr/bin/plutil', [
   JSON.stringify([{ CFBundleURLName: BUNDLE_ID, CFBundleURLSchemes: ['ava'] }]),
   info,
 ]);
+
+// 4d. Ava's watcher (src/main/watch.ts): a job macOS keeps running once Settings › Startup registers it, which opens
+// Ava again if it stops without being quit. Ava's own program runs it as plain Node (no app, no Dock icon, nothing
+// macOS takes for Ava); the script is found from the program's own path, since the plist cannot know where Ava is
+const agents = join(contents, 'Library', 'LaunchAgents');
+mkdirSync(agents, { recursive: true });
+const watcherPlist = join(agents, 'com.nexprove.ava.keepalive.plist');
+writeFileSync(
+  watcherPlist,
+  `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.nexprove.ava.keepalive</string>
+  <key>BundleProgram</key><string>Contents/MacOS/${NAME}</string>
+  <key>ProgramArguments</key><array><string>Contents/MacOS/${NAME}</string><string>-e</string><string>require(require('path').join(process.execPath, '..', '..', 'Resources', 'app', 'dist', 'watch.cjs'))</string></array>
+  <key>EnvironmentVariables</key><dict><key>ELECTRON_RUN_AS_NODE</key><string>1</string></dict>
+  <key>AssociatedBundleIdentifiers</key><array><string>${BUNDLE_ID}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+`,
+);
+run('/usr/bin/plutil', ['-lint', watcherPlist]);
 
 // 5. The icon, from the extension's (sips scales it; iconutil wants the full set)
 const iconset = join(out, `${NAME}.iconset`);
