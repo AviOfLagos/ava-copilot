@@ -161,6 +161,32 @@ run('/usr/bin/plutil', [
   info,
 ]);
 
+// 4d. Ava's watcher (src/main/watch.ts): a job macOS keeps running once Settings › Startup registers it, which opens
+// Ava again if it stops without being quit. Its program is Ava's own, with --ava-watch
+const agents = join(contents, 'Library', 'LaunchAgents');
+mkdirSync(agents, { recursive: true });
+const watcherPlist = join(agents, 'com.nexprove.ava.keepalive.plist');
+writeFileSync(
+  watcherPlist,
+  `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.nexprove.ava.keepalive</string>
+  <key>BundleProgram</key><string>Contents/MacOS/${NAME}</string>
+  <key>ProgramArguments</key><array><string>Contents/MacOS/${NAME}</string><string>--ava-watch</string></array>
+  <key>AssociatedBundleIdentifiers</key><array><string>${BUNDLE_ID}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+`,
+);
+run('/usr/bin/plutil', ['-lint', watcherPlist]);
+
 // 5. The icon, from the extension's (sips scales it; iconutil wants the full set)
 const iconset = join(out, `${NAME}.iconset`);
 mkdirSync(iconset);

@@ -20,7 +20,7 @@ const common = {
   logLevel: 'warning',
 };
 
-await build({ ...common, entryPoints: [resolve(here, 'src/main/main.ts')], outfile: resolve(here, 'dist/main.cjs') });
+await build({ ...common, entryPoints: [resolve(here, 'src/main/entry.ts')], outfile: resolve(here, 'dist/main.cjs') });
 await build({
   ...common,
   entryPoints: [resolve(here, 'src/main/preload.ts')],

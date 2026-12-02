@@ -478,6 +478,27 @@ extension's own connectors work as before, and nothing waits for Ava Brain.
   Ava's connectors are not sent back to the app as "Connectors in Chrome".
 - **Signing in** stays in the app: the extension says "Sign in to it in the Ava app".
 
+### 7.14 Ava stays on
+
+On 1 December at 23:00:36 macOS force-killed Ava (`runningboardd`: "termination reported by launchd (2, 9, 9)", a
+SIGKILL). The Mac did not restart and nothing crashed. A SIGKILL cannot be caught, and a normal quit left no line in
+any log either, so the next morning Ava was simply gone and WhatsApp went unanswered.
+
+- **A diary.** `~/Library/Logs/Ava/app.log` (`src/main/applog.ts`) records when Ava opened (and whether at login), when
+  it quits, signals, a window or helper that ended, and Ava Brain restarting or failing. Ava Brain's own log now says
+  "Ava Brain stopping" with the signal. No words he typed, no keys.
+- **One Ava.** A second copy hands over to the first (`requestSingleInstanceLock`) and leaves.
+- **A watcher.** `Contents/Library/LaunchAgents/com.nexprove.ava.keepalive.plist` runs Ava's own program with
+  `--ava-watch` (`src/main/entry.ts`, `watch.ts`): no window, no Dock icon. Ava writes `running.json` in its data folder
+  when it opens and removes it when he quits. A mark with no Ava running means it stopped without a quit, and the
+  watcher opens it again in the background (`open -g`), at most three times in ten minutes. macOS keeps the watcher
+  itself running (KeepAlive).
+- **Settings › Startup.** One switch, on by default: open Ava at login (`mainAppService`) and register the watcher
+  (`agentService`). It shows what macOS reports; an ad hoc build may need his OK in System Settings › General › Login
+  Items & Extensions. Off turns both off.
+- Ava Brain dying on its own was already handled: the app starts it again (`host.ts`, five stops in two minutes and it
+  waits for his click).
+
 ### 7.9 His data in Ava Brain (D7d)
 
 - On his click ("Import into Ava Brain", in the extension's Ava Brain settings, only while paired and online), the
