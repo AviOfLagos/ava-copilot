@@ -26,6 +26,8 @@ import { Ready } from './Ready';
 import { back, moved } from './history';
 import { Settings } from './Settings';
 import { readsAloud } from './voice/speakable';
+import { megabytes, MODEL_NAMES, useVoiceIn } from './voice/useVoiceIn';
+import type { VoiceIn } from './voice/useVoiceIn';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Updates } from './Updates';
@@ -162,6 +164,61 @@ function LookMenu({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/**
+ * Above the chat box while he uses his voice (V2): the question before the speech model is fetched, with its size,
+ * how far the download is, that Ava is listening, and what went wrong, in plain words.
+ */
+function ListenNotes({ voiceIn }: { voiceIn: VoiceIn }) {
+  const { status, model, error } = voiceIn;
+  if (status === 'recording') {
+    return (
+      <div className="note listening" role="status">
+        Listening… click Stop or press Enter when you’re done. Escape drops it.
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="note note-error" role="alert">
+        {error}{' '}
+        <button type="button" className="ghost" onClick={voiceIn.dismissError}>
+          OK
+        </button>
+      </div>
+    );
+  }
+  if (status !== 'asking') return null;
+  if (!model) {
+    return <div className="note">{voiceIn.modelError ?? 'Asking Ava Brain about the speech model…'}</div>;
+  }
+  if (model.downloading) {
+    const { done, total } = model.downloading;
+    return (
+      <div className="note" role="status">
+        Downloading {MODEL_NAMES[model.id]}: {megabytes(done)} of {megabytes(total)}…
+      </div>
+    );
+  }
+  return (
+    <div className="note listen-ask">
+      <p>
+        To write down what you say, Ava needs a speech model on this Mac: {MODEL_NAMES[model.id]},{' '}
+        <strong>{megabytes(model.bytes)}</strong>, downloaded once from Hugging Face. After that your voice never leaves
+        this Mac.
+      </p>
+      {model.error ? <p className="listen-error">{model.error}</p> : null}
+      <div className="listen-actions">
+        <button type="button" className="primary" onClick={() => void voiceIn.download()}>
+          Download {megabytes(model.bytes)}
+        </button>
+        <button type="button" className="ghost" onClick={voiceIn.cancel}>
+          Not now
+        </button>
+      </div>
     </div>
   );
 }
@@ -335,6 +392,11 @@ export function App() {
   // Ava's voice (docs/desktop-voice.md, V1): read aloud on request, or as answers arrive when he set Always
   const voice = useVoiceOut();
   const { stop: stopVoice, speak: speakVoice, readAloud, ready: voiceReady } = voice;
+  // Whether the words in the box, and the last message sent, came from his voice (V2)
+  const spokenDraft = useRef(false);
+  const lastSendSpoken = useRef(false);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   // Answers already in the chat when it opened, or in a chat switched to, are not read
   const heard = useRef<string | null>(lastAnswer(chat)?.key ?? null);
   const heardChat = useRef(chat.chatId);
@@ -348,8 +410,8 @@ export function App() {
     // Until his settings are read, an answer waits: it is not marked heard unread
     if (!newest || newest.key === heard.current || !voiceReady) return;
     heard.current = newest.key;
-    // V1 has no listening yet, so "when I used voice" reads nothing here; V2 passes whether he spoke
-    if (readsAloud(readAloud, false)) speakVoice(newest.key, newest.line.text);
+    // "When I used voice": only an answer to a message he spoke
+    if (readsAloud(readAloud, lastSendSpoken.current)) speakVoice(newest.key, newest.line.text);
   }, [chat, readAloud, speakVoice, voiceReady]);
   // Escape quiets her (while the drawer is open, Escape closes the drawer only)
   useEffect(() => {
@@ -361,16 +423,45 @@ export function App() {
     return () => window.removeEventListener('keydown', quiet);
   }, [voice.state.status, stopVoice, drawer]);
 
-  const send = async (words?: string) => {
+  const send = async (words?: string, spoken = false) => {
     const text = (words ?? draft).trim();
     if (!text) return;
     const id = `m${Date.now()}`;
+    lastSendSpoken.current = words === undefined ? spokenDraft.current : spoken;
+    spokenDraft.current = false;
     if (words === undefined) setDraft('');
     // He moved on: what she was reading stops
     stopVoice();
     setChat(current => addSent(current, text, Date.now(), id));
     const result = await window.ava.send(chatRef.current.chatId, text);
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
+  };
+
+  // His voice (docs/desktop-voice.md, V2): the words land in the box to read over, or go at once after Enter
+  const voiceIn = useVoiceIn(voice.lang, (words, sendNow) => {
+    const joined = draftRef.current.trim() ? `${draftRef.current.trim()} ${words}` : words;
+    if (sendNow) {
+      setDraft('');
+      void send(joined, true);
+    } else {
+      setDraft(joined);
+      spokenDraft.current = true;
+    }
+  });
+  const listening = voiceIn.status === 'recording';
+  const { cancel: cancelListening } = voiceIn;
+  useEffect(() => {
+    if (!listening) return;
+    const quiet = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancelListening();
+    };
+    window.addEventListener('keydown', quiet);
+    return () => window.removeEventListener('keydown', quiet);
+  }, [listening, cancelListening]);
+  const micClick = () => {
+    // Talking stops her reading
+    stopVoice();
+    voiceIn.toggle();
   };
 
   // A view hands words to Ava: the chat shows, and they are sent
@@ -533,6 +624,7 @@ export function App() {
           {browserClosed ? (
             <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
           ) : null}
+          <ListenNotes voiceIn={voiceIn} />
           <form
             onSubmit={event => {
               event.preventDefault();
@@ -543,15 +635,29 @@ export function App() {
               placeholder="Message Ava"
               value={draft}
               rows={2}
-              onChange={event => setDraft(event.target.value)}
+              onChange={event => {
+                setDraft(event.target.value);
+                if (!event.target.value.trim()) spokenDraft.current = false;
+              }}
               onKeyDown={event => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
-                  void send();
+                  if (listening) void voiceIn.finish(true);
+                  else void send();
                 }
               }}
             />
-            <button type="submit" className="primary" disabled={!draft.trim()}>
+            <button
+              type="button"
+              className={`mic${listening ? ' mic-on' : ''}`}
+              aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
+              aria-pressed={listening}
+              title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
+              disabled={voiceIn.status === 'writing'}
+              onClick={micClick}>
+              {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
+            </button>
+            <button type="submit" className="primary" disabled={!draft.trim() || listening}>
               Send
             </button>
           </form>

@@ -3,6 +3,9 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { LISTEN_MODEL_IDS } from '@protocol';
+import type { ListenModelId } from '@protocol';
 import {
   app,
   BrowserWindow,
@@ -26,6 +29,7 @@ import type { FolderId, ReadyView } from './ready';
 import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 import { Updater } from './updater';
+import { allowPermission } from './permissions';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -329,8 +333,25 @@ function registerIpc(): void {
     await writeFile(readyFile(), JSON.stringify({ seen: true, at: Date.now() }), { mode: 0o600 });
     return { ...view, firstRun: false };
   });
+  ipcMain.handle(IPC.transcribe, async (_event, id: unknown, language: unknown, samples: unknown) => {
+    if (!isListenModelId(id) || typeof language !== 'string' || language.length > 20) {
+      return { ok: false, message: 'That recording could not be sent.' };
+    }
+    if (!(samples instanceof Float32Array) || samples.length > TRANSCRIBE_SAMPLES_MAX) {
+      return { ok: false, message: 'That recording is longer than a minute.' };
+    }
+    try {
+      const reply = await brain.transcribe(id, language, samples);
+      return { ok: true, text: reply.text };
+    } catch (error) {
+      return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not write it down.' };
+    }
+  });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
 }
+
+const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;
+const isListenModelId = (id: unknown): id is ListenModelId => LISTEN_MODEL_IDS.includes(id as ListenModelId);
 
 function createWindow(): void {
   window = new BrowserWindow({
@@ -378,7 +399,11 @@ app.whenReady().then(() => {
   updater = new Updater();
   void updater.start();
   // No camera, microphone, notifications or anything else for the page until a feature asks for it on purpose
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  // Only the microphone, only for Ava's own page (docs/desktop-voice.md, V2); everything else is refused
+  const appPage = pathToFileURL(join(__dirname, 'renderer', 'index.html')).href;
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(allowPermission(permission, details as { requestingUrl?: string; mediaTypes?: string[] }, appPage)),
+  );
   registerIpc();
   startHost();
   createWindow();

@@ -153,3 +153,12 @@ describe('the Mac voice', () => {
     expect(voicesFor(voices, 'en-US').map(item => item.name)).toEqual(['Samantha', 'Daniel']);
   });
 });
+
+describe('his recorded voice', () => {
+  it('is mixed to one channel', async () => {
+    const { mixDown } = await import('../voice/recorder');
+    const one = new Float32Array([0.5, -0.5]);
+    expect(mixDown([one])).toBe(one);
+    expect(Array.from(mixDown([new Float32Array([1, 0, 1]), new Float32Array([0, 0])]))).toEqual([0.5, 0]);
+  });
+});

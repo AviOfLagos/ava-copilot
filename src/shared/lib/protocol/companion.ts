@@ -2385,6 +2385,44 @@ export const DESKTOP_MODELS_ROUTES = {
   use: '/desktop/v1/models/use',
   check: '/desktop/v1/models/check',
 } as const;
+// Voice in the app (docs/desktop-voice.md, V2): the local speech models Ava Brain keeps, fetched only on his click
+// after the app showed their size, and his recorded words written down by them on this Mac
+export const DESKTOP_VOICE_ROUTES = {
+  models: '/desktop/v1/voice/models',
+  download: '/desktop/v1/voice/download',
+  remove: '/desktop/v1/voice/remove',
+  transcribe: '/desktop/v1/voice/transcribe',
+} as const;
+export const LISTEN_MODEL_IDS = ['moonshine-base', 'whisper-base'] as const;
+export const listenModelIdSchema = z.enum(LISTEN_MODEL_IDS);
+export type ListenModelId = (typeof LISTEN_MODEL_IDS)[number];
+
+// English is Moonshine (smaller, faster); his other languages are Whisper
+export const listenModelFor = (language: string): ListenModelId =>
+  language.toLowerCase().startsWith('en') ? 'moonshine-base' : 'whisper-base';
+export const listenModelStatusSchema = z.object({
+  id: listenModelIdSchema,
+  bytes: z.number().int().min(0),
+  installed: z.boolean(),
+  downloading: z.object({ done: z.number().min(0), total: z.number().min(0) }).nullable(),
+  error: z.string().max(300).nullable(),
+});
+export type ListenModelStatusWire = z.infer<typeof listenModelStatusSchema>;
+export const desktopVoiceModelsReplySchema = z.object({
+  ok: z.literal(true),
+  models: z.array(listenModelStatusSchema),
+});
+// confirmed: he saw the size and clicked; nothing is fetched without it
+export const desktopVoiceDownloadRequestSchema = z.object({ id: listenModelIdSchema, confirmed: z.literal(true) });
+export const desktopVoiceRemoveRequestSchema = z.object({ id: listenModelIdSchema });
+// 16 kHz mono, little-endian 32-bit floats, base64: a minute is 3.84 MB raw, 5.12 MB as base64
+export const VOICE_AUDIO_BASE64_MAX = 5_200_000;
+export const desktopTranscribeRequestSchema = z.object({
+  id: listenModelIdSchema,
+  language: z.string().min(2).max(20),
+  audio: z.string().max(VOICE_AUDIO_BASE64_MAX),
+});
+export const desktopTranscribeReplySchema = z.object({ ok: z.literal(true), text: z.string().max(10_000) });
 export const MIRROR_ROLES = [
   'fast',
   'smart',

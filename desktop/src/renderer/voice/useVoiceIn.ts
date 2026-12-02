@@ -1,0 +1,132 @@
+import { DESKTOP_VOICE_ROUTES, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
+import type { ListenModelId, ListenModelStatusWire } from '@protocol';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { callView } from '../views/ui';
+import { MicRecorder, samplesOf } from './recorder';
+
+/**
+ * Listening in the chat (docs/desktop-voice.md, V2): a click starts the microphone, a second click (or Enter) stops
+ * it, and Ava Brain's local model writes the words down. The model is fetched only after he saw its size and said yes.
+ */
+
+export type ListenStatus = 'idle' | 'asking' | 'recording' | 'writing';
+
+export const MODEL_NAMES: Record<ListenModelId, string> = {
+  'moonshine-base': 'Moonshine (English)',
+  'whisper-base': 'Whisper (many languages)',
+};
+
+export const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
+
+/** The speech models Ava Brain has, and his click to fetch or remove one. */
+export function useListenModels(watch: boolean) {
+  const [models, setModels] = useState<ListenModelStatusWire[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const read = useCallback(async (path: string = DESKTOP_VOICE_ROUTES.models, body: unknown = {}) => {
+    try {
+      const reply = await callView(path, body, desktopVoiceModelsReplySchema);
+      setModels(reply.models);
+      setError(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Ava Brain did not answer.');
+    }
+  }, []);
+  const downloading = models?.some(model => model.downloading) ?? false;
+  useEffect(() => {
+    if (!watch) return;
+    void read();
+    if (!downloading) return;
+    const timer = setInterval(() => void read(), 1000);
+    return () => clearInterval(timer);
+  }, [watch, downloading, read]);
+  return {
+    models,
+    error,
+    reload: read,
+    // His click on a button that showed the size
+    download: (id: ListenModelId) => read(DESKTOP_VOICE_ROUTES.download, { id, confirmed: true }),
+    remove: (id: ListenModelId) => read(DESKTOP_VOICE_ROUTES.remove, { id }),
+  };
+}
+
+export function useVoiceIn(lang: string, onText: (text: string, send: boolean) => void) {
+  const id = listenModelFor(lang);
+  const [status, setStatus] = useState<ListenStatus>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const listen = useListenModels(status !== 'recording' && status !== 'writing');
+  const model = listen.models?.find(item => item.id === id) ?? null;
+  const textRef = useRef(onText);
+  textRef.current = onText;
+  const finishRef = useRef<(send: boolean) => Promise<void>>(async () => undefined);
+  const recorder = useRef<MicRecorder | null>(null);
+  if (!recorder.current) recorder.current = new MicRecorder(() => void finishRef.current(false));
+
+  const start = useCallback(async () => {
+    setError(null);
+    try {
+      await recorder.current!.start();
+      setStatus('recording');
+    } catch {
+      setStatus('idle');
+      setError('The microphone is off for Ava. Turn it on in System Settings › Privacy & Security › Microphone.');
+    }
+  }, []);
+
+  const finish = useCallback(
+    async (send: boolean) => {
+      if (!recorder.current?.recording) return;
+      setStatus('writing');
+      try {
+        const samples = await samplesOf(await recorder.current.stop());
+        // A click with nothing said: nothing to write down
+        if (samples.length < 1600) return setStatus('idle');
+        const reply = await window.ava.transcribe(id, lang, samples);
+        if (!reply.ok) setError(reply.message);
+        else if (!reply.text) setError('I didn’t catch any words. Try again a little closer to the Mac.');
+        else textRef.current(reply.text, send);
+      } catch {
+        setError('That recording could not be read. Try again.');
+      }
+      setStatus('idle');
+    },
+    [id, lang],
+  );
+  finishRef.current = finish;
+
+  const cancel = useCallback(() => {
+    recorder.current?.cancel();
+    setStatus(current => (current === 'recording' || current === 'asking' ? 'idle' : current));
+  }, []);
+  useEffect(() => () => recorder.current?.cancel(), []);
+
+  /** The mic button: asks for the model first if it is not here, else starts or stops listening. */
+  const toggle = useCallback(() => {
+    if (status === 'recording') return void finish(false);
+    if (status === 'writing') return;
+    if (!model?.installed) {
+      setError(null);
+      setStatus(current => (current === 'asking' ? 'idle' : 'asking'));
+      return;
+    }
+    void start();
+  }, [status, model?.installed, finish, start]);
+
+  // Once the model he said yes to is here, the question goes; the microphone waits for his next click
+  useEffect(() => {
+    if (status === 'asking' && model?.installed) setStatus('idle');
+  }, [status, model?.installed]);
+
+  return {
+    status,
+    error,
+    model,
+    modelError: listen.error,
+    toggle,
+    finish,
+    cancel,
+    download: () => listen.download(id),
+    dismissError: () => setError(null),
+  };
+}
+
+export type VoiceIn = ReturnType<typeof useVoiceIn>;

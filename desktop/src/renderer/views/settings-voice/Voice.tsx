@@ -4,6 +4,7 @@ import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
 import { voicesFor } from '../../voice/speaker';
 import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
+import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -50,6 +51,7 @@ export function VoiceSettings() {
           </Section>
         )}
       </RecordStatus>
+      <ListeningSection />
       <RecordStatus loaded={tts.loaded} note={tts.note}>
         {value => {
           return (
@@ -76,6 +78,44 @@ export function VoiceSettings() {
         }}
       </RecordStatus>
     </div>
+  );
+}
+
+/**
+ * Voice input in the app (docs/desktop-voice.md, V2): the speech models that write down what he says on this Mac.
+ * Fetched only on his click on a button that shows the size; removing one frees the space.
+ */
+function ListeningSection() {
+  const listen = useListenModels(true);
+  return (
+    <Section
+      title="Voice input"
+      hint="The Talk button in the chat writes down what you say with a model on this Mac. Your voice never leaves it.">
+      {listen.error ? <p className="note note-error">{listen.error}</p> : null}
+      {(listen.models ?? []).map(model => (
+        <Row
+          key={model.id}
+          label={MODEL_NAMES[model.id]}
+          hint={
+            model.downloading
+              ? `Downloading: ${megabytes(model.downloading.done)} of ${megabytes(model.downloading.total)}…`
+              : (model.error ??
+                (model.installed
+                  ? `On this Mac (${megabytes(model.bytes)}).`
+                  : `Not downloaded. ${megabytes(model.bytes)} from Hugging Face, once.`))
+          }>
+          {model.downloading ? null : model.installed ? (
+            <button type="button" className="ghost" onClick={() => void listen.remove(model.id)}>
+              Remove
+            </button>
+          ) : (
+            <button type="button" className="ghost" onClick={() => void listen.download(model.id)}>
+              Download {megabytes(model.bytes)}
+            </button>
+          )}
+        </Row>
+      ))}
+    </Section>
   );
 }
 
