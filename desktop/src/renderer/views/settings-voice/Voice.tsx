@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Row, Section } from '../ui';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
+import { voicesFor } from '../../voice/speaker';
+import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -61,11 +63,62 @@ export function VoiceSettings() {
                 />
               </Row>
               <RateRow rate={num(value, 'rate', 1)} onSave={rate => void tts.save({ rate })} />
+              <MacVoiceRow
+                lang={
+                  identity.loaded.state === 'ok' && identity.loaded.data
+                    ? text(identity.loaded.data, 'language', DEFAULT_VOICE_LANGUAGE)
+                    : DEFAULT_VOICE_LANGUAGE
+                }
+                rate={num(value, 'rate', 1)}
+              />
             </Section>
           );
         }}
       </RecordStatus>
     </div>
+  );
+}
+
+/**
+ * The voice the app speaks with on this Mac (docs/desktop-voice.md, V1): one of the Mac's own, offline voices. Kept
+ * in the window, not shared with Chrome, which has its own voices.
+ */
+function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
+  const voices = voicesFor(useMacVoices(), lang);
+  const [chosen, setChosen] = useState(chosenMacVoice() ?? '');
+  const hear = () => {
+    const synth = window.speechSynthesis;
+    const voice = voices.find(item => item.voiceURI === chosen);
+    const utterance = new SpeechSynthesisUtterance('Hello, this is how I sound on this Mac.');
+    utterance.rate = rate;
+    utterance.lang = voice?.lang ?? lang;
+    if (voice) utterance.voice = voice;
+    window.dispatchEvent(new Event(VOICE_STOP_EVENT));
+    synth.cancel();
+    synth.speak(utterance);
+  };
+  return (
+    <Row
+      label="Voice in this app"
+      hint="The Mac’s own voices, offline and free. Add better ones in System Settings › Accessibility › Spoken Content › System voice › Manage voices.">
+      <select
+        aria-label="Voice in this app"
+        value={chosen}
+        onChange={event => {
+          setChosen(event.target.value);
+          chooseMacVoice(event.target.value || null);
+        }}>
+        <option value="">The Mac’s default for the language</option>
+        {voices.map(voice => (
+          <option key={voice.voiceURI} value={voice.voiceURI}>
+            {`${voice.name} · ${voice.lang}`}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="ghost" onClick={hear}>
+        Hear it
+      </button>
+    </Row>
   );
 }
 

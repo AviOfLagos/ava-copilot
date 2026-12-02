@@ -10,6 +10,8 @@ import {
   applyReplies,
   clearFix,
   emptyChat,
+  lastAnswer,
+  lineKey,
   lastSent,
   markFailed,
   newChatId,
@@ -23,6 +25,9 @@ import { Keys } from './Keys';
 import { Ready } from './Ready';
 import { back, moved } from './history';
 import { Settings } from './Settings';
+import { readsAloud } from './voice/speakable';
+import { useVoiceOut } from './voice/useVoiceOut';
+import type { VoiceOut } from './voice/useVoiceOut';
 import { Updates } from './Updates';
 import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { listSettingsSections, listViews } from './views/registry';
@@ -64,12 +69,49 @@ function loadChat(): ChatState {
   }
 }
 
-function Line({ line }: { line: ChatLine }) {
+function Line({ line, voice, speakKey }: { line: ChatLine; voice: VoiceOut; speakKey: string }) {
   if (line.role === 'note') return <div className={`note note-${line.tone}`}>{line.text}</div>;
+  const reading = line.role === 'ava' && voice.state.lineId === speakKey;
   return (
     <div className={`bubble bubble-${line.role}`}>
       <div className="bubble-text">{line.text}</div>
       {line.role === 'you' && line.failed ? <div className="bubble-failed">Not sent: {line.failed}</div> : null}
+      {line.role === 'ava' ? (
+        <button
+          type="button"
+          className="ghost bubble-read"
+          onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}>
+          {reading ? 'Stop reading' : 'Read aloud'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
+function Player({ voice }: { voice: VoiceOut }) {
+  const { state } = voice;
+  if (state.status === 'idle') return null;
+  return (
+    <div className="player" role="group" aria-label="Ava is speaking">
+      <span className="muted" aria-live="polite">
+        {`${state.status === 'paused' ? 'Paused' : 'Speaking'} · ${state.index + 1} of ${state.total}`}
+      </span>
+      {state.status === 'paused' ? (
+        <button type="button" className="ghost" onClick={voice.resume}>
+          Resume
+        </button>
+      ) : (
+        <button type="button" className="ghost" onClick={voice.pause}>
+          Pause
+        </button>
+      )}
+      <button type="button" className="ghost" onClick={voice.skip}>
+        Skip
+      </button>
+      <button type="button" className="ghost" onClick={voice.stop}>
+        Stop
+      </button>
     </div>
   );
 }
@@ -290,11 +332,42 @@ export function App() {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [chat.chatId, chat.lines]);
 
+  // Ava's voice (docs/desktop-voice.md, V1): read aloud on request, or as answers arrive when he set Always
+  const voice = useVoiceOut();
+  const { stop: stopVoice, speak: speakVoice, readAloud, ready: voiceReady } = voice;
+  // Answers already in the chat when it opened, or in a chat switched to, are not read
+  const heard = useRef<string | null>(lastAnswer(chat)?.key ?? null);
+  const heardChat = useRef(chat.chatId);
+  useEffect(() => {
+    const newest = lastAnswer(chat);
+    if (heardChat.current !== chat.chatId) {
+      heardChat.current = chat.chatId;
+      heard.current = newest?.key ?? null;
+      return;
+    }
+    // Until his settings are read, an answer waits: it is not marked heard unread
+    if (!newest || newest.key === heard.current || !voiceReady) return;
+    heard.current = newest.key;
+    // V1 has no listening yet, so "when I used voice" reads nothing here; V2 passes whether he spoke
+    if (readsAloud(readAloud, false)) speakVoice(newest.key, newest.line.text);
+  }, [chat, readAloud, speakVoice, voiceReady]);
+  // Escape quiets her (while the drawer is open, Escape closes the drawer only)
+  useEffect(() => {
+    if (voice.state.status === 'idle' || drawer) return;
+    const quiet = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') stopVoice();
+    };
+    window.addEventListener('keydown', quiet);
+    return () => window.removeEventListener('keydown', quiet);
+  }, [voice.state.status, stopVoice, drawer]);
+
   const send = async (words?: string) => {
     const text = (words ?? draft).trim();
     if (!text) return;
     const id = `m${Date.now()}`;
     if (words === undefined) setDraft('');
+    // He moved on: what she was reading stops
+    stopVoice();
     setChat(current => addSent(current, text, Date.now(), id));
     const result = await window.ava.send(chatRef.current.chatId, text);
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
@@ -373,6 +446,8 @@ export function App() {
             </button>
           ) : null}
           <h1>{viewTitle(tab)}</h1>
+          {/* On every page: she keeps speaking when he moves away from the chat */}
+          <Player voice={voice} />
         </header>
 
         {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
@@ -427,7 +502,9 @@ export function App() {
               ) : null}
             </div>
           ) : (
-            chat.lines.map(line => <Line key={line.id} line={line} />)
+            chat.lines.map((line, index) => (
+              <Line key={lineKey(index, line)} line={line} voice={voice} speakKey={lineKey(index, line)} />
+            ))
           )}
           {formWanted && !showModelForm ? (
             <p className="muted chat-fix">

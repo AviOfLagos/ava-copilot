@@ -6,6 +6,7 @@ import {
   applyReplies,
   clearFix,
   emptyChat,
+  lastAnswer,
   lastSent,
   markFailed,
   newChatId,
@@ -118,5 +119,24 @@ describe('an error his model setting fixes', () => {
     const restored = restoreChat(JSON.parse(JSON.stringify(chat)), 'dc_bbbbbbbbbbbbbbbb');
     expect(pendingFix(restored)).toBeNull();
     expect(restored.lines.at(-1)).toMatchObject({ text: 'The model refused the key.' });
+  });
+});
+
+describe('the newest answer, to read it aloud once', () => {
+  it('has a key that stays unique when Ava Brain numbers its answers from 1 again', () => {
+    const answer = (seq: number, text: string): DesktopReply => ({
+      seq,
+      chatId: 'dc_aaaaaaaaaaaaaaaa',
+      kind: 'answer',
+      text,
+      at: seq,
+    });
+    let chat = applyReplies(emptyChat('dc_aaaaaaaaaaaaaaaa'), [answer(1, 'Old')]);
+    const before = lastAnswer(chat)!;
+    chat = applyReplies(chat, [answer(1, 'New')], true);
+    const after = lastAnswer(chat)!;
+    expect(after.line.text).toBe('New');
+    expect(after.key).not.toBe(before.key);
+    expect(lastAnswer(emptyChat('dc_aaaaaaaaaaaaaaaa'))).toBeNull();
   });
 });
