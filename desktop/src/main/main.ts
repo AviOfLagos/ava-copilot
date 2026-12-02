@@ -372,7 +372,28 @@ function registerIpc(): void {
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not write it down.' };
     }
   });
+  ipcMain.handle(IPC.openBrowser, async () => {
+    log('open browser');
+    return openBrowser();
+  });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
+}
+
+// His browser, by name: Brave first (the one he uses), Chrome when Brave is not there. Only these two, never a path
+const BROWSERS = ['Brave Browser', 'Google Chrome'] as const;
+function openBrowser(): Promise<{ ok: boolean; message?: string }> {
+  const tryOne = (index: number): Promise<{ ok: boolean; message?: string }> =>
+    new Promise(resolve => {
+      const name = BROWSERS[index];
+      if (!name) {
+        resolve({ ok: false, message: 'Neither Brave nor Chrome is installed on this Mac.' });
+        return;
+      }
+      execFile('/usr/bin/open', ['-a', name], { timeout: 15_000 }, error =>
+        error ? void tryOne(index + 1).then(resolve) : resolve({ ok: true }),
+      );
+    });
+  return tryOne(0);
 }
 
 const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;

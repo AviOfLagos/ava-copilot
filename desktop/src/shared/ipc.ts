@@ -80,6 +80,8 @@ export interface AvaBridge {
     language: string,
     samples: Float32Array,
   ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+  // Opens his browser (Brave, or Chrome when Brave is not installed), so Ava can use web pages again
+  openBrowser: () => Promise<{ ok: boolean; message?: string }>;
 }
 
 export const IPC = {
@@ -110,4 +112,5 @@ export const IPC = {
   transcribe: 'ava:transcribe',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
+  openBrowser: 'ava:open-browser',
 } as const;

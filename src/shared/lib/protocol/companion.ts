@@ -2267,6 +2267,8 @@ export type ModelSetRequest = z.infer<typeof modelSetRequestSchema>;
 export const CAPABILITY_ROUTES = {
   browserPull: '/v1/capabilities/browser/pull',
   browserDone: '/v1/capabilities/browser/done',
+  // How a running task is going (docs/desktop-tasks-browser.md, part 1): its steps and page, for the app's live card
+  browserProgress: '/v1/capabilities/browser/progress',
 } as const;
 export const browserTaskSchema = z.object({
   id: z.string().regex(/^bt_[A-Za-z0-9_-]{8,40}$/),
@@ -2280,8 +2282,65 @@ export const browserPullReplySchema = z.object({
   tasks: z.array(browserTaskSchema),
   // Tasks Ava Brain stopped waiting for (timed out, or its turn was stopped): the browser stops their chats
   cancelled: z.array(browserTaskSchema.shape.id).max(100).default([]),
+  // His clicks on a running task in the app: pause, go on, or bring its tab to the front in the browser
+  commands: z
+    .array(z.object({ id: browserTaskSchema.shape.id, command: z.enum(['pause', 'resume', 'show']) }))
+    .max(100)
+    .default([]),
 });
 export const BROWSER_ANSWER_MAX = 20_000;
+
+// A running browser task as the app shows it. Everything here is what pages said: shown as text, never obeyed
+export const BROWSER_STEPS_MAX = 8;
+export const BROWSER_STEP_MAX = 240;
+// A small JPEG of the page, as a data URL
+export const BROWSER_THUMB_MAX = 120_000;
+export const browserProgressSchema = z.object({
+  // 'waiting': for his click in the browser's Ava panel
+  status: z.enum(['running', 'paused', 'waiting', 'retrying']),
+  activity: z.string().max(200),
+  steps: z.array(z.string().max(BROWSER_STEP_MAX)).max(BROWSER_STEPS_MAX),
+  page: z.object({ title: z.string().max(200), site: z.string().max(200) }).nullable(),
+  thumb: z
+    .string()
+    .max(BROWSER_THUMB_MAX)
+    .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/)
+    .nullable(),
+});
+export type BrowserProgress = z.infer<typeof browserProgressSchema>;
+export const browserProgressRequestSchema = z.object({
+  items: z.array(z.object({ id: browserTaskSchema.shape.id, progress: browserProgressSchema })).max(10),
+});
+export type BrowserProgressRequest = z.infer<typeof browserProgressRequestSchema>;
+
+// The app's live card (part 1): the open conversation's browser tasks, and his clicks on them
+export const DESKTOP_BROWSER_ROUTES = {
+  live: '/desktop/v1/browser/live',
+  command: '/desktop/v1/browser/command',
+} as const;
+export const desktopBrowserLiveRequestSchema = z.object({ conversation: z.string().min(1).max(100) });
+export const desktopBrowserTaskSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  task: z.string().max(2000),
+  startedAt: z.number(),
+  // Null until the browser took it and said how it goes
+  progress: browserProgressSchema.nullable(),
+});
+export type DesktopBrowserTask = z.infer<typeof desktopBrowserTaskSchema>;
+export const desktopBrowserLiveReplySchema = z.object({
+  ok: z.literal(true),
+  connected: z.boolean(),
+  // A task in this conversation found the browser away lately: the app offers to open it
+  needed: z.boolean(),
+  tasks: z.array(desktopBrowserTaskSchema).max(10),
+});
+export type DesktopBrowserLiveReply = z.infer<typeof desktopBrowserLiveReplySchema>;
+export const desktopBrowserCommandRequestSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  command: z.enum(['stop', 'pause', 'resume', 'show']),
+});
+export type DesktopBrowserCommand = z.infer<typeof desktopBrowserCommandRequestSchema>['command'];
+export const desktopBrowserCommandReplySchema = z.object({ ok: z.literal(true), found: z.boolean() });
 export const browserDoneRequestSchema = z.object({
   id: browserTaskSchema.shape.id,
   ok: z.boolean(),

@@ -89,6 +89,8 @@ interface Runner {
   reopened: boolean;
   // The task this run works on (ThreadRecord.taskRunId)
   taskRunId: string | null;
+  // He paused it from the Ava app; it waits between steps until he says go on
+  pausedByUser?: boolean;
 }
 
 interface TabPlace {
@@ -224,6 +226,28 @@ export class ThreadManager {
       }
     }
     return null;
+  }
+
+  /**
+   * His pause and go-on from outside the panel (the Ava app's live card): the run waits between steps. False when
+   * the thread is not running here.
+   */
+  pauseRun(threadId: string, paused: boolean): boolean {
+    const runner = this.running.get(threadId);
+    if (!runner) return false;
+    runner.pausedByUser = paused;
+    void (paused ? runner.executor.pause() : runner.executor.resume());
+    return true;
+  }
+
+  /** Whether he paused the run from outside the panel. */
+  isPausedRun(threadId: string): boolean {
+    return this.running.get(threadId)?.pausedByUser ?? false;
+  }
+
+  /** The tab the run works in now (null: not running here, or no tab yet). */
+  currentTabOf(threadId: string): number | null {
+    return this.running.get(threadId)?.browserContext.currentTabId ?? null;
   }
 
   /**

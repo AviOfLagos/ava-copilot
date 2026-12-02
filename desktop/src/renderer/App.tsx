@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
+import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
 import {
   addSent,
@@ -701,6 +702,7 @@ export function App() {
               </p>
             </div>
           ) : null}
+          <BrowserLive chatId={chat.chatId} working={chat.working} />
           {chat.working ? <div className="working">Ava is working…</div> : null}
           <div ref={bottom} />
         </main>

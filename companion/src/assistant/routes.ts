@@ -1,4 +1,13 @@
-import { browserDoneRequestSchema, CAPABILITY_ROUTES, DESKTOP_ROUTES, modelSetRequestSchema } from '@protocol';
+import {
+  browserDoneRequestSchema,
+  browserProgressRequestSchema,
+  CAPABILITY_ROUTES,
+  DESKTOP_BROWSER_ROUTES,
+  DESKTOP_ROUTES,
+  desktopBrowserCommandRequestSchema,
+  desktopBrowserLiveRequestSchema,
+  modelSetRequestSchema,
+} from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -78,6 +87,47 @@ export function assistantRoutes(deps: {
           ok: true,
           kept: deps.browser.done(request.id, { ok: request.ok, answer: request.answer, waiting: request.waiting }),
         });
+      },
+    },
+    {
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserProgress,
+      name: 'capabilities.browserProgress',
+      auth: 'api',
+      rate: 'desktop',
+      dedupe: false,
+      // Up to 10 tasks, each with a small picture of its page
+      maxBodyBytes: 1_400_000,
+      async handler({ body }) {
+        deps.browser.progress(parse(browserProgressRequestSchema, body).items);
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_BROWSER_ROUTES.live,
+      name: 'desktop.browserLive',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const { conversation } = parse(desktopBrowserLiveRequestSchema, body);
+        return json({
+          ok: true,
+          connected: deps.browser.connected(),
+          needed: deps.browser.needed(conversation),
+          tasks: deps.browser.live(conversation),
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_BROWSER_ROUTES.command,
+      name: 'desktop.browserCommand',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const request = parse(desktopBrowserCommandRequestSchema, body);
+        return json({ ok: true, found: deps.browser.command(request.id, request.command) });
       },
     },
   ];

@@ -1,6 +1,6 @@
 import type { ThreadMessage, ThreadRecord } from '@extension/storage';
 import { BROWSER_ANSWER_MAX } from '@src/shared/lib/protocol/companion';
-import type { BrowserTask } from '@src/shared/lib/protocol/companion';
+import type { BrowserProgress, BrowserTask } from '@src/shared/lib/protocol/companion';
 import { answerOf } from '../whatsapp-remote/bridge';
 import { describeRequest, plainOutside } from '../whatsapp-remote/format';
 
@@ -28,8 +28,14 @@ export interface HandsState {
 
 export const DEFAULT_HANDS_STATE: HandsState = { tasks: {} };
 
+export type BrowserTaskCommand = 'pause' | 'resume' | 'show';
+
 export interface BrowserHandsDeps {
-  pull: () => Promise<{ tasks: BrowserTask[]; cancelled: string[] }>;
+  pull: () => Promise<{
+    tasks: BrowserTask[];
+    cancelled: string[];
+    commands?: { id: string; command: BrowserTaskCommand }[];
+  }>;
   // Throws when Ava Brain did not take it
   done: (request: { id: string; ok: boolean; answer: string; waiting?: boolean }) => Promise<unknown>;
   // Starts a new chat with the task; its id
@@ -41,6 +47,10 @@ export interface BrowserHandsDeps {
   setState: (state: HandsState) => Promise<unknown>;
   now: () => number;
   warn: (message: string, error?: unknown) => void;
+  // The app's live card (docs/desktop-tasks-browser.md, part 1): his clicks on a running task, and how it goes
+  command?: (threadId: string, command: BrowserTaskCommand) => Promise<unknown>;
+  describe?: (threadId: string) => Promise<BrowserProgress | null>;
+  progress?: (items: { id: string; progress: BrowserProgress }[]) => Promise<unknown>;
 }
 
 // What the task asks, framed so the chat knows it came from Ava Brain and its answer goes back as text
@@ -66,14 +76,16 @@ export class BrowserHandsWorker {
   }
 
   poll(): Promise<void> {
-    this.pulling ??= this.pullOnce().finally(() => {
-      this.pulling = null;
-    });
+    this.pulling ??= this.pullOnce()
+      .then(() => this.sendProgress())
+      .finally(() => {
+        this.pulling = null;
+      });
     return this.pulling;
   }
 
   private async pullOnce(): Promise<void> {
-    const { tasks, cancelled } = await this.deps.pull();
+    const { tasks, cancelled, commands = [] } = await this.deps.pull();
     const now = this.deps.now();
     const known = await this.update(state => {
       const kept: HandsState['tasks'] = {};
@@ -88,6 +100,14 @@ export class BrowserHandsWorker {
         delete next[id];
         return { state: { tasks: next }, result: null };
       });
+    }
+    // His clicks in the app, on a task still running here (only a task Ava Brain gave: its chat is origin 'brain')
+    for (const { id, command } of commands) {
+      const item = known[id];
+      if (!item || item.answer || cancelled.includes(id) || !this.deps.command) continue;
+      await this.deps
+        .command(item.threadId, command)
+        .catch(error => this.deps.warn('A click on a browser task failed', error));
     }
     // Answers Ava Brain has not taken yet go again
     for (const [id, item] of Object.entries(known)) if (item.answer && !cancelled.includes(id)) await this.send(id);
@@ -114,6 +134,20 @@ export class BrowserHandsWorker {
           .catch(() => undefined);
       }
     }
+  }
+
+  /** How the tasks still running here go, for the app's live card. Best effort: a miss is sent at the next pull. */
+  private async sendProgress(): Promise<void> {
+    const { describe, progress } = this.deps;
+    if (!describe || !progress) return;
+    const running = Object.entries((await this.deps.getState()).tasks).filter(([, item]) => !item.answer);
+    if (!running.length) return;
+    const items: { id: string; progress: BrowserProgress }[] = [];
+    for (const [id, item] of running.slice(0, 10)) {
+      const said = await describe(item.threadId).catch(() => null);
+      if (said) items.push({ id, progress: said });
+    }
+    if (items.length) await progress(items).catch(error => this.deps.warn('Browser progress not sent', error));
   }
 
   /** A chat changed status: a task's answer or error goes back to Ava Brain, and a wait for his click is said. */
