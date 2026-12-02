@@ -71,6 +71,8 @@ const run: Run = (file, args, input) =>
     const child = execFile(file, args, { timeout: RENDER_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, stdout) =>
       error ? reject(error) : resolve(String(stdout)),
     );
+    // say may exit before reading (a voice gone, the timeout): its closed stdin is not a crash of the app
+    child.stdin?.on('error', () => undefined);
     if (input !== null) child.stdin?.end(input);
   });
 

@@ -23,6 +23,7 @@ export interface AudioOut {
   resume(): void;
   // How loud it is playing now (RMS, 0 when silent or paused)
   level(): number;
+  close?(): void;
 }
 
 // Words to sound: the Mac voice he chose (by name), his language, his rate
@@ -43,6 +44,8 @@ export class AudioSpeaker {
   // A clip that came in while paused, played on resume
   private waiting: Clip | null = null;
   private spoken: { text: string; at: number }[] = [];
+  // A line that could not be rendered while paused: handed to the system voice on resume, not over him
+  private failed: { lineId: string; rest: string } | null = null;
   private readonly listeners = new Set<(state: SpeakerState) => void>();
 
   constructor(
@@ -90,6 +93,13 @@ export class AudioSpeaker {
 
   resume(): void {
     if (this.state.status !== 'paused') return;
+    const failed = this.failed;
+    if (failed) {
+      this.halt();
+      this.set(IDLE);
+      this.onFail(failed.lineId, failed.rest);
+      return;
+    }
     this.set({ ...this.state, status: 'speaking' });
     const waiting = this.waiting;
     this.waiting = null;
@@ -100,6 +110,8 @@ export class AudioSpeaker {
   skip(): void {
     if (this.state.status === 'idle') return;
     this.ticket += 1;
+    this.waiting = null;
+    this.failed = null;
     this.out.stop();
     this.out.resume();
     this.advance();
@@ -115,6 +127,7 @@ export class AudioSpeaker {
     this.ticket += 1;
     this.clips.clear();
     this.waiting = null;
+    this.failed = null;
     this.out.stop();
     this.out.resume();
   }
@@ -141,6 +154,10 @@ export class AudioSpeaker {
       if (mine !== this.ticket) return;
       const lineId = this.state.lineId!;
       const rest = this.chunks.slice(index).join(' ');
+      if (this.state.status === 'paused') {
+        this.failed = { lineId, rest };
+        return;
+      }
       this.halt();
       this.set(IDLE);
       this.onFail(lineId, rest);
@@ -172,6 +189,12 @@ export class AudioSpeaker {
     }
     this.set({ ...this.state, status: 'speaking', index });
     void this.playAt(index);
+  }
+
+  /** Stops and lets go of the speakers (the chat closed). */
+  dispose(): void {
+    this.stop();
+    this.out.close?.();
   }
 
   private set(state: SpeakerState): void {
@@ -238,7 +261,15 @@ export class WebAudioOut implements AudioOut {
   }
 
   resume(): void {
-    if (this.context?.state === 'suspended') void this.context.resume();
+    // Not only when 'suspended': a suspend still on its way reads 'running', and calls are applied in order
+    void this.context?.resume();
+  }
+
+  close(): void {
+    this.stop();
+    void this.context?.close().catch(() => undefined);
+    this.context = null;
+    this.analyser = null;
   }
 
   level(): number {

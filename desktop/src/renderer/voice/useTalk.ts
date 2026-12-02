@@ -12,7 +12,7 @@ export function useTalk(opts: {
   lang: string;
   send: (text: string) => void;
   stopSpeaking: () => void;
-  pauseSpeaking: () => void;
+  pauseSpeaking: () => boolean;
   resumeSpeaking: () => void;
   // Ava's voice: whether she is reading aloud now (paused counts), and whether sound is coming out
   speaking: boolean;

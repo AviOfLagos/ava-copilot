@@ -87,4 +87,26 @@ describe('her voice played by the window', () => {
     expect(onFail).toHaveBeenCalledWith('a1', 'Two. Three.');
     expect(speaker.current.status).toBe('idle');
   });
+
+  it('skip while paused does not replay a sentence held for resume', async () => {
+    const { speaker, played } = setup();
+    speaker.speak('a1', 'One. Two. Three.', options);
+    speaker.pause();
+    await settle();
+    speaker.skip();
+    await settle();
+    speaker.pause();
+    speaker.resume();
+    expect(played).toEqual(['Two.']);
+  });
+
+  it('a line that fails while paused (he is talking) goes to the system voice only on resume', async () => {
+    const { speaker, onFail } = setup(text => text === 'One.');
+    speaker.speak('a1', 'One. Two.', options);
+    speaker.pause();
+    await settle();
+    expect(onFail).not.toHaveBeenCalled();
+    speaker.resume();
+    expect(onFail).toHaveBeenCalledWith('a1', 'One. Two.');
+  });
 });

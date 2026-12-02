@@ -54,8 +54,10 @@ export class EchoGuard {
   }
 
   /** What the microphone heard while she played and he was not talking: how much of her reaches it. */
-  learn(micLevel: number): void {
+  learn(micLevel: number, bar: number): void {
     const ref = this.reference;
+    // Only what is clearly under the bar: his quiet start would otherwise teach it that she is loud, and lock him out
+    if (micLevel >= bar / MARGIN) return;
     // Too quiet to say anything about the room
     if (ref < 0.01) return;
     const ratio = Math.min(2, micLevel / ref);

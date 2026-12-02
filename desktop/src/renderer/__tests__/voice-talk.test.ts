@@ -156,7 +156,11 @@ describe('talking with Ava', () => {
   it('never writes her own voice down as his, from speakers with no headphones', async () => {
     const herWords = 'Sure. I found three flights to Lisbon on Friday morning.';
     const { loop, deps } = setup(herWords);
-    Object.assign(deps, { spokenRecently: () => [herWords], pauseSpeaking: vi.fn(), resumeSpeaking: vi.fn() });
+    Object.assign(deps, {
+      spokenRecently: () => [herWords],
+      pauseSpeaking: vi.fn(() => true),
+      resumeSpeaking: vi.fn(),
+    });
     loop.start();
     loop.speechStarted();
     // Her voice at the microphone, louder than the old bar for talking over her, for two seconds, then her pause
@@ -183,7 +187,11 @@ describe('talking with Ava', () => {
     function talking(transcribed: string) {
       const herWords = 'Here is the plan for today. First the standup, then the review.';
       const made = setup(transcribed);
-      const extra = { spokenRecently: vi.fn(() => [herWords]), pauseSpeaking: vi.fn(), resumeSpeaking: vi.fn() };
+      const extra = {
+        spokenRecently: vi.fn(() => [herWords]),
+        pauseSpeaking: vi.fn(() => true),
+        resumeSpeaking: vi.fn(),
+      };
       Object.assign(made.deps, extra);
       made.loop.start();
       made.loop.speechStarted();
@@ -237,6 +245,15 @@ describe('talking with Ava', () => {
         expect(resumeSpeaking).toHaveBeenCalledTimes(1);
         expect(loop.current).toBe('speaking');
       }
+    });
+
+    it('keeps his short answer to her question when she had finished speaking', async () => {
+      const made = setup('Tom');
+      Object.assign(made.deps, { spokenRecently: () => ['Shall I email Sarah or Tom?'], now: () => 10_000 });
+      made.loop.start();
+      feed(made.loop, utterance());
+      await settle();
+      expect(made.deps.send).toHaveBeenCalledWith('Tom');
     });
 
     it('does not take the echo still in the room just after she stops for him', async () => {

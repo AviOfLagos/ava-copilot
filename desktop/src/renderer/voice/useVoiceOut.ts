@@ -37,7 +37,8 @@ export interface VoiceOut {
   ready: boolean;
   readAloud: ReadAloud;
   speak: (lineId: string, words: string) => void;
-  pause: () => void;
+  // Whether she is paused now
+  pause: () => boolean;
   resume: () => void;
   skip: () => void;
   stop: () => void;
@@ -87,7 +88,7 @@ export function useVoiceOut(): VoiceOut {
     return () => {
       off.forEach(unsubscribe => unsubscribe?.());
       system?.stop();
-      played?.stop();
+      played?.dispose();
     };
   }, [speakers, active]);
   const stopAll = useCallback(() => {
@@ -122,7 +123,11 @@ export function useVoiceOut(): VoiceOut {
     ready: tts.loaded.state !== 'loading',
     readAloud: readAloudOf(ttsValue.readAloud),
     speak,
-    pause: useCallback(() => active()?.pause(), [active]),
+    pause: useCallback(() => {
+      const now = active();
+      now?.pause();
+      return now?.current.status === 'paused';
+    }, [active]),
     resume: useCallback(() => active()?.resume(), [active]),
     skip: useCallback(() => active()?.skip(), [active]),
     stop: stopAll,

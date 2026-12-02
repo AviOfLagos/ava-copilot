@@ -28,7 +28,7 @@ describe('the echo guard', () => {
     expect(guard.threshold(0.01)).toBeCloseTo(0.36);
     for (let i = 0; i < 40; i++) {
       guard.push(0.2);
-      guard.learn(0.01);
+      guard.learn(0.01, 1);
     }
     expect(guard.share).toBeCloseTo(0.05, 2);
     expect(guard.threshold(0.01)).toBeCloseTo(0.03, 2);
@@ -42,9 +42,17 @@ describe('the echo guard', () => {
     const guard = new EchoGuard();
     for (let i = 0; i < 40; i++) {
       guard.push(0.2);
-      guard.learn(0.01);
+      guard.learn(0.01, 1);
     }
-    guard.learn(0.1);
+    guard.learn(0.1, 1);
     expect(guard.share).toBeCloseTo(0.5);
+  });
+
+  it('does not learn from a voice near the bar (his quiet start), so he is not locked out', () => {
+    const guard = new EchoGuard();
+    guard.push(0.2);
+    const bar = guard.threshold(0.01);
+    guard.learn(0.3, bar);
+    expect(guard.share).toBeCloseTo(0.6);
   });
 });

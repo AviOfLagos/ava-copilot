@@ -36,7 +36,8 @@ export interface TalkDeps {
   send: (text: string) => void;
   stopSpeaking: () => void;
   // Talking over her pauses her until his words are known; then she resumes or stops
-  pauseSpeaking?: () => void;
+  // Whether she was paused (false: she had already stopped)
+  pauseSpeaking?: () => boolean;
   resumeSpeaking?: () => void;
   // What she said in the last moments, newest last: words written down that are hers are dropped
   spokenRecently?: (withinMs: number) => string[];
@@ -59,6 +60,8 @@ export class TalkLoop {
   private tailUntil = 0;
   // He was heard over her: she is paused, and resumes if it was not him
   private interrupted = false;
+  // Her voice was in the room while what is being heard was said: only then can it be her words heard back
+  private overlapped = false;
   private heard: Float32Array[] = [];
   private heardSize = 0;
   // How much of what was heard was loud: his voice, not the lead-in or the pause after it
@@ -101,7 +104,10 @@ export class TalkLoop {
     const loudness = level(samples);
     if (playing) this.tailUntil = now + ECHO_TAIL_MS;
     const audible = playing || now < this.tailUntil;
-    if (this.phase === 'hearing') return this.hear(samples, loudness);
+    if (this.phase === 'hearing') {
+      if (audible) this.overlapped = true;
+      return this.hear(samples, loudness);
+    }
     if (!audible) {
       this.overHer = [];
       this.preroll = [];
@@ -126,7 +132,7 @@ export class TalkLoop {
     }
     // Only her echo is learned from: nothing loud lately, so he is not talking
     if (!loud) {
-      if (known && ref > 0 && !someoneElse) this.echo.learn(loudness);
+      if (known && ref > 0 && !someoneElse) this.echo.learn(loudness, bar);
       return;
     }
     const loudSize = this.overHer.reduce((sum, frame) => sum + (frame.loud ? frame.size : 0), 0);
@@ -138,17 +144,15 @@ export class TalkLoop {
     this.gate.reset();
     this.gate.force();
     this.startHearing(lead, (BARGE_HOLD_MS / 1000) * TALK_RATE);
+    this.overlapped = true;
     if (playing) {
-      this.interrupted = true;
-      if (this.deps.pauseSpeaking) this.deps.pauseSpeaking();
-      else {
-        this.interrupted = false;
-        this.deps.stopSpeaking();
-      }
+      if (!this.deps.pauseSpeaking) this.deps.stopSpeaking();
+      else this.interrupted = this.deps.pauseSpeaking();
     }
   }
 
   private startHearing(lead: Float32Array[], voiced: number): void {
+    this.overlapped = false;
     this.heard = [];
     this.heardSize = 0;
     this.voiced = voiced;
@@ -211,8 +215,10 @@ export class TalkLoop {
       return this.notHim();
     }
     if (this.run !== run) return;
-    // Nothing, or her own words heard back: not his turn
-    if (!text || isEcho(text, this.deps.spokenRecently?.(SPOKEN_WINDOW_MS) ?? [])) return this.notHim();
+    // Nothing, or her own words heard back (only possible when she was audible as he spoke): not his turn
+    const overlapped = this.overlapped;
+    this.overlapped = false;
+    if (!text || (overlapped && isEcho(text, this.deps.spokenRecently?.(SPOKEN_WINDOW_MS) ?? []))) return this.notHim();
     if (this.interrupted) {
       this.interrupted = false;
       this.deps.stopSpeaking();
