@@ -79,6 +79,7 @@ import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
 import { settingsRoutes } from './settings/routes';
 import { connectionsRoutes } from './connections/routes';
+import { whatsappViewRoutes } from './whatsapp-view/routes';
 import { ConnectionsStore } from './connections/store';
 import { workspacesRoutes } from './workspaces/routes';
 import { WorkspacesStore } from './workspaces/store';
@@ -158,6 +159,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     log: log.child({ part: 'whatsapp' }),
     driver: deps.whatsappDriver ?? baileysDriver(log.child({ part: 'whatsapp' })),
     findBrowser: () => findBrowser(),
+    // The folders he shares must be inside it (tests give their own)
+    home: deps.home,
     now,
   });
   const engine =
@@ -323,6 +326,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
+  // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
+  server.add(...whatsappViewRoutes({ whatsapp }));
   // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
   server.add(...workspacesRoutes({ store: new WorkspacesStore(avaStore.database), now }));
   // Workflows and Skills in the app (docs/desktop-port.md §3): the extension's, mirrored here on its paired tick

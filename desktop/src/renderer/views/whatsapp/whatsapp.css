@@ -1,0 +1,56 @@
+/* WhatsApp settings on the Connections page (docs/desktop-parity.md); tokens from src/ui/lib/theme.css */
+.wa-more {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.wa-more input:not([type='checkbox']) {
+  font: inherit;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: inherit;
+}
+.wa-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.wa-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+.wa-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px;
+}
+.wa-label {
+  font-size: 13px;
+}
+.wa-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.section-body > .wa-inline {
+  padding: 10px 16px;
+}
+.wa-inline input:not([type='checkbox']) {
+  flex: 1;
+  min-width: 160px;
+}
+.wa-check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+.section-body > .muted {
+  margin: 8px 16px;
+}
