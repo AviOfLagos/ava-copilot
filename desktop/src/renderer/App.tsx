@@ -513,7 +513,12 @@ export function App() {
     lang: voice.lang,
     send: words => void send(words, true),
     stopSpeaking: stopVoice,
+    pauseSpeaking: voice.pause,
+    resumeSpeaking: voice.resume,
     speaking: voice.state.status !== 'idle',
+    playing: voice.state.status === 'speaking',
+    level: voice.level,
+    spokenWithin: voice.spokenWithin,
     working: chat.working,
     lastReply:
       chat.lines.length && chat.lines[chat.lines.length - 1].role !== 'you'

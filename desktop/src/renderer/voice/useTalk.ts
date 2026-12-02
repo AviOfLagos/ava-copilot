@@ -12,8 +12,15 @@ export function useTalk(opts: {
   lang: string;
   send: (text: string) => void;
   stopSpeaking: () => void;
-  // Ava's voice: whether she is reading aloud now
+  pauseSpeaking: () => void;
+  resumeSpeaking: () => void;
+  // Ava's voice: whether she is reading aloud now (paused counts), and whether sound is coming out
   speaking: boolean;
+  playing: boolean;
+  // How loud her voice plays now, null when the window cannot know (the system voice)
+  level: () => number | null;
+  // Her sentences of the last moments
+  spokenWithin: (withinMs: number) => string[];
   // The chat is working on his message
   working: boolean;
   // The newest line from Ava (an answer, a question, a note), undefined while his own line is the newest
@@ -38,6 +45,9 @@ export function useTalk(opts: {
       },
       send: text => latest.current.send(text),
       stopSpeaking: () => latest.current.stopSpeaking(),
+      pauseSpeaking: () => latest.current.pauseSpeaking(),
+      resumeSpeaking: () => latest.current.resumeSpeaking(),
+      spokenRecently: withinMs => latest.current.spokenWithin(withinMs),
       onPhase: setPhase,
       onError: setError,
       later: (run, ms) => void setTimeout(run, ms),
@@ -59,7 +69,7 @@ export function useTalk(opts: {
     setStarting(true);
     const live = new LiveMic();
     try {
-      await live.start(samples => loop.current?.frame(samples, latest.current.speaking));
+      await live.start(samples => loop.current?.frame(samples, latest.current.playing, latest.current.level()));
     } catch {
       if (ticket !== opening.current) return;
       setStarting(false);
@@ -98,5 +108,5 @@ export const TALK_LINES: Record<Exclude<TalkPhase, 'off'>, string> = {
   hearing: 'Hearing you…',
   writing: 'Writing it down…',
   waiting: 'Ava is thinking…',
-  speaking: 'Ava is speaking. Talk to interrupt her.',
+  speaking: 'Ava is speaking. Just talk to cut in.',
 };
