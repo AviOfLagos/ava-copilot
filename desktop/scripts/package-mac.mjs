@@ -37,7 +37,7 @@ const plistRead = (file, key) => {
   }
 };
 
-for (const built of ['dist/main.cjs', 'dist/preload.cjs', 'dist/renderer/index.html']) {
+for (const built of ['dist/main.cjs', 'dist/preload.cjs', 'dist/watch.cjs', 'dist/renderer/index.html']) {
   if (!existsSync(join(here, built))) {
     console.error(`${built} is missing: run pnpm build first.`);
     process.exit(1);
@@ -162,7 +162,8 @@ run('/usr/bin/plutil', [
 ]);
 
 // 4d. Ava's watcher (src/main/watch.ts): a job macOS keeps running once Settings › Startup registers it, which opens
-// Ava again if it stops without being quit. Its program is Ava's own, with --ava-watch
+// Ava again if it stops without being quit. Ava's own program runs it as plain Node (no app, no Dock icon, nothing
+// macOS takes for Ava); the script is found from the program's own path, since the plist cannot know where Ava is
 const agents = join(contents, 'Library', 'LaunchAgents');
 mkdirSync(agents, { recursive: true });
 const watcherPlist = join(agents, 'com.nexprove.ava.keepalive.plist');
@@ -174,7 +175,8 @@ writeFileSync(
 <dict>
   <key>Label</key><string>com.nexprove.ava.keepalive</string>
   <key>BundleProgram</key><string>Contents/MacOS/${NAME}</string>
-  <key>ProgramArguments</key><array><string>Contents/MacOS/${NAME}</string><string>--ava-watch</string></array>
+  <key>ProgramArguments</key><array><string>Contents/MacOS/${NAME}</string><string>-e</string><string>require(require('path').join(process.execPath, '..', '..', 'Resources', 'app', 'dist', 'watch.cjs'))</string></array>
+  <key>EnvironmentVariables</key><dict><key>ELECTRON_RUN_AS_NODE</key><string>1</string></dict>
   <key>AssociatedBundleIdentifiers</key><array><string>${BUNDLE_ID}</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

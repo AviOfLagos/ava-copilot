@@ -5,20 +5,20 @@ import { describe, expect, it } from 'vitest';
 import { appLog } from '../applog';
 import { Startup } from '../startup';
 import type { LoginItems } from '../startup';
-import { avaRunning, decide, KEEPALIVE_PLIST } from '../watch';
+import { decide, isAva, KEEPALIVE_PLIST, markedPid } from '../watch';
 
 const program = '/Applications/Ava.app/Contents/MacOS/Ava';
 
 describe('the watcher', () => {
-  it('sees Ava itself, not its helpers, Ava Brain or itself', () => {
-    const ps = [
-      `${program} --ava-watch`,
-      `${program} /Applications/Ava.app/Contents/Resources/brain/dist/nex-brain.mjs start`,
-      '/Applications/Ava.app/Contents/Frameworks/Ava Helper (Renderer).app/Contents/MacOS/Ava Helper (Renderer) --type=renderer',
-    ].join('\n');
-    expect(avaRunning(ps, program)).toBe(false);
-    expect(avaRunning(`${ps}\n  ${program}`, program)).toBe(true);
-    expect(avaRunning(`${program} -psn_0_12345`, program)).toBe(true);
+  it('trusts the pid in the mark and its executable, not anyone’s arguments', () => {
+    expect(markedPid(null)).toBeNull();
+    expect(markedPid('{"pid":4242,"at":1}')).toBe(4242);
+    // A mark that cannot be read still means Ava did not quit
+    expect(markedPid('garbled')).toBe(0);
+    expect(markedPid('{"pid":1}')).toBe(0);
+    expect(isAva(`${program}\n`, program)).toBe(true);
+    expect(isAva('/usr/bin/some-other-tool', program)).toBe(false);
+    expect(isAva(null, program)).toBe(false);
   });
 
   it('reopens Ava only when it stopped without being quit, and gives up after three times in ten minutes', () => {

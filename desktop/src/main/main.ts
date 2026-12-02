@@ -171,8 +171,11 @@ function startHost(): void {
     },
     // His choice in Settings › Startup decides; giving Ava Brain back to the LaunchAgent turns opening at login off
     loginItem: open => {
-      if (open) void startup.apply();
-      else app.setLoginItemSettings({ openAtLogin: false });
+      // The host runs Ava Brain: his switch decides. He gave it back to the LaunchAgent: Ava does not need to
+      // open at login, and his switch says so
+      void (open ? startup.apply() : startup.set(false)).then(view =>
+        log('startup', { on: view.on, login: view.login, watcher: view.watcher }),
+      );
     },
     onState: state => {
       if (state.kind === 'restarting' || state.kind === 'failed') {
@@ -437,14 +440,10 @@ app.whenReady().then(() => {
   const settings = app.getLoginItemSettings();
   log('opened', { version: app.getVersion(), atLogin: settings.wasOpenedAtLogin, pid: process.pid });
   // The mark the watcher reads: there while Ava runs, gone once he quits it
-  const mark = join(app.getPath('userData'), RUNNING_MARK);
+  mark = join(app.getPath('userData'), RUNNING_MARK);
   void writeFile(mark, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
   app.on('will-quit', () => {
-    try {
-      unlinkSync(mark);
-    } catch {
-      // Already gone
-    }
+    dropMark();
     log('quit');
   });
   startup = new Startup({
@@ -455,7 +454,6 @@ app.whenReady().then(() => {
     } as LoginItems,
     packaged: app.isPackaged,
   });
-  void startup.apply().then(view => log('startup', { on: view.on, login: view.login, watcher: view.watcher }));
   registerIpc();
   startHost();
   createWindow();
@@ -469,6 +467,16 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 let quitting = false;
+// The watcher's mark (watch.ts): there while Ava runs, gone as soon as he quits it
+let mark: string | null = null;
+function dropMark(): void {
+  if (!mark) return;
+  try {
+    unlinkSync(mark);
+  } catch {
+    // Already gone
+  }
+}
 for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
   process.on(signal, () => {
     log('stopped by a signal', { signal });
@@ -478,6 +486,8 @@ for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
 app.on('child-process-gone', (_event, details) => log('helper ended', { type: details.type, reason: details.reason }));
 app.on('render-process-gone', (_event, _contents, details) => log('window ended', { reason: details.reason }));
 app.on('before-quit', event => {
+  // A quit he chose: even if stopping Ava Brain then hangs and he forces it, the watcher leaves Ava closed
+  dropMark();
   if (quitting || !host) return;
   log('quitting');
   event.preventDefault();

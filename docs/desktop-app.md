@@ -488,8 +488,10 @@ any log either, so the next morning Ava was simply gone and WhatsApp went unansw
   it quits, signals, a window or helper that ended, and Ava Brain restarting or failing. Ava Brain's own log now says
   "Ava Brain stopping" with the signal. No words he typed, no keys.
 - **One Ava.** A second copy hands over to the first (`requestSingleInstanceLock`) and leaves.
-- **A watcher.** `Contents/Library/LaunchAgents/com.nexprove.ava.keepalive.plist` runs Ava's own program with
-  `--ava-watch` (`src/main/entry.ts`, `watch.ts`): no window, no Dock icon. Ava writes `running.json` in its data folder
+- **A watcher.** `Contents/Library/LaunchAgents/com.nexprove.ava.keepalive.plist` runs `dist/watch.cjs`
+  (`src/main/watch-node.ts`, `watch.ts`) with Ava's own program as plain Node (`ELECTRON_RUN_AS_NODE`): no app, no
+  window, no Dock icon, so macOS never takes it for Ava and `open` starts the real one. It trusts the pid in the mark
+  and that pid's executable, not anyone's command line. Ava writes `running.json` in its data folder
   when it opens and removes it when he quits. A mark with no Ava running means it stopped without a quit, and the
   watcher opens it again in the background (`open -g`), at most three times in ten minutes. macOS keeps the watcher
   itself running (KeepAlive).

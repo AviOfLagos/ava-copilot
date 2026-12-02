@@ -20,9 +20,15 @@ const common = {
   logLevel: 'warning',
 };
 
-await build({ ...common, entryPoints: [resolve(here, 'src/main/entry.ts')], outfile: resolve(here, 'dist/main.cjs') });
+await build({ ...common, entryPoints: [resolve(here, 'src/main/main.ts')], outfile: resolve(here, 'dist/main.cjs') });
 await build({
   ...common,
   entryPoints: [resolve(here, 'src/main/preload.ts')],
   outfile: resolve(here, 'dist/preload.cjs'),
+});
+// Ava's watcher (src/main/watch.ts): plain Node, run by Ava's program with ELECTRON_RUN_AS_NODE, so it is no app
+await build({
+  ...common,
+  entryPoints: [resolve(here, 'src/main/watch-node.ts')],
+  outfile: resolve(here, 'dist/watch.cjs'),
 });
