@@ -12,9 +12,21 @@ built from it, so the two cannot drift. To add an entry, write it here. The form
 - `- <what changed for the user>. ([#123](https://github.com/AviOfLagos/ava-copilot/pull/123))` is one line.
   Keep it to one line, no nested lists.
 
-## 29 November 2026 · next release
+## 29 November – 1 December 2026 · next release
 
 Merged, not in the download yet.
+
+### Fewer pointless "proceed?" prompts
+
+- Fixed a real bug behind the extra confirmations people hit doing ordinary browser tasks (like sending a WhatsApp
+  message): typing a name into WhatsApp's search and pressing Enter to open the chat was itself being read as a
+  "send" and gated, before the actual send ever happened. It's not about Auto mode — the step was misread before
+  Auto mode's own check could run. Fixed for any search box built the same way, not just WhatsApp's. ([#265](https://github.com/AviOfLagos/ava-copilot/pull/265))
+- If Ava says a task is done but nothing she can check shows she actually read, searched or looked something up,
+  she now re-plans instead of taking her own word for it — the same safety net that already existed for a claimed
+  send or reply. ([#263](https://github.com/AviOfLagos/ava-copilot/pull/263))
+- Reading a WhatsApp chat now feeds what Ava read into her knowledge base, so she can answer questions about it
+  later without re-reading it. ([#261](https://github.com/AviOfLagos/ava-copilot/pull/261))
 
 ### Voice
 
