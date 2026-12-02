@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import { DESKTOP_WORKFLOWS_ROUTES, desktopWorkflowsReplySchema } from '@protocol';
 import type { DesktopWorkflowsReply, MirrorRun, MirrorWorkflow, WorkflowsChange } from '@protocol';
 import { useState } from 'react';
@@ -26,6 +27,7 @@ import {
   waitingSteps,
   workflowLine,
 } from './workflows-text';
+import { Icon } from '../../icons';
 
 const okSchema = z.object({ ok: z.literal(true) }).passthrough();
 type Note = { tone: 'ok' | 'error'; text: string } | null;
@@ -202,7 +204,8 @@ function WorkflowDetail({
   return (
     <article className="work-detail flow-detail">
       <button type="button" className="ghost" onClick={onBack}>
-        ← Back
+        <Icon icon={ArrowLeft} size={14} />
+        Back
       </button>
       <h1>{workflow.name}</h1>
       <p className="muted">

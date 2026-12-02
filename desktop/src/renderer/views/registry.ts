@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
 /**
@@ -18,8 +19,8 @@ export interface ViewProps {
 export interface DesktopView {
   id: string;
   title: string;
-  // An SVG path on a 24×24 box, filled (see rail.tsx for the built-ins' look)
-  icon: string;
+  // A Lucide outline icon, as the extension's (icons.tsx draws it)
+  icon: LucideIcon;
   // Lower first; the built-ins are Chat 0, Keys 80, Agents 90; Settings is always last
   order: number;
   Component: ComponentType<ViewProps>;

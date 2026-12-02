@@ -1,3 +1,5 @@
+import { Check, Circle, Minus } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CALENDAR_ACCESS, DESKTOP_CALENDAR_ROUTES } from '@protocol';
 import type { CalendarAccess } from '@protocol';
@@ -5,8 +7,9 @@ import type { ReadyView } from '../main/ready';
 import type { BrainView } from '../shared/ipc';
 import { readyRows } from './ready-text';
 import type { ReadyRow } from './ready-text';
+import { Icon } from './icons';
 
-const MARK: Record<ReadyRow['state'], string> = { done: '✓', todo: '○', off: '–' };
+const MARK: Record<ReadyRow['state'], LucideIcon> = { done: Check, todo: Circle, off: Minus };
 
 async function calendarAccess(request: boolean): Promise<CalendarAccess | null> {
   const reply = await window.ava.view(request ? DESKTOP_CALENDAR_ROUTES.request : DESKTOP_CALENDAR_ROUTES.status);
@@ -73,7 +76,7 @@ export function Ready({
         {rows.map(row => (
           <li key={row.id} data-state={row.state}>
             <span aria-hidden className="ready-mark">
-              {MARK[row.state]}
+              <Icon icon={MARK[row.state]} size={14} />
             </span>
             <span>
               <strong>{row.title}</strong>
@@ -100,7 +103,7 @@ export function Ready({
         {view.folders.map(folder => (
           <li key={folder.id}>
             <span aria-hidden className="ready-mark">
-              {folder.made ? '✓' : '○'}
+              <Icon icon={folder.made ? Check : Circle} size={14} />
             </span>
             <span>
               <strong>{folder.label}</strong>

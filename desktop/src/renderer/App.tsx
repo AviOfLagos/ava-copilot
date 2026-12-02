@@ -1,5 +1,18 @@
 import { stepTextScale, THEME_CHOICES } from '@appearance';
 import type { AppearanceSettingsConfig, Density } from '@appearance';
+import {
+  ArrowLeft,
+  ArrowUp,
+  AudioLines,
+  Mic,
+  PanelLeft,
+  Pause,
+  Play,
+  SkipForward,
+  Square,
+  Volume2,
+  VolumeOff,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
@@ -34,7 +47,8 @@ import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Startup } from './Startup';
 import { Updates } from './Updates';
-import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
+import { Icon } from './icons';
+import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { listSettingsSections, listViews } from './views/registry';
 import './views/register';
 import type { View } from './rail';
@@ -86,6 +100,7 @@ function Line({ line, voice, speakKey }: { line: ChatLine; voice: VoiceOut; spea
           type="button"
           className="ghost bubble-read"
           onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}>
+          <Icon icon={reading ? VolumeOff : Volume2} size={14} />
           {reading ? 'Stop reading' : 'Read aloud'}
         </button>
       ) : null}
@@ -104,17 +119,21 @@ function Player({ voice }: { voice: VoiceOut }) {
       </span>
       {state.status === 'paused' ? (
         <button type="button" className="ghost" onClick={voice.resume}>
+          <Icon icon={Play} size={14} />
           Resume
         </button>
       ) : (
         <button type="button" className="ghost" onClick={voice.pause}>
+          <Icon icon={Pause} size={14} />
           Pause
         </button>
       )}
       <button type="button" className="ghost" onClick={voice.skip}>
+        <Icon icon={SkipForward} size={14} />
         Skip
       </button>
       <button type="button" className="ghost" onClick={voice.stop}>
+        <Icon icon={Square} size={14} />
         Stop
       </button>
     </div>
@@ -587,7 +606,7 @@ export function App() {
             aria-label={narrow ? 'Show the menu' : collapsed ? 'Unfold the sidebar' : 'Fold the sidebar'}
             aria-expanded={narrow ? drawer : !collapsed}
             onClick={toggleRail}>
-            <Icon name="rail" />
+            <Icon icon={PanelLeft} />
           </button>
           {history.length ? (
             <button
@@ -595,7 +614,8 @@ export function App() {
               className="ghost pane-back"
               aria-label={`Back to ${viewTitle(history[history.length - 1])}`}
               onClick={goBack}>
-              ← Back
+              <Icon icon={ArrowLeft} size={14} />
+              Back
             </button>
           ) : null}
           <h1>{viewTitle(tab)}</h1>
@@ -722,6 +742,7 @@ export function App() {
               title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
               disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
               onClick={micClick}>
+              <Icon icon={listening ? Square : Mic} />
               {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
             </button>
             <button
@@ -731,9 +752,11 @@ export function App() {
               title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
               disabled={listening || voiceIn.status === 'writing'}
               onClick={talkClick}>
+              <Icon icon={talk.on || talk.starting ? Square : AudioLines} />
               {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
             </button>
             <button type="submit" className="primary" disabled={!draft.trim() || listening}>
+              <Icon icon={ArrowUp} />
               Send
             </button>
           </form>

@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react';
 import { DESKTOP_CONNECTIONS_ROUTES, desktopConnectionsReplySchema } from '@protocol';
 import { useEffect, useMemo, useState } from 'react';
 import type { BrainView } from '../../../shared/ipc';
@@ -6,6 +7,7 @@ import type { ViewProps } from '../registry';
 import { Page, Section, useView } from '../ui';
 import { ABOUT, BROWSER_ONLY, GO, SEARCH, SECTIONS, SHORTCUTS, TASKS, TOGETHER } from './help-content';
 import { matchTasks, shownTask, workingLines } from './help-status';
+import { Icon } from '../../icons';
 import './help.css';
 
 const EVERY_MS = 5_000;
@@ -107,7 +109,7 @@ export function HelpView({ active, go }: ViewProps) {
               {task.go ? (
                 <div className="row-control">
                   <button type="button" className="ghost" onClick={() => go(task.go!)} aria-label={`${GO}: ${task.q}`}>
-                    →
+                    <Icon icon={ArrowRight} />
                   </button>
                 </div>
               ) : task.browser ? (
