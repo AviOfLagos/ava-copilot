@@ -780,6 +780,8 @@ export class ThreadManager {
         return 'reopened';
       }
       runner.executor.resumeOnFreshPage(reopenedNote(url));
+      // He paused it (the Ava app's Take over): the fresh page waits for his Go on too
+      if (runner.pausedByUser) void runner.executor.pause();
       await this.store.addMessage(runner.threadId, 'system', t('threads_tabReopened', [hostOf(url)]));
       logger.info('Reopened the closed tab of thread', runner.threadId);
       return 'reopened';
@@ -787,8 +789,9 @@ export class ThreadManager {
       logger.warning('Could not reopen the closed tab', error);
       return 'no';
     } finally {
-      // Whatever happened, the task is not left waiting: it goes on, or it is stopped right after this
-      void runner.executor.resume();
+      // Whatever happened, the task is not left waiting: it goes on, or it is stopped right after this. Only his own
+      // pause holds it
+      if (!runner.pausedByUser) void runner.executor.resume();
     }
   }
 

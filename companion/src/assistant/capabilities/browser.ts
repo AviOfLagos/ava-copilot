@@ -28,6 +28,8 @@ interface Waiting {
   stop: () => void;
   // How it goes, as the browser last said (null: not said yet)
   progress: BrowserProgress | null;
+  // He paused it or took over: when Ava stops waiting, its chat is left to him rather than stopped
+  paused: boolean;
 }
 
 // "Open Brave" stays offered this long after a task found the browser away
@@ -125,6 +127,7 @@ export class BrowserHands {
       ...this.commands.filter(entry => entry.id !== id || toggle(entry.command) !== toggle(command)),
       { id, command, at: this.now() },
     ].slice(-CANCELLED_MAX);
+    if (command !== 'show') item.paused = command === 'pause';
     // Shown at once, before the browser says so
     if (item.progress && command !== 'show')
       item.progress = { ...item.progress, status: command === 'pause' ? 'paused' : 'running' };
@@ -151,11 +154,13 @@ export class BrowserHands {
     }
     const id = `bt_${randomBytes(9).toString('base64url')}`;
     return new Promise(resolve => {
-      const end = (answer: string) => {
-        if (!this.waiting.delete(id)) return;
+      const end = (answer: string, byHim = false) => {
+        const item = this.waiting.get(id);
+        if (!item || !this.waiting.delete(id)) return;
         signal.removeEventListener('abort', stop);
-        // The browser stops its chat at the next pull, rather than going on after Ava told him it failed
-        this.cancelled = [...this.cancelled, { id, at: this.now() }].slice(-CANCELLED_MAX);
+        // The browser stops its chat at the next pull, rather than going on after Ava told him it failed. One he
+        // paused or took over stays his, paused in the browser, unless he stopped it himself
+        if (byHim || !item.paused) this.cancelled = [...this.cancelled, { id, at: this.now() }].slice(-CANCELLED_MAX);
         resolve({ ok: false, answer });
       };
       const stop = () => end('The browser task was stopped before it answered.');
@@ -163,8 +168,9 @@ export class BrowserHands {
         task: { id, task: text, conversation, at: this.now() },
         takenAt: 0,
         // His Stop: the model hears it was him, so it does not try again by itself
-        stop: () => end('He stopped this browser task himself. Do not start it again unless he asks.'),
+        stop: () => end('He stopped this browser task himself. Do not start it again unless he asks.', true),
         progress: null,
+        paused: false,
         resolve: result => {
           signal.removeEventListener('abort', stop);
           resolve(result);

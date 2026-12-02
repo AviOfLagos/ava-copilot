@@ -60,6 +60,8 @@ export function taskPrompt(task: string): string {
 
 export class BrowserHandsWorker {
   private pulling: Promise<void> | null = null;
+  // An older Ava Brain has no progress route: asked once, then left alone until the worker restarts
+  private progressUnknown = false;
   // Every change to the state goes through here, one at a time, so none is lost to another
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -139,7 +141,7 @@ export class BrowserHandsWorker {
   /** How the tasks still running here go, for the app's live card. Best effort: a miss is sent at the next pull. */
   private async sendProgress(): Promise<void> {
     const { describe, progress } = this.deps;
-    if (!describe || !progress) return;
+    if (!describe || !progress || this.progressUnknown) return;
     const running = Object.entries((await this.deps.getState()).tasks).filter(([, item]) => !item.answer);
     if (!running.length) return;
     const items: { id: string; progress: BrowserProgress }[] = [];
@@ -147,7 +149,11 @@ export class BrowserHandsWorker {
       const said = await describe(item.threadId).catch(() => null);
       if (said) items.push({ id, progress: said });
     }
-    if (items.length) await progress(items).catch(error => this.deps.warn('Browser progress not sent', error));
+    if (!items.length) return;
+    await progress(items).catch(error => {
+      if ((error as { kind?: string } | null)?.kind === 'not_found') this.progressUnknown = true;
+      else this.deps.warn('Browser progress not sent', error);
+    });
   }
 
   /** A chat changed status: a task's answer or error goes back to Ava Brain, and a wait for his click is said. */

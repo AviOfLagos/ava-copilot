@@ -94,7 +94,7 @@ export function assistantRoutes(deps: {
       path: CAPABILITY_ROUTES.browserProgress,
       name: 'capabilities.browserProgress',
       auth: 'api',
-      rate: 'desktop',
+      rate: 'browserLive',
       dedupe: false,
       // Up to 10 tasks, each with a small picture of its page
       maxBodyBytes: 1_400_000,
@@ -108,7 +108,7 @@ export function assistantRoutes(deps: {
       path: DESKTOP_BROWSER_ROUTES.live,
       name: 'desktop.browserLive',
       auth: 'desktop',
-      rate: 'desktop',
+      rate: 'browserLive',
       async handler({ body }) {
         const { conversation } = parse(desktopBrowserLiveRequestSchema, body);
         return json({
@@ -124,7 +124,7 @@ export function assistantRoutes(deps: {
       path: DESKTOP_BROWSER_ROUTES.command,
       name: 'desktop.browserCommand',
       auth: 'desktop',
-      rate: 'desktop',
+      rate: 'browserLive',
       async handler({ body }) {
         const request = parse(desktopBrowserCommandRequestSchema, body);
         return json({ ok: true, found: deps.browser.command(request.id, request.command) });

@@ -96,4 +96,27 @@ describe('the app’s live browser card', () => {
     tick(31 * 60_000);
     expect(hands.needed('c')).toBe(false);
   });
+
+  it('leaves a task he paused to him when Ava stops waiting, but stops it when he says Stop', async () => {
+    const { hands, registry } = setup();
+    hands.pull();
+    const turn = new AbortController();
+    const answer = registry.run('browser', { task: 'Book it' }, { signal: turn.signal, conversation: 'c' });
+    const [task] = hands.pull().tasks;
+    hands.command(task.id, 'pause');
+    turn.abort();
+    expect((await answer).ok).toBe(false);
+    expect(hands.pull().cancelled).toEqual([]);
+
+    const again = registry.run(
+      'browser',
+      { task: 'Book it' },
+      { signal: new AbortController().signal, conversation: 'c' },
+    );
+    const [second] = hands.pull().tasks;
+    hands.command(second.id, 'pause');
+    hands.command(second.id, 'stop');
+    await again;
+    expect(hands.pull().cancelled).toEqual([second.id]);
+  });
 });

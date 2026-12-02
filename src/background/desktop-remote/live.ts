@@ -19,7 +19,7 @@ export interface LiveDeps {
   currentTab: (threadId: string) => number | null;
   tab: (tabId: number) => Promise<{ title?: string; url?: string; active?: boolean; windowId?: number } | undefined>;
   // A JPEG data URL of the window's showing tab, small; null when it cannot be taken
-  capture: (windowId: number) => Promise<string | null>;
+  capture: (windowId: number, tabId: number) => Promise<string | null>;
   now: () => number;
 }
 
@@ -84,14 +84,17 @@ export class LiveDescriber {
       activity: oneLine(thread.activity || '', 200),
       steps,
       page,
-      thumb: page && tab?.active && tab.windowId !== undefined ? await this.thumb(threadId, tab.windowId) : null,
+      thumb:
+        page && tab?.active && tab.windowId !== undefined && tabId !== null
+          ? await this.thumb(threadId, tab.windowId, tabId)
+          : null,
     };
   }
 
-  private async thumb(threadId: string, windowId: number): Promise<string | null> {
+  private async thumb(threadId: string, windowId: number, tabId: number): Promise<string | null> {
     const last = this.shots.get(threadId);
     if (last && this.deps.now() - last.at < THUMB_EVERY_MS) return last.thumb;
-    const taken = await this.deps.capture(windowId).catch(() => null);
+    const taken = await this.deps.capture(windowId, tabId).catch(() => null);
     const thumb = taken && taken.length <= BROWSER_THUMB_MAX ? taken : null;
     this.shots.set(threadId, { at: this.deps.now(), thumb });
     // Only tasks still asked about are kept
@@ -101,8 +104,11 @@ export class LiveDescriber {
 }
 
 /** The showing tab of a window as a small JPEG data URL (Chrome APIs; the service worker has OffscreenCanvas). */
-export async function captureSmall(windowId: number): Promise<string | null> {
+export async function captureSmall(windowId: number, tabId: number): Promise<string | null> {
   const full = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 60 });
+  // He may have switched tabs since it was checked: a picture of any page but the task's is dropped
+  const [showing] = await chrome.tabs.query({ active: true, windowId });
+  if (showing?.id !== tabId) return null;
   const bitmap = await createImageBitmap(await (await fetch(full)).blob());
   const scale = Math.min(1, THUMB_WIDTH / bitmap.width);
   const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));

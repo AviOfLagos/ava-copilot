@@ -78,7 +78,7 @@ const live = new LiveDescriber({
   isPaused: id => services().threads.isPausedRun(id),
   currentTab: id => services().threads.currentTabOf(id),
   tab: id => chrome.tabs.get(id).catch(() => undefined),
-  capture: windowId => captureSmall(windowId),
+  capture: (windowId, tabId) => captureSmall(windowId, tabId),
   now: Date.now,
 });
 

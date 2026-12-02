@@ -13,7 +13,7 @@ export function statusLine(task: DesktopBrowserTask): string {
   if (!progress) return 'Handing it to your browser…';
   switch (progress.status) {
     case 'paused':
-      return 'Paused. Nothing happens until you press Go on.';
+      return 'Paused. Press Go on, or finish it yourself in Brave (after 5 minutes Ava stops waiting and leaves it to you).';
     case 'waiting':
       return 'Waiting for your click in the browser.';
     case 'retrying':

@@ -15,6 +15,9 @@ export function BrowserLive({ chatId, working }: { chatId: string; working: bool
   const [opening, setOpening] = useState<'idle' | 'opening' | 'opened'>('idle');
   const liveRef = useRef(live);
   liveRef.current = live;
+  // A reply for a chat he has since left is dropped
+  const chatRef = useRef(chatId);
+  chatRef.current = chatId;
 
   useEffect(() => {
     let stopped = false;
@@ -55,7 +58,7 @@ export function BrowserLive({ chatId, working }: { chatId: string; working: bool
         { conversation: chatId },
         desktopBrowserLiveReplySchema,
       );
-      setLive(reply);
+      if (chatRef.current === chatId) setLive(reply);
     } catch (failure) {
       setError((failure as Error).message);
     }

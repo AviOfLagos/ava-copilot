@@ -55,6 +55,14 @@ describe('the browser side of the app’s live card', () => {
     expect(test.command).toHaveBeenCalledWith('thread-1', 'pause');
   });
 
+  it('stops sending progress to an older Ava Brain that has no route for it', async () => {
+    const test = worker([{}]);
+    test.progress.mockRejectedValue(Object.assign(new Error('no route'), { kind: 'not_found' }));
+    await test.hands.poll();
+    await test.hands.poll();
+    expect(test.progress).toHaveBeenCalledTimes(1);
+  });
+
   it('applies no click to a task Ava Brain stopped, and says nothing once none runs', async () => {
     const test = worker([{}, { cancelled: [TASK.id], commands: [{ id: TASK.id, command: 'resume' }] }]);
     await test.hands.poll();
