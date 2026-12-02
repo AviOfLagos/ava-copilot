@@ -529,6 +529,12 @@ button:disabled {
 .note.listening {
   border-color: rgb(var(--primary-rgb) / 0.4);
 }
+.talk-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s);
+}
 .listen-ask p {
   margin: 0 0 var(--s);
 }

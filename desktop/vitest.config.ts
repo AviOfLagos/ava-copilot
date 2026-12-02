@@ -9,6 +9,7 @@ export default defineConfig({
       '@protocol': resolve(repo, 'src/shared/lib/protocol/companion.ts'),
       '@appearance': resolve(repo, 'src/storage/lib/settings/appearance.ts'),
       '@voice-text': resolve(repo, 'src/offscreen/tts-local/text.ts'),
+      '@voice-gate': resolve(repo, 'src/offscreen/vad.ts'),
       zod: resolve(import.meta.dirname, 'node_modules/zod'),
     },
   },
