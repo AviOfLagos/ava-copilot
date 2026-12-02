@@ -76,10 +76,15 @@ export class ListenModels {
    * click while it runs, or once it is there, changes nothing.
    */
   async download(id: ListenModelId): Promise<void> {
-    if (this.downloads.has(id) || (await this.isInstalled(id))) return;
+    if (this.downloads.has(id)) return;
     const component = this.catalog[id];
     const progress = { done: 0, total: downloadBytes(component) };
+    // Marked before anything is awaited, so a double click starts one download, not two writing the same folder
     this.downloads.set(id, progress);
+    if (await this.isInstalled(id)) {
+      this.downloads.delete(id);
+      return;
+    }
     this.errors.delete(id);
     void this.fetchAll(id, component, progress)
       .then(() => this.installed.set(id, true))

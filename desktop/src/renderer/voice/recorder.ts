@@ -6,6 +6,8 @@
 export const LISTEN_RATE = 16_000;
 // One thing said, not a dictation session: it stops by itself just before Ava Brain's minute
 export const LISTEN_MAX_MS = 59_000;
+// What Ava Brain takes at most: a late timer's extra second is cut, not the whole recording refused
+export const LISTEN_MAX_SAMPLES = 16_000 * 60;
 
 /** The channels averaged into one. */
 export function mixDown(channels: Float32Array[]): Float32Array {
@@ -35,6 +37,11 @@ export class MicRecorder {
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
   private timer: ReturnType<typeof setTimeout> | null = null;
+  // A start waiting on the microphone (macOS may be asking him): a second click starts nothing
+  private starting = false;
+  // Bumped by cancel: a start that finishes after it lets go of its microphone at once
+  private generation = 0;
+  private pendingStop: ((recording: Blob) => void) | null = null;
 
   constructor(private readonly onLimit: () => void) {}
 
@@ -43,11 +50,24 @@ export class MicRecorder {
   }
 
   /** Asks macOS for the microphone the first time (the window allows only that, only for this page). */
-  async start(): Promise<void> {
-    this.release();
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+  async start(): Promise<boolean> {
+    if (this.starting || this.recording) return false;
+    this.starting = true;
+    const generation = ++this.generation;
+    let stream: MediaStream;
+    try {
+      this.release();
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } finally {
+      this.starting = false;
+    }
+    if (generation !== this.generation) {
+      stream.getTracks().forEach(track => track.stop());
+      return false;
+    }
+    this.stream = stream;
     this.chunks = [];
     this.recorder = new MediaRecorder(this.stream);
     this.recorder.ondataavailable = event => {
@@ -55,6 +75,7 @@ export class MicRecorder {
     };
     this.recorder.start();
     this.timer = setTimeout(this.onLimit, LISTEN_MAX_MS);
+    return true;
   }
 
   /** What he said, once the recorder has handed over its last piece. */
@@ -65,8 +86,10 @@ export class MicRecorder {
       return Promise.resolve(new Blob([]));
     }
     return new Promise(resolve => {
+      this.pendingStop = resolve;
       recorder.onstop = () => {
         const blob = new Blob(this.chunks, { type: recorder.mimeType });
+        this.pendingStop = null;
         this.release();
         resolve(blob);
       };
@@ -76,6 +99,10 @@ export class MicRecorder {
 
   /** Drops the recording and lets go of the microphone (macOS's orange dot goes). */
   cancel(): void {
+    this.generation++;
+    // A stop already under way ends with nothing, so whoever waits on it is not left waiting
+    this.pendingStop?.(new Blob([]));
+    this.pendingStop = null;
     if (this.recorder && this.recorder.state !== 'inactive') {
       this.recorder.onstop = null;
       this.recorder.stop();

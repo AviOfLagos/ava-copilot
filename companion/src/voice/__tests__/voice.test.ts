@@ -137,3 +137,14 @@ describe('writing his words down', () => {
     expect(() => samplesFromBase64(Buffer.from([1, 2, 3]).toString('base64'))).toThrow(/not valid/);
   });
 });
+
+describe('a double click on Download', () => {
+  it('starts one download, not two writing the same folder', async () => {
+    const fetch = served(BODIES);
+    const models = fresh(fetch);
+    await Promise.all([models.download('moonshine-base'), models.download('moonshine-base')]);
+    await settle(models);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await models.isInstalled('moonshine-base')).toBe(true);
+  });
+});

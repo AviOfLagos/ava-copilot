@@ -2,7 +2,7 @@ import { DESKTOP_VOICE_ROUTES, desktopVoiceModelsReplySchema, listenModelFor } f
 import type { ListenModelId, ListenModelStatusWire } from '@protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callView } from '../views/ui';
-import { MicRecorder, samplesOf } from './recorder';
+import { LISTEN_MAX_SAMPLES, MicRecorder, samplesOf } from './recorder';
 
 /**
  * Listening in the chat (docs/desktop-voice.md, V2): a click starts the microphone, a second click (or Enter) stops
@@ -64,8 +64,8 @@ export function useVoiceIn(lang: string, onText: (text: string, send: boolean) =
   const start = useCallback(async () => {
     setError(null);
     try {
-      await recorder.current!.start();
-      setStatus('recording');
+      // A second click while macOS is still asking starts nothing
+      if (await recorder.current!.start()) setStatus('recording');
     } catch {
       setStatus('idle');
       setError('The microphone is off for Ava. Turn it on in System Settings › Privacy & Security › Microphone.');
@@ -77,7 +77,10 @@ export function useVoiceIn(lang: string, onText: (text: string, send: boolean) =
       if (!recorder.current?.recording) return;
       setStatus('writing');
       try {
-        const samples = await samplesOf(await recorder.current.stop());
+        const recording = await recorder.current.stop();
+        // Dropped (Escape) while it was stopping: nothing to write down
+        if (recording.size === 0) return setStatus('idle');
+        const samples = (await samplesOf(recording)).subarray(0, LISTEN_MAX_SAMPLES);
         // A click with nothing said: nothing to write down
         if (samples.length < 1600) return setStatus('idle');
         const reply = await window.ava.transcribe(id, lang, samples);
@@ -105,11 +108,13 @@ export function useVoiceIn(lang: string, onText: (text: string, send: boolean) =
     if (status === 'writing') return;
     if (!model?.installed) {
       setError(null);
+      // Ava Brain may have been starting when the window first asked: ask again
+      if (!listen.models || listen.error) void listen.reload();
       setStatus(current => (current === 'asking' ? 'idle' : 'asking'));
       return;
     }
     void start();
-  }, [status, model?.installed, finish, start]);
+  }, [status, model?.installed, finish, start, listen]);
 
   // Once the model he said yes to is here, the question goes; the microphone waits for his next click
   useEffect(() => {

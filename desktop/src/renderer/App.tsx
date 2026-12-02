@@ -643,7 +643,8 @@ export function App() {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
                   if (listening) void voiceIn.finish(true);
-                  else void send();
+                  // While his words are being written down, Enter waits for them
+                  else if (voiceIn.status !== 'writing') void send();
                 }
               }}
             />
