@@ -8,7 +8,14 @@ import './whatsapp.css';
 
 type Note = { tone: 'ok' | 'error'; text: string } | null;
 // A change that lets someone new reach Ava, waiting for his second click
-type Asking = { words: string; path: string; body: Record<string, unknown>; done?: string } | null;
+type Asking = {
+  words: string;
+  path: string;
+  body: Record<string, unknown>;
+  done?: string;
+  // Runs once the change is saved
+  saved?: () => void;
+} | null;
 
 /**
  * The rest of the extension's Settings › Connections › WhatsApp, on Ava Brain's own WhatsApp: his phone and number,
@@ -37,12 +44,12 @@ export function WhatsAppMore({ active }: { active: boolean }) {
       reload();
     }
   };
-  const ask = (words: string, path: string, body: Record<string, unknown>, done?: string) =>
-    setAsking({ words, path, body, done });
+  const ask = (words: string, path: string, body: Record<string, unknown>, done?: string, saved?: () => void) =>
+    setAsking({ words, path, body, done, saved });
   const confirm = () => {
     if (!asking) return;
     setAsking(null);
-    void call(asking.path, { ...asking.body, confirmed: true }, asking.done);
+    void call(asking.path, { ...asking.body, confirmed: true }, asking.done).then(ok => ok && asking.saved?.());
   };
 
   return (
@@ -81,7 +88,7 @@ const linked = (reply: DesktopWhatsAppReply) =>
 type Parts = {
   reply: DesktopWhatsAppReply;
   call: (path: string, body?: Record<string, unknown>, done?: string) => Promise<boolean>;
-  ask: (words: string, path: string, body: Record<string, unknown>, done?: string) => void;
+  ask: (words: string, path: string, body: Record<string, unknown>, done?: string, saved?: () => void) => void;
 };
 
 function Phone({ reply, call, ask }: Parts) {
@@ -95,11 +102,11 @@ function Phone({ reply, call, ask }: Parts) {
     const read = ownerNumber(shown);
     if ('problem' in read) return setProblem(read.problem);
     setProblem(null);
-    const done = () => setTyped(null);
+    // What he typed stays until it is saved: a refused or failed save keeps it for another try
+    const saved = () => setTyped(null);
     if (read.number && read.number !== status.ownerNumber) {
-      ask(CONFIRM_WORDS.owner, DESKTOP_WHATSAPP_ROUTES.owner, { number: read.number }, 'Saved.');
-      done();
-    } else void call(DESKTOP_WHATSAPP_ROUTES.owner, { number: read.number }, 'Saved.').then(done);
+      ask(CONFIRM_WORDS.owner, DESKTOP_WHATSAPP_ROUTES.owner, { number: read.number }, 'Saved.', saved);
+    } else void call(DESKTOP_WHATSAPP_ROUTES.owner, { number: read.number }, 'Saved.').then(ok => ok && saved());
   };
   return (
     <Section title={WA_WORDS.phoneTitle} hint={WA_WORDS.phoneHint}>

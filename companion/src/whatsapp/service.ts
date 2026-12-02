@@ -83,6 +83,8 @@ export const AWAY_AFTER_MS = 2 * 60_000;
 export const QUEUE_MAX = 50;
 // What the extension gets per pull
 const PULL_MAX = 20;
+// After a failed groups fetch, the next waits this long
+const GROUPS_RETRY_MS = 60_000;
 // A queued message older than this is dropped
 const QUEUE_TTL_MS = 7 * 24 * 60 * 60_000;
 const SEEN_MAX = 500;
@@ -1148,6 +1150,9 @@ export class WhatsAppService {
     );
   }
 
+  private groupsFetch: Promise<void> | null = null;
+  private groupsFailedAt = 0;
+
   private groupBook(): GroupBook {
     if (!this.groups) fail('unavailable', 'WhatsApp is still starting.');
     return this.groups;
@@ -1158,12 +1163,22 @@ export class WhatsAppService {
     const groups = this.groupBook();
     if (request.action === 'list') {
       const driver = this.driver;
-      if (driver?.groups && this.state === 'linked' && !groups.fresh()) {
-        try {
-          groups.sync(await driver.groups());
-        } catch (error) {
-          this.deps.log.warn('WhatsApp groups could not be listed', { error: (error as Error).name });
-        }
+      // One fetch at a time, and a failed one waits a minute: the app's settings page reads every few seconds, and
+      // asking WhatsApp for the groups that often risks Ava's number
+      const due = this.now() - this.groupsFailedAt >= GROUPS_RETRY_MS;
+      if (driver?.groups && this.state === 'linked' && !groups.fresh() && due) {
+        const fetchGroups = driver.groups.bind(driver);
+        this.groupsFetch ??= (async () => {
+          try {
+            groups.sync(await fetchGroups());
+          } catch (error) {
+            this.groupsFailedAt = this.now();
+            this.deps.log.warn('WhatsApp groups could not be listed', { error: (error as Error).name });
+          } finally {
+            this.groupsFetch = null;
+          }
+        })();
+        await this.groupsFetch;
       }
       return groups.list();
     }
