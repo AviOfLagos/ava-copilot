@@ -1,0 +1,34 @@
+/* Memory (docs/desktop-knowledge-memory.md); the list itself is work.css's, the add box knowledge.css's .work-ask */
+.memory-group h2 {
+  margin: 20px 0 6px;
+  font-size: 14px;
+}
+.memory-group > p {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.memory-waiting {
+  border-left: 3px solid rgb(var(--hold-rgb, 217 119 6));
+  padding-left: 9px;
+}
+.memory-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.memory-add .work-search {
+  flex: 1;
+  min-width: 240px;
+}
+.memory-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.memory-edit textarea {
+  width: 100%;
+  resize: vertical;
+}

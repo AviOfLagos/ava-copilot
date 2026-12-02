@@ -74,6 +74,7 @@ import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
+import { MemoryBook } from './memory/book';
 import { meetingRoutes } from './meetings/routes';
 import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
@@ -259,7 +260,19 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const approvals = new Approvals({ tell, now });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);
+  // What Ava remembers about him: one memory with the extension's (docs/desktop-knowledge-memory.md)
+  const settingsStore = new SettingsStore(avaStore.database);
+  const workspacesStore = new WorkspacesStore(avaStore.database);
+  const workspaceList = () =>
+    (workspacesStore.mirror()?.mirror.workspaces ?? []).map(workspace => ({ id: workspace.id, name: workspace.name }));
+  const memoryBook = new MemoryBook({
+    settings: settingsStore,
+    notes: avaStore,
+    workspaceNames: () => Object.fromEntries(workspaceList().map(workspace => [workspace.id, workspace.name])),
+    now,
+  });
   const assistant = new Assistant({
+    memory: memoryBook,
     store: avaStore,
     data: dataStore,
     keys,
@@ -305,7 +318,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
-  server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
+  server.add(...knowledgeRoutes({ data: dataStore, memory: memoryBook, workspaces: workspaceList, now }));
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
@@ -314,7 +327,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
-  server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));
+  server.add(...settingsRoutes({ store: settingsStore, now }));
   // Connections in the app (docs/desktop-port.md §3): the extension's connectors and choices, and what runs here
   server.add(
     ...connectionsRoutes({
@@ -329,7 +342,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
   server.add(...whatsappViewRoutes({ whatsapp }));
   // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
-  server.add(...workspacesRoutes({ store: new WorkspacesStore(avaStore.database), now }));
+  server.add(...workspacesRoutes({ store: workspacesStore, now }));
   // Workflows and Skills in the app (docs/desktop-port.md §3): the extension's, mirrored here on its paired tick
   server.add(
     ...workflowsViewRoutes({

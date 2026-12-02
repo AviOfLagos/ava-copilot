@@ -2765,6 +2765,7 @@ export const DESKTOP_KNOWLEDGE_ROUTES = {
   item: '/desktop/v1/knowledge/item',
   memory: '/desktop/v1/knowledge/memory',
   forget: '/desktop/v1/knowledge/forget',
+  save: '/desktop/v1/knowledge/memory/save',
 } as const;
 export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),
@@ -2799,17 +2800,36 @@ export const desktopKnowledgeItemReplySchema = z.object({
   item: desktopKnowledgeEntrySchema.extend({ text: z.string() }),
 });
 export type DesktopKnowledgeItem = z.infer<typeof desktopKnowledgeItemReplySchema>['item'];
+// What Ava remembers (docs/desktop-knowledge-memory.md): his facts from the shared `about-you` record, and notes kept
+// before the extension sent it (`note-<n>` ids). A proposed one waits for his OK and is not used until then.
+export const MEMORY_CATEGORIES = ['name', 'role', 'company', 'person', 'preference', 'goal', 'other'] as const;
 export const desktopMemoryNoteSchema = z.object({
-  id: z.number().int(),
+  id: z.string(),
   text: z.string(),
+  category: z.enum(MEMORY_CATEGORIES).nullable(),
+  workspaceId: z.string().nullable(),
+  status: z.enum(['active', 'proposed']),
   at: z.number(),
-  // Kept in a turn that had read outside words (pages, messages)
-  tainted: z.boolean(),
 });
 export type DesktopMemoryNote = z.infer<typeof desktopMemoryNoteSchema>;
-export const desktopMemoryReplySchema = z.object({ ok: z.literal(true), notes: z.array(desktopMemoryNoteSchema) });
+export const desktopMemoryReplySchema = z.object({
+  ok: z.literal(true),
+  // The extension sent its memory once: facts are shared with it
+  shared: z.boolean(),
+  notes: z.array(desktopMemoryNoteSchema),
+  // To label a fact and move it: his workspaces as the extension last sent them
+  workspaces: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 export type DesktopMemoryReply = z.infer<typeof desktopMemoryReplySchema>;
-export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.number().int().positive() });
+export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.string().min(1).max(120) });
+// Add (no id) or change one: words, category, workspace (null: everywhere), or his OK on a proposed one
+export const desktopMemorySaveRequestSchema = z.object({
+  id: z.string().min(1).max(120).optional(),
+  text: z.string().trim().min(1).max(280).optional(),
+  category: z.enum(MEMORY_CATEGORIES).optional(),
+  workspaceId: z.string().max(120).nullable().optional(),
+  keep: z.literal(true).optional(),
+});
 
 // ── Settings, one set for the extension and the app (docs/desktop-port.md §1, stage "settings") ──────────────────────
 // The extension's chrome.storage records on this list are mirrored in ava.db, one row each with the time it was last
