@@ -8,9 +8,12 @@ import type { Approvals } from './approvals';
 import type { Capabilities } from './capabilities/capability';
 import { DATA_SNIPPET_CHARS, TASK_STATUSES } from '../data/store';
 import type { DataItem, DataStore } from '../data/store';
+import { MEMORY_CATEGORIES } from '@protocol';
 import type { BrainDataKind } from '@protocol';
 import type { ConnectorsForAva } from '../connectors/hub';
 import type { AvaStore } from './store';
+import { MemoryBook } from '../memory/book';
+import { SettingsStore } from '../settings/store';
 
 /**
  * Ava's page-less tools in Ava Brain (docs/desktop-app.md §7.4), and one tool per capability. None of them sends,
@@ -32,6 +35,8 @@ export interface TurnState {
   readWeb: boolean;
   // This turn read private things: his notes or a capability's answer
   readPrivate: boolean;
+  // His memory is in the prompt (private, as his notes are)
+  knowsHim?: boolean;
   signal: AbortSignal;
   // When the turn ends: an ask expires by then
   deadline: number;
@@ -81,6 +86,8 @@ export function quoted(text: string): string {
 
 export function assistantTools(deps: {
   store: AvaStore;
+  // What Ava remembers about him, shared with the extension (tests may leave it out: one on the store)
+  memory?: MemoryBook;
   data?: DataStore;
   approvals?: Approvals;
   people?: PeopleOnWhatsApp;
@@ -93,7 +100,12 @@ export function assistantTools(deps: {
   // An agent's run, no one watching: nothing that deletes either (outside content could ask for it)
   unattended?: boolean;
 }): ToolSet {
-  const { store, turn } = deps;
+  const { turn } = deps;
+  // Made only when a memory tool runs (tests give stores without a database)
+  let made: MemoryBook | undefined;
+  const memory = () =>
+    deps.memory ??
+    (made ??= new MemoryBook({ settings: new SettingsStore(deps.store.database), notes: deps.store, now: deps.now }));
   const tools: ToolSet = {
     current_time: tool({
       description: 'The date and time now, on his Mac.',
@@ -109,27 +121,56 @@ export function assistantTools(deps: {
     }),
     remember: tool({
       description:
-        'Keeps a short note about him or his work for later conversations (a preference, a fact he told you).',
-      inputSchema: z.object({ note: z.string().trim().min(3).max(500) }),
-      execute: async ({ note }) => {
-        const kept = store.remember(note, deps.now(), turn.tainted);
-        return { kept: true, id: kept.id };
+        'Keeps one short fact about him or his work for later conversations, here and in his browser (a preference, a person, a fact he told you, ongoing work). Use it when he asks you to remember something, or tells you something durable about himself. Never keep keys, passwords or codes.',
+      inputSchema: z.object({
+        note: z.string().trim().min(3).max(280),
+        category: z.enum(MEMORY_CATEGORIES).optional(),
+      }),
+      execute: async ({ note, category }) => {
+        try {
+          const kept = memory().remember(note, {
+            tainted: turn.tainted,
+            category,
+            via: turn.conversation.startsWith('wa:') ? 'whatsapp' : 'ava-app',
+          });
+          if (kept.kept === 'note') return { kept: true, id: `note-${kept.note.id}` };
+          // After outside words it may not be his: it waits for his OK in the Memory page
+          return kept.fact.status === 'proposed'
+            ? { kept: true, id: kept.fact.id, waitsForHisOk: true }
+            : { kept: true, id: kept.fact.id };
+        } catch (error) {
+          return { kept: false, error: plainToolError(error) };
+        }
       },
     }),
     recall: tool({
-      description: 'Finds notes kept with remember. An empty query gives the newest notes.',
+      description:
+        'Finds what you remember about him (facts he told you or kept, shared with his browser). An empty query gives the newest.',
       inputSchema: z.object({ query: z.string().max(200).default('') }),
       execute: async ({ query }) => {
-        const notes = store.recall(query);
-        if (notes.length) turn.readPrivate = true;
-        if (notes.some(note => note.tainted)) turn.tainted = true;
-        return { notes: notes.map(note => ({ id: note.id, text: note.text })) };
+        const found = memory().recall(query);
+        if (found.length) turn.readPrivate = true;
+        // A proposed one may have come from outside words
+        if (found.some(item => item.status === 'proposed')) turn.tainted = true;
+        return {
+          memories: found.map(item =>
+            item.status === 'proposed'
+              ? { id: item.id, text: item.text, waitsForHisOk: true }
+              : { id: item.id, text: item.text },
+          ),
+        };
       },
     }),
     forget: tool({
-      description: 'Deletes a note he asked you to forget, by its id from recall.',
-      inputSchema: z.object({ id: z.number().int().positive() }),
-      execute: async ({ id }) => ({ forgotten: store.forget(id) }),
+      description: 'Forgets one thing he asked you to forget, by its id from recall.',
+      inputSchema: z.object({ id: z.union([z.string().min(1).max(120), z.number().int().positive()]) }),
+      execute: async ({ id }) => {
+        try {
+          return { forgotten: memory().forget(typeof id === 'number' ? `note-${id}` : id) };
+        } catch (error) {
+          return { forgotten: false, error: plainToolError(error) };
+        }
+      },
     }),
     read_web_page: tool({
       description:
@@ -137,7 +178,7 @@ export function assistantTools(deps: {
       inputSchema: z.object({ url: z.url().max(2000) }),
       execute: async ({ url }) => {
         const his = inHisWords(url, turn.userText);
-        if (turn.readPrivate && !his) {
+        if ((turn.readPrivate || (turn.knowsHim && turn.tainted)) && !his) {
           return {
             ok: false,
             error:
