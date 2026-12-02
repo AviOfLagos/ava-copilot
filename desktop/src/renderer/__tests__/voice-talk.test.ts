@@ -217,6 +217,13 @@ describe('talking with Ava', () => {
       expect(samples.length).toBeGreaterThanOrEqual(6 * FRAME);
     });
 
+    it('hears him over her though his voice dips between syllables (as it did with real audio)', () => {
+      const { loop, pauseSpeaking } = talking('wait');
+      herVoice(loop, 20);
+      [0.18, 0.07, 0.01, 0.14, 0.14].forEach(amp => loop.frame(loud(amp), true, HER));
+      expect(pauseSpeaking).toHaveBeenCalledTimes(1);
+    });
+
     it('lets her carry on when what cut in was nothing, or her own words', async () => {
       for (const heard of ['', 'First the standup, then the review.']) {
         const { loop, deps, pauseSpeaking, resumeSpeaking } = talking(heard);

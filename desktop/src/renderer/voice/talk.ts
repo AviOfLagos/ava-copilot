@@ -23,6 +23,8 @@ const READ_START_MS = 2000;
 // Over her voice, his must last this long before she is paused (her level known; a guess for the system voice)
 const BARGE_HOLD_MS = 300;
 const BLIND_HOLD_MS = 450;
+// ...within this much time (his syllables, with the dips between them)
+const BARGE_WINDOW_MS = 700;
 // Audio kept from just before he was heard over her, so his first word is not cut
 const PREROLL_MS = 400;
 // Her words this recent can come back through the microphone
@@ -48,8 +50,9 @@ export class TalkLoop {
   private phase: TalkPhase = 'off';
   private readonly gate = new SpeechGate({ sampleRate: TALK_RATE, hangoverMs: END_OF_TURN_MS });
   private readonly echo = new EchoGuard();
-  // Loud audio in a row while her voice is audible, toward the hold
-  private overHer = 0;
+  // The last moments while her voice was audible: which frames were above her echo. Speech dips between syllables,
+  // so he counts when enough of a short window was loud, not only an unbroken run
+  private overHer: { loud: boolean; size: number }[] = [];
   // The last frames while she was audible, for his first word
   private preroll: Float32Array[] = [];
   // Until then her echo may still be in the room
@@ -100,7 +103,7 @@ export class TalkLoop {
     const audible = playing || now < this.tailUntil;
     if (this.phase === 'hearing') return this.hear(samples, loudness);
     if (!audible) {
-      this.overHer = 0;
+      this.overHer = [];
       this.preroll = [];
       this.echo.push(0);
       const result = this.gate.push(samples);
@@ -113,17 +116,25 @@ export class TalkLoop {
     const known = herLevel !== null;
     const ref = this.echo.push(playing ? (herLevel ?? 0) : this.echo.reference);
     const bar = known ? this.echo.threshold(this.gate.threshold(false)) : Math.max(BLIND_LEVEL, this.gate.threshold());
-    if (loudness <= bar) {
-      this.overHer = 0;
-      if (known && ref > 0) this.echo.learn(loudness);
+    const loud = loudness > bar;
+    const someoneElse = this.overHer.some(frame => frame.loud);
+    this.overHer.push({ loud, size: samples.length });
+    let size = this.overHer.reduce((sum, frame) => sum + frame.size, 0);
+    while (this.overHer.length > 1 && size - this.overHer[0].size >= (BARGE_WINDOW_MS / 1000) * TALK_RATE) {
+      size -= this.overHer[0].size;
+      this.overHer.shift();
+    }
+    // Only her echo is learned from: nothing loud lately, so he is not talking
+    if (!loud) {
+      if (known && ref > 0 && !someoneElse) this.echo.learn(loudness);
       return;
     }
-    this.overHer += samples.length;
-    if (this.overHer < ((known ? BARGE_HOLD_MS : BLIND_HOLD_MS) / 1000) * TALK_RATE) return;
+    const loudSize = this.overHer.reduce((sum, frame) => sum + (frame.loud ? frame.size : 0), 0);
+    if (loudSize < ((known ? BARGE_HOLD_MS : BLIND_HOLD_MS) / 1000) * TALK_RATE) return;
     // Him, over her: she pauses until his words are known
     const lead = this.preroll;
     this.preroll = [];
-    this.overHer = 0;
+    this.overHer = [];
     this.gate.reset();
     this.gate.force();
     this.startHearing(lead, (BARGE_HOLD_MS / 1000) * TALK_RATE);
@@ -235,7 +246,7 @@ export class TalkLoop {
     this.heard = [];
     this.heardSize = 0;
     this.voiced = 0;
-    this.overHer = 0;
+    this.overHer = [];
     this.preroll = [];
     this.gate.reset();
   }
