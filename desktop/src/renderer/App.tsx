@@ -461,7 +461,9 @@ export function App() {
     // He moved on: what she was reading stops
     stopVoice();
     setChat(current => addSent(current, text, Date.now(), id));
-    const result = await window.ava.send(chatRef.current.chatId, text);
+    const result = await window.ava
+      .send(chatRef.current.chatId, text)
+      .catch(() => ({ ok: false as const, message: 'Ava Brain did not take it.' }));
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
   };
 
@@ -493,22 +495,26 @@ export function App() {
     stopSpeaking: stopVoice,
     speaking: voice.state.status !== 'idle',
     working: chat.working,
+    lastReply:
+      chat.lines.length && chat.lines[chat.lines.length - 1].role !== 'you'
+        ? chat.lines[chat.lines.length - 1].id
+        : undefined,
   });
   talkOn.current = talk.on;
   const { stop: stopTalk } = talk;
   useEffect(() => {
-    if (!talk.on) return;
+    if (!talk.on && !talk.starting) return;
     const quiet = (event: KeyboardEvent) => {
       if (event.key === 'Escape') stopTalk();
     };
     window.addEventListener('keydown', quiet);
     return () => window.removeEventListener('keydown', quiet);
-  }, [talk.on, stopTalk]);
+  }, [talk.on, talk.starting, stopTalk]);
   useEffect(() => {
     if (tab !== 'chat') stopTalk();
   }, [tab, stopTalk]);
   const talkClick = () => {
-    if (talk.on) return stopTalk();
+    if (talk.on || talk.starting) return stopTalk();
     // The speech model first: the same question, with its size, as the Talk button
     if (!voiceIn.model?.installed) return voiceIn.toggle();
     stopVoice();
@@ -714,7 +720,7 @@ export function App() {
               aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
               aria-pressed={listening}
               title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
-              disabled={voiceIn.status === 'writing' || talk.on}
+              disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
               onClick={micClick}>
               {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
             </button>
@@ -725,7 +731,7 @@ export function App() {
               title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
               disabled={listening || voiceIn.status === 'writing'}
               onClick={talkClick}>
-              {talk.on ? 'Stop' : 'Hands-free'}
+              {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
             </button>
             <button type="submit" className="primary" disabled={!draft.trim() || listening}>
               Send

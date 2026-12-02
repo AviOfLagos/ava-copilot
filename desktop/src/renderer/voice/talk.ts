@@ -66,10 +66,13 @@ export class TalkLoop {
     if (speaking) this.deps.stopSpeaking();
   }
 
-  /** 16 kHz samples from the microphone, as they come. */
-  frame(samples: Float32Array): void {
+  /**
+   * 16 kHz samples from the microphone, as they come. `playing`: Ava's voice is sounding now, from the speaker itself
+   * and not from the phase, so an answer read while the loop listens (one he typed, one that came late) cannot be
+   * heard as his words.
+   */
+  frame(samples: Float32Array, playing: boolean): void {
     if (this.phase === 'off' || this.phase === 'writing' || this.phase === 'waiting') return;
-    const playing = this.phase === 'speaking';
     const loudNow = level(samples) > this.gate.threshold(false);
     const result = this.gate.push(samples, { playing });
     if (this.phase === 'listening' || this.phase === 'speaking') {
@@ -99,9 +102,9 @@ export class TalkLoop {
     }, READ_START_MS);
   }
 
-  /** Ava started reading aloud. */
+  /** Ava started reading aloud: whatever answer it is, talking over her stops her, and her end is his turn. */
   speechStarted(): void {
-    if (this.phase === 'waiting') this.set('speaking');
+    if (this.phase === 'waiting' || this.phase === 'listening') this.set('speaking');
   }
 
   /** Ava finished (or was stopped): his turn again. */

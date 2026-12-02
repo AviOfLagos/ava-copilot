@@ -16,12 +16,17 @@ export function useTalk(opts: {
   speaking: boolean;
   // The chat is working on his message
   working: boolean;
+  // The newest line from Ava (an answer, a question, a note), undefined while his own line is the newest
+  lastReply: string | undefined;
 }) {
   const [phase, setPhase] = useState<TalkPhase>('off');
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
   const mic = useRef<LiveMic | null>(null);
+  // Bumped by stop: a microphone that opens after it (the permission prompt can take a while) is closed again
+  const opening = useRef(0);
+  const [starting, setStarting] = useState(false);
   const loop = useRef<TalkLoop | null>(null);
   if (!loop.current) {
     loop.current = new TalkLoop({
@@ -40,20 +45,29 @@ export function useTalk(opts: {
   }
 
   const stop = useCallback(() => {
+    opening.current++;
+    setStarting(false);
     loop.current?.stop();
     mic.current?.stop();
     mic.current = null;
   }, []);
 
   const start = useCallback(async () => {
+    if (mic.current || loop.current?.current !== 'off') return;
+    const ticket = ++opening.current;
     setError(null);
+    setStarting(true);
     const live = new LiveMic();
     try {
-      await live.start(samples => loop.current?.frame(samples));
+      await live.start(samples => loop.current?.frame(samples, latest.current.speaking));
     } catch {
+      if (ticket !== opening.current) return;
+      setStarting(false);
       setError('The microphone is off for Ava. Turn it on in System Settings › Privacy & Security › Microphone.');
       return;
     }
+    if (ticket !== opening.current) return live.stop();
+    setStarting(false);
     mic.current = live;
     loop.current?.start();
   }, []);
@@ -68,9 +82,13 @@ export function useTalk(opts: {
     if (wasWorking.current && !opts.working) loop.current?.answered();
     wasWorking.current = opts.working;
   }, [opts.working]);
+  // A question, a note or an error ends the turn too, not only an answer: he can reply by voice
+  useEffect(() => {
+    if (opts.lastReply) loop.current?.answered();
+  }, [opts.lastReply]);
   useEffect(() => stop, [stop]);
 
-  return { phase, on: phase !== 'off', error, start, stop, dismissError: () => setError(null) };
+  return { phase, on: phase !== 'off', starting, error, start, stop, dismissError: () => setError(null) };
 }
 
 export type Talk = ReturnType<typeof useTalk>;

@@ -25,7 +25,8 @@ function setup(transcribed: string | Error = 'hello ava') {
   return { loop, deps, phases, timers };
 }
 
-const feed = (loop: TalkLoop, frames: Float32Array[]) => frames.forEach(frame => loop.frame(frame));
+const feed = (loop: TalkLoop, frames: Float32Array[], playing = false) =>
+  frames.forEach(frame => loop.frame(frame, playing));
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 // He says something for about a second, then is quiet for over a second
 const utterance = () => [
@@ -66,6 +67,7 @@ describe('talking with Ava', () => {
         Array(10)
           .fill(0)
           .map(() => loud(0.03)),
+        true,
       );
       expect(deps.stopSpeaking).not.toHaveBeenCalled();
       expect(loop.current).toBe('speaking');
@@ -74,6 +76,7 @@ describe('talking with Ava', () => {
         Array(5)
           .fill(0)
           .map(() => loud(0.3)),
+        true,
       );
       expect(deps.stopSpeaking).toHaveBeenCalledTimes(1);
       expect(loop.current).toBe('hearing');
@@ -129,5 +132,22 @@ describe('talking with Ava', () => {
     loop.stop();
     expect(deps.stopSpeaking).toHaveBeenCalledTimes(1);
     expect(loop.current).toBe('off');
+  });
+
+  it('does not take her voice for his when an answer is read while it listens (one he typed, one that came late)', () => {
+    const { loop, deps } = setup();
+    loop.start();
+    loop.speechStarted();
+    expect(loop.current).toBe('speaking');
+    feed(
+      loop,
+      Array(20)
+        .fill(0)
+        .map(() => loud(0.03)),
+      true,
+    );
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    loop.speechEnded();
+    expect(loop.current).toBe('listening');
   });
 });
