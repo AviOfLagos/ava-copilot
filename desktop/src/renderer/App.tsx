@@ -28,6 +28,8 @@ import { Settings } from './Settings';
 import { readsAloud } from './voice/speakable';
 import { megabytes, MODEL_NAMES, useVoiceIn } from './voice/useVoiceIn';
 import type { VoiceIn } from './voice/useVoiceIn';
+import { TALK_LINES, useTalk } from './voice/useTalk';
+import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Startup } from './Startup';
@@ -165,6 +167,29 @@ function LookMenu({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/** Above the chat box while he talks with Ava (V3): where the turn is, and Stop. */
+function TalkNote({ talk }: { talk: Talk }) {
+  if (talk.error) {
+    return (
+      <div className="note note-error" role="alert">
+        {talk.error}{' '}
+        <button type="button" className="ghost" onClick={talk.dismissError}>
+          OK
+        </button>
+      </div>
+    );
+  }
+  if (talk.phase === 'off') return null;
+  return (
+    <div className="note listening talk-note" role="status">
+      <span>{TALK_LINES[talk.phase]}</span>
+      <button type="button" className="ghost" onClick={talk.stop}>
+        Stop
+      </button>
     </div>
   );
 }
@@ -396,6 +421,8 @@ export function App() {
   // Whether the words in the box, and the last message sent, came from his voice (V2)
   const spokenDraft = useRef(false);
   const lastSendSpoken = useRef(false);
+  // Talking with Ava (V3): every answer is read aloud while it is on, whatever "Read answers aloud" says
+  const talkOn = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   // Answers already in the chat when it opened, or in a chat switched to, are not read
@@ -412,7 +439,7 @@ export function App() {
     if (!newest || newest.key === heard.current || !voiceReady) return;
     heard.current = newest.key;
     // "When I used voice": only an answer to a message he spoke
-    if (readsAloud(readAloud, lastSendSpoken.current)) speakVoice(newest.key, newest.line.text);
+    if (talkOn.current || readsAloud(readAloud, lastSendSpoken.current)) speakVoice(newest.key, newest.line.text);
   }, [chat, readAloud, speakVoice, voiceReady]);
   // Escape quiets her (while the drawer is open, Escape closes the drawer only)
   useEffect(() => {
@@ -434,7 +461,9 @@ export function App() {
     // He moved on: what she was reading stops
     stopVoice();
     setChat(current => addSent(current, text, Date.now(), id));
-    const result = await window.ava.send(chatRef.current.chatId, text);
+    const result = await window.ava
+      .send(chatRef.current.chatId, text)
+      .catch(() => ({ ok: false as const, message: 'Ava Brain did not take it.' }));
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
   };
 
@@ -459,6 +488,38 @@ export function App() {
     window.addEventListener('keydown', quiet);
     return () => window.removeEventListener('keydown', quiet);
   }, [listening, cancelListening]);
+  // Talking with Ava (V3): hands-free until Stop, Escape or leaving the chat
+  const talk = useTalk({
+    lang: voice.lang,
+    send: words => void send(words, true),
+    stopSpeaking: stopVoice,
+    speaking: voice.state.status !== 'idle',
+    working: chat.working,
+    lastReply:
+      chat.lines.length && chat.lines[chat.lines.length - 1].role !== 'you'
+        ? chat.lines[chat.lines.length - 1].id
+        : undefined,
+  });
+  talkOn.current = talk.on;
+  const { stop: stopTalk } = talk;
+  useEffect(() => {
+    if (!talk.on && !talk.starting) return;
+    const quiet = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') stopTalk();
+    };
+    window.addEventListener('keydown', quiet);
+    return () => window.removeEventListener('keydown', quiet);
+  }, [talk.on, talk.starting, stopTalk]);
+  useEffect(() => {
+    if (tab !== 'chat') stopTalk();
+  }, [tab, stopTalk]);
+  const talkClick = () => {
+    if (talk.on || talk.starting) return stopTalk();
+    // The speech model first: the same question, with its size, as the Talk button
+    if (!voiceIn.model?.installed) return voiceIn.toggle();
+    stopVoice();
+    void talk.start();
+  };
   const micClick = () => {
     // Talking stops her reading
     stopVoice();
@@ -628,6 +689,7 @@ export function App() {
           {browserClosed ? (
             <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
           ) : null}
+          <TalkNote talk={talk} />
           <ListenNotes voiceIn={voiceIn} />
           <form
             onSubmit={event => {
@@ -658,9 +720,18 @@ export function App() {
               aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
               aria-pressed={listening}
               title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
-              disabled={voiceIn.status === 'writing'}
+              disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
               onClick={micClick}>
               {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
+            </button>
+            <button
+              type="button"
+              className={`mic${talk.on ? ' mic-on' : ''}`}
+              aria-pressed={talk.on}
+              title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
+              disabled={listening || voiceIn.status === 'writing'}
+              onClick={talkClick}>
+              {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
             </button>
             <button type="submit" className="primary" disabled={!draft.trim() || listening}>
               Send

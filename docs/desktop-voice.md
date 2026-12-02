@@ -59,21 +59,31 @@ the plan for giving the app its own voice. It works with Chrome closed, and it d
 
 ## V3: talking with Ava (voice to voice)
 
-- A "Talk" button next to the mic. It listens continuously and finds the end of each thing he says with the
-  extension's speech gate (`src/offscreen/vad.ts`). Each utterance is written down (V2), sent, answered, and spoken
-  (V1), then it listens again.
-- Talking over Ava stops her. The gate asks for a louder, held voice while she speaks, so her own echo does not count.
-- "Stop" or Escape ends it. Leaving the chat page pauses it.
+- A **Hands-free** button next to Talk. One click and it carries on: it listens, finds the end of what he said (a
+  one-second pause), writes it down on this Mac (V2), sends it, reads Ava's answer aloud (V1, whatever "Read answers
+  aloud" says), and listens again. A strip above the box says where the turn is (listening, hearing you, writing it
+  down, thinking, speaking) and has **Stop**.
+- The end of each turn is found by the extension's speech gate (`src/offscreen/vad.ts`, shared through the
+  `@voice-gate` alias, unchanged). The loop is plain code, `desktop/src/renderer/voice/talk.ts` (`TalkLoop`), tested
+  with synthetic audio and checked with a real spoken clip; `useTalk.ts` gives it the microphone (`LiveMic`, 16 kHz
+  frames from a ScriptProcessor, since an AudioWorklet module is not served under the window's CSP), the chat and the
+  voice.
+- Talking over Ava stops her. While she speaks the gate wants a louder voice (0.05) held for 450 ms, so her own voice
+  from the Mac's speakers does not count: the Mac voices are not echo-cancelled the way a call is. With headphones
+  there is no echo at all.
+- A cough or a knock is not a turn: under 300 ms of loud audio is dropped. Nothing he says while Ava thinks is taken.
+  An answer that is not read (an error) gives the turn back after two seconds.
+- **Stop**, **Escape**, or leaving the chat ends it, and the microphone is let go (macOS's orange dot goes).
 - Anything said that would send, post, buy or delete still waits for his click, exactly as typed. Spoken words can
   come from a speaker in the room.
 - Later, optionally: Gemini Live, the extension's live voice, for faster talk. It bills per second on his key, so it is
-  his choice and off by default.
+  his choice and off by default. Not built.
 
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.
 2. V2: the model store and transcription in Ava Brain, the Talk button, and Settings › Voice › Voice input.
-3. V3 on top of V1 and V2.
+3. V3: the Hands-free loop on top of V1 and V2, nothing new to install.
 
 Each is its own PR: a review subagent, green CI, merge, install, then a check on the installed app.
 

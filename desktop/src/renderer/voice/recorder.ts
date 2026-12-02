@@ -119,3 +119,42 @@ export class MicRecorder {
     this.chunks = [];
   }
 }
+
+/**
+ * The microphone as a stream of 16 kHz frames, for talking with Ava (V3). Nothing is kept here: each frame goes to the
+ * speech gate, and only what he says is sent on to be written down.
+ */
+export class LiveMic {
+  private stream: MediaStream | null = null;
+  private context: AudioContext | null = null;
+  private processor: ScriptProcessorNode | null = null;
+
+  async start(onFrame: (samples: Float32Array) => void): Promise<void> {
+    this.stop();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    this.stream = stream;
+    // The context resamples the microphone to what the speech model reads
+    const context = new AudioContext({ sampleRate: LISTEN_RATE });
+    const source = context.createMediaStreamSource(stream);
+    // An AudioWorklet would need a module the window's CSP does not serve from file://; this node is enough here
+    const processor = context.createScriptProcessor(2048, 1, 1);
+    processor.onaudioprocess = event => onFrame(new Float32Array(event.inputBuffer.getChannelData(0)));
+    source.connect(processor);
+    // Chromium only runs the node when it is connected; it writes nothing, so nothing is heard
+    processor.connect(context.destination);
+    this.context = context;
+    this.processor = processor;
+  }
+
+  stop(): void {
+    if (this.processor) this.processor.onaudioprocess = null;
+    this.processor?.disconnect();
+    this.processor = null;
+    void this.context?.close().catch(() => undefined);
+    this.context = null;
+    this.stream?.getTracks().forEach(track => track.stop());
+    this.stream = null;
+  }
+}
