@@ -131,6 +131,12 @@ export function clearFix(state: ChatState): ChatState {
   };
 }
 
+/** The newest answer's line, to read a new one aloud as it arrives (and not the ones already there). */
+export function lastAnswerId(state: ChatState): string | null {
+  for (let i = state.lines.length - 1; i >= 0; i--) if (state.lines[i].role === 'ava') return state.lines[i].id;
+  return null;
+}
+
 /** His newest words, to ask again once the setting is fixed. */
 export function lastSent(state: ChatState): string | null {
   for (let i = state.lines.length - 1; i >= 0; i--) {

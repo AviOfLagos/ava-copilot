@@ -10,6 +10,7 @@ import {
   applyReplies,
   clearFix,
   emptyChat,
+  lastAnswerId,
   lastSent,
   markFailed,
   newChatId,
@@ -23,6 +24,9 @@ import { Keys } from './Keys';
 import { Ready } from './Ready';
 import { back, moved } from './history';
 import { Settings } from './Settings';
+import { readsAloud } from './voice/speakable';
+import { useVoiceOut } from './voice/useVoiceOut';
+import type { VoiceOut } from './voice/useVoiceOut';
 import { Updates } from './Updates';
 import { Icon, keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { listSettingsSections, listViews } from './views/registry';
@@ -64,12 +68,48 @@ function loadChat(): ChatState {
   }
 }
 
-function Line({ line }: { line: ChatLine }) {
+function Line({ line, voice }: { line: ChatLine; voice: VoiceOut }) {
   if (line.role === 'note') return <div className={`note note-${line.tone}`}>{line.text}</div>;
+  const reading = line.role === 'ava' && voice.state.lineId === line.id;
   return (
     <div className={`bubble bubble-${line.role}`}>
       <div className="bubble-text">{line.text}</div>
       {line.role === 'you' && line.failed ? <div className="bubble-failed">Not sent: {line.failed}</div> : null}
+      {line.role === 'ava' ? (
+        <button
+          type="button"
+          className="ghost bubble-read"
+          aria-label={reading ? 'Stop reading this answer' : 'Read this answer aloud'}
+          onClick={() => (reading ? voice.stop() : voice.speak(line.id, line.text))}>
+          {reading ? 'Stop' : 'Read aloud'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
+function Player({ voice }: { voice: VoiceOut }) {
+  const { state } = voice;
+  if (state.status === 'idle') return null;
+  return (
+    <div className="player" role="group" aria-label="Ava is speaking">
+      <span className="muted">{`Speaking · ${state.index + 1} of ${state.total}`}</span>
+      {state.status === 'paused' ? (
+        <button type="button" className="ghost" onClick={voice.resume}>
+          Resume
+        </button>
+      ) : (
+        <button type="button" className="ghost" onClick={voice.pause}>
+          Pause
+        </button>
+      )}
+      <button type="button" className="ghost" onClick={voice.skip}>
+        Skip
+      </button>
+      <button type="button" className="ghost" onClick={voice.stop}>
+        Stop
+      </button>
     </div>
   );
 }
@@ -290,11 +330,35 @@ export function App() {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [chat.chatId, chat.lines]);
 
+  // Ava's voice (docs/desktop-voice.md, V1): read aloud on request, or as answers arrive when he set Always
+  const voice = useVoiceOut();
+  const { stop: stopVoice, speak: speakVoice, readAloud } = voice;
+  // Answers already in the chat when it opened are not read
+  const heard = useRef<string | null>(lastAnswerId(chat));
+  useEffect(() => {
+    const newest = lastAnswerId(chat);
+    if (!newest || newest === heard.current) return;
+    heard.current = newest;
+    const line = chat.lines.find(item => item.id === newest);
+    if (line && readsAloud(readAloud, false)) speakVoice(line.id, line.text);
+  }, [chat, readAloud, speakVoice]);
+  // Escape quiets her
+  useEffect(() => {
+    if (voice.state.status === 'idle') return;
+    const quiet = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') stopVoice();
+    };
+    window.addEventListener('keydown', quiet);
+    return () => window.removeEventListener('keydown', quiet);
+  }, [voice.state.status, stopVoice]);
+
   const send = async (words?: string) => {
     const text = (words ?? draft).trim();
     if (!text) return;
     const id = `m${Date.now()}`;
     if (words === undefined) setDraft('');
+    // He moved on: what she was reading stops
+    stopVoice();
     setChat(current => addSent(current, text, Date.now(), id));
     const result = await window.ava.send(chatRef.current.chatId, text);
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
@@ -427,7 +491,7 @@ export function App() {
               ) : null}
             </div>
           ) : (
-            chat.lines.map(line => <Line key={line.id} line={line} />)
+            chat.lines.map(line => <Line key={line.id} line={line} voice={voice} />)
           )}
           {formWanted && !showModelForm ? (
             <p className="muted chat-fix">
@@ -453,6 +517,7 @@ export function App() {
         </main>
 
         <footer className="composer" hidden={tab !== 'chat' || firstRun}>
+          <Player voice={voice} />
           {browserClosed ? (
             <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
           ) : null}
