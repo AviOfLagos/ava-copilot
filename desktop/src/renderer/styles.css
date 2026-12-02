@@ -183,6 +183,12 @@ body {
 .icon-svg {
   flex: none;
 }
+/* A button with an icon: the icon beside its words (zero specificity, so a layout's own rule wins) */
+:where(button:has(> .icon-svg)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 
 /* The page beside the rail: its own quiet header, then the view */
 .pane {
@@ -925,6 +931,8 @@ button.link {
 }
 .ready .ready-mark {
   width: 1.2em;
+  display: inline-flex;
+  justify-content: center;
   text-align: center;
   color: var(--color-muted-foreground);
 }

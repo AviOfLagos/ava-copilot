@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import {
   DESKTOP_KNOWLEDGE_ROUTES,
   desktopKnowledgeItemReplySchema,
@@ -13,6 +14,7 @@ import '../inbox/work.css';
 import './knowledge.css';
 import { ago, freshness } from '../inbox/work-text';
 import { askWords, kindLabel, kindsOf, safeUrl } from './knowledge-text';
+import { Icon } from '../../icons';
 
 type Tab = 'ask' | 'saved' | 'remembered';
 const okReply = z.object({ ok: z.literal(true) });
@@ -186,7 +188,8 @@ function ItemDetail({ id, onBack }: { id: string; onBack: () => void }) {
   return (
     <article className="work-detail">
       <button type="button" className="ghost" onClick={onBack}>
-        ← Back
+        <Icon icon={ArrowLeft} size={14} />
+        Back
       </button>
       <Status loaded={loaded}>
         {({ item }) => {

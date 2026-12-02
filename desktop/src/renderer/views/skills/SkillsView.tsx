@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import { DESKTOP_SKILLS_ROUTES, desktopSkillsReplySchema, hasHiddenCharacters } from '@protocol';
 import type { DesktopSkillsReply, MirrorSkill, SkillsChange } from '@protocol';
 import { useState } from 'react';
@@ -20,6 +21,7 @@ import {
   SOURCE_WORDS,
   waitingFor,
 } from './skills-text';
+import { Icon } from '../../icons';
 
 const okSchema = z.object({ ok: z.literal(true) }).passthrough();
 type Note = { tone: 'ok' | 'error'; text: string } | null;
@@ -195,7 +197,8 @@ function SkillDetail({
   return (
     <article className="work-detail flow-detail">
       <button type="button" className="ghost" onClick={onBack}>
-        ← Back
+        <Icon icon={ArrowLeft} size={14} />
+        Back
       </button>
       <h1>{skill.name}</h1>
       <p className="muted">
