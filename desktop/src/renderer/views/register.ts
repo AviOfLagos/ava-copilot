@@ -5,6 +5,7 @@ import './inbox/register';
 import './tasks/register';
 import './people/register';
 import './knowledge/register';
+import './memory/register';
 import './help/register';
 import './workspaces/register';
 import './products/register';

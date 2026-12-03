@@ -19,6 +19,7 @@ import {
 import type { AboutYouState, PersonalitiesState } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
+import { takeMemory } from '@src/shared/lib/protocol/companion';
 import type { SettingsRecordName } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
 import { whatsappRemoteSettingsStore } from '../whatsapp-remote/state';
@@ -117,6 +118,14 @@ const read = async (name: SettingsRecordName): Promise<Value> => ({ ...((await S
 export const settingsSync = new SettingsSync({
   read,
   write: async (name, value) => STORES[name].take(await read(name), value),
+  // In the store's own queue, so a fact Ava keeps in the browser at the same moment is not lost
+  takeMemory: (incoming, newer, baseline, now) =>
+    aboutYouStore.change(state => {
+      const merged = normalizeAboutYou(
+        takeMemory(state as unknown as Value, incoming, newer, baseline, now) as Partial<AboutYouState>,
+      );
+      return { state: merged, result: { ...(merged as unknown as Value) } };
+    }),
   sync: request => companionClient.settingsSync(request),
   getState: async () => ({ ...DEFAULT_SETTINGS_SYNC_STATE, ...(await stateStorage.get()) }),
   setState: state => stateStorage.set(state),

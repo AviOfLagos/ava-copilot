@@ -61,12 +61,15 @@ import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
 import { BrowserHands } from './assistant/capabilities/browser';
 import { Capabilities } from './assistant/capabilities/capability';
-import { Assistant, plainTurnError } from './assistant/loop';
+import { Assistant, plainTurnError, turnErrorFix } from './assistant/loop';
 import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
 import { assistantRoutes } from './assistant/routes';
 import { AgentStore } from './agents/store';
 import { AgentRunner } from './agents/runner';
+import { JobRunner } from './jobs/runner';
+import { jobRoutes } from './jobs/routes';
+import { JobStore, jobIdOf } from './jobs/store';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -74,6 +77,7 @@ import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
+import { MemoryBook } from './memory/book';
 import { meetingRoutes } from './meetings/routes';
 import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
@@ -232,7 +236,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     else if (/^ag:/.test(conversation)) await whatsapp.sendToOwner(text).catch(() => undefined);
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
+  // Set below, once the loop exists: a job's browser task waiting for his click is said on the job
+  let jobRunner: JobRunner | null = null;
   const browserHands = new BrowserHands(now, (conversation, what) => {
+    const jobId = jobIdOf(conversation);
+    if (jobId) {
+      jobRunner?.waiting(jobId, what);
+      return;
+    }
     // The window frames it itself; on WhatsApp it is said in full
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
     else
@@ -259,7 +270,19 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const approvals = new Approvals({ tell, now });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);
+  // What Ava remembers about him: one memory with the extension's (docs/desktop-knowledge-memory.md)
+  const settingsStore = new SettingsStore(avaStore.database);
+  const workspacesStore = new WorkspacesStore(avaStore.database);
+  const workspaceList = () =>
+    (workspacesStore.mirror()?.mirror.workspaces ?? []).map(workspace => ({ id: workspace.id, name: workspace.name }));
+  const memoryBook = new MemoryBook({
+    settings: settingsStore,
+    notes: avaStore,
+    workspaceNames: () => Object.fromEntries(workspaceList().map(workspace => [workspace.id, workspace.name])),
+    now,
+  });
   const assistant = new Assistant({
+    memory: memoryBook,
     store: avaStore,
     data: dataStore,
     keys,
@@ -294,6 +317,28 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     now,
   });
   server.add(...agentRoutes({ runner: agentRunner }));
+  // Tasks Ava does on her own (docs/desktop-tasks-browser.md, part 2)
+  const jobStore = new JobStore(avaStore.database);
+  jobRunner = new JobRunner({
+    store: jobStore,
+    assistant,
+    browserNeeded: conversation => browserHands.needed(conversation),
+    plainError: plainTurnError,
+    needsFix: error => turnErrorFix(error) === 'model',
+    // A job he gave on WhatsApp is answered there; the app shows its own notifications
+    tell: (job, _event, text) => {
+      if (job.origin === 'whatsapp') void whatsapp.sendToOwner(text.slice(0, 1500)).catch(() => undefined);
+    },
+    log: log.child({ part: 'jobs' }),
+    now,
+  });
+  const jobs = jobRunner;
+  assistant.setJobs({
+    create: input => jobs.create(input),
+    list: () => jobStore.list(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  server.add(...jobRoutes({ runner: jobs, store: jobStore }));
   server.add(...dataRoutes({ store: dataStore, now }));
   // Models in the app (docs/desktop-port.md §3): the extension's picture, his changes, Ava's model here
   server.add(
@@ -305,7 +350,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
-  server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
+  server.add(...knowledgeRoutes({ data: dataStore, memory: memoryBook, workspaces: workspaceList, now }));
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
@@ -314,7 +359,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
-  server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));
+  server.add(...settingsRoutes({ store: settingsStore, now }));
   // Connections in the app (docs/desktop-port.md §3): the extension's connectors and choices, and what runs here
   server.add(
     ...connectionsRoutes({
@@ -329,7 +374,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
   server.add(...whatsappViewRoutes({ whatsapp }));
   // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
-  server.add(...workspacesRoutes({ store: new WorkspacesStore(avaStore.database), now }));
+  server.add(...workspacesRoutes({ store: workspacesStore, now }));
   // Workflows and Skills in the app (docs/desktop-port.md §3): the extension's, mirrored here on its paired tick
   server.add(
     ...workflowsViewRoutes({
@@ -392,6 +437,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       const port = await server.listen();
       await workflows.start();
       agentRunner.start();
+      jobs.start();
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -414,6 +460,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await server.close();
       // After the server: no sync or click can start a run on a closed database
       await agentRunner.stop();
+      await jobs.stop();
       avaStore.close();
     },
   };
