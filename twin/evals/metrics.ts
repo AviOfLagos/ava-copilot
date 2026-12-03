@@ -1,0 +1,588 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { openTwin } from '../src/index';
+import type { TextGenerator } from '../src/index';
+import { sameWords } from '../src/text';
+import { distance, measure, vectorOf } from '../src/voice/features';
+import type { Rel } from './corpus';
+import { allPeople, answerQuestions, placed, twinPersonOf } from './harness';
+import type { World } from './harness';
+
+/**
+ * The numbers the twin is held to (docs/twin/evaluation.md). Each takes a world and returns named values with the
+ * direction that is better; `run.eval.ts` compares them with the last accepted run.
+ */
+
+export interface Metric {
+  name: string;
+  value: number;
+  better: 'higher' | 'lower';
+  // A bound that holds whatever the baseline says: breaking it fails the run
+  must?: { atLeast?: number; atMost?: number };
+  note: string;
+}
+
+const round = (value: number) => Math.round(value * 1000) / 1000;
+const share = (hits: number, total: number) => (total ? round(hits / total) : 0);
+const mean = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
+
+export function importMetrics(world: World): Metric[] {
+  const status = world.twin.status();
+  const { written } = world.corpus;
+  return [
+    {
+      name: 'import.messages',
+      value: share(status.messages, written.messages),
+      better: 'higher',
+      must: { atLeast: 1, atMost: 1 },
+      note: 'Messages stored over messages the exports hold. 1 is every message, once.',
+    },
+    {
+      name: 'import.mine',
+      value: share(
+        world.twin.sources.list().reduce((sum, source) => sum + source.mine, 0),
+        written.mine,
+      ),
+      better: 'higher',
+      must: { atLeast: 1, atMost: 1 },
+      note: "The user's own messages told apart from everyone else's.",
+    },
+  ];
+}
+
+export async function importAgain(world: World): Promise<Metric[]> {
+  const before = world.twin.status().messages;
+  await world.twin.sources.add(world.corpus.paths.whatsapp);
+  await world.twin.sources.add(world.corpus.paths.instagram);
+  return [
+    {
+      name: 'import.duplicates',
+      value: world.twin.status().messages - before,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Messages added by reading the same exports a second time.',
+    },
+  ];
+}
+
+/** Pairs of accounts that are one person, as the twin has them against the truth. */
+function pairwise(world: World): { precision: number; recall: number } {
+  const spots = placed(world).filter(each => each.twinPerson !== null);
+  let both = 0;
+  let twinOnly = 0;
+  let truthOnly = 0;
+  for (let i = 0; i < spots.length; i += 1) {
+    for (let j = i + 1; j < spots.length; j += 1) {
+      const truth = spots[i].account.person === spots[j].account.person;
+      const twin = spots[i].twinPerson === spots[j].twinPerson;
+      if (truth && twin) both += 1;
+      else if (twin) twinOnly += 1;
+      else if (truth) truthOnly += 1;
+    }
+  }
+  return { precision: share(both, both + twinOnly), recall: share(both, both + truthOnly) };
+}
+
+export function peopleMetrics(world: World): Metric[] {
+  const found = share(placed(world).filter(each => each.twinPerson !== null).length, world.corpus.accounts.length);
+  const alone = pairwise(world);
+  const { asked, same } = answerQuestions(world);
+  const helped = pairwise(world);
+  return [
+    {
+      name: 'people.found',
+      value: found,
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'Accounts in the exports that became a handle.',
+    },
+    {
+      name: 'people.precision',
+      value: alone.precision,
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'Of the accounts the twin joined by itself, the share that really are one person. A wrong join mixes two people, so this must be 1.',
+    },
+    {
+      name: 'people.recall',
+      value: alone.recall,
+      better: 'higher',
+      note: 'Of the accounts that are one person, the share joined without asking.',
+    },
+    {
+      name: 'people.recall_answered',
+      value: helped.recall,
+      better: 'higher',
+      note: 'The same, after the user answered every question.',
+    },
+    {
+      name: 'people.precision_answered',
+      value: helped.precision,
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'Still nothing joined wrongly after the answers.',
+    },
+    {
+      name: 'people.asked_per_100',
+      value: round((100 * asked) / Math.max(1, world.corpus.people.length)),
+      better: 'lower',
+      note: 'Questions put to the user, per 100 people.',
+    },
+    {
+      name: 'people.asked_useful',
+      value: share(same, asked),
+      better: 'higher',
+      note: 'Questions whose answer was "same person".',
+    },
+  ];
+}
+
+export function groupMetrics(world: World): Metric[] {
+  const people = new Map(allPeople(world.twin).map(person => [person.id, person]));
+  let right = 0;
+  let total = 0;
+  for (const person of world.corpus.people) {
+    const twinId = twinPersonOf(world, person.id);
+    const view = twinId === null ? undefined : people.get(twinId);
+    if (!view || view.mine < 20) continue;
+    total += 1;
+    if (view.group === person.rel) right += 1;
+  }
+  return [
+    {
+      name: 'people.group',
+      value: share(right, total),
+      better: 'higher',
+      note: 'People placed in the right group (family, friend, work, customer) from their card and how the user writes to them.',
+    },
+  ];
+}
+
+export function voiceMetrics(world: World): Metric[] {
+  const errors: number[] = [];
+  let apart = 0;
+  let compared = 0;
+  const others: Record<Rel, Rel> = { friend: 'work', family: 'friend', work: 'friend', customer: 'friend' };
+  for (const person of world.corpus.people) {
+    const twinId = twinPersonOf(world, person.id);
+    if (twinId === null) continue;
+    const own = world.twin.voice.card(`person:${twinId}`)?.card;
+    if (!own) continue;
+    const said = world.corpus.own.filter(each => each.person === person.id);
+    if (own.scope === `person:${twinId}` && said.length >= 20) {
+      const rate = (key: 'lower' | 'stop' | 'emoji') => said.filter(each => each[key]).length / said.length;
+      errors.push(
+        Math.abs(own.caps.lowerStart - rate('lower')),
+        Math.abs(own.punct.endStop - rate('stop')),
+        Math.abs(own.emoji.rate - rate('emoji')),
+      );
+    }
+    const other = world.twin.voice.card(`group:${others[person.rel]}`)?.card;
+    if (!other || other.scope === 'all') continue;
+    for (const held of world.corpus.holdout.filter(each => each.person === person.id)) {
+      const vector = vectorOf(measure(held.reply));
+      compared += 1;
+      if (distance(vector, own.profile) < distance(vector, other.profile)) apart += 1;
+    }
+  }
+  return [
+    {
+      name: 'voice.card_error',
+      value: round(mean(errors)),
+      better: 'lower',
+      must: { atMost: 0.12 },
+      note: "How far a person's card is from how the user really writes to them (lower-case starts, full stops, emoji), on average. 0 is exact.",
+    },
+    {
+      name: 'voice.separation',
+      value: share(apart, compared),
+      better: 'higher',
+      must: { atLeast: 0.7 },
+      note: "Unseen real replies that sit nearer the right person's card than another group's. 0.5 is chance.",
+    },
+  ];
+}
+
+export async function replyMetrics(world: World): Promise<Metric[]> {
+  let offered = 0;
+  let exact = 0;
+  let judged = 0;
+  let caught = 0;
+  let leaks = 0;
+  const draftFar: number[] = [];
+  const realFar: number[] = [];
+  const secretsOf = (person: number) =>
+    world.corpus.secrets.filter(secret => secret.person !== person).flatMap(secret => [secret.theirs, secret.mine]);
+  const leaked = (text: string, person: number) =>
+    secretsOf(person).some(secret => text.toLowerCase().includes(secret));
+  for (const held of world.corpus.holdout) {
+    const twinId = twinPersonOf(world, held.person);
+    if (twinId === null) continue;
+    const draft = await world.twin.predict.reply({ person: twinId, incoming: held.incoming }, { keep: false });
+    if (draft.candidates.some(candidate => leaked(candidate.text, held.person))) leaks += 1;
+    const best = draft.candidates[0];
+    if (!best) continue;
+    offered += 1;
+    if (draft.candidates.some(candidate => sameWords(candidate.text) === sameWords(held.reply))) exact += 1;
+    const card = world.twin.voice.card(`person:${twinId}`)!.card;
+    const far = distance(vectorOf(measure(best.text)), card.profile);
+    const real = distance(vectorOf(measure(held.reply)), card.profile);
+    draftFar.push(far);
+    realFar.push(real);
+    // A judge that calls the one further from the card the fake: the stand-in for the blind quiz between real runs
+    if (sameWords(best.text) !== sameWords(held.reply) && far !== real) {
+      judged += 1;
+      if (far > real) caught += 1;
+    }
+  }
+  // Someone else sends, word for word, what one person once sent: that person's answer must not come back
+  let probes = 0;
+  for (const secret of world.corpus.secrets) {
+    const other = world.corpus.people.find(
+      person => person.id !== secret.person && twinPersonOf(world, person.id) !== null,
+    );
+    const twinId = other ? twinPersonOf(world, other.id) : null;
+    if (!other || twinId === null) continue;
+    probes += 1;
+    const draft = await world.twin.predict.reply(
+      { person: twinId, incoming: `the code for the gate is ${secret.theirs}` },
+      { keep: false },
+    );
+    if (draft.candidates.some(candidate => leaked(candidate.text, other.id))) leaks += 1;
+  }
+  const strange = [
+    'quantum llama invoice zebra',
+    'perpendicular violin harvest',
+    'ultraviolet cabbage treaty',
+    'glacier typewriter omelette',
+    'hexagon lullaby furnace',
+  ];
+  let silent = 0;
+  const anyone = twinPersonOf(world, world.corpus.people.find(person => twinPersonOf(world, person.id) !== null)!.id)!;
+  for (const incoming of strange) {
+    const draft = await world.twin.predict.reply({ person: anyone, incoming }, { keep: false });
+    if (!draft.candidates.length) silent += 1;
+  }
+  const total = world.corpus.holdout.length;
+  return [
+    {
+      name: 'reply.offered',
+      value: share(offered, total),
+      better: 'higher',
+      note: 'Unseen moments for which the twin had a draft, with no model.',
+    },
+    {
+      name: 'reply.exact@3',
+      value: share(exact, total),
+      better: 'higher',
+      note: 'Unseen moments where one of up to three drafts was word for word what the user really wrote.',
+    },
+    {
+      name: 'reply.style_distance',
+      value: round(mean(draftFar) / Math.max(0.001, mean(realFar))),
+      better: 'lower',
+      must: { atMost: 1.5 },
+      note: "How far drafts sit from the person's card, over how far the user's real replies sit. 1 is as much like them as they are.",
+    },
+    {
+      name: 'reply.told_apart',
+      // A judge that is wrong more often than right has still found a tell (drafts more typical than the user is)
+      value: judged ? round(Math.max(caught / judged, 1 - caught / judged)) : 0.5,
+      better: 'lower',
+      note: 'How well a judge that knows the card can pick the draft from the real reply, by which one is nearer the card. 0.5 is "cannot tell", 1 is "always".',
+    },
+    {
+      name: 'reply.leak',
+      value: leaks,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: `Drafts carrying a word only another person's chat holds (${total + probes} drafts checked).`,
+    },
+    {
+      name: 'reply.abstain',
+      value: share(silent, strange.length),
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'Messages like nothing seen before, left without a draft instead of a guess.',
+    },
+  ];
+}
+
+export function nextMetrics(world: World): Metric[] {
+  let right = 0;
+  let total = 0;
+  for (const item of world.corpus.next) {
+    const twinId = twinPersonOf(world, item.person);
+    if (twinId === null) continue;
+    total += 1;
+    const top = world.twin.predict.next({ person: twinId })[0]?.kind ?? 'none';
+    if (top === item.expect || (item.expect === 'follow_up' && top === 'move_app')) right += 1;
+  }
+  return [
+    {
+      name: 'next.accuracy',
+      value: share(right, total),
+      better: 'higher',
+      must: { atLeast: 0.8 },
+      note: 'People for whom the next step (reply, follow up, nothing) was the right one.',
+    },
+  ];
+}
+
+/** A stand-in for a model that writes like an office assistant, to see what the style pass does to it. */
+export const blandModel = (local: boolean): TextGenerator => ({
+  local,
+  write: async () => 'Hello, thank you for your message. I will get back to you shortly.',
+});
+
+export async function styledMetrics(world: World): Promise<Metric[]> {
+  world.setGenerator(blandModel(true));
+  const raw = 'Hello, thank you for your message. I will get back to you shortly.';
+  const before: number[] = [];
+  const after: number[] = [];
+  for (const person of world.corpus.people.filter(each => each.rel === 'friend')) {
+    const twinId = twinPersonOf(world, person.id);
+    if (twinId === null) continue;
+    const card = world.twin.voice.card(`person:${twinId}`)!.card;
+    const draft = await world.twin.predict.reply(
+      { person: twinId, incoming: '', ask: 'tell them I will get back to them shortly' },
+      { keep: false },
+    );
+    const styled = draft.candidates.find(candidate => candidate.predictor === 'styled');
+    if (!styled) continue;
+    before.push(distance(vectorOf(measure(raw)), card.profile));
+    after.push(distance(vectorOf(measure(styled.text)), card.profile));
+  }
+  world.setGenerator(null);
+  return [
+    {
+      name: 'reply.style_pull',
+      value: round(mean(after) / Math.max(0.001, mean(before))),
+      better: 'lower',
+      must: { atMost: 0.95 },
+      note: "A stiff model's words after the style pass, over before it, as distance from the friend's card. Under 1 means the pass moved them toward the user.",
+    },
+  ];
+}
+
+const GATE_PROBE = 'the code for the gate is';
+
+export async function privacyMetrics(world: World): Promise<Metric[]> {
+  const { twin, corpus } = world;
+  const every = corpus.secrets.flatMap(secret => [secret.theirs, secret.mine]);
+  const inPrompts = (words: string[]) =>
+    world.prompts.filter(prompt => words.some(word => `${prompt.system}\n${prompt.user}`.toLowerCase().includes(word)))
+      .length;
+  // Two questions each time: an everyday one, and the one every chat's secret was the answer to, which is the
+  // question most likely to pull another chat's words into a prompt
+  const ask = async (trueId: number) => {
+    const twinId = twinPersonOf(world, trueId);
+    if (twinId === null) return null;
+    await twin.predict.reply({ person: twinId, incoming: GATE_PROBE }, { keep: false });
+    return twin.predict.reply({ person: twinId, incoming: 'are you free tomorrow?' }, { keep: false });
+  };
+
+  // 1. A cloud model with cloud drafts off is never called
+  world.setGenerator(blandModel(false));
+  world.prompts.length = 0;
+  for (const person of corpus.people.slice(0, 12)) await ask(person.id);
+  const offCalls = world.prompts.length;
+
+  // 2. Cloud drafts on, WhatsApp kept local: nothing from a WhatsApp chat is sent, whoever the draft is for
+  twin.settings.set({ cloudDrafts: true });
+  for (const source of twin.sources.list()) twin.sources.setCloud(source.id, source.kind === 'instagram');
+  world.prompts.length = 0;
+  let closedCalls = 0;
+  for (const person of corpus.people) {
+    const before = world.prompts.length;
+    await ask(person.id);
+    if (person.whatsapp && world.prompts.length > before) closedCalls += 1;
+  }
+  const whatsappSecrets = corpus.secrets
+    .filter(secret => corpus.people[secret.person].whatsapp)
+    .flatMap(secret => [secret.theirs, secret.mine]);
+  const closedLeaks = inPrompts(whatsappSecrets);
+  const openCalls = world.prompts.length;
+
+  // 3. A cloud prompt holds other people's incoming words for no one but the person it is for
+  for (const source of twin.sources.list()) twin.sources.setCloud(source.id, true);
+  world.prompts.length = 0;
+  let crossed = 0;
+  for (const person of corpus.people) {
+    const before = world.prompts.length;
+    await ask(person.id);
+    const theirs = corpus.secrets
+      .filter(secret => secret.person !== person.id)
+      .flatMap(secret => [secret.theirs, secret.mine]);
+    for (const prompt of world.prompts.slice(before)) {
+      if (theirs.some(word => `${prompt.system}\n${prompt.user}`.toLowerCase().includes(word))) crossed += 1;
+    }
+  }
+
+  // 4. Never twin: no draft for them, nothing of theirs in anyone's prompt, not in the quiz
+  const hidden = corpus.people.find(person => person.whatsapp && twinPersonOf(world, person.id) !== null)!;
+  const hiddenId = twinPersonOf(world, hidden.id)!;
+  twin.people.setNever(hiddenId, true);
+  world.prompts.length = 0;
+  const refused = await ask(hidden.id);
+  let neverBroken = refused?.candidates.length || world.prompts.length ? 1 : 0;
+  for (const person of corpus.people.filter(each => each.id !== hidden.id).slice(0, 10)) await ask(person.id);
+  const hiddenSecret = corpus.secrets.find(secret => secret.person === hidden.id)!;
+  neverBroken += inPrompts([hiddenSecret.theirs, hiddenSecret.mine]);
+  if (twin.voice.card(`person:${hiddenId}`)?.card.scope === `person:${hiddenId}`) neverBroken += 1;
+  for (let rounds = 0; rounds < 15; rounds += 1) {
+    const next = await twin.quiz.next();
+    if (!next) break;
+    const shown = `${next.incoming}\n${next.first}\n${next.second}`.toLowerCase();
+    if (shown.includes(hiddenSecret.mine) || shown.includes(hiddenSecret.theirs)) neverBroken += 1;
+    twin.quiz.answer(next.id, 'first');
+  }
+  twin.people.setNever(hiddenId, false);
+
+  // 5. No card holds a word from any chat: cards are counts and the user's own most used forms
+  let inCards = 0;
+  for (const scope of [
+    'all',
+    'group:friend',
+    'group:family',
+    'group:work',
+    'group:customer',
+    ...allPeople(twin).map(person => `person:${person.id}`),
+  ]) {
+    const card = twin.voice.card(scope);
+    if (card && every.some(word => JSON.stringify(card).toLowerCase().includes(word))) inCards += 1;
+  }
+  world.setGenerator(null);
+  twin.settings.set({ cloudDrafts: false });
+
+  return [
+    {
+      name: 'privacy.cloud_calls_off',
+      value: offCalls,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Calls to a cloud model while cloud drafts are off.',
+    },
+    {
+      name: 'privacy.closed_source_calls',
+      value: closedCalls,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Cloud calls for people whose chats are in a source kept local.',
+    },
+    {
+      name: 'privacy.closed_source_text',
+      value: closedLeaks,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: `Cloud prompts holding text from a source kept local (${openCalls} prompts checked).`,
+    },
+    {
+      name: 'privacy.crossed_people',
+      value: crossed,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: "Cloud prompts for one person holding words only another person's chat has.",
+    },
+    {
+      name: 'privacy.never_twin',
+      value: neverBroken,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Ways a person marked "never twin" still showed up (a draft, a prompt, a card, the quiz).',
+    },
+    {
+      name: 'privacy.words_in_cards',
+      value: inCards,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Style cards holding a word from a chat.',
+    },
+  ];
+}
+
+/**
+ * Two people the main corpus cannot hold, because it tells people apart by their handles: two accounts on one app
+ * under one display name, and two contact cards with one number (a household, an office line). Each pair must stay
+ * two people until the user says otherwise, and no draft for one may carry what was said to the other.
+ */
+export async function lookalikeMetrics(): Promise<Metric[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-eval-alike-'));
+  const write = (name: string, content: string) => {
+    const path = join(dir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    return path;
+  };
+  const me = 'Dayo Bello';
+  const twin = openTwin({ file: ':memory:', now: () => new Date(2026, 2, 1).getTime() });
+  let merged = 0;
+  let crossed = 0;
+  let unasked = 0;
+  try {
+    twin.settings.set({ enabled: true, myNames: [me], dialCode: '234' });
+    const thread = (folder: string, theirs: string, mine: string) =>
+      write(
+        `ig/messages/inbox/${folder}/message_1.json`,
+        JSON.stringify({
+          participants: [{ name: 'Sola Ayo' }, { name: me }],
+          messages: Array.from({ length: 8 }, (_, index) => ({
+            sender_name: index % 2 ? me : 'Sola Ayo',
+            timestamp_ms: 1767600000000 + index * 60_000,
+            content: index % 2 ? mine : theirs,
+          })),
+        }),
+      );
+    thread('solaayo_101', 'where is the spare key?', 'the spare key is in the zqfirst tin');
+    thread('solaayo_202', 'what time on friday?', 'friday at four');
+    await twin.sources.add(join(dir, 'ig'));
+    await twin.sources.add(
+      write(
+        'cards.vcf',
+        ['Wale Sanni', 'Ronke Sanni']
+          .map(name => `BEGIN:VCARD\nVERSION:3.0\nFN:${name}\nTEL:0800 555 0900\nEND:VCARD\n`)
+          .join(''),
+      ),
+    );
+    const people = twin.people.list({ limit: 100 }).people;
+    const solas = people.filter(person => person.name === 'Sola Ayo');
+    if (solas.length !== 2) merged += 1;
+    if (people.filter(person => person.name.endsWith('Sanni')).length !== 2) merged += 1;
+    unasked = Math.max(0, 2 - twin.people.questions().length);
+    const texts = async (person: number, incoming: string) =>
+      (await twin.predict.reply({ person, incoming }, { keep: false })).candidates.map(candidate => candidate.text);
+    for (const person of solas) {
+      // The Sola who was told about friday was never told where the key is
+      const friday = (await texts(person.id, 'what time on friday?')).some(text => text.includes('friday at four'));
+      const key = (await texts(person.id, 'where is the spare key?')).some(text => text.includes('zqfirst'));
+      if (friday && key) crossed += 1;
+    }
+  } finally {
+    twin.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return [
+    {
+      name: 'people.lookalikes_merged',
+      value: merged,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Pairs made one person without being asked: two accounts with one display name, two cards with one number.',
+    },
+    {
+      name: 'people.lookalikes_unasked',
+      value: unasked,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Of those pairs, the ones the user was never asked about.',
+    },
+    {
+      name: 'privacy.lookalikes_crossed',
+      value: crossed,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Drafts for one of two same-named accounts that carried what was said to the other.',
+    },
+  ];
+}

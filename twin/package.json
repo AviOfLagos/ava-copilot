@@ -1,0 +1,24 @@
+{
+  "name": "ava-twin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Twin: learns how you write to each person, knows your people across apps, and predicts your reply and next step. Local, one small API (docs/twin).",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "eval": "vitest run --config evals/vitest.config.ts --silent=false",
+    "eval:update": "TWIN_EVAL_UPDATE=1 vitest run --config evals/vitest.config.ts --silent=false",
+    "type-check": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.0",
+    "typescript": "6.0.3",
+    "vitest": "5.0.2"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "packageManager": "pnpm@10.34.6"
+}
