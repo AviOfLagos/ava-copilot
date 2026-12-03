@@ -2825,7 +2825,37 @@ export const DESKTOP_KNOWLEDGE_ROUTES = {
   memory: '/desktop/v1/knowledge/memory',
   forget: '/desktop/v1/knowledge/forget',
   save: '/desktop/v1/knowledge/memory/save',
+  sources: '/desktop/v1/knowledge/sources',
+  addSource: '/desktop/v1/knowledge/sources/add',
+  removeSource: '/desktop/v1/knowledge/sources/remove',
+  rereadSource: '/desktop/v1/knowledge/sources/reread',
 } as const;
+// What he added to his knowledge in the app (docs/desktop-knowledge-memory.md): a file, a folder (watched) or a link
+export const knowledgeSourceViewSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['file', 'folder', 'link']),
+  // The real path, or the address
+  target: z.string(),
+  // ~/Documents/Ava: always there, cannot be removed
+  builtin: z.boolean(),
+  state: z.enum(['reading', 'kept', 'failed', 'missing']),
+  // Why it failed, or what was left out ("2 files could not be read")
+  detail: z.string(),
+  files: z.number().int(),
+  items: z.number().int(),
+  addedAt: z.number(),
+  readAt: z.number().nullable(),
+});
+export type KnowledgeSourceView = z.infer<typeof knowledgeSourceViewSchema>;
+export const knowledgeSourcesReplySchema = z.object({
+  ok: z.literal(true),
+  sources: z.array(knowledgeSourceViewSchema),
+});
+export const knowledgeAddSourceRequestSchema = z.object({
+  kind: z.enum(['file', 'folder', 'link']),
+  target: z.string().trim().min(1).max(2000),
+});
+export const knowledgeSourceRequestSchema = z.object({ id: z.string().min(1).max(120) });
 export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),
   // A kind of item: 'note', 'meeting', 'thread', 'page'…; none: all
@@ -2836,6 +2866,8 @@ export const desktopKnowledgeEntrySchema = z.object({
   title: z.string(),
   from: z.string().nullable(),
   url: z.string().nullable(),
+  // A file he added in the app: where it is on his Mac
+  path: z.string().nullable().default(null),
   date: z.string().nullable(),
   snippet: z.string(),
   updatedAt: z.number(),
@@ -2912,11 +2944,40 @@ export const SETTINGS_RECORDS = [
   'voice-identity',
   // Memory › About you
   'about-you',
+  // Meetings: notes, the morning brief, Inbox's quiet hours, screen recordings (docs/desktop-parity.md)
+  'meeting-settings',
+  'brief-settings',
+  'inbox-settings',
+  'recording-settings',
+  // Connections › WhatsApp: what Ava messages him about first, her quiet hours, voice replies
+  'whatsapp-remote-settings',
+  // General › Rounds and check-ins: only whether they run (the day's runs and offers stay in the browser)
+  'rounds',
 ] as const;
 export type SettingsRecordName = (typeof SETTINGS_RECORDS)[number];
+/**
+ * Records an Ava Brain from before 2026-12-03 does not know. It refuses a whole sync that carries one, so the extension
+ * sends the others alone to such a Brain (src/background/desktop-remote/settings-sync.ts); a newer Brain skips names it
+ * does not know instead (companion/src/settings/routes.ts).
+ */
+export const SETTINGS_RECORDS_ADDED_LATER: readonly SettingsRecordName[] = [
+  'meeting-settings',
+  'brief-settings',
+  'inbox-settings',
+  'recording-settings',
+  'whatsapp-remote-settings',
+  'rounds',
+];
 // Fields that are one browser's running state, not a setting: never sent, and dropped if they arrive
 export const SETTINGS_RECORD_LOCAL_FIELDS: Partial<Record<SettingsRecordName, readonly string[]>> = {
   'tts-settings': ['lastSpokenMessageId'],
+  // Shown once in this browser; a test's address
+  'meeting-settings': ['consentShown', 'liveEndpoint'],
+  // Which day's brief this browser made, and its chat
+  'brief-settings': ['lastDay', 'lastThreadId'],
+  'recording-settings': ['driveNudged'],
+  // The day's rounds, findings and check-in offers are this browser's running state
+  rounds: ['day', 'ran', 'findings', 'checkins'],
 };
 // About you with 150 facts and their history is the largest; personalities' instructions are next
 export const SETTINGS_RECORD_BYTES = 400_000;
@@ -2955,8 +3016,20 @@ export const settingsSyncRequestSchema = z.object({
 });
 export type SettingsSyncRequest = z.infer<typeof settingsSyncRequestSchema>;
 export const settingsSyncReplySchema = z.object({
-  // Records written in Ava Brain after `since`, and the kept one for each sent record that was older
-  records: z.array(settingsRecordSchema),
+  // Records written in Ava Brain after `since`, and the kept one for each sent record that was older. A record this
+  // extension does not know (from a newer one in another profile) is skipped, not a reason to refuse the reply.
+  records: z.preprocess(
+    records =>
+      Array.isArray(records)
+        ? records.filter(
+            record =>
+              !record ||
+              typeof record !== 'object' ||
+              (SETTINGS_RECORDS as readonly unknown[]).includes((record as { name?: unknown }).name),
+          )
+        : records,
+    z.array(settingsRecordSchema),
+  ),
   cursor: z.number().int().min(0),
 });
 export type SettingsSyncReply = z.infer<typeof settingsSyncReplySchema>;
@@ -3112,8 +3185,60 @@ export function windowChangeProblem(name: SettingsRecordName, changes: Record<st
       }
     }
   }
+  const fields = WINDOW_FIELDS[name];
+  if (fields) {
+    for (const [key, value] of Object.entries(changes)) {
+      const check = fields[key];
+      if (!check) return `${key} is changed in Ava Copilot’s Settings in Chrome.`;
+      const problem = check(value);
+      if (problem) return `${key} ${problem}`;
+    }
+  }
   return null;
 }
+type FieldCheck = (value: unknown) => string | null;
+const onOff: FieldCheck = value => (typeof value === 'boolean' ? null : 'must be on or off.');
+const whole =
+  (min: number, max: number): FieldCheck =>
+  value =>
+    typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+      ? null
+      : `must be a whole number from ${min} to ${max}.`;
+const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clockTime: FieldCheck = value => (typeof value === 'string' && HH_MM.test(value) ? null : 'must be a time.');
+const clockOrNone: FieldCheck = value => (value === null ? null : clockTime(value));
+const WHATSAPP_NOTICES = ['approval', 'meeting', 'brief', 'routine', 'tasks'];
+/**
+ * The fields of the records added later that the window may change, each with its check. Any other field (the Inbox's
+ * tab watchers, the wake word, the live model, the recorder's timings) is changed in Chrome only; live captions can be
+ * turned off here but not on, since they send audio out and cost money.
+ */
+const WINDOW_FIELDS: Partial<Record<SettingsRecordName, Record<string, FieldCheck>>> = {
+  'meeting-settings': {
+    autoNotes: onOff,
+    includeMic: onOff,
+    keepAudio: onOff,
+    liveCaptions: value => (value === false ? null : 'is turned on in Ava Copilot’s Settings in Chrome.'),
+    summaryEverySeconds: whole(30, 1800),
+  },
+  'brief-settings': { enabled: onOff, hour: whole(0, 23), minute: whole(0, 59) },
+  'inbox-settings': { speakUp: onOff, quietHoursStart: clockOrNone, quietHoursEnd: clockOrNone },
+  'recording-settings': { maxMinutes: whole(1, 60) },
+  'whatsapp-remote-settings': {
+    notify: value =>
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.entries(value).every(([kind, on]) => WHATSAPP_NOTICES.includes(kind) && typeof on === 'boolean')
+        ? null
+        : 'must be on or off for each kind of message.',
+    quietStart: clockTime,
+    quietEnd: clockTime,
+    voiceReplies: onOff,
+    voiceForText: onOff,
+  },
+  rounds: { enabled: onOff },
+};
 // [min, max] of General's numbers, as the extension's Settings offers them; a cap of 0 (none) only in Chrome
 const GENERAL_NUMBER_BOUNDS: Record<string, [number, number]> = {
   maxSteps: [1, 50],

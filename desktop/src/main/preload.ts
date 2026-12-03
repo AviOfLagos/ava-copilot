@@ -33,6 +33,7 @@ const bridge: AvaBridge = {
   setStartup: on => ipcRenderer.invoke(IPC.setStartup, on),
   transcribe: (id, language, samples) => ipcRenderer.invoke(IPC.transcribe, id, language, samples),
   openBrowser: () => ipcRenderer.invoke(IPC.openBrowser),
+  choosePaths: kind => ipcRenderer.invoke(IPC.choosePaths, kind),
   speak: (text, voice, lang, rate) => ipcRenderer.invoke(IPC.speak, text, voice, lang, rate),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);

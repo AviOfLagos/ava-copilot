@@ -9,6 +9,7 @@ import type { ListenModelId } from '@protocol';
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -386,6 +387,17 @@ function registerIpc(): void {
     if (typeof on !== 'boolean') return startup.view(await startup.wanted());
     log('startup set', { on });
     return startup.set(on);
+  });
+  ipcMain.handle(IPC.choosePaths, async (event, kind: unknown) => {
+    const folder = kind === 'folder';
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: folder ? 'Add a folder to Ava’s knowledge' : 'Add files to Ava’s knowledge',
+      buttonLabel: 'Add',
+      properties: folder ? ['openDirectory'] : ['openFile', 'multiSelections'],
+    };
+    const chosen = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return chosen.canceled ? [] : chosen.filePaths.slice(0, 50);
   });
   ipcMain.handle(IPC.transcribe, async (_event, id: unknown, language: unknown, samples: unknown) => {
     if (!isListenModelId(id) || typeof language !== 'string' || language.length > 20) {

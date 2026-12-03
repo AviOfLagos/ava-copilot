@@ -10,7 +10,7 @@ memory) · `parity` (everything else, and QA).
 **Marks:** ✅ in the app and checked · 🟡 in the app, part missing · ❌ not in the app · 🌐 browser-only by design
 (`docs/desktop-port.md` §1), the app shows status or points to the browser.
 
-Last checked: 2026-12-02 against `feat/restyle` e4f54964.
+Last checked: 2026-12-03 against `feat/restyle` 55b84d19.
 
 ## 1. Extension changes since the desktop port began (2026-11-25)
 
@@ -40,7 +40,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Tasks (board, WhatsApp tasks, call tasks) | Tasks | 🟡 | `tasks` |
 | People (who's who, follow-up status) | People | 🟡 | `tasks`: follow-up status per person |
 | Knowledge base (search, save page, ask) | Knowledge | 🟡 | `knowledge`: save, notes, WhatsApp index (#261) |
-| Meetings (notes, ask, call tasks) | Meetings (read/search) | 🟡 / 🌐 capture | `parity`: Meetings settings (below); capture stays 🌐 |
+| Meetings (notes, ask, call tasks) | Meetings (read/search) | ✅ / 🌐 capture | Settings in Settings › Meetings; capture stays 🌐 |
 | Workflows | Workflows | ✅ | Drafting and approvals 🌐 |
 | Agents | Agents | ✅ | — |
 | Connectors | Connections › Connectors | ✅ | — |
@@ -59,7 +59,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | General › Look | Settings › Look | ✅ | `icons` for icon set |
 | General › Confirm before acting (gate), Site permissions | — | ❌ | `chat` |
 | General › Highlights, Agent | partly in Browser agent limits | 🟡 | `tasks` |
-| General › Check-ins (rounds) | — | ❌ | `parity` |
+| General › Check-ins (rounds) | Settings › Rounds and check-ins (on/off) | ✅ | What ran today and Run now 🌐 |
 | General › Setup checklist | Get Ava ready | 🟡 | `parity` |
 | Models | Models | ✅ | — |
 | Voice › read aloud, voice identity | Settings › Voice | ✅ | — |
@@ -70,8 +70,8 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Connections › Connectors, Obsidian, Calendar, Ava Brain | Connections | ✅ | — |
 | Connections › WhatsApp: link/unlink | Connections › WhatsApp | ✅ | — |
 | Connections › WhatsApp: your phone (code to text Ava), your other number, test message, shared folders, guests and join codes, groups on/off | Connections › WhatsApp | ✅ | `parity` (this PR). Joining, leaving and members of a group stay in the browser |
-| Connections › WhatsApp: what Ava messages you about, quiet hours | — | ❌ | `parity` (extension-side record; mirror it) |
-| Meetings › Meetings, Brief, Inbox, Ava in meetings, Recordings | — | ❌ | `parity` (settings mirror); recording itself 🌐 |
+| Connections › WhatsApp: what Ava messages you about, quiet hours, voice replies | Connections › WhatsApp › Notices | ✅ | Mirrored record; quiet hours also go to Ava Brain |
+| Meetings › Meetings, Brief, Inbox, Recordings | Settings › Meetings | ✅ | Mirrored records; recording itself and the Inbox's tab watchers 🌐 |
 | Privacy › Hosted tracing | Settings › Privacy & safety | ✅ | — |
 | Privacy › Firewall (page rules) | — | 🌐 | status line only |
 | Privacy › Installed skills review | Skills | 🟡 | 🌐 by design |
@@ -87,7 +87,7 @@ icons (`icons`).
 ## 3. Order of work for `parity`
 
 1. ~~WhatsApp settings in the app (number, test, shared folders, guests, groups).~~ Done; quiet hours and what Ava messages him about come with the settings mirror in 2.
-2. Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).
+2. ~~Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).~~ Done; an older Ava Brain gets the other settings and these wait until Ava is updated.
 3. Mac notifications when Ava waits for his click.
 4. Today on the app's home.
 5. Help › Feedback; first-run walk-through.
@@ -97,6 +97,12 @@ icons (`icons`).
 Daily end-to-end on the installed Ava.app: every page opens, chat answers, Back works, no console errors, pairing
 with the extension, WhatsApp answering. Newest first.
 
+- 2026-12-03: installed Ava.app from 55b84d19 (#289), signature verifies. Its pages against a scratch Ava Brain run
+  from the app, paired as a stand-in extension: all 18 rail pages open, no console errors, none says it failed.
+  Settings › Meetings, Rounds and WhatsApp notices show the synced values (brief 08:30, quiet from 22:00); turning
+  rounds off in the window is saved in Ava Brain; live captions can only be turned on in Chrome (the toggle is
+  disabled when off and Ava Brain refuses it, 400). Not checked: chat answering, Back, pairing with the real
+  extension, WhatsApp answering (no linked WhatsApp in the scratch home).
 - 2026-12-02: extension unit tests on `feat/restyle` e4f54964: 3879 passed, 0 failed. Ava Brain tests: all pass alone;
   `sessions.test.ts` needs `companion/spike/eve-probe` fixtures removed in 631aa92a (fails locally only).
   App window (built renderer against a scratch Ava Brain): Connections opens with no console errors; adding a shared

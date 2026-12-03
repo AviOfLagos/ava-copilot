@@ -4,6 +4,8 @@ import {
   desktopKnowledgeItemRequestSchema,
   desktopKnowledgeListRequestSchema,
   desktopMemorySaveRequestSchema,
+  knowledgeAddSourceRequestSchema,
+  knowledgeSourceRequestSchema,
 } from '@protocol';
 import type { DesktopKnowledgeEntry, DesktopMemoryNote } from '@protocol';
 import { fail } from '../errors';
@@ -11,6 +13,7 @@ import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { DataItem, DataStore } from '../data/store';
 import type { MemoryBook, Remembered } from '../memory/book';
+import type { KnowledgeSources } from './sources';
 
 /**
  * Knowledge and memory in the Ava window (docs/desktop-port.md §3, "knowledge"): his knowledge base as Ava Brain's copy
@@ -34,6 +37,7 @@ export function knowledgeEntry(item: DataItem): DesktopKnowledgeEntry {
     title: item.title,
     from: item.facts.from ?? null,
     url: item.facts.url ?? null,
+    path: item.facts.path ?? null,
     date: item.facts.date ?? null,
     snippet: text.length > SNIPPET_CHARS ? `${text.slice(0, SNIPPET_CHARS)}…` : text,
     updatedAt: item.updatedAt,
@@ -65,6 +69,8 @@ export function knowledgeRoutes(deps: {
   data: DataStore;
   memory: MemorySource;
   workspaces?: () => { id: string; name: string }[];
+  // What he added in the app; tests may leave it out
+  sources?: KnowledgeSources;
   now: () => number;
 }): Route[] {
   const { data, memory, now } = deps;
@@ -124,6 +130,27 @@ export function knowledgeRoutes(deps: {
       const changed = memory.change(id, { text, category, workspaceId, status: keep ? 'active' : undefined });
       if (!changed) fail('not_found', 'That is no longer in Ava’s memory.');
       return json({ ok: true });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.sources, 'desktop.knowledgeSources', async () =>
+      json({ ok: true, sources: deps.sources?.list() ?? [] }),
+    ),
+    route(DESKTOP_KNOWLEDGE_ROUTES.addSource, 'desktop.knowledgeAdd', async ({ body }) => {
+      const { kind, target } = parse(knowledgeAddSourceRequestSchema, body);
+      if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
+      await deps.sources.add(kind, target);
+      return json({ ok: true, sources: deps.sources.list() });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.removeSource, 'desktop.knowledgeRemove', async ({ body }) => {
+      const { id } = parse(knowledgeSourceRequestSchema, body);
+      if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
+      deps.sources.remove(id);
+      return json({ ok: true, sources: deps.sources.list() });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.rereadSource, 'desktop.knowledgeReread', async ({ body }) => {
+      const { id } = parse(knowledgeSourceRequestSchema, body);
+      if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
+      void deps.sources.reread(id);
+      return json({ ok: true, sources: deps.sources.list() });
     }),
   ];
 }

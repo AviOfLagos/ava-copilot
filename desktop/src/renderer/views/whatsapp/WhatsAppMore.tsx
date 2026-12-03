@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { callView, Row, Section, Status, useView } from '../ui';
 import { CODE_LASTS, CONFIRM_WORDS, codeLine, groupLine, guestLine, ownerNumber, WA_WORDS } from './whatsapp-text';
+import { WhatsAppNotices } from './Notices';
 import './whatsapp.css';
 
 type Note = { tone: 'ok' | 'error'; text: string } | null;
@@ -72,6 +73,7 @@ export function WhatsAppMore({ active }: { active: boolean }) {
           {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
           {reply.problems.length ? <p className="muted">{reply.problems.join(' ')}</p> : null}
           <Phone reply={reply} call={call} ask={ask} />
+          {linked(reply) ? <WhatsAppNotices /> : null}
           <Folders reply={reply} call={call} ask={ask} />
           {/* Guests and groups reach Ava's number: they need WhatsApp linked on this Mac */}
           {linked(reply) ? <Guests reply={reply} call={call} ask={ask} /> : null}

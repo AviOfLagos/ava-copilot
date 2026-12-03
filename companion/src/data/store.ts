@@ -219,6 +219,59 @@ export class DataStore {
     return row ? toItem(row) : null;
   }
 
+  /**
+   * Knowledge Ava Brain read itself (files, folders, links he added in the app): hers, so an import or the
+   * extension's tick never touches it. Written or replaced by id.
+   */
+  putOwnKnowledge(items: readonly BrainDataItem[]): void {
+    const put = this.db.prepare(
+      `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
+       VALUES ('knowledge', ?, 'ava', ?, ?, ?, ?, ?)
+       ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
+         aliases = excluded.aliases, updated_at = excluded.updated_at
+       WHERE data_items.source = 'ava'`,
+    );
+    this.db.exec('BEGIN');
+    try {
+      for (const item of items) {
+        put.run(
+          item.id,
+          item.title,
+          item.text,
+          JSON.stringify(item.facts),
+          JSON.stringify(item.aliases),
+          item.updatedAt,
+        );
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Removes Ava's own knowledge items whose ids start with `prefix`. Returns how many. */
+  /** How many of Ava's own knowledge items start with the prefix (a source's). */
+  countOwnKnowledge(prefix: string): number {
+    return Number(
+      (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`,
+          )
+          .get(prefix.length, prefix) as { n: number }
+      ).n,
+    );
+  }
+
+  removeOwnKnowledge(prefix: string): number {
+    return Number(
+      this.db
+        .prepare(`DELETE FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`)
+        .run(prefix.length, prefix).changes,
+    );
+  }
+
   /** A task Ava adds for him, kept here as hers. */
   addTask(title: string, notes: string, due: string | null, at: number): DataItem {
     const id = `ava-${this.newId()}`;

@@ -82,6 +82,7 @@ import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
 import { MemoryBook } from './memory/book';
+import { KnowledgeSources } from './knowledge/sources';
 import { meetingRoutes } from './meetings/routes';
 import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
@@ -362,7 +363,26 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
-  server.add(...knowledgeRoutes({ data: dataStore, memory: memoryBook, workspaces: workspaceList, now }));
+  // What he adds to his knowledge in the app: files, folders, links, and ~/Documents/Ava, watched
+  const knowledgeSources = new KnowledgeSources({
+    db: avaStore.database,
+    data: dataStore,
+    run,
+    fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
+    now,
+    home: deps.home,
+    systemRoots: deps.obsidianSystemRoots,
+    warn: message => log.warn(message),
+  });
+  server.add(
+    ...knowledgeRoutes({
+      data: dataStore,
+      memory: memoryBook,
+      workspaces: workspaceList,
+      sources: knowledgeSources,
+      now,
+    }),
+  );
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
@@ -450,6 +470,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await workflows.start();
       agentRunner.start();
       jobs.start();
+      // Tests read no one's real Documents folder: only one they give
+      if (deps.home !== undefined || !process.env.VITEST) void knowledgeSources.start();
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -464,6 +486,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     async stop(): Promise<void> {
       workflows.stop();
+      knowledgeSources.stop();
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();
