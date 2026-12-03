@@ -360,6 +360,64 @@ describe('two people are never taken for one', () => {
     expect(twin.people.get(joined.id)).toMatchObject({ never: true, covered: false });
   });
 
+  // The linker compares only people who share a name of three letters or more, in a group that is not a crowd.
+  // The question and the cover must not depend on that
+  it('covers a same-named live chat when the name is too short for the linker to compare', async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Li Na', 'are you in?'], [ME, 'yes o']);
+    igThread('lina_501', 'Li Na', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    const first = people()[0];
+    twin.people.setNever(first.id, true);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Li Na',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    const other = people().find(person => person.id !== first.id)!;
+    expect(other).toMatchObject({ never: true, covered: true });
+    expect(twin.people.questions().map(question => question.signals)).toEqual([['same_account_name']]);
+    expect(await twin.predict.reply({ platform: 'instagram', chat: 'Li Na', incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+  });
+
+  it('covers a same-named live chat when the name is shared by a crowd of contacts', async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Tunde', 'are you in?'], [ME, 'yes o']);
+    igThread('tunde_502', 'Tunde', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    const first = people()[0];
+    cards(
+      Array.from({ length: 45 }, (_, index) => ({
+        platform: 'contacts',
+        name: `Tunde Example${index}`,
+        handles: [
+          { platform: 'contacts', kind: 'phone' as const, value: `+23480100${String(index).padStart(5, '0')}` },
+        ],
+      })),
+    );
+    twin.people.setNever(first.id, true);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Tunde',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    const other = twin.people.list({ limit: 200 }).people.find(person => person.covered)!;
+    expect(other).toMatchObject({ name: 'Tunde', never: true, covered: true });
+    expect(await twin.predict.reply({ platform: 'instagram', chat: 'Tunde', incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+  });
+
   it('asks before joining someone to an account that is on another person’s card', async () => {
     cards([
       {

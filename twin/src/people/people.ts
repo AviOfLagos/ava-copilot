@@ -245,6 +245,9 @@ export class People {
       this.records.rename(from);
       return id;
     });
+    // The part taken off may be someone the twin should ask about, and a cover it carried needs its question
+    this.linker.run();
+    this.records.uncover();
     this.changed();
     return { person: this.get(created), from: this.get(from) };
   }
