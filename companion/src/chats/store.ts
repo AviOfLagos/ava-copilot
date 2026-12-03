@@ -1,0 +1,272 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+/**
+ * The window's conversations (docs/desktop-chat-parity.md): their list, names, pins, a model of their own, and the
+ * summary of older turns once a chat grows long. The messages themselves stay in `messages` (AvaStore); this adds
+ * what the window needs to find, name and trim them. Only the window's chats (`dc_` ids) are listed here: WhatsApp's
+ * and agents' conversations are not his chats.
+ */
+
+export const CHAT_ID = /^dc_[a-z0-9]{8,40}$/;
+export const TITLE_MAX = 80;
+export const LIST_MAX = 200;
+// What a tool step keeps for the window: enough to see what ran, never a whole page
+export const TOOL_INPUT_MAX = 600;
+export const TOOL_OUTPUT_MAX = 1200;
+export const TOOLS_PER_MESSAGE_MAX = 30;
+
+export interface ToolStep {
+  id: string;
+  name: string;
+  input: string;
+  output: string;
+  ok: boolean;
+}
+
+export interface Attachment {
+  name: string;
+  kind: 'text' | 'image';
+  mime: string;
+  size: number;
+  // A text file's words, or a picture as base64 (the model reads it with the message that carried it)
+  content: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  at: number;
+  tools: ToolStep[];
+  // Pictures and files he attached; their content is left out of a listing
+  attachments: Omit<Attachment, 'content'>[];
+}
+
+export interface ChatSummaryRow {
+  id: string;
+  title: string;
+  pinned: boolean;
+  updatedAt: number;
+  messages: number;
+  model: string | null;
+}
+
+export interface ChatSummaryNote {
+  text: string;
+  // Messages up to and including this id are summarised
+  upTo: number;
+  tainted: boolean;
+  at: number;
+}
+
+export class ChatsStore {
+  constructor(private readonly db: DatabaseSync) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS chats (
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        model TEXT,
+        summary TEXT,
+        summary_upto INTEGER,
+        summary_tainted INTEGER NOT NULL DEFAULT 0,
+        summary_at INTEGER
+      );
+    `);
+    const columns = db.prepare('PRAGMA table_info(messages)').all() as { name: string }[];
+    for (const column of ['tools', 'attachments']) {
+      if (!columns.some(existing => existing.name === column)) {
+        db.exec(`ALTER TABLE messages ADD COLUMN ${column} TEXT`);
+      }
+    }
+  }
+
+  /** His chats, pinned first then newest; `query` matches the name or any message's words. */
+  list(query = ''): ChatSummaryRow[] {
+    const words = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(word => word.length > 1)
+      .slice(0, 6);
+    const rows = this.db
+      .prepare(
+        `SELECT m.conversation AS id, MAX(m.at) AS updatedAt, COUNT(*) AS messages,
+                c.title AS title, c.pinned AS pinned, c.model AS model,
+                (SELECT text FROM messages f WHERE f.conversation = m.conversation AND f.role = 'user' ORDER BY f.id LIMIT 1) AS first
+         FROM messages m LEFT JOIN chats c ON c.id = m.conversation
+         WHERE m.conversation LIKE 'dc\\_%' ESCAPE '\\'
+         GROUP BY m.conversation
+         ORDER BY COALESCE(c.pinned, 0) DESC, updatedAt DESC`,
+      )
+      .all() as {
+      id: string;
+      updatedAt: number;
+      messages: number;
+      title: string | null;
+      pinned: number | null;
+      model: string | null;
+      first: string | null;
+    }[];
+    const matches = (id: string, title: string) => {
+      if (!words.length) return true;
+      if (words.every(word => title.toLowerCase().includes(word))) return true;
+      const found = this.db
+        .prepare(
+          `SELECT 1 FROM messages WHERE conversation = ? AND ${words.map(() => 'LOWER(text) LIKE ?').join(' AND ')} LIMIT 1`,
+        )
+        .get(id, ...words.map(word => `%${word.replace(/[%_]/g, '')}%`));
+      return Boolean(found);
+    };
+    return rows
+      .map(row => ({
+        id: row.id,
+        title: row.title || defaultTitle(row.first ?? ''),
+        pinned: row.pinned === 1,
+        updatedAt: row.updatedAt,
+        messages: row.messages,
+        model: row.model,
+      }))
+      .filter(row => CHAT_ID.test(row.id) && matches(row.id, row.title))
+      .slice(0, LIST_MAX);
+  }
+
+  messages(chatId: string): ChatMessage[] {
+    const rows = this.db
+      .prepare('SELECT id, role, text, at, tools, attachments FROM messages WHERE conversation = ? ORDER BY id')
+      .all(chatId) as {
+      id: number;
+      role: 'user' | 'assistant';
+      text: string;
+      at: number;
+      tools: string | null;
+      attachments: string | null;
+    }[];
+    return rows.map(row => ({
+      id: row.id,
+      role: row.role,
+      text: row.text,
+      at: row.at,
+      tools: parseList<ToolStep>(row.tools),
+      attachments: parseList<Attachment>(row.attachments).map(withoutContent),
+    }));
+  }
+
+  /** A message's attachments with their content, for the model. */
+  attachments(messageId: number): Attachment[] {
+    const row = this.db.prepare('SELECT attachments FROM messages WHERE id = ?').get(messageId) as
+      { attachments: string | null } | undefined;
+    return parseList<Attachment>(row?.attachments ?? null);
+  }
+
+  /** Puts the tool steps and attachments on the message just added (AvaStore.add keeps role, words and taint). */
+  annotateLast(chatId: string, role: 'user' | 'assistant', extra: { tools?: ToolStep[]; attachments?: Attachment[] }) {
+    const row = this.db
+      .prepare('SELECT id FROM messages WHERE conversation = ? AND role = ? ORDER BY id DESC LIMIT 1')
+      .get(chatId, role) as { id: number } | undefined;
+    if (!row) return;
+    if (extra.tools?.length) {
+      this.db
+        .prepare('UPDATE messages SET tools = ? WHERE id = ?')
+        .run(JSON.stringify(extra.tools.slice(0, TOOLS_PER_MESSAGE_MAX)), row.id);
+    }
+    if (extra.attachments?.length) {
+      this.db
+        .prepare('UPDATE messages SET attachments = ? WHERE id = ?')
+        .run(JSON.stringify(extra.attachments), row.id);
+    }
+  }
+
+  meta(chatId: string): { title: string | null; pinned: boolean; model: string | null } {
+    const row = this.db.prepare('SELECT title, pinned, model FROM chats WHERE id = ?').get(chatId) as
+      { title: string | null; pinned: number; model: string | null } | undefined;
+    return { title: row?.title ?? null, pinned: row?.pinned === 1, model: row?.model ?? null };
+  }
+
+  private ensure(chatId: string) {
+    this.db.prepare('INSERT OR IGNORE INTO chats (id) VALUES (?)').run(chatId);
+  }
+
+  rename(chatId: string, title: string): void {
+    this.ensure(chatId);
+    const clean = title.replace(/\s+/g, ' ').trim().slice(0, TITLE_MAX);
+    this.db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(clean || null, chatId);
+  }
+
+  pin(chatId: string, pinned: boolean): void {
+    this.ensure(chatId);
+    this.db.prepare('UPDATE chats SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, chatId);
+  }
+
+  setModel(chatId: string, model: string | null): void {
+    this.ensure(chatId);
+    this.db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, chatId);
+  }
+
+  /** The chat and everything in it, gone. */
+  delete(chatId: string): boolean {
+    const removed = Number(this.db.prepare('DELETE FROM messages WHERE conversation = ?').run(chatId).changes);
+    const meta = Number(this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId).changes);
+    return removed + meta > 0;
+  }
+
+  /**
+   * The message and every one after it, gone (edit and resend, or ask again). A summary that covered any of them
+   * goes too, so nothing removed lives on in it.
+   */
+  rewind(chatId: string, messageId: number): number {
+    const removed = Number(
+      this.db.prepare('DELETE FROM messages WHERE conversation = ? AND id >= ?').run(chatId, messageId).changes,
+    );
+    const summary = this.summary(chatId);
+    if (summary && summary.upTo >= messageId) this.setSummary(chatId, null);
+    return removed;
+  }
+
+  summary(chatId: string): ChatSummaryNote | null {
+    const row = this.db
+      .prepare('SELECT summary, summary_upto, summary_tainted, summary_at FROM chats WHERE id = ?')
+      .get(chatId) as
+      | { summary: string | null; summary_upto: number | null; summary_tainted: number; summary_at: number | null }
+      | undefined;
+    if (!row?.summary || row.summary_upto === null) return null;
+    return { text: row.summary, upTo: row.summary_upto, tainted: row.summary_tainted === 1, at: row.summary_at ?? 0 };
+  }
+
+  setSummary(chatId: string, note: ChatSummaryNote | null): void {
+    this.ensure(chatId);
+    this.db
+      .prepare('UPDATE chats SET summary = ?, summary_upto = ?, summary_tainted = ?, summary_at = ? WHERE id = ?')
+      .run(note?.text ?? null, note?.upTo ?? null, note?.tainted ? 1 : 0, note?.at ?? null, chatId);
+  }
+
+  /** The messages after the summary, oldest first, with their taint: what the model reads. */
+  unsummarised(chatId: string): { id: number; role: 'user' | 'assistant'; text: string; tainted: boolean }[] {
+    const upTo = this.summary(chatId)?.upTo ?? 0;
+    const rows = this.db
+      .prepare('SELECT id, role, text, tainted FROM messages WHERE conversation = ? AND id > ? ORDER BY id')
+      .all(chatId, upTo) as { id: number; role: 'user' | 'assistant'; text: string; tainted: number }[];
+    return rows.map(row => ({ ...row, tainted: row.tainted === 1 }));
+  }
+}
+
+/** An attachment as listed: its name, kind and size, not its content. */
+export function withoutContent(file: Attachment): Omit<Attachment, 'content'> {
+  return { name: file.name, kind: file.kind, mime: file.mime, size: file.size };
+}
+
+/** A chat's name until he gives it one: his first words, short. */
+export function defaultTitle(first: string): string {
+  const clean = first.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'New chat';
+  return clean.length > 48 ? `${clean.slice(0, 47).trimEnd()}…` : clean;
+}
+
+function parseList<T>(raw: string | null): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
