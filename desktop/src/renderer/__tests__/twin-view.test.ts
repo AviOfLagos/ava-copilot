@@ -5,6 +5,7 @@ import {
   ago,
   basisLine,
   candidateLine,
+  heldMark,
   keptLine,
   neverLine,
   learnedLine,
@@ -145,5 +146,25 @@ describe('the Twin page’s words', () => {
     expect(
       versionLine({ messages: 21, note: 'first read' }, { drafts: 4, used: 2, edited: 1, rejected: 1, notMe: 0 }),
     ).toBe('21 messages · first read · 3 of 4 drafts used');
+  });
+});
+
+describe('when the Twin page reads its lists again', () => {
+  const held = (over: Record<string, unknown> = {}) =>
+    heldMark({ counts, model: { version: 2, builtAt: 0, messages: 21 }, sources: [{}], ...over } as never);
+
+  it('keeps one mark while nothing the twin holds has changed', () => {
+    expect(held()).toBe(held());
+    // Pairs are counted lazily: not a change he made
+    expect(held({ counts: { ...counts, pairs: 0 } })).toBe(held());
+  });
+
+  it('changes the mark when an export is read or removed, people change, or the style is built again', () => {
+    expect(held({ counts: { ...counts, mine: 22 } })).not.toBe(held());
+    expect(held({ counts: { ...counts, people: 2 } })).not.toBe(held());
+    expect(held({ counts: { ...counts, questions: 1 } })).not.toBe(held());
+    expect(held({ model: { version: 3, builtAt: 0, messages: 21 } })).not.toBe(held());
+    expect(held({ model: null })).not.toBe(held());
+    expect(held({ sources: [] })).not.toBe(held());
   });
 });

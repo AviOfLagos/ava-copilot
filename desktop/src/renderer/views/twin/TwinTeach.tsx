@@ -11,7 +11,7 @@ import type { TwinOverview, TwinPersonView, TwinQuestionView, TwinSourceView } f
 import { useEffect, useState } from 'react';
 import { Status, Toggle, callView, useView } from '../ui';
 import { addedLine, groupName, neverLine, personLine, questionLine, sourceLine, whyLine } from './twin-text';
-import { Armed, Oops, useAct } from './twin-ui';
+import { Armed, Oops, useAct, useFresh } from './twin-ui';
 
 /**
  * Teaching the twin: the exports he adds (WhatsApp, Instagram, Contacts), each of which he can remove, and the
@@ -194,10 +194,13 @@ const SHOWN = 6;
 
 export function PeopleSection({
   active,
+  mark,
   changed,
   showStyle,
 }: {
   active: boolean;
+  // What the twin holds now: the list is read again when it changes
+  mark: string;
   changed: () => void;
   showStyle: (scope: string) => void;
 }) {
@@ -213,6 +216,7 @@ export function PeopleSection({
     everyMs: 15_000,
     body: { query },
   });
+  useFresh(mark, reload);
   const { busy, error, act } = useAct(() => {
     reload();
     changed();
