@@ -277,6 +277,7 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
           ))}
         </select>
         <textarea
+          className="work-search"
           rows={2}
           value={incoming}
           maxLength={4000}
