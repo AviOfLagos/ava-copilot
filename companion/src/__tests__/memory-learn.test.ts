@@ -104,4 +104,21 @@ describe('ChatLearner', () => {
     off.learner.setEnabled(true);
     expect(await off.learner.tick()).toBe(1);
   });
+
+  it('never proposes again what he turned down, and tries a failed chat again later', async () => {
+    const { learner, kept, messages } = setup();
+    await learner.tick();
+    expect(kept).toHaveLength(1);
+    // He clicked "Not right" (memory.all() stays empty in this fake), then said more in the chat
+    messages.push({
+      id: 3,
+      role: 'user',
+      text: 'Also, I still run product at the studio these days.',
+      at: 0,
+      tools: [],
+      attachments: [],
+    });
+    expect(await learner.tick()).toBe(0);
+    expect(kept).toHaveLength(1);
+  });
 });

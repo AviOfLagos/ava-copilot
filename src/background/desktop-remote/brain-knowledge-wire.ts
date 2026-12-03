@@ -1,5 +1,6 @@
 // The files and links he added in the Ava app, taken into this knowledge base (docs/desktop-knowledge-memory.md,
 // piece 3). The logic is in ./brain-knowledge-sync.ts; this file only wires it to the stores.
+import { db, kbItemId } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { companionClient } from '../companion/client';
@@ -27,10 +28,19 @@ export const brainKnowledgeSync = new BrainKnowledgeSync({
       sourceId: `${BRAIN_SOURCE_PREFIX}${doc.key}`,
       title: doc.title,
       // A page keeps its address; a file on the Mac its path, as a file link
-      url: doc.from === 'link' ? doc.where : doc.where ? `file://${encodeURI(doc.where)}` : '',
+      url:
+        doc.from === 'link'
+          ? doc.where
+          : doc.where
+            ? `file://${doc.where.split('/').map(encodeURIComponent).join('/')}`
+            : '',
       text: doc.text,
       workspaceId: null,
     }),
   remove: key => kb().forget('page', `${BRAIN_SOURCE_PREFIX}${key}`),
+  missing: async keys => {
+    const found = await db.kbItems.bulkGet(keys.map(key => kbItemId('page', `${BRAIN_SOURCE_PREFIX}${key}`)));
+    return new Set(keys.filter((_, i) => !found[i]));
+  },
   now: Date.now,
 });

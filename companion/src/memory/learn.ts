@@ -2,7 +2,7 @@ import { MEMORY_CATEGORIES } from '@protocol';
 import type { ChatsStore } from '../chats/store';
 import type { MemoryBook } from './book';
 import type { FactCategory } from './facts';
-import { looksSecret } from './facts';
+import { comparable, FACTS_MAX, looksSecret } from './facts';
 
 /**
  * Ava learns on her own, with his control (docs/desktop-knowledge-memory.md): once a chat in the Ava app has gone
@@ -22,6 +22,11 @@ const LEARN_CHARS_MIN = 40;
 const FACT_CHARS_MAX = 200;
 export const LEARN_SETTING = 'memory-learn';
 const UPTO = (chatId: string) => `memory-learned:${chatId}`;
+// What the learner proposed before (newest last): one no longer in memory was turned down, and is not proposed again
+const PROPOSED_SETTING = 'memory-learn-proposed';
+const PROPOSED_KEPT = 200;
+// A chat whose call failed (offline, no credit) waits this long before it is tried again
+const RETRY_MS = 60 * 60_000;
 
 export const LEARN_SYSTEM = [
   'You read what Avi typed to his assistant Ava and pick out lasting facts worth remembering about him: his role,',
@@ -35,7 +40,9 @@ export const LEARN_SYSTEM = [
 export function learnPrompt(said: string[], known: string[]): string {
   const words = said.join('\n---\n').slice(-LEARN_CHARS_MAX);
   return [
-    known.length ? `Already known:\n${known.map(fact => `- ${fact}`).join('\n')}` : 'Nothing is known yet.',
+    known.length
+      ? `Already known or turned down (do not repeat):\n${known.map(fact => `- ${fact}`).join('\n')}`
+      : 'Nothing is known yet.',
     `What Avi typed (his words only):\n${words}`,
   ].join('\n\n');
 }
@@ -69,6 +76,7 @@ export interface ChatLearnerDeps {
 
 export class ChatLearner {
   private running = false;
+  private readonly retryAt = new Map<string, number>();
 
   constructor(private readonly deps: ChatLearnerDeps) {}
 
@@ -97,32 +105,65 @@ export class ChatLearner {
 
   private async learnOne(): Promise<number> {
     const now = this.deps.now();
+    const remembered = this.deps.memory.all();
+    // Memory full: a guess would push out one he has not looked at yet
+    if (remembered.length >= FACTS_MAX) return 0;
     for (const chat of this.deps.chats.list()) {
       if (chat.updatedAt > now - LEARN_QUIET_MS || chat.updatedAt < now - LEARN_WINDOW_MS) continue;
+      if ((this.retryAt.get(chat.id) ?? 0) > now) continue;
       const upto = Number(this.deps.settings.setting(UPTO(chat.id)) ?? 0);
       const messages = this.deps.chats.messages(chat.id);
       const last = messages.at(-1)?.id ?? 0;
       if (last <= upto) continue;
-      // Marked first: a chat whose call fails is not tried over and over
-      this.deps.settings.setSetting(UPTO(chat.id), String(last));
       const said = messages
         .filter(message => message.role === 'user' && message.id > upto)
         .map(message => message.text);
-      if (said.join('').trim().length < LEARN_CHARS_MIN) continue;
-      const known = this.deps.memory.all().map(fact => fact.text);
-      const answer = await this.deps.generate(LEARN_SYSTEM, learnPrompt(said, known));
+      if (said.join('').trim().length < LEARN_CHARS_MIN) {
+        this.deps.settings.setSetting(UPTO(chat.id), String(last));
+        continue;
+      }
+      const present = new Set(remembered.map(fact => comparable(fact.text)));
+      const before = this.proposedBefore();
+      const declined = before.filter(text => !present.has(comparable(text)));
+      let answer: string;
+      try {
+        answer = await this.deps.generate(
+          LEARN_SYSTEM,
+          learnPrompt(said, [...remembered.map(fact => fact.text), ...declined]),
+        );
+      } catch (error) {
+        this.retryAt.set(chat.id, now + RETRY_MS);
+        throw error;
+      }
+      this.deps.settings.setSetting(UPTO(chat.id), String(last));
+      const skip = new Set([...present, ...declined.map(comparable)]);
       let proposed = 0;
+      const added: string[] = [];
       for (const fact of parseLearned(answer)) {
+        if (skip.has(comparable(fact.text))) continue;
         try {
           // Proposed, never active: he keeps it or not in the Memory page
-          const kept = this.deps.memory.remember(fact.text, { tainted: true, category: fact.category, via: 'learned' });
-          if (kept) proposed += 1;
+          this.deps.memory.remember(fact.text, { tainted: true, category: fact.category, via: 'learned' });
+          added.push(fact.text);
+          proposed += 1;
         } catch {
           // Memory full, or words that look like a secret: left out
         }
       }
+      if (added.length) {
+        this.deps.settings.setSetting(PROPOSED_SETTING, JSON.stringify([...before, ...added].slice(-PROPOSED_KEPT)));
+      }
       return proposed;
     }
     return 0;
+  }
+
+  private proposedBefore(): string[] {
+    try {
+      const parsed = JSON.parse(this.deps.settings.setting(PROPOSED_SETTING) ?? '[]') as unknown;
+      return Array.isArray(parsed) ? parsed.filter((text): text is string => typeof text === 'string') : [];
+    } catch {
+      return [];
+    }
   }
 }

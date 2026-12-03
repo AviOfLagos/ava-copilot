@@ -258,21 +258,28 @@ export class DataStore {
   ownKnowledgeDocs(max: number): { docs: BrainOwnDoc[]; complete: boolean } {
     const rows = this.db
       .prepare(
-        `SELECT id, title, facts, aliases, updated_at FROM data_items WHERE kind = 'knowledge' AND source = 'ava'
-         ORDER BY id`,
+        `SELECT id, title, facts, aliases, updated_at, length(text) AS size FROM data_items
+         WHERE kind = 'knowledge' AND source = 'ava' ORDER BY id`,
       )
-      .all() as unknown as { id: string; title: string; facts: string; aliases: string; updated_at: number }[];
-    const byKey = new Map<string, BrainOwnDoc & { at: number; parts: number }>();
+      .all() as unknown as {
+      id: string;
+      title: string;
+      facts: string;
+      aliases: string;
+      updated_at: number;
+      size: number;
+    }[];
+    const byKey = new Map<string, Omit<BrainOwnDoc, 'version'> & { at: number; parts: number; size: number }>();
     for (const row of rows) {
       const key = ownDocKey(row.id);
-      const facts = JSON.parse(row.facts) as Record<string, string>;
       const seen = byKey.get(key);
       if (seen) {
         seen.parts += 1;
+        seen.size += row.size;
         seen.at = Math.max(seen.at, row.updated_at);
-        seen.version = `${seen.at}:${seen.parts}`;
         continue;
       }
+      const facts = JSON.parse(row.facts) as Record<string, string>;
       const from = facts.from === 'link' ? 'link' : 'file';
       byKey.set(key, {
         key,
@@ -281,12 +288,19 @@ export class DataStore {
         where: ((from === 'link' ? facts.url : facts.path) ?? '').slice(0, 2000),
         at: row.updated_at,
         parts: 1,
-        version: `${row.updated_at}:1`,
+        size: row.size,
       });
     }
     const all = [...byKey.values()].sort((a, b) => b.at - a.at);
     return {
-      docs: all.slice(0, max).map(({ key, title, version, from, where }) => ({ key, title, version, from, where })),
+      docs: all.slice(0, max).map(({ key, title, from, where, at, parts, size }) => ({
+        key,
+        title,
+        from,
+        where,
+        // A file changes with its time or its words; a page is read at every start, so only its words count
+        version: from === 'link' ? `${parts}:${size}` : `${at}:${parts}:${size}`,
+      })),
       complete: all.length <= max,
     };
   }

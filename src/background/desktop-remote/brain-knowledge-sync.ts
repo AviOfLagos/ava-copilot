@@ -33,6 +33,8 @@ export interface BrainKnowledgeSyncDeps {
   fetch: (keys: string[]) => Promise<BrainOwnKnowledgeReply>;
   save: (doc: BrainKnowledgeDoc) => Promise<unknown>;
   remove: (key: string) => Promise<unknown>;
+  // Of these documents, the ones no longer in the knowledge base (he deleted one, or wiped it): taken again
+  missing: (keys: string[]) => Promise<Set<string>>;
   now: () => number;
   warn?: (message: string) => void;
 }
@@ -61,6 +63,9 @@ export class BrainKnowledgeSync {
     const state = await this.deps.getState();
     const kept = { ...state.kept };
     const listed = await this.deps.fetch([]);
+    const gone = await this.deps.missing(listed.docs.filter(doc => kept[doc.key] === doc.version).map(doc => doc.key));
+    for (const key of gone) delete kept[key];
+    const failed = new Set<string>();
     const stale = listed.docs.filter(doc => kept[doc.key] !== doc.version).slice(0, BRAIN_OWN_KNOWLEDGE_TEXT_MAX);
     if (stale.length) {
       const reply = await this.deps.fetch(stale.map(doc => doc.key));
@@ -72,13 +77,15 @@ export class BrainKnowledgeSync {
         try {
           if (text.trim()) await this.deps.save({ ...doc, text });
           else if (kept[doc.key] !== undefined) await this.deps.remove(doc.key);
+          kept[doc.key] = doc.version;
         } catch (error) {
-          // Taken as it is, so one document never holds up the others; a new version is tried again
+          // Tried again at the next version or the next tick; the others go on
           this.deps.warn?.(`A document from the Ava app was not kept: ${(error as Error).message}`);
+          failed.add(doc.key);
         }
-        kept[doc.key] = doc.version;
       }
-      this.again = listed.docs.some(doc => kept[doc.key] !== doc.version);
+      // More left to take (not counting ones that just failed): the next tick goes on at once
+      this.again = listed.docs.some(doc => kept[doc.key] !== doc.version && !failed.has(doc.key));
     }
     if (listed.complete) {
       const listedKeys = new Set(listed.docs.map(doc => doc.key));

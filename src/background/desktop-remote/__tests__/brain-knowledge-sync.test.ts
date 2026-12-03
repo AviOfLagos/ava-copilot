@@ -39,6 +39,7 @@ function setup(brain: { docs: BrainOwnDoc[]; complete?: boolean; texts?: Record<
     remove: async key => {
       held.delete(key);
     },
+    missing: async keys => new Set(keys.filter(key => !held.has(key))),
     now: () => 0,
   });
   return { sync, held, asked, state: () => state };
@@ -80,7 +81,8 @@ describe('BrainKnowledgeSync', () => {
     const { sync, held, state } = setup({ docs: [doc('broken'), doc('fine')] });
     await sync.tick(true);
     expect([...held.keys()]).toEqual(['fine']);
-    expect(state().kept.broken).toBe('1:1');
+    // Not marked kept: tried again
+    expect(state().kept.broken).toBeUndefined();
   });
 
   it('takes at most ten a round, and goes on at the next tick', async () => {
@@ -96,5 +98,13 @@ describe('BrainKnowledgeSync', () => {
     expect(isFromBrain({ sourceId: 'brain:kf:ks-1:abc' })).toBe(true);
     expect(isFromBrain({ sourceId: 'https://example.com' })).toBe(false);
     expect(isFromBrain({})).toBe(false);
+  });
+
+  it('takes a document again when he deleted it here', async () => {
+    const { sync, held } = setup({ docs: [doc('a')] });
+    await sync.tick(true);
+    held.delete('a');
+    await sync.tick(true);
+    expect(held.has('a')).toBe(true);
   });
 });
