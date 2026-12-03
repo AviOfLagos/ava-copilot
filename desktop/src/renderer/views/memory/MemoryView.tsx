@@ -3,7 +3,7 @@ import type { DesktopMemoryNote } from '@protocol';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
-import { Page, Status, callView, useView } from '../ui';
+import { Page, Row, Status, Toggle, callView, useView } from '../ui';
 import '../inbox/work.css';
 import './memory.css';
 import { ago } from '../inbox/work-text';
@@ -79,6 +79,17 @@ export function MemoryView({ active }: ViewProps) {
           const { waiting, groups } = groupMemories(data.notes);
           return (
             <>
+              {data.learn === undefined ? null : (
+                <Row
+                  label="Learn from my chats"
+                  hint="When a chat in this app goes quiet, Ava suggests a few lasting facts from what you said. They wait here for your OK.">
+                  <Toggle
+                    label="Learn from my chats"
+                    checked={data.learn}
+                    onChange={on => void act(DESKTOP_KNOWLEDGE_ROUTES.learn, { on })}
+                  />
+                </Row>
+              )}
               {data.shared ? null : (
                 <div className="note note-wide">
                   Open Ava Copilot in Chrome once, paired with this app, to bring your memory here. Until then, what Ava

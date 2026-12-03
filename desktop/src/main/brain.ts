@@ -7,6 +7,7 @@ import {
   DESKTOP_ROUTES,
   DESKTOP_TOKEN_FILE,
   DESKTOP_VOICE_ROUTES,
+  TWIN_SLOW_ROUTES,
   desktopTranscribeReplySchema,
   desktopReplySchema,
   desktopStatusSchema,
@@ -139,7 +140,8 @@ export class BrainClient {
    */
   view(path: string, body: unknown): Promise<unknown> {
     if (!isViewPath(path)) return Promise.reject(new BrainError('refused', 'That is not a route of the Ava window.'));
-    return this.call(path, body ?? {}, z.unknown());
+    // A view's long work (reading a large export, a draft from a model on this Mac) is given the time it takes
+    return this.call(path, body ?? {}, z.unknown(), true, SLOW_VIEWS.has(path) ? SLOW_VIEW_TIMEOUT_MS : undefined);
   }
 
   /** His recorded words, written down on this Mac by the local speech model (docs/desktop-voice.md, V2). */
@@ -202,6 +204,8 @@ export class BrainClient {
 export const VIEW_PATH = /^\/desktop\/v1\/[a-z0-9-]+(?:\/[a-z0-9-]+){0,4}$/;
 export const VIEW_BODY_MAX = 512_000;
 const TRANSCRIBE_TIMEOUT_MS = 90_000;
+const SLOW_VIEWS = new Set<string>(TWIN_SLOW_ROUTES);
+const SLOW_VIEW_TIMEOUT_MS = 5 * 60_000;
 
 // The window's own routes have their own IPC, each with its own checks (checkModelSet, isAgentName…): not through here
 const BUILT_IN = Object.values(DESKTOP_ROUTES).filter(route => route.startsWith('/desktop/v1/'));

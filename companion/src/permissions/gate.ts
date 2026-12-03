@@ -1,0 +1,140 @@
+import type { ToolSet } from 'ai';
+import { AskFailed } from '../assistant/approvals';
+import type { Approvals } from '../assistant/approvals';
+import { shortJson } from '../chats/live';
+import { toolInfo } from './store';
+import type { Outcome, PermissionsStore } from './store';
+
+/**
+ * Every one of Ava's tools passes here before it runs (docs/desktop-chat-parity.md, PR 2): Off and Read-only refuse,
+ * Ask first asks him (a card in the window, a code on WhatsApp), and each call is written to the log with who allowed
+ * it. A tool's own checks (a send's ask, a connector's rule, the browser's panel) still run after this: the gate only
+ * ever adds a refusal or an ask, never removes one.
+ */
+
+export interface GateTurn {
+  conversation: string;
+  signal: AbortSignal;
+  deadline: number;
+}
+
+// Long digit runs (phone numbers, codes) never reach the log
+const noNumbers = (text: string) => text.replace(/\+?\d[\d\s-]{5,}\d/g, '…');
+
+/**
+ * What the log keeps of a call: which inputs it had, never what they said. Free text (a message, a query, a note, a
+ * browser task) may hold another person's words or a number, so only its length is kept; short flags and counts stay.
+ */
+export function logSummary(tool: string, input: unknown): string {
+  const value = (input ?? {}) as Record<string, unknown>;
+  if (tool === 'send_whatsapp') return 'to a contact';
+  if (tool === 'find_contact') return 'a contact';
+  if (tool === 'use_connector')
+    return noNumbers(`${String(value.connector ?? '?')} / ${String(value.tool ?? '?')}`).slice(0, 120);
+  const parts = Object.entries(value).map(([key, item]) => {
+    if (typeof item === 'string') return `${key}: ${item.length} characters`;
+    if (typeof item === 'boolean') return `${key}: ${item}`;
+    if (Array.isArray(item)) return `${key}: ${item.length} items`;
+    return key;
+  });
+  return noNumbers(parts.join(', ') || 'no inputs').slice(0, 200);
+}
+
+// The most of a call's inputs an ask shows; longer ones are shown cut, and then cannot be allowed always
+const SHOWN_MAX = 1500;
+
+export function gateTools(
+  tools: ToolSet,
+  deps: { permissions: PermissionsStore; approvals?: Approvals; turn: GateTurn; unattended?: boolean },
+): ToolSet {
+  const { permissions, turn } = deps;
+  const gated: ToolSet = {};
+  for (const [name, original] of Object.entries(tools)) {
+    const run = original.execute;
+    if (!run) {
+      gated[name] = original;
+      continue;
+    }
+    const info = toolInfo(name);
+    gated[name] = {
+      ...original,
+      execute: async (input: unknown, options: Parameters<typeof run>[1]) => {
+        const summary = logSummary(name, input);
+        const log = (outcome: Outcome) =>
+          permissions.log({ conversation: turn.conversation, tool: name, summary, outcome });
+        const policy = permissions.policy(name);
+        const mode = permissions.mode();
+        if (policy === 'off') {
+          log('off');
+          return { ok: false, answer: `He turned "${info.label}" off in Settings › Permissions. Nothing was done.` };
+        }
+        if (mode === 'read-only' && info.kind !== 'read') {
+          log('read-only');
+          return {
+            ok: false,
+            answer: `Ava is in Read-only mode (Settings › Permissions): "${info.label}" was not done. Say what you would do instead.`,
+          };
+        }
+        // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead
+        const asks = policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change');
+        let outcome: Outcome = 'ran';
+        if (asks) {
+          if (!deps.approvals || deps.unattended) {
+            log('could-not-ask');
+            return {
+              ok: false,
+              answer: `"${info.label}" asks him first, and this run cannot ask him. Nothing was done.`,
+            };
+          }
+          const whole = JSON.stringify(input ?? {});
+          const cut = whole.length > SHOWN_MAX;
+          const shown = cut ? `${shortJson(input ?? {}, SHOWN_MAX)}\n(shortened: too long to show whole)` : whole;
+          let always = false;
+          let allowed: boolean;
+          try {
+            allowed = await deps.approvals.ask(
+              turn.conversation,
+              `${info.label}, with:\n${shown}`,
+              turn.signal,
+              turn.deadline,
+              // Always only for what he could read whole
+              cut
+                ? {}
+                : {
+                    always: () => {
+                      always = true;
+                      permissions.setPolicy(name, 'always');
+                    },
+                  },
+            );
+          } catch (error) {
+            if (error instanceof AskFailed) {
+              log('could-not-ask');
+              return { ok: false, answer: `Could not ask him: ${error.message}` };
+            }
+            throw error;
+          }
+          if (!allowed) {
+            log('denied');
+            return { ok: false, answer: 'He did not allow it. Nothing was done.' };
+          }
+          outcome = always ? 'allowed-always' : 'allowed-once';
+        }
+        // Logged once it has run: a send and a connected service ask in their own way, so theirs says whether it went
+        let result: unknown;
+        try {
+          result = await run(input as never, options);
+        } catch (error) {
+          log('failed');
+          throw error;
+        }
+        if (info.kind === 'send' || name === 'use_connector') {
+          const done = result as { sent?: boolean; ok?: boolean } | undefined;
+          log(done?.sent === true || done?.ok === true ? 'ran' : 'not-done');
+        } else log(outcome);
+        return result;
+      },
+    } as typeof original;
+  }
+  return gated;
+}

@@ -10,7 +10,7 @@ import {
 import type { TwinOverview, TwinPersonView, TwinQuestionView, TwinSourceView } from '@protocol';
 import { useEffect, useState } from 'react';
 import { Status, Toggle, callView, useView } from '../ui';
-import { addedLine, groupName, personLine, questionLine, sourceLine, whyLine } from './twin-text';
+import { addedLine, groupName, neverLine, personLine, questionLine, sourceLine, whyLine } from './twin-text';
 import { Armed, Oops, useAct } from './twin-ui';
 
 /**
@@ -325,7 +325,7 @@ function PersonRow({
       <span className="work-words">
         <span className="work-title">{person.name}</span>
         <span className="work-meta muted">
-          {person.never ? 'Ava never writes as you to them · ' : ''}
+          {neverLine(person)}
           {personLine(person)}
         </span>
       </span>

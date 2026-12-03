@@ -61,6 +61,10 @@ the browser can answer from them too, and keeps them when Brain is gone.
 2. **Knowledge sources** — files, folders, links and the watched folder in Ava Brain; Add, state, remove and re-read
    in the app's Knowledge page; citations from `search_knowledge`.
 3. **Both ways** — the extension takes Brain's knowledge items; Ava proposes facts from app chats.
+   Built: Brain lists its files and links as whole documents (`/v1/data/own-knowledge`); the extension keeps each as a
+   document with sourceId `brain:<key>` (`desktop-remote/brain-knowledge-sync.ts`), never sends those back, and drops one
+   Brain no longer lists. `memory/learn.ts` reads only his words in a chat quiet for 10 minutes and proposes at most 3
+   facts; "Learn from my chats" in the Memory page turns it off.
 
 ## Not in scope here
 

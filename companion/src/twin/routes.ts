@@ -79,6 +79,7 @@ export function personView(person: PersonView): TwinPersonView {
     group: person.group,
     groupBy: person.groupBy,
     never: person.never,
+    covered: person.covered,
     handles: person.handles.map(handle => ({
       platform: platformName(handle.platform),
       kind: handle.kind,
@@ -295,7 +296,11 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
       const { person, incoming, ask } = parse(twinDraftRequestSchema, body);
       needOn();
       if (!incoming.trim() && !ask.trim()) fail('invalid', 'Type what they said, or what you want to say.');
-      const draft = await service.twin.predict.reply({ person, incoming, ask, signal });
+      // In turn with reads and deletes: a draft a model is still writing is not kept after "Delete everything"
+      const draft = await service.inTurn(() => {
+        needOn();
+        return service.twin.predict.reply({ person, incoming, ask, signal });
+      });
       const reply: TwinDraftReply = {
         ok: true,
         id: draft.id,
@@ -319,7 +324,10 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
       needOn();
       const twin = service.twin;
       if (skip !== undefined) twin.quiz.skip(skip);
-      const round = await twin.quiz.next();
+      const round = await service.inTurn(() => {
+        needOn();
+        return twin.quiz.next();
+      });
       return json({ ok: true, round, stats: quizView(twin.quiz.stats()) });
     }),
     desktop(DESKTOP_TWIN_ROUTES.quizAnswer, 'desktop.twinQuizAnswer', async ({ body }) => {

@@ -21,6 +21,8 @@ import { addText, LiveTurns, setPhase, stepsOf, textOf, toolEnded, toolStarted }
 import type { LiveTurn } from '../chats/live';
 import { CHAT_ID } from '../chats/store';
 import type { Attachment, ChatsStore } from '../chats/store';
+import type { PermissionsStore } from '../permissions/store';
+import type { Decision, PendingAsk } from './approvals';
 import type { PeopleOnWhatsApp, TurnState } from './tools';
 
 /**
@@ -56,6 +58,8 @@ export interface AssistantDeps {
   chats?: ChatsStore;
   // What Ava remembers about him; tests may leave it out (one is made on the store)
   memory?: MemoryBook;
+  // His permissions: mode, a rule per tool, and the log (docs/desktop-chat-parity.md, PR 2)
+  permissions?: PermissionsStore;
   now?: () => number;
   timeZone?: string;
   // Tests give a scripted model
@@ -229,6 +233,18 @@ export class Assistant {
     );
   }
 
+  /** One short answer from his model, with no tools and no chat (Ava learning from a quiet chat). */
+  async quickAnswer(system: string, prompt: string, signal?: AbortSignal): Promise<string> {
+    const { text } = await generateText({
+      model: await this.languageModel(),
+      system,
+      prompt,
+      maxOutputTokens: 400,
+      abortSignal: signal ?? AbortSignal.timeout(60_000),
+    });
+    return text;
+  }
+
   /**
    * The model in Settings as a part with its own prompt may use it: none usable, on this Mac, or a cloud one.
    * An address on this Mac is taken for a model on this Mac unless its name says otherwise: Ollama serves its
@@ -295,6 +311,16 @@ export class Assistant {
     if (!stops) return 0;
     for (const stop of stops) stop.abort();
     return stops.size;
+  }
+
+  /** The asks waiting for his click in a window chat. */
+  pendingAsks(conversation: string): PendingAsk[] {
+    return this.deps.approvals?.pending(conversation) ?? [];
+  }
+
+  /** His click on an ask's card in a window chat. */
+  decide(conversation: string, code: string, decision: Decision): boolean {
+    return this.deps.approvals?.decide(conversation, code, decision) ?? false;
   }
 
   /** Whether a turn is running or waiting in this conversation. */
@@ -422,6 +448,7 @@ export class Assistant {
           now: this.now,
           timeZone: this.timeZone,
           turn: state,
+          permissions: this.deps.permissions,
           unattended: Boolean(agent),
           // His own turns may give Ava a task to do; a run never makes more of them
           jobs: agent ? undefined : this.deps.jobs,
@@ -554,6 +581,7 @@ export class Assistant {
           now: this.now,
           timeZone: this.timeZone,
           turn: state,
+          permissions: this.deps.permissions,
         }),
         stopWhen: stepCountIs(TURN_STEPS),
         abortSignal: signal,

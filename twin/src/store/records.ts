@@ -47,6 +47,12 @@ export const NEVER_SAID = 1;
  */
 export const NEVER_COVERED = 2;
 
+/** SQL: a name on one app that both people go by. */
+const SHARED_NAME = (one: string, other: string) =>
+  `SELECT 1 FROM handles mine JOIN handles theirs
+      ON theirs.kind = 'name' AND theirs.platform = mine.platform AND theirs.value = mine.value
+    WHERE mine.kind = 'name' AND mine.person_id = ${one} AND theirs.person_id = ${other}`;
+
 const ASKED_ON_A_FACT = /"rule":"(?:shared_number|shared_email|shared_account|same_stated_handle)"/;
 
 /** A handle as it is stored and compared, or null when what was written is not one. */
@@ -251,25 +257,29 @@ export class Records {
    * "Never write as me" said of one account covers a same-named account on that app only while the question about
    * the two is open (docs/twin/data-model.md, `people.never`). Lifts the cover from everyone it no longer holds
    * for: the user said they are two people, took the "never" back, or the other account is gone. Returns how many.
+   *
+   * "Same-named" is read from the handles (one name on one app, held by both), never from why the question was
+   * asked: the linker keeps only its strongest reason, which is another one when the name is also known elsewhere.
    */
   uncover(): number {
     return this.db.run(
       `UPDATE people SET never = 0
         WHERE never = ${NEVER_COVERED} AND NOT EXISTS (
           SELECT 1 FROM links l JOIN people o ON o.id = CASE WHEN l.a = people.id THEN l.b ELSE l.a END
-           WHERE (l.a = people.id OR l.b = people.id) AND l.state = 'open'
-             AND l.signals LIKE '%"same_account_name"%' AND o.never = ${NEVER_SAID})`,
+           WHERE (l.a = people.id OR l.b = people.id) AND l.state = 'open' AND o.never = ${NEVER_SAID}
+             AND EXISTS (${SHARED_NAME('people.id', 'o.id')}))`,
     ).changes;
   }
 
-  /** The other side of every open same-name question about this person. */
+  /** Everyone with an open question about this person who goes by the same name on the same app. */
   sameNamed(id: number): number[] {
     return this.db
-      .all<{ a: number; b: number }>(
-        `SELECT a, b FROM links WHERE (a = ?1 OR b = ?1) AND state = 'open' AND signals LIKE '%"same_account_name"%'`,
+      .all<{ id: number }>(
+        `SELECT o.id FROM links l JOIN people o ON o.id = CASE WHEN l.a = ?1 THEN l.b ELSE l.a END
+          WHERE (l.a = ?1 OR l.b = ?1) AND l.state = 'open' AND EXISTS (${SHARED_NAME('?1', 'o.id')})`,
         id,
       )
-      .map(link => (link.a === id ? link.b : link.a));
+      .map(row => row.id);
   }
 
   /** Asks the user whether two people are one, with the reason; never twice, and never once they answered. */

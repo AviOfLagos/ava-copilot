@@ -39,11 +39,11 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 | Feature | Claude Code | Extension panel | App before | Closed by |
 |---|---|---|---|---|
 | Per-tool Ask first / Always allow / Off | ✅ allow/deny rules | ✅ connectors | 🟡 connectors only (#256) | PR 2 (Ava's own tools too) |
-| Permission modes | ✅ default, accept edits, plan, bypass | 🟡 auto mode | ❌ | PR 2: **Ask** (default), **Auto-accept changes** (her own notes and tasks go through; sends still ask), **Read-only** (nothing that changes or sends runs). No bypass mode for sends: they always ask. |
+| Permission modes | ✅ default, accept edits, plan, bypass | 🟡 auto mode | ❌ | PR 2: **Ask** (default), **Auto-accept changes** (her own notes and tasks go through; sends still ask), **Read-only** (only tools that look run: nothing changes, sends, or goes to the browser). No bypass mode for sends: they always ask. |
 | Approval card with exact inputs; Allow once / Always / Deny | ✅ | ✅ ConfirmCard | ❌ typed `YES 1234` | PR 2 (cards in the window; the code stays for WhatsApp, where there are no buttons) |
 | Remembered permissions page: review, revoke | ✅ /permissions | 🟡 | ❌ | PR 2 (Settings › Permissions) |
-| macOS permission status with one-click fixes | n/a | n/a | 🟡 mic in Get Ava ready | PR 2 (mic, calendar, accessibility, screen recording; opens the right System Settings pane) |
-| Audit log of what ran and who allowed it | 🟡 transcripts | ✅ activity | ❌ | PR 2 (Settings › Permissions › Activity; inputs shortened, never message text from WhatsApp) |
+| macOS permission status with one-click fixes | n/a | n/a | 🟡 mic in Get Ava ready | PR 2 (mic and calendar with Allow / Open System Settings; accessibility and screen recording shown as "not used yet", since Ava uses neither) |
+| Audit log of what ran and who allowed it | 🟡 transcripts | ✅ activity | ❌ | PR 2 (Settings › Permissions › What Ava did; inputs shortened, a send logs only who it went to, never its words or a number) |
 
 ## Rules kept
 

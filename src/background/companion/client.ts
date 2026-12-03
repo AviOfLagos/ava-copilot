@@ -77,6 +77,7 @@ import {
   brainMeetingsChangesReplySchema,
   brainDataChangesReplySchema,
   brainDataEditsReplySchema,
+  brainOwnKnowledgeReplySchema,
   brainDataImportReplySchema,
   desktopInboxReplySchema,
   desktopAgentsPushReplySchema,
@@ -1067,6 +1068,18 @@ export class CompanionClient {
       schema: brainDataEditsReplySchema,
       idempotent: true,
       timeoutMs: 8000,
+    });
+  }
+
+  /** The files and links he added in the Ava app, and the words of the few asked for. Read-only. */
+  ownKnowledge(keys: string[]) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_DATA_SYNC_ROUTES.own,
+      body: { keys },
+      schema: brainOwnKnowledgeReplySchema,
+      idempotent: true,
+      timeoutMs: 30_000,
     });
   }
 

@@ -1,0 +1,63 @@
+/* Settings › Permissions (docs/desktop-chat-parity.md, PR 2) */
+.perm-modes {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--s) * 0.75);
+}
+.perm-mode {
+  display: flex;
+  gap: var(--s);
+  align-items: flex-start;
+  padding: var(--s) calc(var(--s) * 1.25);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.perm-mode span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.perm-mode-on {
+  border-color: rgb(var(--primary-rgb) / 0.6);
+  background: rgb(var(--primary-rgb) / 0.06);
+}
+.perm-kind {
+  margin: calc(var(--s) * 1.5) 0 calc(var(--s) * 0.5);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted-foreground);
+}
+.perm-reset {
+  margin-top: 0;
+}
+.perm-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+}
+.perm-log li {
+  display: grid;
+  grid-template-columns: 150px 140px 1fr auto auto;
+  gap: var(--s);
+  padding: calc(var(--s) * 0.5) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.perm-log-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.perm-outcome-warn,
+.perm-mac-warn {
+  color: var(--color-hold-foreground);
+}
+.perm-outcome-muted,
+.perm-mac-muted {
+  color: var(--color-muted-foreground);
+}
+.perm-mac {
+  margin-right: var(--s);
+}

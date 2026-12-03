@@ -21,7 +21,7 @@ import {
 } from 'electron';
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
-import type { BrainView, ViewReply } from '../shared/ipc';
+import type { BrainView, MacPermission, MacPermissionState, MacPermissions, ViewReply } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
@@ -345,6 +345,33 @@ function registerIpc(): void {
   ipcMain.handle(IPC.readyMicrophone, async () => {
     await systemPreferences.askForMediaAccess('microphone').catch(() => false);
     return systemPreferences.getMediaAccessStatus('microphone');
+  });
+  // Settings › Permissions: what macOS lets Ava use; a fix asks macOS where it still can, else opens its pane
+  const macState = (value: string): MacPermissionState =>
+    value === 'granted' || value === 'denied' || value === 'restricted' || value === 'not-determined'
+      ? value
+      : 'unknown';
+  const macPermissions = (): MacPermissions => ({
+    microphone: macState(systemPreferences.getMediaAccessStatus('microphone')),
+    screen: macState(systemPreferences.getMediaAccessStatus('screen')),
+    accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'denied',
+  });
+  const PRIVACY_PANES: Record<MacPermission, string> = {
+    microphone: 'Privacy_Microphone',
+    calendars: 'Privacy_Calendars',
+    screen: 'Privacy_ScreenCapture',
+    accessibility: 'Privacy_Accessibility',
+  };
+  ipcMain.handle(IPC.macPermissions, () => macPermissions());
+  ipcMain.handle(IPC.macPermissionFix, async (_event, which: unknown) => {
+    if (typeof which !== 'string' || !Object.hasOwn(PRIVACY_PANES, which)) return macPermissions();
+    const asked = which === 'microphone' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined';
+    if (asked) await systemPreferences.askForMediaAccess('microphone').catch(() => false);
+    else {
+      const pane = PRIVACY_PANES[which as MacPermission];
+      await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    }
+    return macPermissions();
   });
   ipcMain.handle(IPC.readyShow, async (_event, id: unknown) => {
     const folder = avaFolders(homedir(), process.env).find(item => item.id === (id as FolderId));

@@ -69,6 +69,12 @@ export function personLine(person: TwinPersonView): string {
   return parts.join(' · ');
 }
 
+/** Why there are no drafts for someone, before the rest of their line. */
+export function neverLine(person: Pick<TwinPersonView, 'never' | 'covered'>): string {
+  if (person.covered) return 'No drafts until you answer the question about them · ';
+  return person.never ? 'Ava never writes as you to them · ' : '';
+}
+
 /** One side of a "same person?" question: the name and where it is from. */
 export function sideLine(person: TwinPersonView): string {
   const handle = person.handles.find(each => each.kind !== 'name') ?? person.handles[0];
@@ -110,7 +116,7 @@ export function writerLine(writer: TwinOverview['writer'], cloudDrafts: boolean)
 
 /** What leaves this Mac for one draft a cloud model helps write: all of it, plainly. */
 export const CLOUD_SEES =
-  'For each draft it is sent: how you write, the name of the person, the last messages of that chat (theirs and yours), and a few of your past replies. Never your contacts or your other chats.';
+  'For each draft it is sent: how you write, the name of the person, the last messages of that chat (theirs and yours), and a few of your past replies (to them, and short phrases you use with everyone). Never your contacts, or what anyone wrote to you in another chat.';
 
 /** The line under the title: where what it learns is kept, and what may leave. */
 export function keptLine(writer: TwinOverview['writer'] | null, cloudDrafts: boolean): string {
@@ -122,7 +128,9 @@ export function keptLine(writer: TwinOverview['writer'] | null, cloudDrafts: boo
 
 /** Why there is no draft, when there is none. */
 export function noDraftLine(reason: TwinDraftReply['reason']): string {
-  if (reason === 'never_twin') return 'You told the twin never to write as you to this person.';
+  if (reason === 'never_twin') {
+    return 'The twin does not write as you to this person: you said never, of them or of someone with the same name you have not told apart yet.';
+  }
   if (reason === 'nothing_learned') return 'Nothing is learned yet. Add an export of your chats first.';
   return 'You have not answered anything like this before. Type what you would say, and it learns it.';
 }

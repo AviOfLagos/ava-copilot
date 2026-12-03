@@ -6,6 +6,7 @@ import {
   basisLine,
   candidateLine,
   keptLine,
+  neverLine,
   learnedLine,
   noDraftLine,
   personLine,
@@ -35,6 +36,7 @@ const person = (over: Record<string, unknown> = {}) => ({
   name: 'Kemi Ade',
   group: 'friend' as const,
   never: false,
+  covered: false,
   mine: 12,
   theirs: 10,
   lastAt: null,
@@ -107,6 +109,10 @@ describe('the Twin page’s words', () => {
     expect(writerLine('cloud', false)).toContain('Your cloud model sees nothing');
     expect(writerLine('cloud', true)).toContain('only for chats from the sources you opened to it under “Teach it”');
     expect(writerLine('local', true)).toContain('at an address on this Mac');
+    expect(CLOUD_SEES).toContain('short phrases you use with everyone');
+    expect(neverLine({ never: true, covered: false })).toContain('Ava never writes as you to them');
+    expect(neverLine({ never: true, covered: true })).toContain('until you answer the question');
+    expect(neverLine({ never: false, covered: false })).toBe('');
     // Everything that leaves, named: the person's name and the chat's last messages too
     expect(CLOUD_SEES).toContain('the name of the person');
     expect(CLOUD_SEES).toContain('the last messages of that chat (theirs and yours)');
@@ -122,7 +128,7 @@ describe('the Twin page’s words', () => {
   });
 
   it('explains a missing draft and marks a sensitive one', () => {
-    expect(noDraftLine('never_twin')).toContain('never to write as you');
+    expect(noDraftLine('never_twin')).toContain('does not write as you to this person');
     expect(noDraftLine('nothing_similar')).toContain('it learns it');
     expect(sensitiveLine(null)).toBeNull();
     expect(sensitiveLine('money')).toContain('about money');
