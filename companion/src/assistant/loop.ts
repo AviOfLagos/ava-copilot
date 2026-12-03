@@ -21,6 +21,8 @@ import { addText, LiveTurns, setPhase, stepsOf, textOf, toolEnded, toolStarted }
 import type { LiveTurn } from '../chats/live';
 import { CHAT_ID } from '../chats/store';
 import type { Attachment, ChatsStore } from '../chats/store';
+import type { PermissionsStore } from '../permissions/store';
+import type { Decision, PendingAsk } from './approvals';
 import type { PeopleOnWhatsApp, TurnState } from './tools';
 
 /**
@@ -56,6 +58,8 @@ export interface AssistantDeps {
   chats?: ChatsStore;
   // What Ava remembers about him; tests may leave it out (one is made on the store)
   memory?: MemoryBook;
+  // His permissions: mode, a rule per tool, and the log (docs/desktop-chat-parity.md, PR 2)
+  permissions?: PermissionsStore;
   now?: () => number;
   timeZone?: string;
   // Tests give a scripted model
@@ -274,6 +278,16 @@ export class Assistant {
     return stops.size;
   }
 
+  /** The asks waiting for his click in a window chat. */
+  pendingAsks(conversation: string): PendingAsk[] {
+    return this.deps.approvals?.pending(conversation) ?? [];
+  }
+
+  /** His click on an ask's card in a window chat. */
+  decide(conversation: string, code: string, decision: Decision): boolean {
+    return this.deps.approvals?.decide(conversation, code, decision) ?? false;
+  }
+
   /** Whether a turn is running or waiting in this conversation. */
   busyWith(conversation: string): boolean {
     return this.busy.has(conversation);
@@ -399,6 +413,7 @@ export class Assistant {
           now: this.now,
           timeZone: this.timeZone,
           turn: state,
+          permissions: this.deps.permissions,
           unattended: Boolean(agent),
           // His own turns may give Ava a task to do; a run never makes more of them
           jobs: agent ? undefined : this.deps.jobs,
@@ -531,6 +546,7 @@ export class Assistant {
           now: this.now,
           timeZone: this.timeZone,
           turn: state,
+          permissions: this.deps.permissions,
         }),
         stopWhen: stepCountIs(TURN_STEPS),
         abortSignal: signal,

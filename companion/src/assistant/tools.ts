@@ -14,6 +14,8 @@ import type { ConnectorsForAva } from '../connectors/hub';
 import type { AvaStore } from './store';
 import { MemoryBook } from '../memory/book';
 import { SettingsStore } from '../settings/store';
+import { gateTools } from '../permissions/gate';
+import type { PermissionsStore } from '../permissions/store';
 
 /**
  * Ava's page-less tools in Ava Brain (docs/desktop-app.md §7.4), and one tool per capability. None of them sends,
@@ -236,6 +238,8 @@ export function assistantTools(deps: {
   // An agent's run, no one watching: nothing that deletes either (outside content could ask for it)
   unattended?: boolean;
   jobs?: JobsForAva;
+  // His permissions (docs/desktop-chat-parity.md): when given, every tool passes the gate first
+  permissions?: PermissionsStore;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -447,7 +451,9 @@ export function assistantTools(deps: {
       },
     });
   }
-  return tools;
+  return deps.permissions
+    ? gateTools(tools, { permissions: deps.permissions, approvals: deps.approvals, turn, unattended: deps.unattended })
+    : tools;
 }
 
 /**

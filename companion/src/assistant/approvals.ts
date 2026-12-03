@@ -16,10 +16,23 @@ export const WRONG_CODES_MAX = 3;
 interface Waiting {
   code: string;
   conversation: string;
+  action: string;
   until: number;
   wrong: number;
+  // His "Always allow" on the window's card: what to remember (null: the card offers only Allow once and Deny)
+  always: (() => void) | null;
   resolve: (approved: boolean) => void;
 }
+
+/** An ask as the window's card shows it (docs/desktop-chat-parity.md). */
+export interface PendingAsk {
+  code: string;
+  action: string;
+  until: number;
+  canAlways: boolean;
+}
+
+export type Decision = 'once' | 'always' | 'deny';
 
 /** Why an ask could not be put to him (the hourly limit, WhatsApp not linked): not his "no". */
 export class AskFailed extends Error {}
@@ -51,7 +64,13 @@ export class Approvals {
    * Asks him; true only on his "YES <code>" in this conversation before it expires (at `deadline` at the latest, the
    * end of the turn that asked) or the turn stops. Throws AskFailed when the ask could not reach him.
    */
-  async ask(conversation: string, action: string, signal: AbortSignal, deadline = Infinity): Promise<boolean> {
+  async ask(
+    conversation: string,
+    action: string,
+    signal: AbortSignal,
+    deadline = Infinity,
+    options: { always?: () => void } = {},
+  ): Promise<boolean> {
     this.expire();
     if (signal.aborted) return false;
     if (this.waiting.size >= WAITING_MAX) throw new AskFailed('Too many asks are waiting for him already.');
@@ -65,8 +84,10 @@ export class Approvals {
       this.waiting.set(code, {
         code,
         conversation,
+        action,
         until,
         wrong: 0,
+        always: options.always ?? null,
         resolve: approved => {
           signal.removeEventListener('abort', stop);
           clearTimeout(timer);
@@ -114,6 +135,28 @@ export class Approvals {
     const approved = YES.test(text);
     this.settle(item.code, approved);
     return approved ? 'Allowed. Doing it now.' : 'OK, not done.';
+  }
+
+  /** What waits for him in a window chat, for its cards. */
+  pending(conversation: string): PendingAsk[] {
+    this.expire();
+    return [...this.waiting.values()]
+      .filter(item => item.conversation === conversation)
+      .map(item => ({ code: item.code, action: item.action, until: item.until, canAlways: Boolean(item.always) }));
+  }
+
+  /**
+   * His click on a window chat's card. Only an ask of that conversation is settled; "always" only where the ask offered
+   * it. Returns false when nothing waits under that code there (it ran out, or was answered).
+   */
+  decide(conversation: string, code: string, decision: Decision): boolean {
+    this.expire();
+    const item = this.waiting.get(code);
+    if (!item || item.conversation !== conversation) return false;
+    if (decision === 'always' && !item.always) return false;
+    if (decision === 'always') item.always!();
+    this.settle(code, decision !== 'deny');
+    return true;
   }
 
   private settle(code: string, approved: boolean): void {
