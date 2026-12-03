@@ -165,6 +165,14 @@ export function assistantTools(deps: {
       description: 'Forgets one thing he asked you to forget, by its id from recall.',
       inputSchema: z.object({ id: z.union([z.string().min(1).max(120), z.number().int().positive()]) }),
       execute: async ({ id }) => {
+        // Words from a page or a message may not take his memory away: he says it again, or deletes it in Memory
+        if (turn.tainted) {
+          return {
+            forgotten: false,
+            error:
+              'Not forgotten: this conversation read outside words, so forgetting waits for him. Tell him to say it again in a new message, or delete it in the Memory page.',
+          };
+        }
         try {
           return { forgotten: memory().forget(typeof id === 'number' ? `note-${id}` : id) };
         } catch (error) {

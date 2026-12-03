@@ -215,7 +215,12 @@ function MemoryItem({
           className="memory-edit"
           onSubmit={event => {
             event.preventDefault();
-            void save({ id: note.id, text, category, workspaceId: workspaceId || null }).then(ok => {
+            // Only what he changed goes: words changed in the browser meanwhile are not put back
+            const changes: Record<string, unknown> = { id: note.id };
+            if (text.trim() !== note.text) changes.text = text;
+            if (category !== (note.category ?? 'other')) changes.category = category;
+            if ((workspaceId || null) !== note.workspaceId) changes.workspaceId = workspaceId || null;
+            void save(changes).then(ok => {
               if (ok) setEditing(false);
             });
           }}>
@@ -233,6 +238,9 @@ function MemoryItem({
               value={workspaceId}
               onChange={event => setWorkspaceId(event.target.value)}>
               <option value="">Everywhere</option>
+              {note.workspaceId && !workspaces.some(workspace => workspace.id === note.workspaceId) ? (
+                <option value={note.workspaceId}>In a workspace</option>
+              ) : null}
               {workspaces.map(workspace => (
                 <option key={workspace.id} value={workspace.id}>
                   In {workspace.name}

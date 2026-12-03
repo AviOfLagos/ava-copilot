@@ -1,7 +1,7 @@
 import type { AvaStore, MemoryNote } from '../assistant/store';
 import type { SettingsStore } from '../settings/store';
 import { fail } from '../errors';
-import { addFact, factsOf, findFacts, looksSecret, memoryPromptBlock, updateFact } from './facts';
+import { FACTS_MAX, addFact, factsOf, findFacts, looksSecret, memoryPromptBlock, updateFact } from './facts';
 import type { Fact, FactCategory } from './facts';
 
 /**
@@ -149,11 +149,14 @@ export class MemoryBook {
   foldNotes(): number {
     const record = this.deps.settings.get(RECORD);
     if (!record) return 0;
-    const notes = this.deps.notes.recall('', 500);
+    // A note that looks like a key stays on the side; only as many as there is room for go in
+    const notes = this.deps.notes.recall('', 500).filter(note => !looksSecret(note.text));
     if (!notes.length) return 0;
     let facts = factsOf(record.value);
+    const moved: number[] = [];
     // Oldest first, so the newest note is the newest fact
     for (const note of [...notes].reverse()) {
+      if (facts.length >= FACTS_MAX) break;
       const added = addFact(
         facts,
         { text: note.text, source: 'said', status: note.tainted ? 'proposed' : 'active', via: 'ava-brain' },
@@ -161,10 +164,12 @@ export class MemoryBook {
         this.factId(),
       );
       if (added) facts = added.facts;
+      moved.push(note.id);
     }
+    if (!moved.length) return 0;
     this.deps.settings.change(RECORD, { facts }, record.updatedAt, this.deps.now());
-    for (const note of notes) this.deps.notes.forget(note.id);
-    return notes.length;
+    for (const id of moved) this.deps.notes.forget(id);
+    return moved.length;
   }
 
   private factId(): string {

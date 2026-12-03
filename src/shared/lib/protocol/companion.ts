@@ -2906,6 +2906,90 @@ export type SettingsSyncReply = z.infer<typeof settingsSyncReplySchema>;
  * spent (his click in the extension, where the gate lives), or set a field to a value of the wrong kind. A sentence
  * saying why, or null.
  */
+// ── His memory, merged rather than replaced (docs/desktop-knowledge-memory.md) ──────────────────────────────────
+// Both the extension and Ava Brain write the `about-you` record (a fact he says in either chat), so the newer copy
+// winning whole would lose the other side's fact. Facts are merged one by one, the newer of each kept; a forgotten
+// fact leaves a mark (`forgotten`: its id and when) so a merge does not bring it back. Goals, insights and the rest
+// come from the newer copy.
+export const MEMORY_RECORD = 'about-you';
+export const MEMORY_FACTS_MAX = 150;
+// Marks kept of forgotten facts, the newest
+export const MEMORY_FORGOTTEN_MAX = 400;
+
+type MemoryMark = { id: string; at: number };
+type MemoryFactLike = { id: string; updatedAt?: unknown; status?: unknown };
+
+const memoryFacts = (value: Record<string, unknown>): MemoryFactLike[] =>
+  Array.isArray(value.facts)
+    ? (value.facts.filter(
+        fact => fact && typeof fact === 'object' && typeof (fact as MemoryFactLike).id === 'string',
+      ) as MemoryFactLike[])
+    : [];
+const factTime = (fact: MemoryFactLike) => (typeof fact.updatedAt === 'number' ? fact.updatedAt : 0);
+
+export function memoryMarks(value: Record<string, unknown>): MemoryMark[] {
+  return Array.isArray(value.forgotten)
+    ? (value.forgotten.filter(
+        mark =>
+          mark &&
+          typeof mark === 'object' &&
+          typeof (mark as MemoryMark).id === 'string' &&
+          typeof (mark as MemoryMark).at === 'number',
+      ) as MemoryMark[])
+    : [];
+}
+
+/** The marks for the facts `before` had and `after` has not: forgotten at `at`. */
+export function forgottenBetween(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  at: number,
+): MemoryMark[] {
+  const kept = new Set(memoryFacts(after).map(fact => fact.id));
+  return memoryFacts(before)
+    .filter(fact => !kept.has(fact.id))
+    .map(fact => ({ id: fact.id, at }));
+}
+
+/** Marks, one per id (the latest), the newest MEMORY_FORGOTTEN_MAX. */
+export function joinMarks(...lists: MemoryMark[][]): MemoryMark[] {
+  const latest = new Map<string, number>();
+  for (const mark of lists.flat()) latest.set(mark.id, Math.max(latest.get(mark.id) ?? 0, mark.at));
+  return [...latest]
+    .map(([id, at]) => ({ id, at }))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, MEMORY_FORGOTTEN_MAX);
+}
+
+/**
+ * Two copies of his memory as one: every fact either has, the newer of each (a tie keeps `incoming`'s), none that a
+ * mark forgot at or after its last change; the other fields from the newer copy. Too many: proposed ones go first,
+ * then the oldest.
+ */
+export function mergeMemory(
+  current: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  incomingNewer: boolean,
+): Record<string, unknown> {
+  const forgotten = joinMarks(memoryMarks(current), memoryMarks(incoming));
+  const gone = new Map(forgotten.map(mark => [mark.id, mark.at]));
+  const byId = new Map<string, MemoryFactLike>();
+  for (const fact of memoryFacts(current)) byId.set(fact.id, fact);
+  for (const fact of memoryFacts(incoming)) {
+    const had = byId.get(fact.id);
+    if (!had || factTime(fact) >= factTime(had)) byId.set(fact.id, fact);
+  }
+  let facts = [...byId.values()].filter(fact => !(gone.has(fact.id) && gone.get(fact.id)! >= factTime(fact)));
+  while (facts.length > MEMORY_FACTS_MAX) {
+    const proposed = facts.filter(fact => fact.status === 'proposed').sort((a, b) => factTime(a) - factTime(b))[0];
+    const drop = proposed ?? [...facts].sort((a, b) => factTime(a) - factTime(b))[0];
+    facts = facts.filter(fact => fact !== drop);
+  }
+  const base = incomingNewer ? { ...current, ...incoming } : { ...incoming, ...current };
+  const { forgotten: _old, ...rest } = base;
+  return forgotten.length ? { ...rest, facts, forgotten } : { ...rest, facts };
+}
+
 export function windowChangeProblem(name: SettingsRecordName, changes: Record<string, unknown>): string | null {
   if (name === 'tracing-settings' && (changes.hostedEnabled === true || changes.captureContent === true)) {
     return 'Sending traces out of this computer is turned on in Ava Copilot’s Settings in Chrome.';

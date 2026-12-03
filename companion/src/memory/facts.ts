@@ -77,10 +77,18 @@ export const oneLine = (text: string, max = FACT_TEXT_MAX) => text.replace(/\s+/
  * they are never kept there.
  */
 export function looksSecret(text: string): boolean {
+  // Links are kept whole (a long profile or document address is not a key)
+  const words = text.replace(/\bhttps?:\/\/\S+/gi, ' ');
   return (
-    /\b(sk|pk|rk|ghp|gho|xox[abp]|AKIA|AIza)[-_][A-Za-z0-9_-]{12,}/.test(text) ||
-    /\b(password|passcode|pin code|one[- ]time code|otp|api key|secret key|recovery code)\b\s*(is|:|=)/i.test(text) ||
-    /(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/.test(text)
+    /\b(sk|pk|rk|ghp|gho|ghs|github_pat|xox[abp])[-_][A-Za-z0-9_-]{12,}/.test(words) ||
+    /\bAKIA[0-9A-Z]{16}\b/.test(words) ||
+    /\bAIza[0-9A-Za-z_-]{30,}/.test(words) ||
+    /\b(password|passcode|pin|one[- ]time code|otp|api key|secret key|recovery code|security code|cvv)\b[^.\n]{0,40}?(\bis\b|:|=)\s*\S/i.test(
+      words,
+    ) ||
+    // A card number: 13 to 19 digits, spaces or dashes allowed between groups
+    /\b\d(?:[ -]?\d){12,18}\b/.test(words) ||
+    /(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{32,}/.test(words)
   );
 }
 
@@ -136,6 +144,10 @@ export function addFact(
     updatedAt: now,
     previous: [],
   };
+  // Full: a guess waiting for his OK never pushes out what he already kept
+  if (facts.length >= FACTS_MAX && fact.status === 'proposed' && !facts.some(item => item.status === 'proposed')) {
+    return { fact, facts: [...facts] };
+  }
   let next = [...facts, fact];
   while (next.length > FACTS_MAX) {
     const proposed = next.find(item => item.status === 'proposed' && item.id !== id);

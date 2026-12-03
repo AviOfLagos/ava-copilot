@@ -1,4 +1,11 @@
-import { SETTINGS_RECORDS, holdsSecretField, withoutLocalFields } from '@src/shared/lib/protocol/companion';
+import {
+  MEMORY_RECORD,
+  SETTINGS_RECORDS,
+  forgottenBetween,
+  holdsSecretField,
+  mergeMemory,
+  withoutLocalFields,
+} from '@src/shared/lib/protocol/companion';
 import type {
   SettingsRecord,
   SettingsRecordName,
@@ -85,7 +92,12 @@ export class SettingsSync {
         const before = known[name];
         if (before && before.text === text) continue;
         const updatedAt = before ? (changedAt ?? now) : 0;
-        send.push({ name, value, updatedAt });
+        // His memory: the facts taken out here since the last sync go as marks, so Ava Brain's merge drops them too
+        const sent =
+          name === MEMORY_RECORD && before
+            ? { ...value, forgotten: forgottenBetween(JSON.parse(before.text), value, changedAt ?? now) }
+            : value;
+        send.push({ name, value: sent, updatedAt });
         known[name] = { text, updatedAt };
       }
       const reply = await this.deps.sync({ records: send, since: state.cursor });
@@ -100,6 +112,29 @@ export class SettingsSync {
       }
       for (const record of reply.records) {
         const mine = known[record.name];
+        if (record.name === MEMORY_RECORD) {
+          // Merged fact by fact, whichever copy is newer: a fact of his here is never lost to Ava Brain's copy
+          const local = withoutLocalFields(record.name, await this.deps.read(record.name));
+          const newer = !mine || record.updatedAt >= mine.updatedAt;
+          await this.deps.write(record.name, mergeMemory(local, record.value, newer));
+          const kept = withoutLocalFields(record.name, await this.deps.read(record.name));
+          const theirs = JSON.stringify(record.value.facts ?? []);
+          if (JSON.stringify(kept.facts ?? []) !== theirs) {
+            // Ava Brain lacks a fact of ours: it goes on the next tick (known as Ava Brain's copy, so it differs)
+            const { forgotten: _marks, ...brainCopy } = record.value;
+            known[record.name] = {
+              text: JSON.stringify(brainCopy),
+              updatedAt: Math.max(record.updatedAt, mine?.updatedAt ?? 0),
+            };
+            this.dirty.set(record.name, now);
+          } else {
+            known[record.name] = {
+              text: JSON.stringify(kept),
+              updatedAt: Math.max(record.updatedAt, mine?.updatedAt ?? 0),
+            };
+          }
+          continue;
+        }
         if (mine && record.updatedAt < mine.updatedAt) continue;
         if (mine && JSON.stringify(record.value) === mine.text) {
           known[record.name] = { ...mine, updatedAt: record.updatedAt };
