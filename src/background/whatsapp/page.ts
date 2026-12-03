@@ -186,6 +186,8 @@ export const openChatByName = async (arg: {
 export interface WaMessage {
   from: 'them' | 'me';
   text: string;
+  /** The sender's name as the page writes it on the message; empty when it gives none. Never shown to the model. */
+  sender?: string;
 }
 
 /** The last messages of the open chat, oldest first. */
@@ -209,6 +211,13 @@ export const readOpenChat = (arg: { sel: Sel; limit: number }): WaMessage[] => {
     nodes = [];
   }
   const outgoing = (arg.sel.outgoing ?? []).join(', ');
+  // "[10:15, 29/11/2026] Name: " -> "Name"
+  const senderOf = (node: Element): string => {
+    let meta: Element | null = findIn('messageMeta', node);
+    if (!meta && node.hasAttribute('data-pre-plain-text')) meta = node;
+    const match = /^\s*\[[^\]]{1,40}\]\s*([^:]{1,80}):/.exec(meta?.getAttribute('data-pre-plain-text') || '');
+    return match ? match[1].trim() : '';
+  };
   return nodes.slice(-arg.limit).map(node => {
     const textEl = findIn('messageText', node) ?? node;
     let mine = false;
@@ -217,7 +226,11 @@ export const readOpenChat = (arg: { sel: Sel; limit: number }): WaMessage[] => {
     } catch {
       mine = false;
     }
-    return { from: mine ? 'me' : 'them', text: (textEl.textContent || '').trim().slice(0, 1000) };
+    return {
+      from: mine ? 'me' : 'them',
+      text: (textEl.textContent || '').trim().slice(0, 1000),
+      sender: senderOf(node),
+    };
   });
 };
 
@@ -266,12 +279,19 @@ export const readChatBack = async (arg: {
     }
   };
   const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-  // "[10:15, 29/11/2026] Name: " -> "10:15, 29/11/2026" (the sender's name is not kept)
-  const stampOf = (node: Element): string => {
+  // "[10:15, 29/11/2026] Name: " -> "10:15, 29/11/2026"
+  const preOf = (node: Element): string => {
     let meta: Element | null = findIn('messageMeta', node);
     if (!meta && node.hasAttribute('data-pre-plain-text')) meta = node;
-    const raw = meta?.getAttribute('data-pre-plain-text') || '';
-    const match = /^\s*\[([^\]]{1,40})\]/.exec(raw);
+    return meta?.getAttribute('data-pre-plain-text') || '';
+  };
+  const stampOf = (node: Element): string => {
+    const match = /^\s*\[([^\]]{1,40})\]/.exec(preOf(node));
+    return match ? match[1].trim() : '';
+  };
+  // ... and its "Name", for telling a group from one person (src/background/twin)
+  const senderOf = (node: Element): string => {
+    const match = /^\s*\[[^\]]{1,40}\]\s*([^:]{1,80}):/.exec(preOf(node));
     return match ? match[1].trim() : '';
   };
   // The day a stamp may mean, in ms: d/m/y and m/d/y both, when the numbers allow both
@@ -366,6 +386,7 @@ export const readChatBack = async (arg: {
       from: (mine ? 'me' : 'them') as 'me' | 'them',
       text: (textEl.textContent || '').trim().slice(0, 1000),
       stamp: stampOf(node),
+      sender: senderOf(node),
     };
   });
   // Dates the page did not give (selectors out of date) can't filter: all that was read stays
