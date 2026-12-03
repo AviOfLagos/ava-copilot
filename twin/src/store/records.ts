@@ -38,7 +38,6 @@ export interface NormalHandle {
   display: string;
 }
 
-// Questions put by ingest on a shared identifier, not scored by the linker
 /** `people.never`: the user said "never write as me to them". */
 export const NEVER_SAID = 1;
 /**
@@ -53,7 +52,9 @@ const SHARED_NAME = (one: string, other: string) =>
       ON theirs.kind = 'name' AND theirs.platform = mine.platform AND theirs.value = mine.value
     WHERE mine.kind = 'name' AND mine.person_id = ${one} AND theirs.person_id = ${other}`;
 
-const ASKED_ON_A_FACT = /"rule":"(?:shared_number|shared_email|shared_account|same_stated_handle)"/;
+// Questions put by ingest on a fact (a shared identifier, one name on one app), not scored by the linker: a merge
+// keeps them, since the fact still holds for the joined person
+const ASKED_ON_A_FACT = /"rule":"(?:shared_number|shared_email|shared_account|same_stated_handle|same_account_name)"/;
 
 /** A handle as it is stored and compared, or null when what was written is not one. */
 export function normalizeHandle(seen: SeenHandle, dialCode: string | null): NormalHandle | null {
