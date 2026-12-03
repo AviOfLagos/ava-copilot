@@ -92,6 +92,7 @@ export class Db {
       dialCode: typeof stored.dialCode === 'string' && /^\d{1,4}$/.test(stored.dialCode) ? stored.dialCode : null,
       autoImport: stored.autoImport === true,
       cloudDrafts: stored.cloudDrafts === true,
+      hostPeople: stored.hostPeople !== false,
     };
   }
 

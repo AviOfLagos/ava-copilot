@@ -24,6 +24,7 @@ export interface PersonRow {
   grp: Group;
   grp_by: 'twin' | 'user';
   hints: string;
+  // 0, NEVER_SAID or NEVER_COVERED
   never: number;
   autopilot: number;
   ava_id: string | null;
@@ -37,8 +38,23 @@ export interface NormalHandle {
   display: string;
 }
 
-// Questions put by ingest on a shared identifier, not scored by the linker
-const ASKED_ON_A_FACT = /"rule":"(?:shared_number|shared_email|shared_account|same_stated_handle)"/;
+/** `people.never`: the user said "never write as me to them". */
+export const NEVER_SAID = 1;
+/**
+ * `people.never`: they said it of a same-named account on the same app, and have not yet said whether the two are
+ * one person. Nothing is drafted for or learned from this one meanwhile, and nothing of theirs is deleted.
+ */
+export const NEVER_COVERED = 2;
+
+/** SQL: a name on one app that both people go by. */
+const SHARED_NAME = (one: string, other: string) =>
+  `SELECT 1 FROM handles mine JOIN handles theirs
+      ON theirs.kind = 'name' AND theirs.platform = mine.platform AND theirs.value = mine.value
+    WHERE mine.kind = 'name' AND mine.person_id = ${one} AND theirs.person_id = ${other}`;
+
+// Questions put by ingest on a fact (a shared identifier, one name on one app), not scored by the linker: a merge
+// keeps them, since the fact still holds for the joined person
+const ASKED_ON_A_FACT = /"rule":"(?:shared_number|shared_email|shared_account|same_stated_handle|same_account_name)"/;
 
 /** A handle as it is stored and compared, or null when what was written is not one. */
 export function normalizeHandle(seen: SeenHandle, dialCode: string | null): NormalHandle | null {
@@ -190,9 +206,12 @@ export class Records {
         this.db.run(`UPDATE ${table} SET person_id = ? WHERE person_id = ?`, kept.id, dropped.id);
       }
       const hints = [...new Set([...parseHints(kept.hints), ...parseHints(dropped.hints)])];
+      // The user's own "never" outweighs one that only covers an open question
+      const never =
+        kept.never === NEVER_SAID || dropped.never === NEVER_SAID ? NEVER_SAID : kept.never || dropped.never;
       this.db.run(
         'UPDATE people SET never = ?, ava_id = ?, hints = ?, grp = ?, grp_by = ? WHERE id = ?',
-        kept.never || dropped.never ? 1 : 0,
+        never,
         kept.ava_id ?? dropped.ava_id,
         JSON.stringify(hints),
         kept.grp_by === 'user' || dropped.grp_by !== 'user' ? kept.grp : dropped.grp,
@@ -219,7 +238,7 @@ export class Records {
       // The user's rules for the one that went are rules for this person
       this.db.run('UPDATE style_rules SET scope = ? WHERE scope = ?', `person:${kept.id}`, `person:${dropped.id}`);
       // "Never write as me to them" covers what was kept of either
-      if (kept.never || dropped.never) this.forgetPerson(kept.id, false);
+      if (never === NEVER_SAID) this.forgetPerson(kept.id, false);
       this.db.run('DELETE FROM people WHERE id = ?', dropped.id);
       this.db.run(
         'INSERT INTO merges (kept, dropped, handles, signals, by, at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -233,6 +252,35 @@ export class Records {
       this.rename(kept.id);
       return kept.id;
     });
+  }
+
+  /**
+   * "Never write as me" said of one account covers a same-named account on that app only while the question about
+   * the two is open (docs/twin/data-model.md, `people.never`). Lifts the cover from everyone it no longer holds
+   * for: the user said they are two people, took the "never" back, or the other account is gone. Returns how many.
+   *
+   * "Same-named" is read from the handles (one name on one app, held by both), never from why the question was
+   * asked: the linker keeps only its strongest reason, which is another one when the name is also known elsewhere.
+   */
+  uncover(): number {
+    return this.db.run(
+      `UPDATE people SET never = 0
+        WHERE never = ${NEVER_COVERED} AND NOT EXISTS (
+          SELECT 1 FROM links l JOIN people o ON o.id = CASE WHEN l.a = people.id THEN l.b ELSE l.a END
+           WHERE (l.a = people.id OR l.b = people.id) AND l.state = 'open' AND o.never = ${NEVER_SAID}
+             AND EXISTS (${SHARED_NAME('people.id', 'o.id')}))`,
+    ).changes;
+  }
+
+  /** Everyone with an open question about this person who goes by the same name on the same app. */
+  sameNamed(id: number): number[] {
+    return this.db
+      .all<{ id: number }>(
+        `SELECT o.id FROM links l JOIN people o ON o.id = CASE WHEN l.a = ?1 THEN l.b ELSE l.a END
+          WHERE (l.a = ?1 OR l.b = ?1) AND l.state = 'open' AND EXISTS (${SHARED_NAME('?1', 'o.id')})`,
+        id,
+      )
+      .map(row => row.id);
   }
 
   /** Asks the user whether two people are one, with the reason; never twice, and never once they answered. */

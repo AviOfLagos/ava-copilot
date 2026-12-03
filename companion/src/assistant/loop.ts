@@ -246,6 +246,29 @@ export class Assistant {
   }
 
   /**
+   * The model in Settings as a part with its own prompt may use it: none usable, on this Mac, or a cloud one.
+   * An address on this Mac is taken for a model on this Mac unless its name says otherwise: Ollama serves its
+   * cloud models ("…-cloud", "…:cloud") from the same local address. A local proxy that forwards to a cloud under
+   * another name cannot be told apart from here (docs/twin/README.md, "What a model may see").
+   */
+  modelKind(): 'none' | 'local' | 'cloud' {
+    const { model, keySet } = this.model();
+    if (!model) return 'none';
+    if (isLocal(model.baseUrl)) return NAMED_CLOUD.test(model.model) ? 'cloud' : 'local';
+    return keySet ? 'cloud' : 'none';
+  }
+
+  /**
+   * One plain answer from the model in Settings: no tools, no memory, no chat. For a part that brings its own
+   * prompt (the twin's drafts), which decides by `modelKind` what a cloud model may be shown.
+   */
+  async complete(prompt: { system: string; user: string }, signal?: AbortSignal): Promise<string> {
+    const model = await this.languageModel();
+    const result = await generateText({ model, system: prompt.system, prompt: prompt.user, abortSignal: signal });
+    return result.text;
+  }
+
+  /**
    * His words answering a waiting approval in this conversation ("YES 4821"): the reply to give him, or null when
    * they are an ordinary message for `answer`. Checked before the words go in line behind the turn that asked.
    */
@@ -694,6 +717,9 @@ export function turnErrorFix(error: unknown): 'model' | undefined {
   // A wrong address, not a dropped connection (trying again fixes that)
   return !status && /ENOTFOUND|ECONNREFUSED|Invalid URL/i.test(String(inner?.message ?? '')) ? 'model' : undefined;
 }
+
+// "gpt-oss:120b-cloud", "glm-4.6:cloud": served by a local address, run somewhere else
+const NAMED_CLOUD = /(?:^|[-:_/.])cloud(?:$|[-:_/.])/i;
 
 function isLocal(baseUrl: string): boolean {
   try {

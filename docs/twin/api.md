@@ -23,7 +23,8 @@ Everything a host does goes through this object. The groups below are the whole 
 ### `twin.settings`
 
 `get()`, `set(patch)`: `enabled`, `myNames`, `dialCode` (for numbers written without a country code), `autoImport`,
-`cloudDrafts`.
+`cloudDrafts`, `hostPeople` (on by default: the host's people may be given as a source; off, `addPeople` takes
+nothing).
 
 ### `twin.sources` (import)
 
@@ -81,6 +82,7 @@ Everything a host does goes through this object. The groups below are the whole 
 |---|---|
 | `next()` | A round: `{ id, incoming, first, second }`, the user's real reply and the twin's draft in a random order, or `null` when there is nothing fair to ask |
 | `answer(id, 'first' \| 'second')` | `{ correct, real, draft }` |
+| `skip(id)` | The user would rather not judge this round: it is not counted and that reply is not asked about again |
 | `stats()` | `{ asked, fooled, exact, rate, low, high, byVersion }` (the interval is Wilson's, 95%; `exact` counts drafts that came out word for word the real reply, which are not asked) |
 
 ### `twin.forget`
@@ -110,3 +112,8 @@ people stays. The database runs with
 
 Paths the window gives are checked as knowledge sources are (inside the home folder, not hidden, not system
 folders). The words of other people never appear in a log line or an error.
+
+Reading an export, "Delete everything" and turning the twin off take turns in `TwinService`: an import in flight
+finishes, then the delete or the switch runs, so nothing is written after either. A draft and a quiz round, which
+are written when the model has answered, wait their turn the same way. The Downloads watch looks only at
+plain files (never a link), asks again before each file whether it is still wanted, and never throws.

@@ -228,6 +228,196 @@ describe('two people are never taken for one', () => {
     expect(twin.status().pairs).toBe(0);
   });
 
+  const twoKemis = async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Kemi Ade', 'are you in?'], [ME, 'yes o']);
+    igThread('kemiade_303', 'Kemi Ade', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Kemi Ade',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    return people().sort((a, b) => a.id - b.id);
+  };
+  const draftsKept = () => twin.learn.stats().reduce((sum, each) => sum + each.drafts, 0);
+
+  it('covers a same-named account not yet told apart when "never write as me" is set later, deleting nothing of it', async () => {
+    const [first, second] = await twoKemis();
+    // What the user corrected for the second account is theirs, whoever the first turns out to be
+    twin.learn.record(
+      { person: second.id, incoming: 'are you in?', offered: 'yes' },
+      { kind: 'edited', final: 'on my way' },
+    );
+    const kept = draftsKept();
+    expect(kept).toBeGreaterThan(0);
+    const messages = twin.status().messages;
+
+    twin.people.setNever(first.id, true);
+    expect(twin.people.get(second.id).never).toBe(true);
+    expect(await twin.predict.reply({ person: second.id, incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+    // Covered, not forgotten
+    expect(draftsKept()).toBe(kept);
+    expect(twin.status().messages).toBe(messages);
+
+    // Once the user says they are two people, the cover lifts by itself and the first keeps their setting
+    twin.people.answer(twin.people.questions()[0].id, 'different');
+    expect(twin.people.get(first.id).never).toBe(true);
+    expect(twin.people.get(second.id).never).toBe(false);
+    const draft = await twin.predict.reply({ person: second.id, incoming: 'are you in?' });
+    expect(draft.reason).not.toBe('never_twin');
+    expect(draft.candidates.map(candidate => candidate.text)).toContain('on my way');
+  });
+
+  it('lifts the cover when "never write as me" is taken back, or drafts are allowed for that account', async () => {
+    const [first, second] = await twoKemis();
+    twin.people.setNever(first.id, true);
+    expect(twin.people.get(second.id).never).toBe(true);
+    twin.people.setNever(first.id, false);
+    expect(people().map(person => person.never)).toEqual([false, false]);
+
+    twin.people.setNever(first.id, true);
+    twin.people.setNever(second.id, false);
+    expect(twin.people.get(first.id).never).toBe(true);
+    expect(twin.people.get(second.id).never).toBe(false);
+  });
+
+  it('makes the joined person "never write as me" when the user says the covered account is the same', async () => {
+    const [first] = await twoKemis();
+    twin.people.setNever(first.id, true);
+    const joined = twin.people.answer(twin.people.questions()[0].id, 'same').person!;
+    expect(joined.never).toBe(true);
+    expect(people()).toHaveLength(1);
+    expect(await twin.predict.reply({ person: joined.id, incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+    expect(twin.status().pairs).toBe(0);
+  });
+
+  // The person is known on two apps, so the question about a same-named live chat is asked for another reason
+  // (the full name) than "one name on one app": the cover must hold all the same
+  const liveKemi = () =>
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Kemi Ade',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+  const kemiRounds = (): [string, string][] => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Kemi Ade', 'are you in?'], [ME, 'yes o']);
+    return rows;
+  };
+  const onWhatsapp = (person: { handles: { platform: string }[] }) =>
+    person.handles.some(handle => handle.platform.toLowerCase() === 'whatsapp');
+
+  it('covers a live chat read after "never" was said of a person known on two apps', async () => {
+    igThread('kemiade_401', 'Kemi Ade', kemiRounds());
+    await twin.sources.add(`${files.dir}/ig`);
+    await chat('Kemi Ade', kemiRounds());
+    const joined = twin.people.answer(twin.people.questions()[0].id, 'same').person!;
+    twin.people.setNever(joined.id, true);
+    liveKemi();
+    const other = people().find(person => person.id !== joined.id)!;
+    expect(other).toMatchObject({ never: true, covered: true });
+    expect(
+      await twin.predict.reply({ platform: 'instagram', chat: 'Kemi Ade', incoming: 'are you in?' }),
+    ).toMatchObject({ candidates: [], reason: 'never_twin' });
+  });
+
+  it('covers a live chat read before the person was joined across two apps and "never" was said', async () => {
+    await chat('Kemi Ade', kemiRounds());
+    igThread('kemiade_402', 'Kemi Ade', kemiRounds());
+    await twin.sources.add(`${files.dir}/ig`);
+    liveKemi();
+    // The WhatsApp person and the exported Instagram account are one: the user says so
+    const question = twin.people
+      .questions()
+      .find(
+        each =>
+          each.a.handles.length === 1 && each.b.handles.length === 1 && (onWhatsapp(each.a) || onWhatsapp(each.b)),
+      )!;
+    const joined = twin.people.answer(question.id, 'same').person!;
+    twin.people.setNever(joined.id, true);
+    const other = people().find(person => person.id !== joined.id)!;
+    expect(other).toMatchObject({ never: true, covered: true });
+    expect(
+      await twin.predict.reply({ platform: 'instagram', chat: 'Kemi Ade', incoming: 'are you in?' }),
+    ).toMatchObject({ candidates: [], reason: 'never_twin' });
+    // And it is still only a cover: "different" frees the live chat
+    const open = twin.people.questions().find(each => [each.a.id, each.b.id].includes(other.id))!;
+    twin.people.answer(open.id, 'different');
+    expect(twin.people.get(other.id)).toMatchObject({ never: false, covered: false });
+    expect(twin.people.get(joined.id)).toMatchObject({ never: true, covered: false });
+  });
+
+  // The linker compares only people who share a name of three letters or more, in a group that is not a crowd.
+  // The question and the cover must not depend on that
+  it('covers a same-named live chat when the name is too short for the linker to compare', async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Li Na', 'are you in?'], [ME, 'yes o']);
+    igThread('lina_501', 'Li Na', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    const first = people()[0];
+    twin.people.setNever(first.id, true);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Li Na',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    const other = people().find(person => person.id !== first.id)!;
+    expect(other).toMatchObject({ never: true, covered: true });
+    expect(twin.people.questions().map(question => question.signals)).toEqual([['same_account_name']]);
+    expect(await twin.predict.reply({ platform: 'instagram', chat: 'Li Na', incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+  });
+
+  it('covers a same-named live chat when the name is shared by a crowd of contacts', async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Tunde', 'are you in?'], [ME, 'yes o']);
+    igThread('tunde_502', 'Tunde', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    const first = people()[0];
+    cards(
+      Array.from({ length: 45 }, (_, index) => ({
+        platform: 'contacts',
+        name: `Tunde Example${index}`,
+        handles: [
+          { platform: 'contacts', kind: 'phone' as const, value: `+23480100${String(index).padStart(5, '0')}` },
+        ],
+      })),
+    );
+    twin.people.setNever(first.id, true);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Tunde',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    const other = twin.people.list({ limit: 200 }).people.find(person => person.covered)!;
+    expect(other).toMatchObject({ name: 'Tunde', never: true, covered: true });
+    expect(await twin.predict.reply({ platform: 'instagram', chat: 'Tunde', incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+  });
+
   it('asks before joining someone to an account that is on another person’s card', async () => {
     cards([
       {

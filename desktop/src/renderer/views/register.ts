@@ -4,6 +4,7 @@ import './connections/register';
 import './inbox/register';
 import './tasks/register';
 import './people/register';
+import './twin/register';
 import './knowledge/register';
 import './memory/register';
 import './help/register';

@@ -1,0 +1,107 @@
+/* The Twin page. Lists, notes and the section frame come from work.css and knowledge.css. */
+.twin-how {
+  font-size: 13px;
+}
+.twin-how summary {
+  cursor: pointer;
+  color: var(--color-muted-foreground, inherit);
+}
+.twin-how ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+.twin-how .work-list {
+  padding-left: 0;
+}
+.twin-how .ks-add {
+  margin-top: 10px;
+}
+.twin-name,
+.twin-question {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.twin-name label {
+  flex: 1 1 260px;
+}
+.twin-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.twin-cloud {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.twin-more {
+  align-self: flex-start;
+}
+.twin-says {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.7;
+  font-size: 14px;
+}
+.twin-try {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) 1fr auto;
+  gap: 8px;
+  align-items: start;
+}
+.twin-try textarea {
+  min-height: 40px;
+  resize: vertical;
+}
+.twin-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.twin-quote {
+  margin: 0;
+  line-height: 1.5;
+}
+.twin-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.twin-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.twin-choice:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.twin-choice[aria-pressed='true'] {
+  border-color: rgb(var(--primary-rgb));
+}
+.twin-real {
+  border-color: rgb(var(--primary-rgb));
+}
+.twin-fake {
+  border-style: dashed;
+}
+@media (max-width: 720px) {
+  .twin-try,
+  .twin-pair {
+    grid-template-columns: 1fr;
+  }
+}

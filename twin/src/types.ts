@@ -71,6 +71,8 @@ export interface Settings {
   autoImport: boolean;
   // A cloud model may write drafts (still only for people whose sources allow it)
   cloudDrafts: boolean;
+  // People the host already knows (Ava's People) may be given as a source. The user turns it off by removing them
+  hostPeople: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -79,6 +81,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dialCode: null,
   autoImport: false,
   cloudDrafts: false,
+  hostPeople: true,
 };
 
 /** The host's model, if it has one. The twin never reaches a model by itself. */

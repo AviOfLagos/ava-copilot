@@ -262,7 +262,33 @@ describe('the blind quiz', () => {
     expect((await twin.quiz.next())!.id).toBe(round.id);
     expect(twin.quiz.answer(round.id, 'second')).toEqual({ correct: false, real: 'anytime o', draft: 'no wahala' });
     expect(() => twin.quiz.answer(round.id, 'first')).toThrow(/already/);
+    expect(() => twin.quiz.skip(round.id)).toThrow(/already/);
     expect(twin.quiz.stats()).toMatchObject({ asked: 1, fooled: 1, rate: 1 });
+  });
+
+  it('does not count a round the user skipped, and does not ask about that reply again', async () => {
+    await twin.sources.add(
+      files.write(
+        'WhatsApp Chat with Ada Obi.txt',
+        waExport(
+          [
+            ['Ada Obi', 'where are you now?'],
+            [ME, 'almost there'],
+            ['Ada Obi', 'thanks a lot!'],
+            [ME, 'anytime o'],
+          ],
+          new Date(2026, 1, 1).getTime(),
+        ),
+      ),
+    );
+    dice = 0;
+    const round = (await twin.quiz.next())!;
+    twin.quiz.skip(round.id);
+    const next = await twin.quiz.next();
+    expect(next?.id).not.toBe(round.id);
+    expect(next?.incoming).not.toBe(round.incoming);
+    expect(twin.quiz.stats()).toMatchObject({ asked: 0, fooled: 0, rate: null });
+    expect(() => twin.quiz.answer(round.id, 'first')).toThrow(/already/);
   });
 
   it('gives an honest interval for a small number of rounds', () => {

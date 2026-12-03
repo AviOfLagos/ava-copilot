@@ -50,7 +50,7 @@ export class Quiz {
     private readonly random: () => number,
   ) {}
 
-  /** The next round, or null when there is nothing fair left to ask. A round left unanswered is asked again. */
+  /** The next round, or null when there is nothing fair left to ask. A round left unanswered is asked again; a skipped one is not. */
   async next(): Promise<QuizRound | null> {
     const open = this.db.get<{ id: number; incoming: string; real: string; draft: string; real_first: number }>(
       'SELECT id, incoming, real, draft, real_first FROM quiz_rounds WHERE answer IS NULL ORDER BY id DESC LIMIT 1',
@@ -114,6 +114,14 @@ export class Quiz {
       id,
     );
     return { correct, real: row.real, draft: row.draft };
+  }
+
+  /** A round the user would rather not judge: it is not counted, and that reply is not asked about again. */
+  skip(id: number): void {
+    const row = this.db.get<{ answer: string | null }>('SELECT answer FROM quiz_rounds WHERE id = ?', id);
+    if (!row) throw new TwinError('not_found', 'That round is not kept any more.');
+    if (row.answer !== null) throw new TwinError('invalid', 'That round was already answered.');
+    this.db.run("UPDATE quiz_rounds SET answer = 'skipped', answered_at = ? WHERE id = ?", this.db.now(), id);
   }
 
   stats(): QuizStats {

@@ -207,6 +207,7 @@ export function openTwin(options: TwinOptions) {
   const settle = (rebuild: boolean): { linked: number; questions: number; version: number | null } => {
     learnStated(db);
     const { linked } = linker.run();
+    records.uncover();
     syncPairs(db);
     // A full measure below covers whatever a click left behind; cards alone leave it for the next read
     if (rebuild) behind = false;
@@ -271,6 +272,7 @@ export function openTwin(options: TwinOptions) {
       );
       db.run('DELETE FROM apart WHERE a NOT IN (SELECT id FROM handles) OR b NOT IN (SELECT id FROM handles)');
       records.dropEmptyPeople();
+      records.uncover();
       for (const person of db.all<{ id: number }>('SELECT id FROM people')) records.rename(person.id);
       db.run('DELETE FROM sources WHERE id = ?', id);
     });
@@ -370,6 +372,7 @@ export function openTwin(options: TwinOptions) {
         if (result.counts.handles) {
           learnStated(db, sourceId);
           linker.run();
+          if (records.uncover()) relearn();
         }
         if (result.counts.messages) syncPairs(db, result.conversationId);
         if (result.counts.mine && models.stale(LIVE_REBUILD_AFTER)) {
@@ -385,6 +388,8 @@ export function openTwin(options: TwinOptions) {
         source: { kind: string; label: string },
         cards: SeenContact[],
       ): { people: number; linked: number; questions: number } {
+        // The user removed the host's people: nothing of them is taken until they turn that back on
+        if (!db.settings().hostPeople) return { people: 0, linked: 0, questions: 0 };
         const sourceId = openSource(source.kind, source.label, 'host', 'host');
         const counts = db.tx(() => {
           const ingest = new Ingest(db, sourceId, db.settings());
@@ -514,6 +519,7 @@ export function openTwin(options: TwinOptions) {
         return quiz.next();
       },
       answer: (id: number, pick: 'first' | 'second') => quiz.answer(id, pick),
+      skip: (id: number) => quiz.skip(id),
       stats: () => quiz.stats(),
     },
 
@@ -549,6 +555,7 @@ export function openTwin(options: TwinOptions) {
           }
           db.run('DELETE FROM handles WHERE person_id = ?', id);
           records.forgetPerson(id, true);
+          records.uncover();
           for (const source of sources) {
             db.run(
               `DELETE FROM sources WHERE id = ?1 AND origin != 'live'

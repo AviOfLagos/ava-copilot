@@ -1,5 +1,5 @@
 import type { Db } from '../store/db';
-import { Records, normalizeHandle, parseHints } from '../store/records';
+import { NEVER_COVERED, NEVER_SAID, Records, normalizeHandle, parseHints } from '../store/records';
 import type { HandleRow, PersonRow } from '../store/records';
 import { fold, nameKey, nameTokens } from '../text';
 import type { Group, HandleKind } from '../types';
@@ -26,6 +26,8 @@ export interface PersonView {
   group: Group;
   groupBy: 'twin' | 'user';
   never: boolean;
+  // `never` only because a same-named account is "never", until the user says whether the two are one person
+  covered: boolean;
   avaId: string | null;
   handles: HandleView[];
   // The user's own messages to them, and theirs to the user, in one-to-one chats
@@ -97,7 +99,8 @@ export class People {
       name: person.name,
       group: person.grp,
       groupBy: person.grp_by,
-      never: person.never === 1,
+      never: person.never !== 0,
+      covered: person.never === NEVER_COVERED,
       avaId: person.ava_id,
       handles: this.records.handlesOf(person.id).map(handleView),
       mine: counts.mine,
@@ -182,6 +185,8 @@ export class People {
         for (const one of this.records.handlesOf(link.a)) {
           for (const other of this.records.handlesOf(link.b)) this.records.keepApart(one.id, other.id);
         }
+        // Two people: a "never" said of one no longer covers the other
+        if (this.records.uncover()) this.changed();
         return { person: null };
       }
       const kept = this.records.merge(link.a, link.b, ['user'], 'user');
@@ -192,6 +197,7 @@ export class People {
         );
       // What is now known about the joined person may settle, or raise, other questions
       this.linker.run();
+      this.records.uncover();
       this.changed();
       return { person: this.get(kept) };
     });
@@ -210,6 +216,9 @@ export class People {
     );
     const kept = this.records.merge(a, b, ['user'], 'user');
     if (kept === null) throw new TwinError('invalid', 'These two could not be joined.');
+    // What is now known about the joined person may settle, or raise, other questions
+    this.linker.run();
+    this.records.uncover();
     this.changed();
     return this.get(kept);
   }
@@ -223,7 +232,8 @@ export class People {
     const from = handle.person_id;
     const created = this.db.tx(() => {
       // "Never write as me" was said of the person this was part of: it holds for the part taken off
-      const never = this.records.person(from)?.never ? 1 : 0;
+      // (a cover is carried as a cover: it lifts when no open question holds it)
+      const never = this.records.person(from)?.never ?? 0;
       const id = this.db.run(
         'INSERT INTO people (name, never, created_at) VALUES (?, ?, ?)',
         handle.display,
@@ -235,6 +245,9 @@ export class People {
       this.records.rename(from);
       return id;
     });
+    // The part taken off may be someone the twin should ask about, and a cover it carried needs its question
+    this.linker.run();
+    this.records.uncover();
     this.changed();
     return { person: this.get(created), from: this.get(from) };
   }
@@ -258,17 +271,27 @@ export class People {
   /**
    * Never twin: nothing is learned from the chats with them and no draft is made for them. What was already learned
    * about them is deleted now.
+   *
+   * A same-named account on the same app that the user has not yet told apart may be this person, read another
+   * way. "Never" covers it until they answer: nothing is drafted for it or learned from it meanwhile, and nothing
+   * of it is deleted, because it may just as well be someone else. Saying "different", or taking the "never" back,
+   * lifts the cover.
    */
   setNever(id: number, never: boolean): PersonView {
     if (!this.records.person(id)) throw new TwinError('not_found', 'That person is not here any more.');
     this.db.tx(() => {
-      this.db.run('UPDATE people SET never = ? WHERE id = ?', never ? 1 : 0, id);
+      this.db.run('UPDATE people SET never = ? WHERE id = ?', never ? NEVER_SAID : 0, id);
       if (never) {
         this.records.forgetPerson(id, false);
         // Their card is made of the user's words to them: gone now, not at the next measure
         this.db.run('DELETE FROM style_cards WHERE scope = ?', `person:${id}`);
+        for (const other of this.records.sameNamed(id)) {
+          this.db.run('UPDATE people SET never = ? WHERE id = ? AND never = 0', NEVER_COVERED, other);
+          this.db.run('DELETE FROM style_cards WHERE scope = ?', `person:${other}`);
+        }
         this.db.touch('pairs');
       }
+      this.records.uncover();
     });
     this.changed();
     return this.get(id);

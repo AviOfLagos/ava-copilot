@@ -94,6 +94,8 @@ import { ConnectionsStore } from './connections/store';
 import { workspacesRoutes } from './workspaces/routes';
 import { WorkspacesStore } from './workspaces/store';
 import { skillsStore, workflowsStore, workflowsViewRoutes } from './workflows-view/routes';
+import { twinRoutes } from './twin/routes';
+import { hostPerson, TwinService } from './twin/service';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -396,6 +398,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
+  // The twin (docs/twin): its own package and database; here only its place, Ava's model and Ava's People
+  const twinService = new TwinService({
+    dir: config.dataDir,
+    home: deps.home,
+    systemRoots: deps.obsidianSystemRoots,
+    now,
+    writer: { kind: () => assistant.modelKind(), write: (prompt, signal) => assistant.complete(prompt, signal) },
+    people: () => dataStore.list('people').map(hostPerson),
+    warn: message => log.warn(message),
+  });
+  server.add(...twinRoutes({ service: twinService }));
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
@@ -485,6 +498,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       jobs.start();
       // Tests read no one's real Documents folder: only one they give
       if (deps.home !== undefined || !process.env.VITEST) void knowledgeSources.start();
+      if (deps.home !== undefined || !process.env.VITEST) twinService.start();
       if (!process.env.VITEST) {
         learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
         learnTimer.unref?.();
@@ -504,6 +518,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     async stop(): Promise<void> {
       workflows.stop();
       knowledgeSources.stop();
+      twinService.stop();
       if (learnTimer) clearInterval(learnTimer);
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
