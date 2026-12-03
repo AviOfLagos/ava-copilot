@@ -5,6 +5,7 @@ import type {
   SettingsSyncReply,
   SettingsSyncRequest,
 } from '@src/shared/lib/protocol/companion';
+import { mergeMemory } from '@src/shared/lib/protocol/companion';
 import { DEFAULT_SETTINGS_SYNC_STATE, SETTINGS_PULL_MS, SettingsSync } from '../settings-sync';
 import type { SettingsSyncState } from '../settings-sync';
 
@@ -32,7 +33,11 @@ function fakeBrain() {
       const lost: SettingsRecord[] = [];
       for (const record of request.records) {
         const current = rows.get(record.name);
-        if (current && record.updatedAt <= current.updatedAt) lost.push(current);
+        if (current && record.name === 'about-you') {
+          // His memory is merged fact by fact (companion/src/settings/store.ts)
+          const value = mergeMemory(current.value, record.value, record.updatedAt > current.updatedAt);
+          keep({ name: record.name, value, updatedAt: Math.max(record.updatedAt, current.updatedAt + 1) });
+        } else if (current && record.updatedAt <= current.updatedAt) lost.push(current);
         else keep(record);
       }
       const changed = [...rows.values()].filter(row => row.seq > request.since).sort((a, b) => a.seq - b.seq);
@@ -127,16 +132,85 @@ describe('SettingsSync', () => {
   });
 
   it('a change in the app between his change here and the tick is newer, and wins', async () => {
-    const { brain, sync, store, edit, later } = setup({ 'about-you': { facts: ['a', 'g'] } });
+    const { brain, sync, store, edit, later } = setup({ 'ava-core': { character: 'a' } });
     await sync.tick();
     later(10);
-    edit('about-you', { facts: ['a', 'g', 'f'] });
+    edit('ava-core', { character: 'browser' });
     later(10);
-    brain.change('about-you', { facts: ['a'] }, 1000 + 20);
+    brain.change('ava-core', { character: 'app' }, 1000 + 20);
     later(10);
     await sync.tick();
-    expect(brain.rows.get('about-you')?.value).toEqual({ facts: ['a'] });
-    expect(store.get('about-you')).toEqual({ facts: ['a'] });
+    expect(brain.rows.get('ava-core')?.value).toEqual({ character: 'app' });
+    expect(store.get('ava-core')).toEqual({ character: 'app' });
+  });
+
+  it('merges his memory fact by fact: a fact from each side survives, a forgotten one stays forgotten', async () => {
+    const fact = (id: string, updatedAt: number) => ({ id, text: id, status: 'active', updatedAt });
+    const { brain, sync, store, edit, later } = setup({ 'about-you': { facts: [fact('a', 1), fact('gone', 1)] } });
+    await sync.tick();
+    later(10);
+    // Here: a new fact, and one taken out; in the app, meanwhile, a fact of Ava Brain's own
+    edit('about-you', { facts: [fact('a', 1), fact('mine', 1010)] });
+    brain.change('about-you', { facts: [fact('a', 1), fact('gone', 1), fact('app', 1015)] }, 1015);
+    later(10);
+    await sync.tick();
+    const ids = (value: Value | undefined) => ((value?.facts ?? []) as { id: string }[]).map(item => item.id).sort();
+    expect(ids(brain.rows.get('about-you')?.value)).toEqual(['a', 'app', 'mine']);
+    expect(ids(store.get('about-you'))).toEqual(['a', 'app', 'mine']);
+    later();
+    await sync.tick();
+    expect(ids(brain.rows.get('about-you')?.value)).toEqual(['a', 'app', 'mine']);
+  });
+
+  it('settles after a merge of facts added on both sides, whatever their order', async () => {
+    const fact = (id: string, createdAt: number) => ({
+      id,
+      text: id,
+      status: 'active',
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const { brain, sync, store, edit, later } = setup({ 'about-you': { facts: [fact('a', 1)] } });
+    await sync.tick();
+    later(10);
+    brain.change('about-you', { facts: [fact('a', 1), fact('b1', 1012)] }, 1012);
+    edit('about-you', { facts: [fact('a', 1), fact('e1', 1011)] });
+    for (let i = 0; i < 4; i++) {
+      later();
+      await sync.tick();
+    }
+    const sent = brain.requests.slice(-2).flatMap(request => request.records.map(record => record.name));
+    expect(sent).not.toContain('about-you');
+    const ids = (value: Value | undefined) => ((value?.facts ?? []) as { id: string }[]).map(item => item.id);
+    expect(ids(store.get('about-you'))).toEqual(['a', 'e1', 'b1']);
+    expect(ids(brain.rows.get('about-you')?.value)).toEqual(['a', 'e1', 'b1']);
+  });
+
+  it('a fact taken out here while the sync was out does not come back from Ava Brain’s copy', async () => {
+    const fact = (id: string) => ({ id, text: id, status: 'active', createdAt: 1, updatedAt: 1 });
+    const { brain, sync, store, later } = setup({ 'about-you': { facts: [fact('a'), fact('x')] } });
+    await sync.tick();
+    later();
+    // He deletes x while the next request is out: Brain's reply still has it
+    const original = brain.sync;
+    brain.sync = async request => {
+      const reply = await original(request);
+      store.set('about-you', { facts: [fact('a')] });
+      sync.changed('about-you');
+      return {
+        ...reply,
+        records: [{ name: 'about-you', value: { facts: [fact('a'), fact('x'), fact('n')] }, updatedAt: 5000 }],
+      };
+    };
+    await sync.tick();
+    brain.sync = original;
+    const ids = (value: Value | undefined) => ((value?.facts ?? []) as { id: string }[]).map(item => item.id).sort();
+    expect(ids(store.get('about-you'))).toEqual(['a', 'n']);
+    later();
+    await sync.tick();
+    expect(brain.requests.at(-1)?.records.find(record => record.name === 'about-you')?.value.forgotten).toEqual([
+      { id: 'x', at: expect.any(Number) },
+    ]);
   });
 
   it('sends everything again when Ava Brain lost its copy', async () => {
