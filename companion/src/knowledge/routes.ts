@@ -6,12 +6,14 @@ import {
   desktopMemorySaveRequestSchema,
   knowledgeAddSourceRequestSchema,
   knowledgeSourceRequestSchema,
+  desktopMemoryLearnRequestSchema,
 } from '@protocol';
 import type { DesktopKnowledgeEntry, DesktopMemoryNote } from '@protocol';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { DataItem, DataStore } from '../data/store';
+import type { ChatLearner } from '../memory/learn';
 import type { MemoryBook, Remembered } from '../memory/book';
 import type { KnowledgeSources } from './sources';
 
@@ -71,6 +73,8 @@ export function knowledgeRoutes(deps: {
   workspaces?: () => { id: string; name: string }[];
   // What he added in the app; tests may leave it out
   sources?: KnowledgeSources;
+  // Ava learning from quiet app chats, his switch; tests may leave it out
+  learner?: Pick<ChatLearner, 'enabled' | 'setEnabled'>;
   now: () => number;
 }): Route[] {
   const { data, memory, now } = deps;
@@ -112,7 +116,14 @@ export function knowledgeRoutes(deps: {
         shared: memory.shared(),
         notes: notes.map(memoryNote),
         workspaces: deps.workspaces?.() ?? [],
+        learn: deps.learner?.enabled() ?? false,
       });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.learn, 'desktop.memory.learn', async ({ body }) => {
+      const { on } = parse(desktopMemoryLearnRequestSchema, body);
+      if (!deps.learner) fail('not_found', 'This Ava Brain does not learn from chats.');
+      deps.learner.setEnabled(on);
+      return json({ ok: true, learn: deps.learner.enabled() });
     }),
     route(DESKTOP_KNOWLEDGE_ROUTES.forget, 'desktop.forget', async ({ body }) => {
       const { id } = parse(desktopKnowledgeForgetRequestSchema, body);

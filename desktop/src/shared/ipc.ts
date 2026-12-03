@@ -29,6 +29,11 @@ export type BrainView =
 /** What a feature view's call gives back: Ava Brain's reply, or why there is none, in plain words. */
 export type ViewReply = { ok: true; data: unknown } | { ok: false; message: string };
 
+/** What macOS lets Ava use. 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown'. */
+export type MacPermission = 'microphone' | 'calendars' | 'screen' | 'accessibility';
+export type MacPermissionState = 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown';
+export type MacPermissions = Record<Exclude<MacPermission, 'calendars'>, MacPermissionState>;
+
 export interface AvaBridge {
   // A feature view's own Ava Brain route under /desktop/v1/ (docs/desktop-port.md)
   view: (path: string, body?: unknown) => Promise<ViewReply>;
@@ -70,6 +75,9 @@ export interface AvaBridge {
   // macOS's own microphone prompt; the answer it gave
   readyMicrophone: () => Promise<string>;
   readyShow: (id: FolderId) => Promise<void>;
+  // Settings › Permissions (docs/desktop-chat-parity.md, PR 2): what macOS lets Ava use, and his click to fix one
+  macPermissions: () => Promise<MacPermissions>;
+  macPermissionFix: (which: MacPermission) => Promise<MacPermissions>;
   readyDone: () => Promise<ReadyView>;
   // Settings › Startup: open at login, and reopen if it stops without being quit
   startup: () => Promise<StartupView>;
@@ -117,6 +125,8 @@ export const IPC = {
   updateAuto: 'ava:update-auto',
   ready: 'ava:ready',
   readyMicrophone: 'ava:ready-microphone',
+  macPermissions: 'ava:mac-permissions',
+  macPermissionFix: 'ava:mac-permission-fix',
   readyShow: 'ava:ready-show',
   readyDone: 'ava:ready-done',
   transcribe: 'ava:transcribe',

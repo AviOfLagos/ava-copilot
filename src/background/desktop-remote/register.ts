@@ -24,6 +24,7 @@ import { avaConnectorsTick, avaConnectorsUnpaired } from './ava-connectors-wire'
 import { workspacesSync } from './workspaces-wire';
 import { skillsViewSync, workflowsViewSync } from './workflows-wire';
 import { brainDataSync } from './brain-data';
+import { brainKnowledgeSync } from './brain-knowledge-wire';
 import { meetingsSync } from './meetings-wire';
 import { settingsSync } from './settings-sync-stores';
 import type { HandsState } from './hands';
@@ -257,6 +258,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`His data not kept current in Ava Brain (${appError.kind})`);
+    }
+  });
+  // The files and links he added in the Ava app, into this knowledge base; an older Ava Brain answers not_found
+  await brainKnowledgeSync.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Files from the Ava app not taken (${appError.kind})`);
     }
   });
   // His finished meetings, to read and search in the Ava app, once he imported his data; an older Ava Brain answers not_found

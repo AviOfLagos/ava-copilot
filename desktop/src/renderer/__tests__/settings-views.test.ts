@@ -18,6 +18,7 @@ describe('settings sections', () => {
       'Personalities & agents',
       'Memory',
       'Meetings',
+      'Permissions',
       'Privacy & safety',
     ]);
   });

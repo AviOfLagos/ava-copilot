@@ -51,6 +51,8 @@ import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
 import { chatsRoutes } from './chats/routes';
+import { PermissionsStore } from './permissions/store';
+import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
 import { ListenModels } from './voice/models';
 import { voiceRoutes } from './voice/routes';
@@ -79,6 +81,7 @@ import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
+import { ChatLearner, LEARN_TICK_MS } from './memory/learn';
 import { MemoryBook } from './memory/book';
 import { KnowledgeSources } from './knowledge/sources';
 import { meetingRoutes } from './meetings/routes';
@@ -288,9 +291,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   // The window's chats: list, names, a model each, summaries (docs/desktop-chat-parity.md)
   const chatsStore = new ChatsStore(avaStore.database);
+  // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
+  const permissionsStore = new PermissionsStore(avaStore.database, now);
   const assistant = new Assistant({
     memory: memoryBook,
     chats: chatsStore,
+    permissions: permissionsStore,
     store: avaStore,
     data: dataStore,
     keys,
@@ -316,6 +322,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
   server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop }));
+  server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
   const agentRunner = new AgentRunner({
@@ -359,6 +366,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
+  // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page
+  const learner = new ChatLearner({
+    chats: chatsStore,
+    settings: avaStore,
+    memory: memoryBook,
+    ready: () => assistant.ready(),
+    generate: (system, prompt) => assistant.quickAnswer(system, prompt),
+    now,
+    warn: message => log.warn(message),
+  });
+  let learnTimer: ReturnType<typeof setInterval> | null = null;
   // What he adds to his knowledge in the app: files, folders, links, and ~/Documents/Ava, watched
   const knowledgeSources = new KnowledgeSources({
     db: avaStore.database,
@@ -376,6 +394,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       memory: memoryBook,
       workspaces: workspaceList,
       sources: knowledgeSources,
+      learner,
       now,
     }),
   );
@@ -480,6 +499,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       // Tests read no one's real Documents folder: only one they give
       if (deps.home !== undefined || !process.env.VITEST) void knowledgeSources.start();
       if (deps.home !== undefined || !process.env.VITEST) twinService.start();
+      if (!process.env.VITEST) {
+        learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
+        learnTimer.unref?.();
+      }
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -496,6 +519,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       workflows.stop();
       knowledgeSources.stop();
       twinService.stop();
+      if (learnTimer) clearInterval(learnTimer);
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();

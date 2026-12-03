@@ -1,0 +1,212 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+/**
+ * Ava's permissions in Ava Brain (docs/desktop-chat-parity.md, PR 2), as Claude Code's: a mode for the whole of Ava,
+ * a rule per tool (Ask first, Always allow, Off), and a log of what ran and who allowed it. Kept in `ava.db`. A send to
+ * another person always asks, whatever is set here: that rule is in code, not a setting.
+ */
+
+export type PermissionMode = 'ask' | 'auto' | 'read-only';
+export type ToolPolicy = 'ask' | 'always' | 'off';
+// read: looks only; change: changes her own notes and his tasks; send: reaches another person; act: hands work to the
+// browser or a connected service, which have gates of their own
+export type ToolKind = 'read' | 'change' | 'send' | 'act';
+
+export interface ToolInfo {
+  name: string;
+  label: string;
+  kind: ToolKind;
+  description: string;
+}
+
+/** Ava's own tools, as he sees them. A tool not listed here is treated as `act`. */
+export const AVA_TOOLS: ToolInfo[] = [
+  { name: 'current_time', label: 'Check the time', kind: 'read', description: 'The date and time on this Mac.' },
+  { name: 'recall', label: 'Look in her notes', kind: 'read', description: 'What she noted about you.' },
+  {
+    name: 'search_knowledge',
+    label: 'Search your knowledge',
+    kind: 'read',
+    description: 'Saved pages, notes, meetings.',
+  },
+  {
+    name: 'find_people',
+    label: 'Look up people',
+    kind: 'read',
+    description: 'People you know and what is known about them.',
+  },
+  { name: 'list_tasks', label: 'Read your tasks', kind: 'read', description: 'Your task list in Ava.' },
+  { name: 'read_inbox', label: 'Read your Inbox', kind: 'read', description: 'Messages, results and alerts.' },
+  { name: 'read_web_page', label: 'Read a web page', kind: 'read', description: 'Opens a public page and reads it.' },
+  { name: 'find_contact', label: 'Look up a WhatsApp contact', kind: 'read', description: 'Your WhatsApp phonebook.' },
+  { name: 'remember', label: 'Keep a note', kind: 'change', description: 'Notes something about you for later.' },
+  { name: 'forget', label: 'Remove a note', kind: 'change', description: 'Removes one of her notes.' },
+  { name: 'add_task', label: 'Add a task', kind: 'change', description: 'Adds a task to your list in Ava.' },
+  { name: 'set_task_status', label: 'Change a task', kind: 'change', description: 'Moves a task she added.' },
+  {
+    name: 'list_ava_tasks',
+    label: 'Read her own jobs',
+    kind: 'read',
+    description: 'Work Ava does on her own, and when.',
+  },
+  {
+    name: 'give_ava_task',
+    label: 'Give herself a job',
+    kind: 'change',
+    description: 'Work for later or on a schedule. One planned after reading outside content waits for your Start.',
+  },
+  {
+    name: 'send_whatsapp',
+    label: 'Send a WhatsApp message',
+    kind: 'send',
+    description: 'To someone in your phonebook. Always asks you first, with the exact words.',
+  },
+  {
+    name: 'use_browser',
+    label: 'Use your browser',
+    kind: 'act',
+    description: 'Hands a task to Chrome. Anything that sends there waits for your click in its panel.',
+  },
+  {
+    name: 'use_connector',
+    label: 'Use a connected service',
+    kind: 'act',
+    description: 'Each service’s tools have their own rule in Connections.',
+  },
+];
+
+export const toolInfo = (name: string): ToolInfo =>
+  AVA_TOOLS.find(item => item.name === name) ?? { name, label: name.replace(/_/g, ' '), kind: 'act', description: '' };
+
+/** What a tool does when nothing was set for it. */
+export function defaultPolicy(kind: ToolKind): ToolPolicy {
+  return kind === 'send' ? 'ask' : 'always';
+}
+
+export type Outcome =
+  | 'ran'
+  | 'allowed-once'
+  | 'allowed-always'
+  | 'denied'
+  | 'off'
+  | 'read-only'
+  | 'could-not-ask'
+  // A send or a service call that asked in its own way and did not go (he said no, or it failed)
+  | 'not-done'
+  // The tool threw: it was allowed, and did not finish
+  | 'failed';
+
+export interface LogEntry {
+  id: number;
+  at: number;
+  conversation: string;
+  tool: string;
+  summary: string;
+  outcome: Outcome;
+}
+
+export const LOG_MAX = 2000;
+const MODE_KEY = 'permission-mode';
+
+export class PermissionsStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly now: () => number = Date.now,
+  ) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS tool_permissions (
+        tool TEXT PRIMARY KEY,
+        policy TEXT NOT NULL CHECK (policy IN ('ask', 'always', 'off')),
+        at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS permission_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        conversation TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        outcome TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    `);
+  }
+
+  mode(): PermissionMode {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(MODE_KEY) as
+      { value: string } | undefined;
+    return row?.value === 'auto' || row?.value === 'read-only' ? row.value : 'ask';
+  }
+
+  setMode(mode: PermissionMode): void {
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run(MODE_KEY, mode);
+  }
+
+  /** The rule he set for a tool, or null when he set none. */
+  setRule(tool: string): { policy: ToolPolicy; at: number } | null {
+    const row = this.db.prepare('SELECT policy, at FROM tool_permissions WHERE tool = ?').get(tool) as
+      { policy: ToolPolicy; at: number } | undefined;
+    return row ?? null;
+  }
+
+  policy(tool: string): ToolPolicy {
+    const info = toolInfo(tool);
+    // A send always asks: no rule can make it run unasked, though one can turn it off
+    const set = this.setRule(tool)?.policy ?? defaultPolicy(info.kind);
+    return info.kind === 'send' && set === 'always' ? 'ask' : set;
+  }
+
+  setPolicy(tool: string, policy: ToolPolicy | null): void {
+    if (policy === null) {
+      this.db.prepare('DELETE FROM tool_permissions WHERE tool = ?').run(tool);
+      return;
+    }
+    if (toolInfo(tool).kind === 'send' && policy === 'always') return;
+    this.db
+      .prepare(
+        'INSERT INTO tool_permissions (tool, policy, at) VALUES (?, ?, ?) ON CONFLICT(tool) DO UPDATE SET policy = excluded.policy, at = excluded.at',
+      )
+      .run(tool, policy, this.now());
+  }
+
+  /** Every rule back to how Ava came. */
+  reset(): void {
+    this.db.exec('DELETE FROM tool_permissions');
+    this.setMode('ask');
+  }
+
+  /** Each tool with its rule, whether he set it, and when. */
+  list(): (ToolInfo & { policy: ToolPolicy; set: boolean; at: number | null; locked: boolean })[] {
+    return AVA_TOOLS.map(info => {
+      const rule = this.setRule(info.name);
+      return {
+        ...info,
+        policy: this.policy(info.name),
+        set: Boolean(rule),
+        at: rule?.at ?? null,
+        locked: info.kind === 'send',
+      };
+    });
+  }
+
+  log(entry: Omit<LogEntry, 'id' | 'at'>): void {
+    this.db
+      .prepare('INSERT INTO permission_log (at, conversation, tool, summary, outcome) VALUES (?, ?, ?, ?, ?)')
+      .run(this.now(), entry.conversation, entry.tool, entry.summary.slice(0, 300), entry.outcome);
+    this.db
+      .prepare('DELETE FROM permission_log WHERE id NOT IN (SELECT id FROM permission_log ORDER BY id DESC LIMIT ?)')
+      .run(LOG_MAX);
+  }
+
+  recent(limit = 200, tool?: string): LogEntry[] {
+    const rows = (tool
+      ? this.db.prepare('SELECT * FROM permission_log WHERE tool = ? ORDER BY id DESC LIMIT ?').all(tool, limit)
+      : this.db.prepare('SELECT * FROM permission_log ORDER BY id DESC LIMIT ?').all(limit)) as unknown as LogEntry[];
+    return rows;
+  }
+
+  clearLog(): void {
+    this.db.exec('DELETE FROM permission_log');
+  }
+}
