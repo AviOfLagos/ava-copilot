@@ -789,8 +789,11 @@ export function App() {
                         action={ask.action}
                         code={ask.code}
                         pending={
-                          chats.asks === null ? undefined : (chats.asks.find(item => item.code === ask.code) ?? null)
+                          chats.asks === null
+                            ? undefined
+                            : (chats.asks.find(item => item.code === ask.code && item.action === ask.action) ?? null)
                         }
+                        working={chat.working}
                         onDecide={chats.decide}
                       />
                     );

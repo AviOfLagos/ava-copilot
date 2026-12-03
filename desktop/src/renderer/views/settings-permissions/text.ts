@@ -17,7 +17,7 @@ export const MODES = [
   {
     id: 'read-only',
     label: 'Read-only',
-    hint: 'She only looks: nothing is changed, sent or handed to the browser.',
+    hint: 'She only looks: nothing is changed or sent, and nothing goes to the browser or a connected service. Tasks you start in the browser’s own panel ask there.',
   },
 ] as const;
 
@@ -39,6 +39,7 @@ const OUTCOMES: Record<string, string> = {
   'read-only': 'Not done: Read-only',
   'could-not-ask': 'Not done: could not ask you',
   'not-done': 'Not done',
+  failed: 'Failed',
 };
 export const outcomeLabel = (entry: PermissionLogEntry) => OUTCOMES[entry.outcome] ?? entry.outcome;
 export const outcomeTone = (entry: PermissionLogEntry): 'ok' | 'muted' | 'warn' =>

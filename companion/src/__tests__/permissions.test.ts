@@ -139,11 +139,45 @@ describe('Permissions', () => {
   });
 
   it('never keeps a message’s words or a number in the log', async () => {
-    expect(logSummary('send_whatsapp', { name: 'Sam', text: 'secret words', phone: '+15550100' })).toBe('to Sam');
+    expect(logSummary('send_whatsapp', { name: '+15550100123', text: 'secret words' })).toBe('to a contact');
     expect(logSummary('find_contact', { query: '+15550100' })).toBe('a contact');
+    const browser = logSummary('use_browser', { task: 'Reply to Ada: see you at 5, call +1 555 010 0123' });
+    expect(browser).toMatch(/^task: \d+ characters$/);
+    expect(logSummary('find_people', { query: '+447700900123', limit: 5 })).not.toMatch(/7700|limit: 5/);
+    expect(logSummary('use_connector', { connector: 'crm', tool: 'find_1234567', input: { q: 'x' } })).toBe(
+      'crm / find_…',
+    );
     const { permissions, run } = setup();
     await run('send_whatsapp', { name: 'Sam', text: 'secret words' });
-    expect(permissions.recent()[0]).toMatchObject({ summary: 'to Sam', outcome: 'ran' });
+    await run('remember', { note: 'likes tea' });
+    const entries = permissions.recent().map(entry => entry.summary);
+    expect(entries.join(' ')).not.toMatch(/Sam|secret|tea/);
+  });
+
+  it('logs a tool that threw as failed, and offers no Always for inputs too long to show', async () => {
+    const { permissions, approvals, turn } = setup();
+    const broken = gateTools(
+      {
+        remember: tool({
+          inputSchema: z.object({ note: z.string() }),
+          execute: async (): Promise<{ ok: boolean }> => {
+            throw new Error('disk');
+          },
+        }),
+      },
+      { permissions, approvals, turn },
+    );
+    const options = { toolCallId: 'c3', messages: [] } as never;
+    await expect(broken.remember.execute!({ note: 'x' } as never, options)).rejects.toThrow('disk');
+    expect(permissions.recent()[0].outcome).toBe('failed');
+    permissions.setPolicy('remember', 'ask');
+    const long = broken.remember.execute!({ note: 'y'.repeat(3000) } as never, options).catch(() => undefined);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const [ask] = approvals.pending(CHAT);
+    expect(ask.canAlways).toBe(false);
+    expect(ask.action).toContain('shortened');
+    approvals.decide(CHAT, ask.code, 'deny');
+    await long;
   });
 
   it('shows the ask on the chat and takes his click through the window’s token', async () => {

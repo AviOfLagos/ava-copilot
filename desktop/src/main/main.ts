@@ -364,7 +364,7 @@ function registerIpc(): void {
   };
   ipcMain.handle(IPC.macPermissions, () => macPermissions());
   ipcMain.handle(IPC.macPermissionFix, async (_event, which: unknown) => {
-    if (typeof which !== 'string' || !(which in PRIVACY_PANES)) return macPermissions();
+    if (typeof which !== 'string' || !Object.hasOwn(PRIVACY_PANES, which)) return macPermissions();
     const asked = which === 'microphone' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined';
     if (asked) await systemPreferences.askForMediaAccess('microphone').catch(() => false);
     else {

@@ -18,15 +18,30 @@ export interface GateTurn {
   deadline: number;
 }
 
-/** What the log keeps of a call: the tool's inputs, short, and never a message's words or a number. */
+// Long digit runs (phone numbers, codes) never reach the log
+const noNumbers = (text: string) => text.replace(/\+?\d[\d\s-]{5,}\d/g, '…');
+
+/**
+ * What the log keeps of a call: which inputs it had, never what they said. Free text (a message, a query, a note, a
+ * browser task) may hold another person's words or a number, so only its length is kept; short flags and counts stay.
+ */
 export function logSummary(tool: string, input: unknown): string {
   const value = (input ?? {}) as Record<string, unknown>;
-  if (tool === 'send_whatsapp') return `to ${String(value.name ?? 'someone').slice(0, 60)}`;
+  if (tool === 'send_whatsapp') return 'to a contact';
   if (tool === 'find_contact') return 'a contact';
-  if (tool === 'use_connector') return `${String(value.connector ?? '?')} / ${String(value.tool ?? '?')}`;
-  if (tool === 'use_browser') return shortJson(value.task ?? '', 160);
-  return shortJson(value, 160);
+  if (tool === 'use_connector')
+    return noNumbers(`${String(value.connector ?? '?')} / ${String(value.tool ?? '?')}`).slice(0, 120);
+  const parts = Object.entries(value).map(([key, item]) => {
+    if (typeof item === 'string') return `${key}: ${item.length} characters`;
+    if (typeof item === 'boolean') return `${key}: ${item}`;
+    if (Array.isArray(item)) return `${key}: ${item.length} items`;
+    return key;
+  });
+  return noNumbers(parts.join(', ') || 'no inputs').slice(0, 200);
 }
+
+// The most of a call's inputs an ask shows; longer ones are shown cut, and then cannot be allowed always
+const SHOWN_MAX = 1500;
 
 export function gateTools(
   tools: ToolSet,
@@ -71,7 +86,9 @@ export function gateTools(
               answer: `"${info.label}" asks him first, and this run cannot ask him. Nothing was done.`,
             };
           }
-          const shown = shortJson(input ?? {}, 1500);
+          const whole = JSON.stringify(input ?? {});
+          const cut = whole.length > SHOWN_MAX;
+          const shown = cut ? `${shortJson(input ?? {}, SHOWN_MAX)}\n(shortened: too long to show whole)` : whole;
           let always = false;
           let allowed: boolean;
           try {
@@ -80,12 +97,15 @@ export function gateTools(
               `${info.label}, with:\n${shown}`,
               turn.signal,
               turn.deadline,
-              {
-                always: () => {
-                  always = true;
-                  permissions.setPolicy(name, 'always');
-                },
-              },
+              // Always only for what he could read whole
+              cut
+                ? {}
+                : {
+                    always: () => {
+                      always = true;
+                      permissions.setPolicy(name, 'always');
+                    },
+                  },
             );
           } catch (error) {
             if (error instanceof AskFailed) {
@@ -100,14 +120,19 @@ export function gateTools(
           }
           outcome = always ? 'allowed-always' : 'allowed-once';
         }
-        // A send and a connected service ask in their own way: the log says whether it was done
-        if (info.kind === 'send' || name === 'use_connector') {
-          const result = (await run(input as never, options)) as { sent?: boolean; ok?: boolean } | undefined;
-          log(result?.sent === true || result?.ok === true ? 'ran' : 'not-done');
-          return result;
+        // Logged once it has run: a send and a connected service ask in their own way, so theirs says whether it went
+        let result: unknown;
+        try {
+          result = await run(input as never, options);
+        } catch (error) {
+          log('failed');
+          throw error;
         }
-        log(outcome);
-        return run(input as never, options);
+        if (info.kind === 'send' || name === 'use_connector') {
+          const done = result as { sent?: boolean; ok?: boolean } | undefined;
+          log(done?.sent === true || done?.ok === true ? 'ran' : 'not-done');
+        } else log(outcome);
+        return result;
       },
     } as typeof original;
   }

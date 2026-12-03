@@ -92,7 +92,9 @@ export type Outcome =
   | 'read-only'
   | 'could-not-ask'
   // A send or a service call that asked in its own way and did not go (he said no, or it failed)
-  | 'not-done';
+  | 'not-done'
+  // The tool threw: it was allowed, and did not finish
+  | 'failed';
 
 export interface LogEntry {
   id: number;

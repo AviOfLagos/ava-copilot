@@ -26,19 +26,23 @@ export function AskCard({
   action,
   code,
   pending,
+  working,
   onDecide,
 }: {
   action: string;
   code: string;
   // The ask as Ava Brain has it waiting, null once it is answered or ran out, undefined while not yet read
   pending: PendingAskView | null | undefined;
+  // The chat is working: an ask not yet read may still be waiting
+  working: boolean;
   onDecide: (code: string, decision: AskDecision) => Promise<boolean>;
 }) {
   const [done, setDone] = useState<AskDecision | 'closed' | null>(null);
   const [sending, setSending] = useState(false);
   const [title, ...rest] = action.split('\n');
   const inputs = rest.join('\n').trim();
-  const open = !done && pending !== null;
+  // Open only while Ava Brain has it waiting, or while the turn runs and the asks are not read yet
+  const open = !done && (pending ? true : pending === undefined && working);
   const decide = async (decision: AskDecision) => {
     setSending(true);
     const settled = await onDecide(code, decision).catch(() => false);
