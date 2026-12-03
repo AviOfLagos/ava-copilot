@@ -9,7 +9,7 @@ import type { Capabilities } from './capabilities/capability';
 import { DATA_SNIPPET_CHARS, TASK_STATUSES } from '../data/store';
 import type { DataItem, DataStore } from '../data/store';
 import { MEMORY_CATEGORIES } from '@protocol';
-import type { BrainDataKind } from '@protocol';
+import type { BrainDataKind, JobSchedule } from '@protocol';
 import type { ConnectorsForAva } from '../connectors/hub';
 import type { AvaStore } from './store';
 import { MemoryBook } from '../memory/book';
@@ -84,6 +84,142 @@ export function quoted(text: string): string {
     .join('\n');
 }
 
+/**
+ * Tasks Ava does on her own (docs/desktop-tasks-browser.md, part 2), as the loop's tools see them. A turn that read
+ * outside content can only propose one: it waits for his Start click in the app.
+ */
+export interface JobsForAva {
+  create(input: {
+    title: string;
+    instructions: string;
+    schedule: JobSchedule | null;
+    origin: 'app' | 'chat' | 'whatsapp';
+    proposed: boolean;
+  }): { id: string; status: string; nextAt: number | null };
+  list(): {
+    id: string;
+    title: string;
+    status: string;
+    nextAt: number | null;
+    note: string | null;
+    result: string | null;
+  }[];
+  timeZone: string;
+}
+
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
+
+/** "2026-12-03 09:00" in his time zone, as ms; null when it is not a time. */
+export function localTime(text: string, timeZone: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const [, y, mo, d, h, mi] = match.map(Number);
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const format = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  // The zone's offset at a moment, found by reading it back in the zone
+  const offset = (at: number) => {
+    const parts = format.formatToParts(new Date(at));
+    const part = (type: string) => Number(parts.find(item => item.type === type)?.value);
+    return Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute')) - at;
+  };
+  // Twice: the offset at the guess can differ from the offset at the answer near a clock change
+  const first = guess - offset(guess);
+  const at = guess - offset(first);
+  return Number.isFinite(at) ? at : null;
+}
+
+function jobTools(jobs: JobsForAva, turn: TurnState, now: () => number): ToolSet {
+  const origin = turn.conversation.startsWith('dc_')
+    ? 'app'
+    : turn.conversation.startsWith('wa:')
+      ? 'whatsapp'
+      : 'chat';
+  return {
+    give_ava_task: tool({
+      description:
+        'Makes a task Ava does on her own, in the background: now, at a time, or again and again (every day, weekday or week). Use it when he asks you to do something later, regularly, or "in the background". Its result shows in the app\'s Tasks page and he is told when it is done. Write the instructions so they stand alone.',
+      inputSchema: z.object({
+        title: z.string().trim().min(2).max(200).describe('Short, in his words'),
+        instructions: z.string().trim().max(4000).default('').describe('Everything needed to do it, without this chat'),
+        at: z
+          .string()
+          .max(20)
+          .optional()
+          .describe('When, as "YYYY-MM-DD HH:MM" on his clock; leave out for now. With repeat, only its time is used'),
+        repeat: z.enum(['none', 'daily', 'weekdays', 'weekly']).default('none'),
+      }),
+      execute: async ({ title, instructions, at, repeat }) => {
+        let schedule: JobSchedule | null = null;
+        if (at || repeat !== 'none') {
+          const when = at ? localTime(at, jobs.timeZone) : now();
+          if (when === null) return { ok: false, error: 'Give the time as "YYYY-MM-DD HH:MM".' };
+          const local = new Date(when).toLocaleString('en-GB', {
+            timeZone: jobs.timeZone,
+            weekday: 'long',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+          });
+          // His own HH:MM for a repeat, not one read back from an instant (a clock change could move it)
+          const time =
+            (at ? /(\d{2}:\d{2})$/.exec(at.trim())?.[1] : null) ?? /(\d{2}:\d{2})/.exec(local)?.[1] ?? '09:00';
+          const day = WEEKDAYS.findIndex(name => local.toLowerCase().startsWith(name));
+          schedule =
+            repeat === 'daily'
+              ? { kind: 'daily', time }
+              : repeat === 'weekdays'
+                ? { kind: 'weekdays', time }
+                : repeat === 'weekly'
+                  ? { kind: 'weekly', day: Math.max(0, day), time }
+                  : { kind: 'once', at: when };
+        }
+        try {
+          // Words read from outside may not set Ava working on their own: he starts it with a click
+          const job = jobs.create({
+            title: cleanWords(title),
+            instructions: cleanWords(instructions),
+            schedule,
+            origin,
+            proposed: turn.tainted || turn.readWeb,
+          });
+          return {
+            ok: true,
+            id: job.id,
+            status: job.status,
+            ...(job.status === 'proposed'
+              ? { note: 'It waits for his Start click on the Tasks page, because this chat read outside content.' }
+              : {}),
+          };
+        } catch (error) {
+          return { ok: false, error: plainToolError(error) };
+        }
+      },
+    }),
+    list_ava_tasks: tool({
+      description: 'Lists the tasks Ava does on her own: their status, next run and latest result.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        turn.tainted = true;
+        turn.readPrivate = true;
+        return {
+          tasks: jobs
+            .list()
+            .slice(0, 30)
+            .map(job => ({ ...job, result: job.result?.slice(0, 500) ?? null })),
+        };
+      },
+    }),
+  };
+}
+
 export function assistantTools(deps: {
   store: AvaStore;
   // What Ava remembers about him, shared with the extension (tests may leave it out: one on the store)
@@ -99,6 +235,7 @@ export function assistantTools(deps: {
   turn: TurnState;
   // An agent's run, no one watching: nothing that deletes either (outside content could ask for it)
   unattended?: boolean;
+  jobs?: JobsForAva;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -290,6 +427,7 @@ export function assistantTools(deps: {
     const connectorTool = connectorToolFor(deps.connectors, deps.approvals, turn);
     if (connectorTool) tools.use_connector = connectorTool;
   }
+  if (deps.jobs && !deps.unattended) Object.assign(tools, jobTools(deps.jobs, turn, deps.now));
   for (const capability of deps.capabilities.list()) {
     tools[capability.tool.name] = tool({
       description: `${capability.tool.description} Now: ${

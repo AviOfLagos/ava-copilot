@@ -72,3 +72,12 @@ Ava does in the background. It builds on what is there; it does not replace it.
 
 Merged after a review subagent and green CI; installed; a real browser task run from the installed app's chat against
 his Brave; a job run from the Tasks page; and his click-by-click. Anything not tried is named.
+
+## Status
+
+- Part 1 merged in #283 (live card, Stop / Pause / Take over, Open Brave).
+- Part 2: `companion/src/jobs` (store, schedule, runner, routes), `give_ava_task` and `list_ava_tasks` in Ava's loop,
+  and "Ava is doing" on the app's Tasks page (`desktop/src/renderer/views/tasks/AvaJobs.tsx`) with Mac notifications
+  from `views/tasks/register.ts`.
+- Later: a job from his board marks that task done when it finishes (today the result shows and he ticks it), and the
+  browser-control rebuild (#267) under the same live card.

@@ -1,3 +1,4 @@
+import { chosenDevice } from './devices';
 import { speechChunks } from './speakable';
 import { IDLE } from './speaker';
 import type { SpeakOptions, SpeakerState } from './speaker';
@@ -210,6 +211,27 @@ export class WebAudioOut implements AudioOut {
   private source: AudioBufferSourceNode | null = null;
   // About 170 ms at 48 kHz: one microphone frame of her voice, not a gap between two words
   private readonly samples = new Float32Array(8192);
+  // The speaker it plays on ('' the Mac's default)
+  private sink = '';
+  // Each routing's number: a late failure of an older choice does not undo a newer one
+  private routing = 0;
+
+  constructor(private readonly speaker: () => string | null = () => chosenDevice('audiooutput')) {}
+
+  /** Plays on the speaker he chose; the Mac's default when it is unplugged. */
+  private route(context: AudioContext): void {
+    const want = this.speaker() ?? '';
+    // Chromium has it (Electron's window); TypeScript's DOM types do not yet
+    const sinkable = context as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+    if (want === this.sink || !sinkable.setSinkId) return;
+    this.sink = want;
+    const mine = ++this.routing;
+    sinkable.setSinkId(want).catch(() => {
+      if (mine !== this.routing) return;
+      this.sink = '';
+      void sinkable.setSinkId?.('').catch(() => undefined);
+    });
+  }
 
   private ready(): { context: AudioContext; analyser: AnalyserNode } {
     if (!this.context || !this.analyser) {
@@ -229,6 +251,7 @@ export class WebAudioOut implements AudioOut {
 
   play(clip: Clip, onEnded: () => void): void {
     const { context, analyser } = this.ready();
+    this.route(context);
     this.stop();
     const source = context.createBufferSource();
     source.buffer = clip as AudioBuffer;
@@ -270,6 +293,7 @@ export class WebAudioOut implements AudioOut {
     void this.context?.close().catch(() => undefined);
     this.context = null;
     this.analyser = null;
+    this.sink = '';
   }
 
   level(): number {

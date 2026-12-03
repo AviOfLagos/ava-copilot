@@ -114,6 +114,13 @@ the microphone, and a second voice played by macOS (a person in the room, as far
 her. Fed into `TalkLoop`: her voice alone is never written down; the second voice paused her 0.4 s after it began and
 was sent. Tests: `desktop/src/renderer/__tests__/voice-{talk,echo,player}.test.ts`, `desktop/src/main/__tests__/say.test.ts`.
 
+## Microphone and speaker
+
+Settings › Voice › Voice output has **Microphone** and **Speaker** (`voice/devices.ts`), kept in the window like the Mac
+voice. Nothing chosen means the Mac's default; a chosen device that is unplugged falls back to the default, and the row
+says so. Every microphone in the app asks for the echo canceller. Her voice plays on the chosen speaker
+(`AudioContext.setSinkId`), and "Hear it" now plays the way the chat does (rendered Mac voice, chosen speaker).
+
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.

@@ -1,3 +1,4 @@
+import type { JobsForAva } from './tools';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { generateText, stepCountIs, streamText } from 'ai';
 import type { LanguageModel, ModelMessage, UserContent } from 'ai';
@@ -59,6 +60,8 @@ export interface AssistantDeps {
   timeZone?: string;
   // Tests give a scripted model
   modelFor?: (config: AssistantModel, key: string | null) => LanguageModel;
+  // Tasks Ava does on her own (docs/desktop-tasks-browser.md, part 2); set once the runner exists
+  jobs?: JobsForAva;
 }
 
 export function systemPrompt(args: {
@@ -96,6 +99,8 @@ export interface AgentTurn {
   occasion: string;
   steps: number;
   signal?: AbortSignal;
+  // Each step's tool calls, for a job's log (docs/desktop-tasks-browser.md, part 2)
+  onStep?: (calls: { toolName: string; input: unknown }[]) => void;
 }
 
 export function agentSystemPrompt(args: {
@@ -137,6 +142,11 @@ export class Assistant {
       deps.memory ??
       new MemoryBook({ settings: new SettingsStore(deps.store.database), notes: deps.store, now: this.now });
     this.timeZone = deps.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  }
+
+  /** Tasks Ava does on her own: given once Ava Brain made their runner, which itself needs this loop. */
+  setJobs(jobs: JobsForAva): void {
+    this.deps.jobs = jobs;
   }
 
   model(): { model: AssistantModel | null; keySet: boolean } {
@@ -390,8 +400,16 @@ export class Assistant {
           timeZone: this.timeZone,
           turn: state,
           unattended: Boolean(agent),
+          // His own turns may give Ava a task to do; a run never makes more of them
+          jobs: agent ? undefined : this.deps.jobs,
         }),
         stopWhen: stepCountIs(agent ? Math.min(agent.steps, AGENT_STEPS_MAX) : TURN_STEPS),
+        ...(agent?.onStep
+          ? {
+              onStepFinish: (step: { toolCalls: { toolName: string; input: unknown }[] }) =>
+                agent.onStep?.(step.toolCalls.map(call => ({ toolName: call.toolName, input: call.input }))),
+            }
+          : {}),
         abortSignal: signal,
       });
     } catch (error) {
