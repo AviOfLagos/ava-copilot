@@ -187,7 +187,7 @@ function ActivityLog() {
   return (
     <Section
       title="What Ava did"
-      hint="Each tool she used, from where, and who allowed it. It keeps who a message went to, never its words or a number.">
+      hint="Each tool she used, from where, and who allowed it. It keeps which inputs a tool had, never what they said or a number.">
       <Status loaded={loaded} empty={data => (data.entries.length ? null : cleared ? 'Cleared.' : 'Nothing yet.')}>
         {data => (
           <>
