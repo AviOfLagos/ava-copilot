@@ -29,7 +29,7 @@ import {
   sensitiveLine,
   versionLine,
 } from './twin-text';
-import { Armed, Oops, useAct } from './twin-ui';
+import { Armed, Oops, useAct, useFresh } from './twin-ui';
 
 /**
  * How he writes, a draft to try, and the blind quiz. The style is read-only except for his own rules: the numbers
@@ -37,11 +37,14 @@ import { Armed, Oops, useAct } from './twin-ui';
  */
 export function VoiceSection({
   active,
+  mark,
   people,
   scope,
   setScope,
 }: {
   active: boolean;
+  // What the twin holds now: the style is read again when it changes
+  mark: string;
   people: readonly TwinPersonView[];
   scope: string;
   setScope: (scope: string) => void;
@@ -51,6 +54,7 @@ export function VoiceSection({
     everyMs: 20_000,
     body: { scope },
   });
+  useFresh(mark, reload);
   const { busy, error, act } = useAct(reload);
   const [rule, setRule] = useState('');
   const addRule = async () => {
@@ -273,6 +277,7 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
           ))}
         </select>
         <textarea
+          className="work-search"
           rows={2}
           value={incoming}
           maxLength={4000}

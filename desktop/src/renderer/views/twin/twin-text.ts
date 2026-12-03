@@ -203,3 +203,12 @@ export function versionLine(
   }
   return parts.join(' · ');
 }
+
+/**
+ * What the twin holds, as one mark: it changes when an export is read or removed, people are joined or forgotten,
+ * or the style is built again, by him here or by the Downloads watch.
+ */
+export function heldMark(overview: Pick<TwinOverview, 'counts' | 'model' | 'sources'>): string {
+  const { messages, mine, people, questions } = overview.counts;
+  return [messages, mine, people, questions, overview.model?.version ?? 0, overview.sources.length].join(':');
+}

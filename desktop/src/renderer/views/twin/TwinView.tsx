@@ -8,8 +8,8 @@ import '../knowledge/knowledge.css';
 import './twin.css';
 import { PeopleSection, TeachSection } from './TwinTeach';
 import { QuizSection, TrySection, VoiceSection } from './TwinVoice';
-import { CLOUD_SEES, keptLine, learnedLine, writerLine } from './twin-text';
-import { Armed, Oops, useAct } from './twin-ui';
+import { CLOUD_SEES, heldMark, keptLine, learnedLine, writerLine } from './twin-text';
+import { Armed, Oops, useAct, useFresh } from './twin-ui';
 
 /**
  * The Twin page (docs/twin): what it learned from, the people it knows, how he writes, a draft to try, and the blind
@@ -27,6 +27,9 @@ export function TwinView({ active }: ViewProps) {
     everyMs: 20_000,
   });
   const known = people.loaded.state === 'ok' ? people.loaded.data.people : [];
+  // The sections below keep their own lists: they read again when what the twin holds has changed
+  const mark = loaded.state === 'ok' ? heldMark(loaded.data) : '';
+  useFresh(mark, people.reload);
   const [scope, setScope] = useState('all');
   const { busy, error, act } = useAct(reload);
   const set = (patch: Record<string, unknown>) =>
@@ -65,8 +68,8 @@ export function TwinView({ active }: ViewProps) {
             {data.settings.enabled ? (
               <>
                 <TeachSection overview={data} changed={changed} />
-                <PeopleSection active={active} changed={changed} showStyle={setScope} />
-                <VoiceSection active={active} people={known} scope={scope} setScope={setScope} />
+                <PeopleSection active={active} mark={mark} changed={changed} showStyle={setScope} />
+                <VoiceSection active={active} mark={mark} people={known} scope={scope} setScope={setScope} />
                 <TrySection people={known} />
                 <QuizSection stats={data.quiz} changed={reload} />
                 <PrivacySection overview={data} busy={busy} set={set} changed={changed} />

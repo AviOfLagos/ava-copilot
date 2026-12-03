@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 /** Small parts the Twin page's sections share. */
@@ -24,6 +24,21 @@ export function useAct(after: () => void) {
     [after],
   );
   return { busy, error, act };
+}
+
+/**
+ * Reads a section again as soon as what the twin holds has changed (`mark`, from the overview), instead of at the
+ * section's next tick: an export just read shows its people and style at once. Not on the first render, nor when
+ * the overview first arrives: the section reads by itself then.
+ */
+export function useFresh(mark: string, reload: () => void) {
+  const seen = useRef(mark);
+  useEffect(() => {
+    if (seen.current === mark) return;
+    const first = !seen.current;
+    seen.current = mark;
+    if (!first) reload();
+  }, [mark, reload]);
 }
 
 export function Oops({ children }: { children: ReactNode }) {
