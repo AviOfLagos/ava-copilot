@@ -134,7 +134,8 @@ export function chatsRoutes(deps: {
         const { chatId, messageId } = parse(chatsRewindRequestSchema, body);
         idle(chatId);
         // The message's attachments go back to the window, so editing it sends them again
-        const attachments = chats.attachments(messageId);
+        const mine = chats.messages(chatId).some(message => message.id === messageId);
+        const attachments = mine ? chats.attachments(messageId) : [];
         return json({ ok: true, removed: chats.rewind(chatId, messageId), attachments });
       },
       { dedupe: true },
