@@ -1,0 +1,166 @@
+# Twin: architecture
+
+## The parts
+
+```
+ exports, live reads            twin/ (one package, one door: openTwin)
+ ───────────────────   ┌──────────────────────────────────────────────────────────┐
+ WhatsApp export  ───▶ │ importers ──▶ store (twin.db) ◀── people (linker)         │
+ Instagram JSON   ───▶ │                  │                                        │
+ Contacts vCard   ───▶ │                  ├──▶ voice: style cards (versioned)      │
+ WhatsApp Web     ───▶ │ observe()        ├──▶ voice: reply index (his past pairs) │
+ (Ava's live read)     │                  │                                        │
+                       │ predict: retrieval ─┐                                     │
+                       │ predict: styled  ───┼─▶ rank by style fit ─▶ draft        │
+                       │ predict: next action┘          ▲                          │
+                       │ feedback, quiz ────────────────┘ (events, kept)           │
+                       └──────────────────────────────────────────────────────────┘
+                                 ▲                 ▲                   ▲
+            Ava Brain routes ────┘   Ava's chat ───┘   the extension ──┘
+            (/desktop/v1/twin/*      (write_like_me    (WhatsApp Web reads feed it;
+             /api/v1/twin/*)          tool)             drafts ask it for guidance)
+```
+
+Hosts are thin. Ava Brain owns the file paths, the model and the HTTP routes (`companion/src/twin`). The app shows
+the Twin page (`desktop/src/renderer/views/twin`). The extension feeds live WhatsApp reads and asks for guidance
+(`src/background/twin`). None of them holds twin logic.
+
+## Import
+
+An importer is a function with a `detect` and a `read`:
+
+```ts
+interface Importer {
+  kind: SourceKind;                       // 'whatsapp_export' | 'instagram' | 'contacts' | …
+  detect(input: ImportInput): number;     // 0..1, how sure it is that this is its export
+  read(input: ImportInput, emit: Emit): Promise<void>;   // emits handles, conversations, messages
+}
+```
+
+`ImportInput` is a file, a folder or a zip (read in place through a small zip reader, so a multi-gigabyte Instagram
+archive is never unpacked: only its message JSON is read). The store dedupes on a message key, so reading the same
+export twice, or an export that overlaps a live read, adds nothing.
+
+Phase 1 importers: WhatsApp chat export (`.txt` or `.zip`, iOS and Android line formats, both date orders, 12- and
+24-hour clocks), Instagram "Download your information" (JSON; messages, followers, following; Meta's mis-encoded
+text is repaired), Contacts vCard (2.1, 3.0, 4.0; phones, emails, social profiles). `observe()` takes live messages
+from Ava's own WhatsApp Web reads. Telegram, Facebook, iMessage and the rest are new importers, nothing else.
+
+**Who is "me".** Each importer says which sender is the user (Instagram's export names its owner; in a WhatsApp
+export it is the sender who is not the chat's title, or the one seen across several chats). The user can correct it;
+the names are kept in settings.
+
+**Auto-import.** Ava Brain can watch `~/Downloads` for a new export and import it as it lands. Off until the user
+turns it on.
+
+## People
+
+One person, many handles. A handle is `(platform, kind, value)`: a phone number, an email, a username or a display
+name. Every handle belongs to exactly one person. The linker proposes which people are the same:
+
+| Signal | Strength | What happens |
+|---|---|---|
+| Same phone number or email | strong | linked at once |
+| A profile field on a contact card (their Instagram on their vCard) | strong | linked at once |
+| They stated it in a chat ("my IG is @…", said by them) | strong | linked at once |
+| A chat saved under exactly the name on one contact card, when that name is one person's on both sides | strong | linked at once |
+| Same full name on two apps; a username made of the name | medium | asked once |
+| Two contact cards with the same name | medium | asked once (often one person's old and new number) |
+| A first name only, a similar name, a username holding the given name | weak | asked once, lower in the list, and only when that name is one person's |
+| Different names in the same place (two cards, two chats on one app) | against | never linked or asked on names |
+
+Scores add up as in record linkage (see research.md): each signal carries a weight, the sum decides link, ask or
+nothing. A "not the same" answer is remembered and never asked again. Any link can be undone. Photos and mutual
+friends are later signals; they plug in as more weights.
+
+Each person carries a **group** (family, friend, work, customer, other). The twin guesses it from how the user
+writes to them and from contact fields; a group the user set is never overwritten.
+
+Ava's own People (the `people` items in Ava Brain) are read in as one more source, so a twin person points at the Ava
+person it is. Writing twin handles back onto Ava's People cards is phase 2.
+
+## Your voice
+
+Two things, both computed from the user's messages only.
+
+**Style card.** A measured profile at three scopes: everyone, a group, one person. It holds greetings, the forms of
+yes and okay, length and rhythm (one long message or several short ones), punctuation and capitals, emoji and laughs,
+languages and switching (English, Nigerian Pidgin, Yoruba, Igbo, Hausa markers), sign-offs, formality and reply
+speed. A person's numbers are blended with their group's and the global ones by how much data there is
+(`n / (n + k)`), so a contact with ten messages borrows from their group instead of over-fitting. Each card also
+renders as plain sentences the user can read, and takes the user's own rules ("never say 'kindly'"), which survive
+rebuilds.
+
+**Reply index.** Every time the user answered someone, the pair (what they said, what the user answered) is kept. A
+draft starts by finding the user's replies in similar moments: word and character n-gram similarity, boosted for the
+same person, then the same group, then recency.
+
+**Versions.** A style model is a numbered version, kept beside the older ones with the algorithm's version and what
+it was built from. One is active. The user (or an eval) can go back to an older one. A version is new when the user
+asks for a rebuild, when the measuring code changed, or when their messages grew by a quarter; smaller changes
+measure the active version again in place.
+
+**Whose words are whose.** A reply the user gave to one person only is about that person: it is offered again to
+that person and to no one else, and it is not shown to a model as an example for anyone else. A short phrase with no
+number in it that the user has said to several people is how they talk, and may be offered to anyone.
+
+## Predict
+
+`predict.reply` runs every registered predictor, then ranks what they return by how well each candidate fits the
+card (the same distance the evals use), with a floor on agreement with the retrieved examples.
+
+- **retrieval** (no model): the user's own past replies to similar messages, as Smart Reply does it. Best for the
+  short replies that make up most of chat. It also answers "should I suggest at all": when nothing similar was ever
+  answered, it returns nothing rather than a guess.
+- **styled** (needs a text generator the host gives): a prompt built from the card, the user's rules, the retrieved
+  examples and the conversation, followed by a deterministic style pass (capitals, full stops, emoji rate, length)
+  that pulls the model's output back to the card.
+- **next action**: reply now, follow up (the user promised something, or they asked and the usual reply time has
+  passed), or move to another app (they answer faster elsewhere). Statistics per person, no model.
+
+A host that has its own model (the extension's agent, Ava's chat) can instead ask for **guidance**: the card as
+sentences plus examples, to put in its own prompt. This is how WhatsApp drafts use the twin.
+
+**Local or cloud.** The twin never calls a model itself. The host passes a generator and says whether it is local.
+A cloud generator is used only for a person whose sources the user allowed for cloud, and the twin lists exactly
+what a draft would send (the card, up to eight of the user's own past replies, and the last messages of that chat).
+
+**Sensitive.** A message about money, law or health is marked. It can be drafted; it can never be sent without the
+user.
+
+## Learning from use
+
+Everything the user does with a draft is an event (data-model.md, `feedback`):
+
+- used as it is, edited (the final words are kept), or rejected;
+- "that's not how I'd say it", with the words they would use;
+- a quiz answer.
+
+An edit or a correction becomes a pair in the reply index with extra weight, so the next similar moment starts from
+the corrected words. Rules typed on the card are applied at once. Acceptance, edit distance and quiz results are
+stored per style-model version, so a change that made drafts worse shows up as a number.
+
+## What is pluggable
+
+| Thing | Interface | Phase 1 |
+|---|---|---|
+| Importer | `Importer` | WhatsApp export, Instagram, Contacts |
+| Link signal | `LinkSignal` (a weight for a pair of people) | identifiers, stated handles, names |
+| Language markers | `LanguageLexicon` | English, Pidgin, Yoruba, Igbo, Hausa |
+| Similarity | `Similarity` (text, text → 0..1) | words + character trigrams; an embedder can replace it |
+| Predictor | `Predictor` | retrieval, styled, next action |
+| Text generator | `TextGenerator` (given by the host) | Ava's model; later a local fine-tune (MLX) |
+| Eval metric | a function in `twin/evals` | see evaluation.md |
+
+## Where it plugs into Ava
+
+- **Ava Brain** (`companion/src/twin`): opens `twin.db` in its data folder, checks paths with the same rules as
+  knowledge sources, gives Ava's model as the generator, watches Downloads when asked, and serves the routes.
+- **The app**: a Twin page (import, sources, people to confirm, the style card, try a draft, the quiz, privacy).
+- **Ava's chat**: a `write_like_me` tool, so "reply to Ada that I'll be late" comes out in the user's voice. The
+  words still go through `send_whatsapp`'s approval.
+- **The extension**: `whatsapp_read_chat` sends what it read to `observe` (when the user turned the twin on) and gets
+  guidance back for that chat, which the agent uses when it calls `whatsapp_draft_reply`. Sending still waits for the
+  user's click.
+- **Memory and knowledge** are not duplicated: facts about the user stay in the `about-you` memory, documents stay in
+  knowledge. The twin holds only messages, handles and how the user writes.

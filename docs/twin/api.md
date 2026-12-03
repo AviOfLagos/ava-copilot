@@ -1,0 +1,101 @@
+# Twin: API
+
+## The package
+
+```ts
+import { openTwin } from '@twin';
+
+const twin = openTwin({
+  file: '/…/twin.db',            // or ':memory:'
+  now: () => Date.now(),
+  generator: () => model,        // optional: the host's model, { local: boolean, write(prompt, signal) => Promise<string> }, or null
+  similarity,                    // optional: replaces words-and-trigrams likeness (an embedder)
+  lexicons,                      // optional: more languages for the card to notice
+});
+```
+
+Everything a host does goes through this object. The groups below are the whole surface.
+
+### `twin.status()`
+
+`{ enabled, sources, messages, mine, people, questions, pairs, model: { version, builtAt, messages } | null, quiz: { asked, fooled } }`
+
+### `twin.settings`
+
+`get()`, `set(patch)`: `enabled`, `myNames`, `dialCode` (for numbers written without a country code), `autoImport`,
+`cloudDrafts`.
+
+### `twin.sources` (import)
+
+| Call | Does |
+|---|---|
+| `detect(path)` | Which importer would take this file, folder or zip, and how sure it is |
+| `add(path, { kind? })` | Reads a file, a zip or a folder (a folder may hold several exports). Returns `{ imported: [{ source, conversations, messages, mine, handles, people, skipped }], failed, linked, questions, version }`. Reading the same export again adds nothing. Fails with `needs_name` when it cannot tell which side of a chat is the user |
+| `observe({ platform?, chat, group?, messages })` | Live messages, e.g. from Ava's WhatsApp Web read. Each message: `{ mine, text, at?, sender? }`. Only when the twin is on |
+| `kinds()`, `register(importer)` | The importers there are; adding one |
+| `addPeople(source, people)` | People a host already knows (Ava's People), each with names and contacts |
+| `list()`, `remove(id)`, `setCloud(id, allowed)` | The sources, deleting one, allowing a cloud model for one |
+
+### `twin.people`
+
+| Call | Does |
+|---|---|
+| `list({ query?, limit? })`, `get(id)` | People with their handles, group, message counts |
+| `questions()` | Open "are these the same person?" pairs, strongest first |
+| `answer(linkId, 'same' \| 'different')` | Merges, or remembers that they are apart |
+| `merge(a, b)` | Joins two people on the user's word |
+| `unlink(handleId)` | Takes a handle off a person (it becomes its own person) and remembers it |
+| `setGroup(id, group)`, `setNever(id, never)`, `rename(id, name)` | The user's own settings on a person |
+| `resolve(text, { platform? })` | "Tunde" → the person and their handle on that platform (or the candidates, to ask) |
+
+### `twin.voice`
+
+| Call | Does |
+|---|---|
+| `rebuild({ note? })` | Builds a new style-model version from what is stored and makes it active (imports and merges keep the cards up to date by themselves) |
+| `card(scope)` | The card for `all`, `group:<g>` or `person:<id>`: the measured features and the plain sentences |
+| `rules(scope)`, `addRule(scope, text)`, `removeRule(id)` | The user's own rules |
+| `versions()`, `activate(version)` | Style-model versions; going back to one |
+
+### `twin.predict`
+
+| Call | Does |
+|---|---|
+| `reply({ person? , chat?, platform?, incoming, context?, ask? })` | A draft: `{ id, personId, candidates: [{ text, predictor, score }], examples, sensitive, generator: 'none' \| 'local' \| 'cloud', version, reason? }`. `ask` is what the user wants said, when they gave it ("tell her I'll be late"). `reason` says why there is nothing: `never_twin`, `nothing_learned`, `nothing_similar` |
+| `guidance({ person?, chat?, platform?, incoming?, cloud? })` | For a host with its own model: `{ personId, text, examples, version, sensitive }`, a block to put in its prompt. `cloud` (the default) says the host's model is not on this computer: the description of the style is given, the user's past messages only where they allowed it |
+| `register(predictor)` | Adds a predictor |
+| `next({ person })` | Likely next actions: `[{ kind: 'reply' \| 'follow_up' \| 'move_app', why, score }]` |
+| `leaves({ person })` | What a cloud draft for this person would send, as a plain list (nothing is sent by asking) |
+
+### `twin.learn`
+
+| Call | Does |
+|---|---|
+| `feedback(draftId, { kind, final?, note? })` | `used`, `edited` (with the final words), `rejected`, `not_me` (with the words the user would use) |
+| `record({ person?, chat?, platform?, incoming, offered }, feedback)` | The same for a draft the host's own model wrote |
+| `stats()` | Acceptance, edit distance and corrections, per style-model version |
+
+### `twin.quiz`
+
+| Call | Does |
+|---|---|
+| `next()` | A round: `{ id, incoming, first, second }`, the user's real reply and the twin's draft in a random order, or `null` when there is nothing fair to ask |
+| `answer(id, 'first' \| 'second')` | `{ correct, real, draft }` |
+| `stats()` | `{ asked, fooled, exact, rate, low, high, byVersion }` (the interval is Wilson's, 95%; `exact` counts drafts that came out word for word the real reply, which are not asked) |
+
+### `twin.forget`
+
+`source(id)`, `person(id)`, `everything()`.
+
+## Ava Brain's routes
+
+`companion/src/twin/routes.ts` mirrors the calls above, one POST route each, checked with zod schemas in
+`src/shared/lib/protocol/twin.ts`.
+
+- **The window** (`auth: 'desktop'`): `/desktop/v1/twin/<group>/<call>`, for example `/desktop/v1/twin/status`,
+  `/desktop/v1/twin/sources/add`, `/desktop/v1/twin/people/answer`, `/desktop/v1/twin/quiz/next`.
+- **The paired extension** (`auth: 'api'`): `/api/v1/twin/observe`, `/api/v1/twin/guidance`,
+  `/api/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people.
+
+Paths the window gives are checked as knowledge sources are (inside the home folder, not hidden, not system
+folders). The words of other people never appear in a log line or an error.

@@ -1,0 +1,196 @@
+import { fold, shortHash } from '../text';
+import type { SeenContact, SeenConversation, SeenMessage, Settings } from '../types';
+import type { Db } from './db';
+import { Records, parseHints } from './records';
+
+/**
+ * What an importer or a live read saw, written into the store for one source. Seeing the same thing again adds
+ * nothing: handles, conversations and messages are found by their keys.
+ */
+
+export interface IngestCounts {
+  conversations: number;
+  messages: number;
+  mine: number;
+  handles: number;
+  people: number;
+  skipped: number;
+}
+
+export const TEXT_MAX = 4000;
+const MINUTE = 60_000;
+
+export const conversationKey = (key: string) => fold(key).replace(/\s+/g, ' ').trim().slice(0, 200);
+export const textHash = (text: string) => shortHash(fold(text).replace(/\s+/g, ' ').trim());
+
+export class Ingest {
+  readonly counts: IngestCounts = { conversations: 0, messages: 0, mine: 0, handles: 0, people: 0, skipped: 0 };
+  private readonly records: Records;
+  private readonly conversations = new Map<string, { id: number; handleId: number | null }>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly sourceId: number,
+    private readonly settings: Settings,
+  ) {
+    this.records = new Records(db);
+  }
+
+  /** A contact card: its handles are one person. Returns the person, or null when the card held nothing usable. */
+  contact(contact: SeenContact): number | null {
+    // Numbers, addresses and usernames first: they say who the card is. The name then goes on that person, and a
+    // second card with the same name and nothing else in common stays a second person
+    const seen = contact.name
+      ? [...contact.handles, { platform: contact.platform ?? 'contacts', kind: 'name' as const, value: contact.name }]
+      : contact.handles;
+    let personId: number | null = contact.hostId
+      ? (this.db.get<{ id: number }>('SELECT id FROM people WHERE ava_id = ?', contact.hostId)?.id ?? null)
+      : null;
+    for (const item of seen) {
+      if (item.kind === 'name' && personId === null && contact.hostId) {
+        // The host says this is its own person: a name alone must not land on someone else of that name
+        personId = this.db.run(
+          'INSERT INTO people (name, ava_id, created_at) VALUES (?, ?, ?)',
+          item.value.trim().slice(0, 120),
+          contact.hostId,
+          this.db.now(),
+        ).id;
+      }
+      const how = item.how ?? (item.kind === 'name' ? 'seen' : 'profile');
+      const result = this.records.see({ ...item, how }, this.sourceId, this.settings.dialCode, personId ?? undefined);
+      if (!result) continue;
+      if (result.added) this.counts.handles += 1;
+      const owner = result.handle.person_id;
+      if (personId === null) personId = owner;
+      else if (owner !== personId) {
+        // The card says they are one person: merged unless the user said otherwise
+        personId = this.records.merge(personId, owner, ['card'], 'twin') ?? personId;
+      }
+    }
+    if (personId === null) return null;
+    this.counts.people += 1;
+    const person = this.records.person(personId)!;
+    const hints = [...new Set([...parseHints(person.hints), ...(contact.hints ?? []).map(hint => hint.slice(0, 80))])];
+    this.db.run(
+      'UPDATE people SET hints = ?, ava_id = COALESCE(ava_id, ?) WHERE id = ?',
+      JSON.stringify(hints.slice(0, 12)),
+      contact.hostId ?? null,
+      personId,
+    );
+    return personId;
+  }
+
+  conversation(seen: SeenConversation): number {
+    const platform = seen.platform.toLowerCase();
+    const key = conversationKey(seen.key);
+    const cacheKey = `${platform}\n${key}`;
+    const known = this.conversations.get(cacheKey);
+    if (known) return known.id;
+    let handleId: number | null = null;
+    if (!seen.group && seen.with) {
+      const result = this.records.see(seen.with, this.sourceId, this.settings.dialCode);
+      if (result) {
+        handleId = result.handle.id;
+        if (result.added) this.counts.handles += 1;
+      }
+    }
+    const row = this.db.get<{ id: number; handle_id: number | null }>(
+      'SELECT id, handle_id FROM conversations WHERE platform = ? AND key = ?',
+      platform,
+      key,
+    );
+    let id: number;
+    if (row) {
+      id = row.id;
+      if (row.handle_id === null && handleId !== null) {
+        this.db.run('UPDATE conversations SET handle_id = ? WHERE id = ?', handleId, id);
+      } else handleId = row.handle_id;
+    } else {
+      id = this.db.run(
+        'INSERT INTO conversations (source_id, platform, key, title, is_group, handle_id) VALUES (?, ?, ?, ?, ?, ?)',
+        this.sourceId,
+        platform,
+        key,
+        seen.title.slice(0, 200),
+        seen.group ? 1 : 0,
+        handleId,
+      ).id;
+      this.counts.conversations += 1;
+    }
+    this.conversations.set(cacheKey, { id, handleId });
+    return id;
+  }
+
+  /** One message of a conversation already given to `conversation`. Returns whether it was new. */
+  message(seen: SeenMessage): boolean {
+    const kind = seen.kind ?? 'text';
+    if (kind === 'system') return false;
+    const conversation = this.conversations.get(
+      `${seen.platform.toLowerCase()}\n${conversationKey(seen.conversation)}`,
+    );
+    if (!conversation) {
+      this.counts.skipped += 1;
+      return false;
+    }
+    const text = kind === 'media' ? '' : seen.text.trim().slice(0, TEXT_MAX);
+    if (kind === 'text' && !text) return false;
+    let handleId: number | null = null;
+    if (!seen.mine) {
+      if (seen.sender) {
+        const result = this.records.see(seen.sender, this.sourceId, this.settings.dialCode);
+        if (result) {
+          handleId = result.handle.id;
+          if (result.added) this.counts.handles += 1;
+        }
+      }
+      handleId ??= conversation.handleId;
+    }
+    const side = seen.mine ? 1 : 0;
+    const hash = kind === 'media' ? 'media' : textHash(text);
+    const timed = seen.at !== null && Number.isFinite(seen.at);
+    const at = timed ? (seen.at as number) : this.db.now();
+    const minute = timed ? String(Math.floor(at / MINUTE)) : 'x';
+    const key = `${conversation.id}|${side}|${minute}|${hash}`;
+    if (timed) {
+      // The same words read earlier without a time (a live read) are this message: it takes the time
+      const untimed = this.db.get<{ id: number }>(
+        'SELECT id FROM messages WHERE conversation_id = ? AND hash = ? AND mine = ? AND timed = 0',
+        conversation.id,
+        hash,
+        side,
+      );
+      const taken = this.db.get<{ id: number }>('SELECT id FROM messages WHERE key = ?', key);
+      if (untimed && !taken) {
+        this.db.run('UPDATE messages SET at = ?, timed = 1, key = ? WHERE id = ?', at, key, untimed.id);
+        return false;
+      }
+    } else {
+      // Words already stored for this side of the chat are not stored a second time without a time
+      const same = this.db.get<{ id: number }>(
+        'SELECT id FROM messages WHERE conversation_id = ? AND hash = ? AND mine = ? LIMIT 1',
+        conversation.id,
+        hash,
+        side,
+      );
+      if (same) return false;
+    }
+    const added = this.db.run(
+      `INSERT OR IGNORE INTO messages (conversation_id, source_id, handle_id, mine, at, timed, text, kind, hash, key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      conversation.id,
+      this.sourceId,
+      handleId,
+      side,
+      at,
+      timed ? 1 : 0,
+      text,
+      kind,
+      hash,
+      key,
+    ).changes;
+    if (!added) return false;
+    this.counts.messages += 1;
+    if (seen.mine) this.counts.mine += 1;
+    return true;
+  }
+}
