@@ -151,6 +151,10 @@ export const chatsLiveReplySchema = z.object({
   ok: z.literal(true),
   busy: z.boolean(),
   live: chatLiveSchema.nullable(),
+  // Asks waiting for his click (PR 2); an older Ava Brain sends none
+  asks: z
+    .array(z.object({ code: z.string(), action: z.string(), until: z.number(), canAlways: z.boolean() }))
+    .default([]),
 });
 export const chatsSendReplySchema = z.object({ ok: z.literal(true), browserOpen: z.boolean() });
 export const chatsOkReplySchema = z.object({ ok: z.literal(true) });
@@ -159,3 +163,77 @@ export const chatsRewindReplySchema = z.object({
   ok: z.literal(true),
   attachments: z.array(chatAttachmentSchema).default([]),
 });
+
+// Permissions (docs/desktop-chat-parity.md, PR 2): the mode, a rule per tool, the cards' clicks and the log
+
+export const DESKTOP_PERMISSIONS_ROUTES = {
+  read: '/desktop/v1/permissions/read',
+  mode: '/desktop/v1/permissions/mode',
+  tool: '/desktop/v1/permissions/tool',
+  reset: '/desktop/v1/permissions/reset',
+  log: '/desktop/v1/permissions/log',
+  clearLog: '/desktop/v1/permissions/clear-log',
+  decide: '/desktop/v1/permissions/decide',
+} as const;
+
+export const PERMISSION_MODES = ['ask', 'auto', 'read-only'] as const;
+export const TOOL_POLICIES = ['ask', 'always', 'off'] as const;
+export const permissionModeSchema = z.enum(PERMISSION_MODES);
+export const toolPolicyChoiceSchema = z.enum(TOOL_POLICIES);
+
+export const permissionsModeRequestSchema = z.object({ requestId, mode: permissionModeSchema });
+export const permissionsToolRequestSchema = z.object({
+  requestId,
+  tool: z.string().regex(/^[a-z_]{2,40}$/),
+  // null: back to how Ava came
+  policy: toolPolicyChoiceSchema.nullable(),
+});
+export const permissionsResetRequestSchema = z.object({ requestId });
+export const permissionsLogRequestSchema = z.object({
+  limit: z.number().int().min(1).max(500).default(200),
+  tool: z.string().max(40).optional(),
+});
+export const permissionsDecideRequestSchema = z.object({
+  requestId,
+  chatId,
+  code: z.string().regex(/^\d{4}$/),
+  decision: z.enum(['once', 'always', 'deny']),
+});
+
+export const permissionToolSchema = z.object({
+  name: z.string(),
+  label: z.string(),
+  kind: z.enum(['read', 'change', 'send', 'act']),
+  description: z.string(),
+  policy: toolPolicyChoiceSchema,
+  set: z.boolean(),
+  at: z.number().nullable(),
+  locked: z.boolean(),
+});
+export type PermissionTool = z.infer<typeof permissionToolSchema>;
+export const permissionsReadReplySchema = z.object({
+  ok: z.literal(true),
+  mode: permissionModeSchema,
+  tools: z.array(permissionToolSchema),
+});
+export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
+
+export const permissionLogEntrySchema = z.object({
+  id: z.number(),
+  at: z.number(),
+  conversation: z.string(),
+  tool: z.string(),
+  summary: z.string(),
+  outcome: z.string(),
+});
+export type PermissionLogEntry = z.infer<typeof permissionLogEntrySchema>;
+export const permissionsLogReplySchema = z.object({ ok: z.literal(true), entries: z.array(permissionLogEntrySchema) });
+
+export const pendingAskSchema = z.object({
+  code: z.string(),
+  action: z.string(),
+  until: z.number(),
+  canAlways: z.boolean(),
+});
+export type PendingAskView = z.infer<typeof pendingAskSchema>;
+export const permissionsDecideReplySchema = z.object({ ok: z.literal(true), settled: z.boolean() });

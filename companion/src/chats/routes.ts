@@ -36,7 +36,7 @@ function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
  */
 export function chatsRoutes(deps: {
   chats: ChatsStore;
-  assistant: Pick<Assistant, 'ready' | 'approve' | 'answer' | 'stop' | 'busyWith' | 'compact' | 'live'>;
+  assistant: Pick<Assistant, 'ready' | 'approve' | 'answer' | 'stop' | 'busyWith' | 'compact' | 'live' | 'pendingAsks'>;
   channel: DesktopChannel;
 }): Route[] {
   const { chats, assistant, channel } = deps;
@@ -111,11 +111,13 @@ export function chatsRoutes(deps: {
         const { chatId, version } = parse(chatsLiveRequestSchema, body);
         const live = assistant.live.get(chatId);
         const busy = assistant.busyWith(chatId);
+        // Asks waiting for his click in this chat (docs/desktop-chat-parity.md, PR 2)
+        const asks = assistant.pendingAsks(chatId);
         // Unchanged since the window's last read: no parts sent again
-        if (live && live.version === version) return json({ ok: true, busy, live: { ...live, parts: [] } });
-        return json({ ok: true, busy, live });
-        // Read several times a second while a turn streams: the view bucket, so sends never wait behind it
+        if (live && live.version === version) return json({ ok: true, busy, live: { ...live, parts: [] }, asks });
+        return json({ ok: true, busy, live, asks });
       },
+      // Read several times a second while a turn streams: the view bucket, so sends never wait behind it
       { rate: 'view' },
     ),
     route(

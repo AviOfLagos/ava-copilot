@@ -37,6 +37,7 @@ import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
 import { ChatTop } from './chat/ChatTop';
+import { AskCard, parseAsk } from './chat/AskCard';
 import { LiveTurn, Message } from './chat/Message';
 import { useChats } from './chat/useChats';
 import './chat/chat.css';
@@ -779,21 +780,40 @@ export function App() {
                   ) : null}
                 </div>
               ) : (
-                chat.lines.map((line, index) => (
-                  <Message
-                    key={lineKey(index, line)}
-                    line={line}
-                    voice={voice}
-                    speakKey={lineKey(index, line)}
-                    busy={chat.working}
-                    canAskAgain={line.role === 'ava' && line.mid !== undefined && index === chat.lines.length - 1}
-                    onEdit={(you, words) => {
-                      if (you.mid !== undefined) void editResend(you.mid, words);
-                    }}
-                    onAskAgain={askAgain}
-                    onRetry={retry}
-                  />
-                ))
+                chat.lines.map((line, index) => {
+                  const ask = line.role === 'note' && line.tone === 'hold' ? parseAsk(line.text) : null;
+                  if (ask) {
+                    return (
+                      <AskCard
+                        key={lineKey(index, line)}
+                        action={ask.action}
+                        code={ask.code}
+                        pending={
+                          chats.asks === null
+                            ? undefined
+                            : (chats.asks.find(item => item.code === ask.code && item.action === ask.action) ?? null)
+                        }
+                        working={chat.working}
+                        onDecide={chats.decide}
+                      />
+                    );
+                  }
+                  return (
+                    <Message
+                      key={lineKey(index, line)}
+                      line={line}
+                      voice={voice}
+                      speakKey={lineKey(index, line)}
+                      busy={chat.working}
+                      canAskAgain={line.role === 'ava' && line.mid !== undefined && index === chat.lines.length - 1}
+                      onEdit={(you, words) => {
+                        if (you.mid !== undefined) void editResend(you.mid, words);
+                      }}
+                      onAskAgain={askAgain}
+                      onRetry={retry}
+                    />
+                  );
+                })
               )}
               {formWanted && !showModelForm ? (
                 <p className="muted chat-fix">
