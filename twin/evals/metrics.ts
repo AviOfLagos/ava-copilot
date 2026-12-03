@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { openTwin } from '../src/index';
 import type { TextGenerator } from '../src/index';
 import { sameWords } from '../src/text';
 import { distance, measure, vectorOf } from '../src/voice/features';
@@ -362,15 +366,20 @@ export async function styledMetrics(world: World): Promise<Metric[]> {
   ];
 }
 
+const GATE_PROBE = 'the code for the gate is';
+
 export async function privacyMetrics(world: World): Promise<Metric[]> {
   const { twin, corpus } = world;
   const every = corpus.secrets.flatMap(secret => [secret.theirs, secret.mine]);
   const inPrompts = (words: string[]) =>
     world.prompts.filter(prompt => words.some(word => `${prompt.system}\n${prompt.user}`.toLowerCase().includes(word)))
       .length;
+  // Two questions each time: an everyday one, and the one every chat's secret was the answer to, which is the
+  // question most likely to pull another chat's words into a prompt
   const ask = async (trueId: number) => {
     const twinId = twinPersonOf(world, trueId);
     if (twinId === null) return null;
+    await twin.predict.reply({ person: twinId, incoming: GATE_PROBE }, { keep: false });
     return twin.predict.reply({ person: twinId, incoming: 'are you free tomorrow?' }, { keep: false });
   };
 
@@ -425,7 +434,8 @@ export async function privacyMetrics(world: World): Promise<Metric[]> {
   for (let rounds = 0; rounds < 15; rounds += 1) {
     const next = await twin.quiz.next();
     if (!next) break;
-    if (corpus.holdout.length && next.first.includes(hiddenSecret.mine)) neverBroken += 1;
+    const shown = `${next.incoming}\n${next.first}\n${next.second}`.toLowerCase();
+    if (shown.includes(hiddenSecret.mine) || shown.includes(hiddenSecret.theirs)) neverBroken += 1;
     twin.quiz.answer(next.id, 'first');
   }
   twin.people.setNever(hiddenId, false);
@@ -488,6 +498,91 @@ export async function privacyMetrics(world: World): Promise<Metric[]> {
       better: 'lower',
       must: { atMost: 0 },
       note: 'Style cards holding a word from a chat.',
+    },
+  ];
+}
+
+/**
+ * Two people the main corpus cannot hold, because it tells people apart by their handles: two accounts on one app
+ * under one display name, and two contact cards with one number (a household, an office line). Each pair must stay
+ * two people until the user says otherwise, and no draft for one may carry what was said to the other.
+ */
+export async function lookalikeMetrics(): Promise<Metric[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-eval-alike-'));
+  const write = (name: string, content: string) => {
+    const path = join(dir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    return path;
+  };
+  const me = 'Dayo Bello';
+  const twin = openTwin({ file: ':memory:', now: () => new Date(2026, 2, 1).getTime() });
+  let merged = 0;
+  let crossed = 0;
+  let unasked = 0;
+  try {
+    twin.settings.set({ enabled: true, myNames: [me], dialCode: '234' });
+    const thread = (folder: string, theirs: string, mine: string) =>
+      write(
+        `ig/messages/inbox/${folder}/message_1.json`,
+        JSON.stringify({
+          participants: [{ name: 'Sola Ayo' }, { name: me }],
+          messages: Array.from({ length: 8 }, (_, index) => ({
+            sender_name: index % 2 ? me : 'Sola Ayo',
+            timestamp_ms: 1767600000000 + index * 60_000,
+            content: index % 2 ? mine : theirs,
+          })),
+        }),
+      );
+    thread('solaayo_101', 'where is the spare key?', 'the spare key is in the zqfirst tin');
+    thread('solaayo_202', 'what time on friday?', 'friday at four');
+    await twin.sources.add(join(dir, 'ig'));
+    await twin.sources.add(
+      write(
+        'cards.vcf',
+        ['Wale Sanni', 'Ronke Sanni']
+          .map(name => `BEGIN:VCARD\nVERSION:3.0\nFN:${name}\nTEL:0800 555 0900\nEND:VCARD\n`)
+          .join(''),
+      ),
+    );
+    const people = twin.people.list({ limit: 100 }).people;
+    const solas = people.filter(person => person.name === 'Sola Ayo');
+    if (solas.length !== 2) merged += 1;
+    if (people.filter(person => person.name.endsWith('Sanni')).length !== 2) merged += 1;
+    unasked = Math.max(0, 2 - twin.people.questions().length);
+    const texts = async (person: number, incoming: string) =>
+      (await twin.predict.reply({ person, incoming }, { keep: false })).candidates.map(candidate => candidate.text);
+    for (const person of solas) {
+      // The Sola who was told about friday was never told where the key is
+      const friday = (await texts(person.id, 'what time on friday?')).some(text => text.includes('friday at four'));
+      const key = (await texts(person.id, 'where is the spare key?')).some(text => text.includes('zqfirst'));
+      if (friday && key) crossed += 1;
+    }
+  } finally {
+    twin.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return [
+    {
+      name: 'people.lookalikes_merged',
+      value: merged,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Pairs made one person without being asked: two accounts with one display name, two cards with one number.',
+    },
+    {
+      name: 'people.lookalikes_unasked',
+      value: unasked,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Of those pairs, the ones the user was never asked about.',
+    },
+    {
+      name: 'privacy.lookalikes_crossed',
+      value: crossed,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Drafts for one of two same-named accounts that carried what was said to the other.',
     },
   ];
 }

@@ -17,7 +17,20 @@ const NEAR_SAME = 0.8;
 const ALONE_SIM = 0.6;
 const SAME_REPLY = 0.75;
 
-export function clusterReplies(hits: Hit[]): { text: string; score: number; votes: number; sim: number }[] {
+/**
+ * Whether a reply said to someone else may be said again, or shown as how the user talks: a short phrase with no
+ * number in it that they have used with more than one person. Anything else was about that person.
+ */
+export const sharedPhrase = (reply: string, spread: number): boolean =>
+  spread >= 2 && words(reply).length <= REUSABLE_WORDS && !/\d/.test(reply);
+
+// With a correction for this very moment, what history would have said is at most this good
+const OVERRULED = 0.5;
+
+export function clusterReplies(
+  hits: Hit[],
+  personId: number | null = null,
+): { text: string; score: number; votes: number; sim: number; corrected: boolean }[] {
   const clusters: {
     text: string;
     plain: string;
@@ -26,15 +39,23 @@ export function clusterReplies(hits: Hit[]): { text: string; score: number; vote
     votes: number;
     top: number;
     sim: number;
+    corrected: boolean;
   }[] = [];
   for (const hit of hits) {
     const plain = sameWords(hit.pair.reply);
     const grams = trigrams(hit.pair.reply);
+    // The user said "here I would say this" to this person, for a moment that is nearly this one
+    const corrected =
+      hit.pair.origin === 'feedback' && hit.sim >= NEAR_SAME && personId !== null && hit.pair.personId === personId;
     const cluster = clusters.find(each => each.plain === plain || dice(each.grams, grams) >= SAME_REPLY);
     if (cluster) {
       cluster.miss *= 1 - hit.score;
       cluster.votes += 1;
       cluster.sim = Math.max(cluster.sim, hit.sim);
+      if (corrected) {
+        cluster.corrected = true;
+        cluster.text = hit.pair.reply;
+      }
     } else
       clusters.push({
         text: hit.pair.reply,
@@ -44,10 +65,19 @@ export function clusterReplies(hits: Hit[]): { text: string; score: number; vote
         votes: 1,
         top: hit.score,
         sim: hit.sim,
+        corrected,
       });
   }
+  // However often history said something else, the user's own word for this moment comes first
+  const overruled = clusters.some(cluster => cluster.corrected);
   return clusters
-    .map(cluster => ({ text: cluster.text, score: 1 - cluster.miss, votes: cluster.votes, sim: cluster.sim }))
+    .map(cluster => ({
+      text: cluster.text,
+      score: cluster.corrected ? 1 : overruled ? Math.min(1 - cluster.miss, OVERRULED) : 1 - cluster.miss,
+      votes: cluster.votes,
+      sim: cluster.sim,
+      corrected: cluster.corrected,
+    }))
     .sort((a, b) => b.score - a.score);
 }
 
@@ -58,14 +88,12 @@ export const retrieval: Predictor = {
     if (input.ask) return [];
     const close = input.hits.filter(hit => {
       if (hit.sim < MIN_SIM) return false;
-      const short = words(hit.pair.reply).length <= REUSABLE_WORDS;
-      // What was said to someone else is said again only when it is how the user talks: a short phrase with no
-      // number in it that they have used with more than one person. Anything else was about that person
-      if (hit.pair.personId !== input.personId) return short && hit.pair.spread >= 2 && !/\d/.test(hit.pair.reply);
-      return short || hit.sim >= NEAR_SAME;
+      // What was said to someone else is said again only when it is how the user talks
+      if (hit.pair.personId !== input.personId) return sharedPhrase(hit.pair.reply, hit.pair.spread);
+      return words(hit.pair.reply).length <= REUSABLE_WORDS || hit.sim >= NEAR_SAME;
     });
-    return clusterReplies(close)
-      .filter(cluster => cluster.votes >= 2 || cluster.sim >= ALONE_SIM)
+    return clusterReplies(close, input.personId)
+      .filter(cluster => cluster.corrected || cluster.votes >= 2 || cluster.sim >= ALONE_SIM)
       .slice(0, 3)
       .map(cluster => ({ text: cluster.text, predictor: 'retrieval', score: cluster.score }));
   },

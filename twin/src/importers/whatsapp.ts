@@ -32,13 +32,14 @@ export interface WaLine {
 }
 
 export interface WaParsed {
-  lines: (WaLine & { at: number })[];
+  // `otherAt`: the time had day and month been the other way round, when both are dates; `sure`: the file settles it
+  lines: (WaLine & { at: number; otherAt: number | null; sure: boolean })[];
   senders: string[];
 }
 
 function parseHead(line: string): WaLine | null {
   // Clock spaces come as narrow or non-breaking spaces; marks may sit before the bracket
-  const cleaned = line.replace(/[  ]/g, ' ').replace(/^[‎‏﻿]+/, '');
+  const cleaned = line.replace(/[\u202f\u00a0]/g, ' ').replace(/^[\u200e\u200f\ufeff]+/, '');
   const match = HEAD.exec(cleaned);
   if (!match) return null;
   const [, a, b, c, hh, mm, ss, half, rest] = match;
@@ -72,26 +73,37 @@ function parseHead(line: string): WaLine | null {
   };
 }
 
-/** How the three date numbers are ordered in this file. */
-function dateOrder(lines: WaLine[]): 'ymd' | 'dmy' | 'mdy' {
-  if (lines.some(line => line.date[0] > 31)) return 'ymd';
-  if (lines.some(line => line.date[0] > 12)) return 'dmy';
-  if (lines.some(line => line.date[1] > 12)) return 'mdy';
-  // Every date fits both: the order in which time never runs backwards wins, day first when both do
-  const backwards = (order: 'dmy' | 'mdy') => {
-    let count = 0;
+type Order = 'ymd' | 'dmy' | 'mdy';
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * How the three date numbers are ordered in this file, and whether the file settles it. When every date fits both
+ * day-first and month-first, the reading that puts nothing in the future wins, then the one in which time never runs
+ * backwards, then day first.
+ */
+function dateOrder(lines: WaLine[], now: number): { order: Order; sure: boolean } {
+  if (lines.some(line => line.date[0] > 31)) return { order: 'ymd', sure: true };
+  if (lines.some(line => line.date[0] > 12)) return { order: 'dmy', sure: true };
+  if (lines.some(line => line.date[1] > 12)) return { order: 'mdy', sure: true };
+  const wrong = (order: 'dmy' | 'mdy') => {
+    let backwards = 0;
+    let ahead = 0;
     let previous = -Infinity;
     for (const line of lines) {
       const at = stampOf(line, order);
-      if (at < previous) count += 1;
+      if (at < previous) backwards += 1;
+      if (at > now + DAY_MS) ahead += 1;
       previous = at;
     }
-    return count;
+    return { backwards, ahead };
   };
-  return backwards('mdy') < backwards('dmy') ? 'mdy' : 'dmy';
+  const dmy = wrong('dmy');
+  const mdy = wrong('mdy');
+  if ((dmy.ahead === 0) !== (mdy.ahead === 0)) return { order: dmy.ahead === 0 ? 'dmy' : 'mdy', sure: false };
+  return { order: mdy.backwards < dmy.backwards ? 'mdy' : 'dmy', sure: false };
 }
 
-function stampOf(line: WaLine, order: 'ymd' | 'dmy' | 'mdy'): number {
+function stampOf(line: WaLine, order: Order): number {
   const [a, b, c] = line.date;
   let year = order === 'ymd' ? a : c;
   const month = order === 'ymd' ? b : order === 'dmy' ? b : a;
@@ -102,7 +114,7 @@ function stampOf(line: WaLine, order: 'ymd' | 'dmy' | 'mdy'): number {
 }
 
 /** The export's text as messages, oldest first as written. A line that does not start a message continues the last. */
-export function parseWhatsappExport(text: string): WaParsed {
+export function parseWhatsappExport(text: string, now: number = Date.now()): WaParsed {
   const parsed: WaLine[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const head = parseHead(raw);
@@ -111,12 +123,20 @@ export function parseWhatsappExport(text: string): WaParsed {
       parsed[parsed.length - 1].text += `\n${stripInvisible(raw)}`;
     }
   }
-  const order = dateOrder(parsed);
+  const { order, sure } = dateOrder(parsed, now);
   const senders = new Set<string>();
   const lines = parsed.map(line => {
     if (line.sender && line.kind !== 'system') senders.add(line.sender);
     const words = line.text.replace(/\s*<This message was edited>\s*$/i, '').trim();
-    return { ...line, text: words, at: stampOf(line, order) };
+    // A date whose first two numbers could each be the month has a second reading
+    const swappable = order !== 'ymd' && line.date[0] <= 12 && line.date[1] <= 12 && line.date[0] !== line.date[1];
+    return {
+      ...line,
+      text: words,
+      at: stampOf(line, order),
+      otherAt: swappable ? stampOf(line, order === 'dmy' ? 'mdy' : 'dmy') : null,
+      sure,
+    };
   });
   return { lines, senders: [...senders] };
 }
@@ -153,8 +173,13 @@ export interface WaChat {
 export function whoIsMe(chat: WaChat, myNames: string[]): { me: string | null; group: boolean; known: boolean } {
   const { senders } = chat.parsed;
   const title = chat.title;
-  const mine = senders.find(sender => myNames.some(name => sameName(name, sender))) ?? null;
   const titled = title !== null && senders.some(sender => sameName(sender, title));
+  // A chat is named after the other person: a sender with that name is them, even when the user's own name is the
+  // same (or a name learned from another chat was wrong)
+  const mine =
+    senders.find(
+      sender => myNames.some(name => sameName(name, sender)) && !(title !== null && sameName(sender, title)),
+    ) ?? null;
   if (mine !== null) {
     const others = senders.filter(sender => sender !== mine);
     // Named after someone who is not the one other sender: a group in which one person spoke
@@ -163,6 +188,8 @@ export function whoIsMe(chat: WaChat, myNames: string[]): { me: string | null; g
   }
   if (senders.length > 2 || !titled) return { me: null, group: senders.length > 2, known: false };
   const other = senders.find(sender => !sameName(sender, title!)) ?? null;
+  // Both sides under the chat's own name: nothing says which is the user
+  if (other === null && senders.length > 1) return { me: null, group: false, known: false };
   return { me: other, group: false, known: true };
 }
 
@@ -235,6 +262,8 @@ export const whatsappExport: Importer = {
           mine,
           sender: mine || !who.group ? undefined : handleFor(line.sender),
           at: line.at,
+          otherAt: line.otherAt,
+          atSure: line.sure,
           text: line.text,
           kind: line.kind,
         });

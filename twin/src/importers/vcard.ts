@@ -1,4 +1,4 @@
-import { nameKey } from '../text';
+import { nameKey, normalizeUsername, usernameFromUrl } from '../text';
 import type { SeenContact, SeenHandle, Settings } from '../types';
 import { TwinError } from '../types';
 import { decodeText } from './input';
@@ -9,17 +9,51 @@ import type { Emit, ImportInput, Importer } from './input';
  * numbers, emails and the social profiles written on it. Notes, addresses and birthdays are not read.
  */
 
-const SERVICES: [RegExp, string][] = [
-  [/instagram/i, 'instagram'],
-  [/twitter|^x$|x\.com/i, 'x'],
-  [/snapchat/i, 'snapchat'],
-  [/linkedin/i, 'linkedin'],
-  [/facebook|fb\.com/i, 'facebook'],
-  [/tiktok/i, 'tiktok'],
-  [/telegram|t\.me/i, 'telegram'],
+// A label on the card ("Instagram", "twitter") names the service; an address names it by its host and nothing else,
+// so netflix.com is not x.com and a note that mentions Facebook is not a Facebook profile
+const LABELS: [RegExp, string][] = [
+  [/\binstagram\b/i, 'instagram'],
+  [/\btwitter\b|^\s*x\s*$/i, 'x'],
+  [/\bsnapchat\b/i, 'snapchat'],
+  [/\blinkedin\b/i, 'linkedin'],
+  [/\bfacebook\b/i, 'facebook'],
+  [/\btiktok\b/i, 'tiktok'],
+  [/\btelegram\b/i, 'telegram'],
 ];
+const HOSTS: Record<string, string> = {
+  'instagram.com': 'instagram',
+  'twitter.com': 'x',
+  'x.com': 'x',
+  'snapchat.com': 'snapchat',
+  'linkedin.com': 'linkedin',
+  'facebook.com': 'facebook',
+  'fb.com': 'facebook',
+  'tiktok.com': 'tiktok',
+  't.me': 'telegram',
+  'telegram.me': 'telegram',
+};
 
-const serviceOf = (text: string): string | null => SERVICES.find(([pattern]) => pattern.test(text))?.[1] ?? null;
+const isAddress = (value: string) => /^(?:https?:\/\/|www\.)|^[a-z0-9-]+(?:\.[a-z0-9-]+)+\//i.test(value.trim());
+
+function serviceOfLabel(text: string): string | null {
+  for (const part of text.split(/[\s,;]+/)) {
+    const found = LABELS.find(([pattern]) => pattern.test(part))?.[1];
+    if (found) return found;
+  }
+  return null;
+}
+
+function serviceOfAddress(value: string): string | null {
+  if (!isAddress(value)) return null;
+  try {
+    const host = new URL(/^https?:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`).hostname
+      .toLowerCase()
+      .replace(/^(?:www|m|mobile)\./, '');
+    return HOSTS[host] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 interface Property {
   group: string;
@@ -86,15 +120,15 @@ export function parseProperties(text: string): Property[] {
 }
 
 function profileHandle(service: string, value: string, user?: string): SeenHandle | null {
-  const cleaned = (user || value).replace(/^x-apple:/i, '').trim();
+  const written = (user || value).replace(/^x-apple:/i, '').trim();
+  // An address must be plainly one profile of that service; anything else on the line is not an account
+  const cleaned = isAddress(written)
+    ? serviceOfAddress(written) === service
+      ? usernameFromUrl(written)
+      : null
+    : normalizeUsername(written);
   if (!cleaned) return null;
-  return {
-    platform: service,
-    kind: 'username',
-    value: cleaned,
-    display: `@${cleaned.replace(/^.*\/@?/, '').replace(/^@/, '')}`,
-    how: 'profile',
-  };
+  return { platform: service, kind: 'username', value: cleaned, display: `@${cleaned}`, how: 'profile' };
 }
 
 /** The cards of a contacts file. */
@@ -156,14 +190,14 @@ function contactOf(card: Property[]): SeenContact | null {
       case 'X-SOCIALPROFILE':
       case 'IMPP':
       case 'URL': {
-        const service = serviceOf(type) ?? serviceOf(value);
+        const service = serviceOfAddress(value) ?? serviceOfLabel(type);
         const handle = service ? profileHandle(service, value, property.params['X-USER']) : null;
         if (handle) handles.push(handle);
         break;
       }
       default: {
         // X-INSTAGRAM, X-TWITTER and the like
-        const service = /^X-/.test(property.name) ? serviceOf(property.name.slice(2)) : null;
+        const service = /^X-/.test(property.name) ? serviceOfLabel(property.name.slice(2)) : null;
         const handle = service ? profileHandle(service, value) : null;
         if (handle) handles.push(handle);
       }

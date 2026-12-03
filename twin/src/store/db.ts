@@ -22,6 +22,8 @@ export class Db {
     // Messages are private: the file is the user's only
     if (fresh) chmodSync(file, 0o600);
     migrate(this.db);
+    // What is deleted is overwritten, not left in freed pages for whoever reads the file's bytes
+    this.db.exec('PRAGMA secure_delete = ON');
     this.now = now;
   }
 
@@ -117,6 +119,20 @@ export class Db {
     for (const name of this.marks.keys()) this.touch(name);
     this.touch('pairs');
     this.db.exec('VACUUM');
+    this.scrub();
+  }
+
+  /**
+   * After something was forgotten: the write-ahead log is folded into the file and emptied, so the words are not
+   * still in `twin.db-wal` while the host keeps the file open.
+   */
+  scrub(): void {
+    if (this.depth > 0) return;
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // A reader holding the log open: the next scrub or close folds it
+    }
   }
 
   close(): void {

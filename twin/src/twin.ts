@@ -115,8 +115,16 @@ export function openTwin(options: TwinOptions) {
   const predict = new Predict(db, models, index, () => options.generator?.() ?? null);
   const learn = new Learn(db);
   const quiz = new Quiz(db, predict, options.random ?? Math.random);
-  // After people change (a merge, a group, never twin): the pairs and the cards follow
+  // After people change (a merge, a group, never twin) the pairs and the cards must follow. Measuring everything
+  // again takes seconds on a large history, so a click only marks it; whatever next reads a card, a draft or the
+  // reply index does the work once, however many clicks came before
+  let behind = false;
   const relearn = () => {
+    behind = true;
+  };
+  const fresh = () => {
+    if (!behind) return;
+    behind = false;
     syncPairs(db);
     models.refresh('people changed');
   };
@@ -200,11 +208,30 @@ export function openTwin(options: TwinOptions) {
     learnStated(db);
     const { linked } = linker.run();
     syncPairs(db);
+    // A full measure below covers whatever a click left behind; cards alone leave it for the next read
+    if (rebuild) behind = false;
     if (rebuild) models.refresh('import');
     // Cards alone change no one's writing: people the user has not written to are placed from their names
     else models.placeByName();
     const questions = db.get<{ n: number }>("SELECT COUNT(*) AS n FROM links WHERE state = 'open'")?.n ?? 0;
     return { linked, questions, version: models.active()?.version ?? null };
+  };
+
+  /**
+   * After chats went: what was kept of their words elsewhere goes too. Drafts, corrections and corrected pairs of
+   * people left with no chat; quiz rounds whose real reply is gone (an answered round keeps its count, not its text).
+   */
+  const eraseLeftovers = (): void => {
+    const noChat = `person_id IS NOT NULL AND person_id NOT IN (
+      SELECT h.person_id FROM conversations c JOIN handles h ON h.id = c.handle_id WHERE c.is_group = 0)`;
+    db.tx(() => {
+      db.run(`DELETE FROM feedback WHERE ${noChat}`);
+      db.run(`DELETE FROM drafts WHERE ${noChat}`);
+      db.run(`DELETE FROM pairs WHERE origin = 'feedback' AND ${noChat}`);
+      db.run('DELETE FROM quiz_rounds WHERE pair_id NOT IN (SELECT id FROM pairs) AND answer IS NULL');
+      db.run("UPDATE quiz_rounds SET incoming = '', real = '', draft = '' WHERE pair_id NOT IN (SELECT id FROM pairs)");
+    });
+    db.touch('pairs');
   };
 
   const removeSource = (id: number): void => {
@@ -229,6 +256,8 @@ export function openTwin(options: TwinOptions) {
       db.run('DELETE FROM sources WHERE id = ?', id);
     });
     syncPairs(db);
+    eraseLeftovers();
+    behind = false;
     const left = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE mine = 1')?.n ?? 0;
     if (left) models.refresh('a source was removed');
     else {
@@ -236,6 +265,7 @@ export function openTwin(options: TwinOptions) {
       db.run('DELETE FROM style_cards');
       db.run('DELETE FROM style_models');
     }
+    db.scrub();
   };
 
   return {
@@ -321,6 +351,7 @@ export function openTwin(options: TwinOptions) {
         }
         if (result.counts.messages) syncPairs(db, result.conversationId);
         if (result.counts.mine && models.stale(LIVE_REBUILD_AFTER)) {
+          behind = false;
           syncPairs(db);
           models.refresh('live read');
         }
@@ -374,11 +405,13 @@ export function openTwin(options: TwinOptions) {
 
     voice: {
       rebuild: (options: { note?: string } = {}): ModelInfo => {
+        behind = false;
         syncPairs(db);
         return models.rebuild(options.note ?? 'asked');
       },
       /** The card for 'all', 'group:<g>' or 'person:<id>', with its sentences; null when nothing is learned yet. */
       card(scope: string): { card: StyleCard; sentences: string[] } | null {
+        fresh();
         const card = models.card(scope);
         return card ? { card, sentences: describe(card) } : null;
       },
@@ -396,13 +429,22 @@ export function openTwin(options: TwinOptions) {
         };
       },
       removeRule: (id: number): void => void db.run('DELETE FROM style_rules WHERE id = ?', id),
-      versions: (): ModelInfo[] => models.versions(),
+      versions: (): ModelInfo[] => {
+        fresh();
+        return models.versions();
+      },
       activate: (version: number): ModelInfo => models.activate(version),
     },
 
     predict: {
-      reply: predict.reply.bind(predict),
-      guidance: predict.guidance.bind(predict),
+      reply: (...args: Parameters<Predict['reply']>) => {
+        fresh();
+        return predict.reply(...args);
+      },
+      guidance: (...args: Parameters<Predict['guidance']>) => {
+        fresh();
+        return predict.guidance(...args);
+      },
       leaves: predict.leaves.bind(predict),
       next: (request: { person: number }): NextAction[] => {
         const person = records.person(request.person);
@@ -423,6 +465,10 @@ export function openTwin(options: TwinOptions) {
         input: FeedbackInput,
       ) {
         const personId = predict.personOf(moment);
+        // Never twin: nothing of the chat is kept, not even as a draft
+        if (personId !== null && records.person(personId)?.never) {
+          return { draftId: null, ok: true as const, learned: false };
+        }
         const offered = moment.offered.trim().slice(0, 4000);
         const draftId = db.run(
           'INSERT INTO drafts (person_id, incoming, ask, candidates, model_version, generator, sensitive, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
@@ -435,13 +481,16 @@ export function openTwin(options: TwinOptions) {
           null,
           db.now(),
         ).id;
-        return { draftId, ...learn.feedback(draftId, input) };
+        return { draftId: draftId as number | null, ...learn.feedback(draftId, input) };
       },
       stats: (): VersionStats[] => learn.stats(),
     },
 
     quiz: {
-      next: () => quiz.next(),
+      next: () => {
+        fresh();
+        return quiz.next();
+      },
       answer: (id: number, pick: 'first' | 'second') => quiz.answer(id, pick),
       stats: () => quiz.stats(),
     },
@@ -462,14 +511,26 @@ export function openTwin(options: TwinOptions) {
           }
           const handles = db.all<{ id: number }>('SELECT id FROM handles WHERE person_id = ?', id);
           for (const handle of handles) {
-            db.run('UPDATE messages SET handle_id = NULL WHERE handle_id = ?', handle.id);
+            // What they wrote in groups goes with them
+            db.run('DELETE FROM messages WHERE handle_id = ?', handle.id);
             db.run('DELETE FROM handle_sources WHERE handle_id = ?', handle.id);
             db.run('DELETE FROM apart WHERE a = ?1 OR b = ?1', handle.id);
           }
           db.run('DELETE FROM handles WHERE person_id = ?', id);
+          db.run('DELETE FROM style_rules WHERE scope = ?', `person:${id}`);
           records.forgetPerson(id, true);
         });
-        relearn();
+        // Now, not at the next read: the pairs and the cards hold their words until measured again
+        behind = false;
+        syncPairs(db);
+        eraseLeftovers();
+        const left = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE mine = 1')?.n ?? 0;
+        if (left) models.refresh('a person was forgotten');
+        else {
+          db.run('DELETE FROM style_cards');
+          db.run('DELETE FROM style_models');
+        }
+        db.scrub();
       },
       /** Nothing imported or learned is left. Settings go too: the twin is off again. */
       everything: (): void => db.wipe(),

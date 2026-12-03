@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 export const EMOJI = /\p{Extended_Pictographic}(?:️|‍\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/gu;
 
 // Left-to-right marks, zero-width characters and the like that exports sprinkle into lines
-const INVISIBLE = /[​‌‎‏‪-‮⁠-⁩﻿]/g;
+const INVISIBLE = /[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 export const stripInvisible = (text: string) => text.replace(INVISIBLE, '');
 
@@ -78,12 +78,89 @@ export function normalizeEmail(raw: string): string | null {
   return /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) ? email : null;
 }
 
+// Path words that are a page of the site, not somebody's profile
+const NOT_A_PROFILE = new Set([
+  'about',
+  'accounts',
+  'add',
+  'browse',
+  'channel',
+  'company',
+  'dialog',
+  'direct',
+  'download',
+  'events',
+  'explore',
+  'feed',
+  'groups',
+  'hashtag',
+  'help',
+  'home',
+  'i',
+  'in',
+  'intent',
+  'jobs',
+  'joinchat',
+  'legal',
+  'login',
+  'messages',
+  'p',
+  'pages',
+  'people',
+  'pg',
+  'privacy',
+  'profile',
+  'pub',
+  'public',
+  'reel',
+  'reels',
+  's',
+  'search',
+  'settings',
+  'share',
+  'sharer',
+  'signup',
+  'status',
+  'stories',
+  'terms',
+  'title',
+  'tv',
+  'user',
+  'video',
+  'watch',
+]);
+// Query keys that only say where a link was shared from
+const TRACKING = /^(?:igshid|igsh|hl|lang|ref|ref_src|s|t|utm_[a-z]+)$/i;
+// Where a site keeps profiles under a word: linkedin.com/in/<name>, snapchat.com/add/<name>
+const PROFILE_PREFIX = new Set(['in', 'add', 'u', 'user']);
+
+/**
+ * The username in a profile address, or null when the address is not plainly one profile: a page of the site
+ * ("/browse", "/profile.php?id=…"), a deeper path, or a query that is more than a share tag. Two contact cards that
+ * both link such a page must not come out as one account.
+ */
+export function usernameFromUrl(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol) || !url.hostname.includes('.')) return null;
+  for (const key of url.searchParams.keys()) if (!TRACKING.test(key)) return null;
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts.length === 2 && PROFILE_PREFIX.has(parts[0].toLowerCase())) parts.shift();
+  if (parts.length !== 1) return null;
+  const name = parts[0].replace(/^@/, '').toLowerCase();
+  if (NOT_A_PROFILE.has(name) || /\.(?:php|html?|aspx?|jsp)$/.test(name)) return null;
+  return /^[a-z0-9._-]{2,40}$/.test(name) ? name : null;
+}
+
 /** A username without its @ or its profile address, lower-cased; null when it could not be one. */
 export function normalizeUsername(raw: string): string | null {
-  let value = stripInvisible(raw).trim();
-  const fromUrl = value.match(/^(?:https?:\/\/)?(?:www\.)?[a-z.]+\.[a-z]{2,}\/@?([A-Za-z0-9._-]{1,40})\/?(?:\?.*)?$/i);
-  if (fromUrl) value = fromUrl[1];
-  value = value.replace(/^@/, '').toLowerCase();
+  const written = stripInvisible(raw).trim();
+  if (/[/:?]/.test(written)) return usernameFromUrl(written);
+  const value = written.replace(/^@/, '').toLowerCase();
   return /^[a-z0-9._-]{2,40}$/.test(value) ? value : null;
 }
 

@@ -53,6 +53,11 @@ export interface SeenMessage {
   sender?: SeenHandle;
   // Milliseconds; null when the source gave no time (a live read without stamps)
   at: number | null;
+  // The same line's time had its day and month been the other way round ("3/4" is 3 April or 4 March), when both
+  // are dates: a message stored under that reading is this message, not a second one
+  otherAt?: number | null;
+  // `at` was read from a file that settles the order (it has a day past the 12th): a stored other reading is wrong
+  atSure?: boolean;
   text: string;
   kind?: MessageKind;
 }

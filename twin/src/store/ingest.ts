@@ -1,7 +1,7 @@
-import { fold, shortHash } from '../text';
+import { fold, nameTokens, shortHash } from '../text';
 import type { SeenContact, SeenConversation, SeenMessage, Settings } from '../types';
 import type { Db } from './db';
-import { Records, parseHints } from './records';
+import { Records, normalizeHandle, parseHints } from './records';
 
 /**
  * What an importer or a live read saw, written into the store for one source. Seeing the same thing again adds
@@ -18,6 +18,8 @@ export interface IngestCounts {
 }
 
 export const TEXT_MAX = 4000;
+// Where a name is one the user wrote on a card, not one an app shows
+const CARD_PLATFORMS = new Set(['contacts', 'ava']);
 const MINUTE = 60_000;
 
 export const conversationKey = (key: string) => fold(key).replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -36,23 +38,85 @@ export class Ingest {
     this.records = new Records(db);
   }
 
+  /**
+   * Whether a person is already on a card under a name that is not this card's: then a number or an address the two
+   * cards share (an office line, a family email) does not make them one person.
+   */
+  private namedOtherwise(personId: number, cardTokens: string[]): boolean {
+    const names = this.records
+      .handlesOf(personId)
+      .filter(handle => handle.kind === 'name' && CARD_PLATFORMS.has(handle.platform))
+      .map(handle => nameTokens(handle.display));
+    if (!names.length || !cardTokens.length) return false;
+    const within = (one: string[], other: string[]) => one.every(token => other.includes(token));
+    // "Ada Obi" and "Ada Work Line" are one Ada; "Tunde Kareem" and "Bisi Kareem" on one line are a household
+    return names.every(
+      tokens => tokens[0] !== cardTokens[0] && !within(tokens, cardTokens) && !within(cardTokens, tokens),
+    );
+  }
+
+  /** Asks the user whether two people are one, with the reason; never twice, and never once they answered. */
+  private ask(a: number, b: number, rule: string): void {
+    if (a === b || this.records.apart(a, b)) return;
+    const [low, high] = a < b ? [a, b] : [b, a];
+    this.db.run(
+      `INSERT INTO links (a, b, score, signals, state, at) VALUES (?, ?, 0.5, ?, 'open', ?) ON CONFLICT(a, b) DO NOTHING`,
+      low,
+      high,
+      JSON.stringify([{ rule, weight: 0.5 }]),
+      this.db.now(),
+    );
+  }
+
   /** A contact card: its handles are one person. Returns the person, or null when the card held nothing usable. */
   contact(contact: SeenContact): number | null {
-    // Numbers, addresses and usernames first: they say who the card is. The name then goes on that person, and a
-    // second card with the same name and nothing else in common stays a second person
-    const seen = contact.name
-      ? [...contact.handles, { platform: contact.platform ?? 'contacts', kind: 'name' as const, value: contact.name }]
-      : contact.handles;
+    const platform = (contact.platform ?? 'contacts').toLowerCase();
+    const cardTokens = contact.name ? nameTokens(contact.name) : [];
     let personId: number | null = contact.hostId
       ? (this.db.get<{ id: number }>('SELECT id FROM people WHERE ava_id = ?', contact.hostId)?.id ?? null)
       : null;
+    // Numbers, addresses and usernames first: they say who the card is. One that is already on a card under another
+    // name stays where it is, and the user is asked: shared lines are common, and a wrong join mixes two chats
+    const shared: { owner: number; rule: string }[] = [];
+    const own: SeenContact['handles'] = [];
+    for (const item of contact.handles) {
+      const normal = normalizeHandle(item, this.settings.dialCode);
+      if (!normal) continue;
+      const known = this.records.findHandle(normal);
+      if (
+        known &&
+        known.person_id !== personId &&
+        (normal.kind === 'phone' || normal.kind === 'email') &&
+        this.namedOtherwise(known.person_id, cardTokens)
+      ) {
+        shared.push({ owner: known.person_id, rule: normal.kind === 'phone' ? 'shared_number' : 'shared_email' });
+      } else own.push(item);
+    }
+    if (personId === null && shared.length && contact.name) {
+      // Read before: the person this card made then, known by the question it left
+      const nameValue = normalizeHandle({ platform, kind: 'name', value: contact.name }, null)?.value ?? '';
+      const before = this.db.get<{ id: number }>(
+        `SELECT h.person_id AS id FROM handles h
+          WHERE h.platform = ? AND h.kind = 'name' AND h.value = ? AND h.person_id != ?
+            AND EXISTS (SELECT 1 FROM links l WHERE (l.a = h.person_id AND l.b = ?) OR (l.b = h.person_id AND l.a = ?))
+          ORDER BY h.person_id LIMIT 1`,
+        platform,
+        nameValue,
+        shared[0].owner,
+        shared[0].owner,
+        shared[0].owner,
+      );
+      personId = before?.id ?? null;
+    }
+    const seen = contact.name ? [...own, { platform, kind: 'name' as const, value: contact.name }] : own;
     for (const item of seen) {
-      if (item.kind === 'name' && personId === null && contact.hostId) {
-        // The host says this is its own person: a name alone must not land on someone else of that name
+      if (item.kind === 'name' && personId === null && (contact.hostId || shared.length)) {
+        // The host says this is its own person, or the card's number is someone else's: a name alone must not land
+        // on whoever else has that name
         personId = this.db.run(
           'INSERT INTO people (name, ava_id, created_at) VALUES (?, ?, ?)',
           item.value.trim().slice(0, 120),
-          contact.hostId,
+          contact.hostId ?? null,
           this.db.now(),
         ).id;
       }
@@ -68,6 +132,7 @@ export class Ingest {
       }
     }
     if (personId === null) return null;
+    for (const each of shared) this.ask(personId, each.owner, each.rule);
     this.counts.people += 1;
     const person = this.records.person(personId)!;
     const hints = [...new Set([...parseHints(person.hints), ...(contact.hints ?? []).map(hint => hint.slice(0, 80))])];
@@ -86,19 +151,49 @@ export class Ingest {
     const cacheKey = `${platform}\n${key}`;
     const known = this.conversations.get(cacheKey);
     if (known) return known.id;
-    let handleId: number | null = null;
-    if (!seen.group && seen.with) {
-      const result = this.records.see(seen.with, this.sourceId, this.settings.dialCode);
-      if (result) {
-        handleId = result.handle.id;
-        if (result.added) this.counts.handles += 1;
-      }
-    }
     const row = this.db.get<{ id: number; handle_id: number | null }>(
       'SELECT id, handle_id FROM conversations WHERE platform = ? AND key = ?',
       platform,
       key,
     );
+    let handleId: number | null = null;
+    if (!seen.group && seen.with) {
+      // A name is all some apps give. When that name already stands for another chat on this app, this is another
+      // account that happens to share it: a person of its own, and a question, never the same person by default
+      let personId: number | undefined;
+      const normal = normalizeHandle(seen.with, this.settings.dialCode);
+      if (normal?.kind === 'name' && !row?.handle_id) {
+        const taken = this.db.get<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM conversations c JOIN handles h ON h.id = c.handle_id
+            WHERE c.platform = ? AND c.is_group = 0 AND c.key != ? AND h.platform = ? AND h.kind = 'name' AND h.value = ?`,
+          platform,
+          key,
+          normal.platform,
+          normal.value,
+        )!.n;
+        if (taken) {
+          personId = this.db.run(
+            'INSERT INTO people (name, created_at) VALUES (?, ?)',
+            normal.display,
+            this.db.now(),
+          ).id;
+        }
+      }
+      if (row?.handle_id) {
+        // Known chat: its person does not change; the source is noted as having shown them
+        this.db.run(
+          'INSERT OR IGNORE INTO handle_sources (handle_id, source_id) VALUES (?, ?)',
+          row.handle_id,
+          this.sourceId,
+        );
+      } else {
+        const result = this.records.see(seen.with, this.sourceId, this.settings.dialCode, personId);
+        if (result) {
+          handleId = result.handle.id;
+          if (result.added) this.counts.handles += 1;
+        }
+      }
+    }
     let id: number;
     if (row) {
       id = row.id;
@@ -151,6 +246,16 @@ export class Ingest {
     const at = timed ? (seen.at as number) : this.db.now();
     const minute = timed ? String(Math.floor(at / MINUTE)) : 'x';
     const key = `${conversation.id}|${side}|${minute}|${hash}`;
+    if (timed && seen.otherAt != null && Number.isFinite(seen.otherAt) && seen.otherAt !== at) {
+      // Read before with day and month the other way round: the same message. A file that settles the order
+      // corrects the stored time; one that does not leaves it
+      const otherKey = `${conversation.id}|${side}|${Math.floor(seen.otherAt / MINUTE)}|${hash}`;
+      const other = this.db.get<{ id: number }>('SELECT id FROM messages WHERE key = ?', otherKey);
+      if (other && !this.db.get<{ id: number }>('SELECT id FROM messages WHERE key = ?', key)) {
+        if (seen.atSure) this.db.run('UPDATE messages SET at = ?, key = ? WHERE id = ?', at, key, other.id);
+        return false;
+      }
+    }
     if (timed) {
       // The same words read earlier without a time (a live read) are this message: it takes the time
       const untimed = this.db.get<{ id: number }>(

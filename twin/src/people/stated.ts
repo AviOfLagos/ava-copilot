@@ -3,8 +3,8 @@ import { Records } from '../store/records';
 
 /**
  * A handle someone gave about themselves in a chat with the user: "my ig is @…", "follow me on tiktok @…". Their
- * message is read for this one fact only. It must be said in the first person, or be nothing but the app and the
- * handle, so a handle they mention of someone else's is not taken for theirs.
+ * message is read for this one fact only. It must be said in the first person with the app named beside it, so a
+ * handle they mention of someone else's ("my sister is on ig @…", a bare "ig: @…") is not taken for theirs.
  */
 
 const SERVICES: [RegExp, string][] = [
@@ -16,15 +16,19 @@ const SERVICES: [RegExp, string][] = [
 ];
 const SERVICE = '(ig|insta|instagram|snap|snapchat|twitter|tiktok|telegram|tg)';
 const HANDLE = '@([A-Za-z0-9._]{2,30})';
-const FIRST_PERSON = new RegExp(
-  `\\b(?:my|me|mine|i'?m|i am)\\b[^@\\n]{0,40}\\b${SERVICE}\\b[^@\\n]{0,24}${HANDLE}`,
+// "my ig is @x", "my insta: @x", "i'm @x on ig": the app named right beside the first person, so "my sister is on
+// ig @x" is not taken for the sender's own
+const IS = '\\s*(?:(?:handle|username|name|account|page)\\s+)?(?:is|:|-|=)?\\s*';
+const MY_SERVICE = new RegExp(
+  `\\bmy\\s+(?:new\\s+|other\\s+|personal\\s+|business\\s+)?${SERVICE}\\b${IS}${HANDLE}`,
   'i',
 );
+const IM_HANDLE = new RegExp(`\\b(?:i'?m|i am)\\s+${HANDLE}\\s+on\\s+${SERVICE}\\b`, 'i');
+const FOLLOW_ME = new RegExp(`\\b(?:follow|add|find|dm|tag)\\s+me\\s+on\\s+${SERVICE}\\b${IS}${HANDLE}`, 'i');
 const SERVICE_FIRST = new RegExp(
   `\\b${SERVICE}\\b[^@\\n]{0,12}\\b(?:is|:)?[^@\\n]{0,12}${HANDLE}[^\\n]{0,20}\\b(?:that'?s me|is me|is mine)\\b`,
   'i',
 );
-const ALONE = new RegExp(`^\\s*${SERVICE}\\s*[:\\-–]?\\s*${HANDLE}\\s*$`, 'i');
 
 export interface Stated {
   platform: string;
@@ -32,10 +36,15 @@ export interface Stated {
 }
 
 export function statedHandle(text: string): Stated | null {
-  const match = FIRST_PERSON.exec(text) ?? SERVICE_FIRST.exec(text) ?? ALONE.exec(text);
-  if (!match) return null;
-  const platform = SERVICES.find(([pattern]) => pattern.test(match[1]))?.[1];
-  const username = match[2].replace(/[.]+$/, '');
+  let service: string;
+  let handle: string;
+  const mine = MY_SERVICE.exec(text) ?? FOLLOW_ME.exec(text) ?? SERVICE_FIRST.exec(text);
+  const am = mine ? null : IM_HANDLE.exec(text);
+  if (mine) [, service, handle] = mine;
+  else if (am) [, handle, service] = am;
+  else return null;
+  const platform = SERVICES.find(([pattern]) => pattern.test(service))?.[1];
+  const username = handle.replace(/[.]+$/, '');
   return platform && username.length >= 2 ? { platform, username } : null;
 }
 

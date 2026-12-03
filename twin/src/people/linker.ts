@@ -118,6 +118,8 @@ export class Linker {
         // Two cards saved under one name are often one person with an old and a new number: asked, never assumed
         if (CARD_PLATFORMS.has(one.platform) && one.value && one.value === other.value)
           consider({ rule: 'same_card_name', weight: 0.5 });
+        // Two accounts on one app under one name may be an old account and a new one: asked too
+        else if (one.value && one.value === other.value) consider({ rule: 'same_account_name', weight: 0.35 });
         // Two accounts on one app with their own names are two accounts
         continue;
       }
@@ -126,12 +128,15 @@ export class Linker {
         (nameCount.get(`${one.platform}\n${one.value}`) ?? 0) === 1 &&
         (nameCount.get(`${other.platform}\n${other.value}`) ?? 0) === 1;
       if (one.value === other.value) {
+        // Only the phone's own contacts are where such an app takes its names from; the host's people are not
         const book =
-          (ADDRESS_BOOK_NAMES.has(one.platform) && CARD_PLATFORMS.has(other.platform)) ||
-          (ADDRESS_BOOK_NAMES.has(other.platform) && CARD_PLATFORMS.has(one.platform)) ||
-          (CARD_PLATFORMS.has(one.platform) && CARD_PLATFORMS.has(other.platform));
+          (ADDRESS_BOOK_NAMES.has(one.platform) && other.platform === 'contacts') ||
+          (ADDRESS_BOOK_NAMES.has(other.platform) && one.platform === 'contacts');
+        const cards = CARD_PLATFORMS.has(one.platform) && CARD_PLATFORMS.has(other.platform);
         // A chat's title is the name on the contact's card: the same words, held by one card and one chat
         if (book && unique) consider({ rule: 'saved_name', weight: 0.93 });
+        // Two cards (his contacts and Ava's People) under one name: likely, never certain
+        else if (cards) consider({ rule: 'same_card_name', weight: one.tokens.length >= 2 && unique ? 0.6 : 0.5 });
         else if (one.tokens.length >= 2) consider({ rule: 'same_full_name', weight: unique ? 0.6 : 0.4 });
         else if (unique) consider({ rule: 'same_first_name', weight: 0.3 });
       } else if (one.tokens.length >= 2 && other.tokens.length >= 2) {

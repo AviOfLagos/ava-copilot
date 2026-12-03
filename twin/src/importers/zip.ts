@@ -97,6 +97,10 @@ async function listEntries(file: FileHandle): Promise<ZipEntry[]> {
     directoryOffset = Number(record.readBigUInt64LE(48));
   }
   if (count > ZIP_ENTRIES_MAX) throw new Error('The zip holds too many files.');
+  // The directory lies inside the file: a size that says otherwise would have this reader ask for memory it made up
+  if (directoryOffset < 0 || directorySize < 0 || directoryOffset + directorySize > size) {
+    throw new Error('The zip is damaged.');
+  }
   const directory = await readAt(file, directoryOffset, directorySize);
   const entries: ZipEntry[] = [];
   let cursor = 0;

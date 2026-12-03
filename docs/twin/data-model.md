@@ -25,7 +25,7 @@ when the file is opened. A migration only adds; a breaking change copies into a 
 |---|---|---|
 | `people` | `name`, `name_by` and `grp_by` (`twin` or `user`), `grp` (`family`, `friend`, `work`, `customer`, `other`), `hints` (labels from their card: a company, "Family", "close friend"), `never` (never twin), `autopilot` (reserved, always 0 in phase 1), `ava_id` (the Ava person this is) | A group or a name the user set is never overwritten |
 | `links` | A pair of people the linker thinks are the same: `score`, `signals` (which rules fired), `state` (`open`, `same`, `different`) | `open` rows are the questions shown to the user |
-| `merges` | What a merge moved (`kept`, `dropped`, the handles moved, the signals) | lets a link be undone |
+| `merges` | What a merge moved (`kept`, `dropped`, the handles moved, the signals) | the record an undo will read (the call is phase 2) |
 | `apart` | Two handles the user said are not the same person | checked before any link; survives rebuilds |
 
 ### Voice

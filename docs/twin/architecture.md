@@ -48,7 +48,12 @@ from Ava's own WhatsApp Web reads. Telegram, Facebook, iMessage and the rest are
 
 **Who is "me".** Each importer says which sender is the user (Instagram's export names its owner; in a WhatsApp
 export it is the sender who is not the chat's title, or the one seen across several chats). The user can correct it;
-the names are kept in settings.
+the names are kept in settings. A sender the chat is named after is never taken for the user, even when a name of
+the user's matches it.
+
+**Which number is the day.** `3/4/26` reads two ways. When no date in the file settles it, the reading that puts
+nothing in the future wins, each message keeps the other reading too, and a later export that does settle it
+corrects the times in place instead of storing the chat twice.
 
 **Auto-import.** Ava Brain can watch `~/Downloads` for a new export and import it as it lands. Off until the user
 turns it on.
@@ -60,18 +65,20 @@ name. Every handle belongs to exactly one person. The linker proposes which peop
 
 | Signal | Strength | What happens |
 |---|---|---|
-| Same phone number or email | strong | linked at once |
-| A profile field on a contact card (their Instagram on their vCard) | strong | linked at once |
-| They stated it in a chat ("my IG is @…", said by them) | strong | linked at once |
-| A chat saved under exactly the name on one contact card, when that name is one person's on both sides | strong | linked at once |
+| Same phone number or email | strong | linked at once, unless two contact cards with different names share it (a household, an office line): then asked once |
+| A profile field on a contact card (their Instagram on their vCard) | strong | linked at once. A web address counts only when its host is that app and its path is one profile name; a page of a site (`profile.php`, `/browse`, a post) is not an account |
+| They stated it in a chat, in the first person ("my IG is @…", "follow me on tiktok @…", "I'm @… on snap") | strong | linked at once. "ig: @…" alone, or a handle after someone else is named ("my sister is on ig @…"), is not a statement |
+| A chat in an app that names chats from the address book (WhatsApp), saved under exactly the name on one contact card, when that name is one person's on both sides | strong | linked at once |
 | Same full name on two apps; a username made of the name | medium | asked once |
-| Two contact cards with the same name | medium | asked once (often one person's old and new number) |
+| Two contact cards with the same name, or a contact card and one of Ava's People with the same name | medium | asked once (often one person's old and new number) |
+| Two accounts on one app with the same display name (two Instagram threads) | medium | kept as two people, asked once |
 | A first name only, a similar name, a username holding the given name | weak | asked once, lower in the list, and only when that name is one person's |
 | Different names in the same place (two cards, two chats on one app) | against | never linked or asked on names |
 
 Scores add up as in record linkage (see research.md): each signal carries a weight, the sum decides link, ask or
-nothing. A "not the same" answer is remembered and never asked again. Any link can be undone. Photos and mutual
-friends are later signals; they plug in as more weights.
+nothing. A "not the same" answer is remembered and never asked again. Every merge is written down with what it
+moved (`merges`); a call to undo one is phase 2, so until then the twin joins by itself only on the strong rows
+above. Photos and mutual friends are later signals; they plug in as more weights.
 
 Each person carries a **group** (family, friend, work, customer, other). The twin guesses it from how the user
 writes to them and from contact fields; a group the user set is never overwritten.
@@ -123,7 +130,12 @@ sentences plus examples, to put in its own prompt. This is how WhatsApp drafts u
 
 **Local or cloud.** The twin never calls a model itself. The host passes a generator and says whether it is local.
 A cloud generator is used only for a person whose sources the user allowed for cloud, and the twin lists exactly
-what a draft would send (the card, up to eight of the user's own past replies, and the last messages of that chat).
+what a draft would send (the card, the person's name, up to eight of the user's own past replies, and the last
+messages of that chat). A reply the user gave someone else is shown only when it is a short phrase with no number in
+it that they have used with several people ("no wahala"): never an address, an account number or a long answer.
+
+**Other people's words are data.** The person's name, their messages and the examples go into the prompt as quoted,
+single-line text, and the prompt says so. A name or a message cannot open a new section or pass for an instruction.
 
 **Sensitive.** A message about money, law or health is marked. It can be drafted; it can never be sent without the
 user.
@@ -137,7 +149,8 @@ Everything the user does with a draft is an event (data-model.md, `feedback`):
 - a quiz answer.
 
 An edit or a correction becomes a pair in the reply index with extra weight, so the next similar moment starts from
-the corrected words. Rules typed on the card are applied at once. Acceptance, edit distance and quiz results are
+the corrected words. For the same message from the same person the correction comes first, however often history
+said otherwise. Nothing is learned from a chat with a person marked "never twin". Rules typed on the card are applied at once. Acceptance, edit distance and quiz results are
 stored per style-model version, so a change that made drafts worse shows up as a number.
 
 ## What is pluggable

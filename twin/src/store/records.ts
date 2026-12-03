@@ -176,6 +176,9 @@ export class Records {
         this.db.run('UPDATE messages SET handle_id = ? WHERE handle_id = ?', twin.id, handle.id);
         this.db.run('UPDATE OR IGNORE handle_sources SET handle_id = ? WHERE handle_id = ?', twin.id, handle.id);
         this.db.run('DELETE FROM handle_sources WHERE handle_id = ?', handle.id);
+        // "Not the same person as …" said of this copy of the name holds for the one kept
+        this.db.run('UPDATE OR IGNORE apart SET a = ? WHERE a = ?', twin.id, handle.id);
+        this.db.run('UPDATE OR IGNORE apart SET b = ? WHERE b = ?', twin.id, handle.id);
         this.db.run('DELETE FROM apart WHERE a = ?1 OR b = ?1', handle.id);
         this.db.run('DELETE FROM handles WHERE id = ?', handle.id);
       }

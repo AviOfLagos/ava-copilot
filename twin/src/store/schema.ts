@@ -113,6 +113,9 @@ const MIGRATIONS: string[] = [
   CREATE INDEX messages_conversation ON messages (conversation_id, at, id);
   CREATE INDEX messages_hash ON messages (conversation_id, hash);
   CREATE INDEX messages_source ON messages (source_id);
+  CREATE INDEX messages_side ON messages (conversation_id, mine);
+  CREATE INDEX messages_handle ON messages (handle_id);
+  CREATE INDEX conversations_handle ON conversations (handle_id);
 
   CREATE TABLE pairs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

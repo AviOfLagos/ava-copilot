@@ -4,8 +4,7 @@ import type { HandleRow, PersonRow } from '../store/records';
 import { fold, nameKey, nameTokens } from '../text';
 import type { Group, HandleKind } from '../types';
 import { GROUPS, TwinError } from '../types';
-import { Linker } from './linker';
-import type { Signal } from './linker';
+import type { Linker, Signal } from './linker';
 
 /**
  * People as a host sees them: one person with all their handles, the questions the linker has, and the user's own
@@ -46,6 +45,9 @@ export interface Question {
 
 const RULE_WORDS: Record<string, string> = {
   same_card_name: 'two contact cards with the same name',
+  same_account_name: 'two accounts with the same name on one app',
+  shared_number: 'two contacts with the same number',
+  shared_email: 'two contacts with the same email address',
   same_full_name: 'the same full name',
   same_first_name: 'the same first name',
   similar_name: 'a very similar name',
@@ -68,12 +70,26 @@ export class People {
   }
 
   private view(person: PersonRow): PersonView {
-    const counts = this.db.get<{ mine: number | null; theirs: number | null; last: number | null }>(
-      `SELECT SUM(m.mine) AS mine, SUM(1 - m.mine) AS theirs, MAX(m.at) AS last
-         FROM messages m JOIN conversations c ON c.id = m.conversation_id
-        WHERE c.is_group = 0 AND c.handle_id IN (SELECT id FROM handles WHERE person_id = ?)`,
+    // Counted from the indexes, a chat at a time: a list of people must not read every message there is
+    const counts = { mine: 0, theirs: 0, last: null as number | null };
+    for (const chat of this.db.all<{ id: number }>(
+      'SELECT id FROM conversations WHERE is_group = 0 AND handle_id IN (SELECT id FROM handles WHERE person_id = ?)',
       person.id,
-    );
+    )) {
+      const side = (mine: number) =>
+        this.db.get<{ n: number }>(
+          'SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND mine = ?',
+          chat.id,
+          mine,
+        )?.n ?? 0;
+      counts.mine += side(1);
+      counts.theirs += side(0);
+      const last = this.db.get<{ at: number | null }>(
+        'SELECT MAX(at) AS at FROM messages WHERE conversation_id = ?',
+        chat.id,
+      )?.at;
+      if (last != null && (counts.last === null || last > counts.last)) counts.last = last;
+    }
     return {
       id: person.id,
       name: person.name,
@@ -82,9 +98,9 @@ export class People {
       never: person.never === 1,
       avaId: person.ava_id,
       handles: this.records.handlesOf(person.id).map(handleView),
-      mine: counts?.mine ?? 0,
-      theirs: counts?.theirs ?? 0,
-      lastAt: counts?.last ?? null,
+      mine: counts.mine,
+      theirs: counts.theirs,
+      lastAt: counts.last,
     };
   }
 
@@ -99,8 +115,9 @@ export class People {
     const limit = Math.max(1, Math.min(options.limit ?? 200, 1000));
     const query = fold(options.query ?? '').trim();
     const rows = this.db.all<PersonRow & { last: number | null }>(
-      `SELECT p.*, (SELECT MAX(m.at) FROM messages m JOIN conversations c ON c.id = m.conversation_id
-                     JOIN handles h ON h.id = c.handle_id WHERE h.person_id = p.id AND c.is_group = 0) AS last
+      `SELECT p.*, (SELECT MAX((SELECT MAX(m.at) FROM messages m WHERE m.conversation_id = c.id))
+                      FROM conversations c JOIN handles h ON h.id = c.handle_id
+                     WHERE h.person_id = p.id AND c.is_group = 0) AS last
          FROM people p`,
     );
     let matched = rows;
@@ -237,7 +254,12 @@ export class People {
     if (!this.records.person(id)) throw new TwinError('not_found', 'That person is not here any more.');
     this.db.tx(() => {
       this.db.run('UPDATE people SET never = ? WHERE id = ?', never ? 1 : 0, id);
-      if (never) this.records.forgetPerson(id, false);
+      if (never) {
+        this.records.forgetPerson(id, false);
+        // Their card is made of the user's words to them: gone now, not at the next measure
+        this.db.run('DELETE FROM style_cards WHERE scope = ?', `person:${id}`);
+        this.db.touch('pairs');
+      }
     });
     this.changed();
     return this.get(id);

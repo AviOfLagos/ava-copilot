@@ -25,5 +25,8 @@
   "privacy.closed_source_text": 0,
   "privacy.crossed_people": 0,
   "privacy.never_twin": 0,
-  "privacy.words_in_cards": 0
+  "privacy.words_in_cards": 0,
+  "people.lookalikes_merged": 0,
+  "people.lookalikes_unasked": 0,
+  "privacy.lookalikes_crossed": 0
 }

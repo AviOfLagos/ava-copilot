@@ -285,10 +285,11 @@ export class Predict {
       allowed: this.cloudAllowed(personId),
       items: [
         'A description of how you write to this person (length, capitals, punctuation, emoji, greetings). No message is in it.',
+        'The name you have for this person.',
         'Rules you typed on the style card.',
-        'Up to 8 of your own past replies from chats in sources you opened to the cloud model.',
+        'Up to 8 of your own past replies from chats in sources you opened to the cloud model: those to this person with what they had said, and short phrases you use with several people.',
         'The message being answered and up to 8 lines before it in that chat.',
-        'Never: your contacts, other chats, or messages from sources you kept local.',
+        'Never: your contacts, anyone else’s words, numbers or long answers you gave other people, or messages from sources you kept local.',
       ],
     };
   }

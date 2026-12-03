@@ -128,6 +128,7 @@ export class Importers {
         // Folders inside are opened only when the folder itself was not an export (a folder of exports)
         .filter(entry => (entry.isFile() && /\.zip$/i.test(entry.name)) || (entry.isDirectory() && !knowing.length))
         .map(entry => entry.name)
+        .sort()
         .slice(0, FOLDER_CHILDREN_MAX);
     } finally {
       await input.close();

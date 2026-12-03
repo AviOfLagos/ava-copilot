@@ -40,7 +40,9 @@ export async function openInput(path: string): Promise<ImportInput> {
     let bytes = 0;
     const walk = async (folder: string, depth: number): Promise<void> => {
       if (depth > FOLDER_DEPTH_MAX) return;
-      for (const entry of await readdir(folder, { withFileTypes: true })) {
+      // By name: the order a disk lists files in must not change what an import makes
+      const entries = (await readdir(folder, { withFileTypes: true })).sort((x, y) => (x.name < y.name ? -1 : 1));
+      for (const entry of entries) {
         if (entry.name.startsWith('.')) continue;
         const full = join(folder, entry.name);
         if (entry.isDirectory()) await walk(full, depth + 1);

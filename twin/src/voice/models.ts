@@ -88,11 +88,25 @@ export class StyleModels {
     return info({ ...row, active: 1 });
   }
 
+  /**
+   * The user's own messages a model is built from: the same ones `rebuild` counts, so a person marked "never twin"
+   * does not make every later look seem like growth.
+   */
+  private learnable(): number {
+    return this.db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         LEFT JOIN handles h ON h.id = c.handle_id
+         LEFT JOIN people p ON p.id = h.person_id
+        WHERE m.mine = 1 AND m.kind = 'text' AND COALESCE(p.never, 0) = 0`,
+    )!.n;
+  }
+
   /** Whether the active model is missing, was built by older code, or is behind by `behind` of the user's messages. */
   stale(behind: number): boolean {
     const active = this.active();
     if (!active || active.algo !== STYLE_ALGO) return true;
-    const mine = this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE mine = 1 AND kind = 'text'")!.n;
+    const mine = this.learnable();
     return mine - active.messages >= behind;
   }
 
@@ -121,7 +135,7 @@ export class StyleModels {
    */
   refresh(note = ''): ModelInfo | null {
     const active = this.active();
-    const mine = this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE mine = 1 AND kind = 'text'")!.n;
+    const mine = this.learnable();
     if (!mine && !active) {
       this.placeByName();
       return null;

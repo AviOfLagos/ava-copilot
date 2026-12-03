@@ -87,6 +87,14 @@ Everything a host does goes through this object. The groups below are the whole 
 
 `source(id)`, `person(id)`, `everything()`.
 
+Forgetting removes the words, not only the rows that pointed at them: the messages (a person's lines in group chats
+too), the reply index, drafts, corrections and what was learned from them, quiz rounds not yet answered (answered
+ones keep their count and lose their text), the person's own rules and cards. The database runs with
+`secure_delete` on and its log is cut back after each of these, so the bytes are gone from `twin.db` and
+`twin.db-wal`, not merely unlinked. `safety.test.ts` reads the file to check.
+
+`learn.record` for a person marked "never twin" keeps nothing and answers `{ draftId: null, learned: false }`.
+
 ## Ava Brain's routes
 
 `companion/src/twin/routes.ts` mirrors the calls above, one POST route each, checked with zod schemas in

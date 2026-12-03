@@ -8,6 +8,7 @@ import {
   groupMetrics,
   importAgain,
   importMetrics,
+  lookalikeMetrics,
   nextMetrics,
   peopleMetrics,
   privacyMetrics,
@@ -44,6 +45,7 @@ beforeAll(async () => {
   metrics.push(...nextMetrics(world));
   metrics.push(...(await styledMetrics(world)));
   metrics.push(...(await privacyMetrics(world)));
+  metrics.push(...(await lookalikeMetrics()));
 }, 120_000);
 
 afterAll(() => world?.close());
