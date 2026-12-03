@@ -14,6 +14,8 @@ import { findWhatsappTab, probeTab, runInTab } from './tab';
 import { threadStore } from '@extension/storage';
 import { learnFromWhatsapp } from '../people/sources';
 import { indexWhatsappChat } from './kb';
+import { recordWhatsappSend, twinStyleFor } from '../twin/whatsapp';
+import type { ReadMessage } from '../twin/whatsapp';
 
 /** Learns the name of a chat the user read or wrote to, in the chat's workspace (docs/pm-desk.md Part 5). */
 async function learnChat(context: AgentContext, chat: string, kind: 'read' | 'draft'): Promise<void> {
@@ -25,6 +27,17 @@ async function learnChat(context: AgentContext, chat: string, kind: 'read' | 'dr
 async function indexChat(context: AgentContext, chat: string, text: string): Promise<void> {
   const thread = await threadStore.get(context.taskId).catch(() => undefined);
   await indexWhatsappChat(chat, text, thread?.workspaceId ?? null);
+}
+
+/**
+ * Tells the twin what was read (only while the user has the twin on), and returns how the user writes to this
+ * person for the model to draft by, or nothing. The style holds words other people sent, so it goes to the model
+ * as data; the chat's name, which other people may have set, is not repeated outside it.
+ */
+async function twinNote(chat: string, messages: readonly ReadMessage[]): Promise<string> {
+  const style = await twinStyleFor(chat, messages);
+  if (!style) return '';
+  return `\n\nHow the user writes to the person in this chat, from their own past messages. Write any reply to this chat this way:\n${wrapUntrustedContent(style)}`;
 }
 
 /**
@@ -79,7 +92,7 @@ export const whatsappDraftReplySchema = {
   }),
 } satisfies ActionSchema;
 
-export const WHATSAPP_ACTIONS_PROMPT = `- whatsapp_unread lists the unread chats in the user's WhatsApp Web tab; use it for "what did I miss on WhatsApp", then summarise per chat in done. whatsapp_read_chat reads one chat; for "scroll up", "earlier" or "yesterday's messages" give it since (a date) or count and it scrolls back itself. whatsapp_draft_reply types a reply in a chat and waits for the user to confirm the send; use it for "reply to X saying ...", never type and press Enter yourself there. Leave chat empty for the chat open now. If one of them fails, tell the user what failed.`;
+export const WHATSAPP_ACTIONS_PROMPT = `- whatsapp_unread lists the unread chats in the user's WhatsApp Web tab; use it for "what did I miss on WhatsApp", then summarise per chat in done. whatsapp_read_chat reads one chat; for "scroll up", "earlier" or "yesterday's messages" give it since (a date) or count and it scrolls back itself. whatsapp_draft_reply types a reply in a chat and waits for the user to confirm the send; use it for "reply to X saying ...", never type and press Enter yourself there. When a read ends with how the user writes to that chat, word the reply that way (their length, capitals, greetings and phrases), and keep what they asked you to say. Leave chat empty for the chat open now. If one of them fails, tell the user what failed.`;
 
 const UNREAD_LIMIT = 30;
 const MESSAGES_LIMIT = 20;
@@ -190,8 +203,9 @@ export function registerWhatsappActions(): void {
           const messages = (await runInTab(found.tabId, readOpenChat, { sel: found.sel, limit: MESSAGES_LIMIT })) ?? [];
           const lines = messages.map(message => `${message.from === 'me' ? 'Me' : chat}: ${message.text}`).join('\n');
           void indexChat(context, chat, lines);
+          const style = await twinNote(chat, messages);
           return new ActionResult({
-            extractedContent: `Last messages in "${chat}":\n${wrapUntrustedContent(lines || '(no messages)')}`,
+            extractedContent: `Last messages in "${chat}":\n${wrapUntrustedContent(lines || '(no messages)')}${style}`,
             includeInMemory: true,
             outside: true,
           });
@@ -208,7 +222,7 @@ export function registerWhatsappActions(): void {
           .join('\n');
         void indexChat(context, chat, backLines);
         return new ActionResult({
-          extractedContent: describeReadBack(chat, back, input.since),
+          extractedContent: describeReadBack(chat, back, input.since) + (await twinNote(chat, back.messages)),
           includeInMemory: true,
           outside: true,
         });
@@ -280,8 +294,18 @@ export function registerWhatsappActions(): void {
             includeInMemory: true,
           });
         }
+        // What stands in the box as it goes, read as it was read right after typing
+        const boxed = (await probeTab(found.tabId, found.sel)).composerText;
         await page.sendKeys('Enter');
         const verification = await verifyCommit(context, page, review.commit);
+        // The twin learns only a draft that really went as typed: the box held those words, and this chat's box
+        // is seen empty now. A box that could not be read (a tab reloading) is not "sent".
+        if (boxed && boxed === typed.text) {
+          const after = await probeTab(found.tabId, found.sel);
+          if (after.state === 'chat_open' && sameChat(after.header.trim()) && !after.composerText) {
+            void recordWhatsappSend(recipient, input.message);
+          }
+        }
         const message = `Sent to ${recipient} on WhatsApp${verification ? ` - ${verification}` : ''}`;
         void context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, message);
         return new ActionResult({ extractedContent: message, includeInMemory: true });

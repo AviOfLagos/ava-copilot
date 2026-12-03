@@ -40,8 +40,9 @@ import type { TwinService } from './service';
 
 /**
  * The twin's routes (docs/twin/api.md, "Ava Brain"). The Twin page in the Ava window uses the 'desktop' ones: what
- * he imports, answers, corrects and deletes there is his own click in his own window. The extension uses the three
- * 'api' ones, and gets `on: false` and nothing else while the twin is off.
+ * he imports, answers, corrects and deletes there is his own click in his own window. The extension uses the four
+ * 'api' ones: `status` first, which carries nothing of any chat, so that nothing is sent while the twin is off;
+ * the other three answer `on: false` and nothing else while it is.
  */
 
 function parse<T>(
@@ -344,6 +345,7 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
     }),
 
     // ── The extension ──────────────────────────────────────────────────────────────────────────────────────────
+    api(TWIN_API_ROUTES.status, 'twin.status', async () => json({ ok: true, on: service.on() })),
     api(TWIN_API_ROUTES.observe, 'twin.observe', async ({ body }) => {
       const input = parse(twinObserveRequestSchema, body);
       if (!service.on()) return json({ ok: true, on: false, added: 0 });
