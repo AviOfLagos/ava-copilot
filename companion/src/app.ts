@@ -79,6 +79,7 @@ import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
+import { ChatLearner, LEARN_TICK_MS } from './memory/learn';
 import { MemoryBook } from './memory/book';
 import { KnowledgeSources } from './knowledge/sources';
 import { meetingRoutes } from './meetings/routes';
@@ -357,6 +358,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
+  // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page
+  const learner = new ChatLearner({
+    chats: chatsStore,
+    settings: avaStore,
+    memory: memoryBook,
+    ready: () => assistant.ready(),
+    generate: (system, prompt) => assistant.quickAnswer(system, prompt),
+    now,
+    warn: message => log.warn(message),
+  });
+  let learnTimer: ReturnType<typeof setInterval> | null = null;
   // What he adds to his knowledge in the app: files, folders, links, and ~/Documents/Ava, watched
   const knowledgeSources = new KnowledgeSources({
     db: avaStore.database,
@@ -374,6 +386,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       memory: memoryBook,
       workspaces: workspaceList,
       sources: knowledgeSources,
+      learner,
       now,
     }),
   );
@@ -466,6 +479,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       jobs.start();
       // Tests read no one's real Documents folder: only one they give
       if (deps.home !== undefined || !process.env.VITEST) void knowledgeSources.start();
+      if (!process.env.VITEST) {
+        learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
+        learnTimer.unref?.();
+      }
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -481,6 +498,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     async stop(): Promise<void> {
       workflows.stop();
       knowledgeSources.stop();
+      if (learnTimer) clearInterval(learnTimer);
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();

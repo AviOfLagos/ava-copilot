@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BRAIN_DATA_EDITS_MAX, BRAIN_DATA_KIND_MAX } from '@protocol';
 import type { BRAIN_INBOX_EDIT_STATUSES, BRAIN_TASK_EDIT_STATUSES } from '@protocol';
-import type { BrainDataChangesRequest, BrainDataEdit, BrainDataItem, BrainDataKind } from '@protocol';
+import type { BrainDataChangesRequest, BrainDataEdit, BrainDataItem, BrainDataKind, BrainOwnDoc } from '@protocol';
 import { fail } from '../errors';
 
 /**
@@ -251,6 +251,60 @@ export class DataStore {
   }
 
   /** Removes Ava's own knowledge items whose ids start with `prefix`. Returns how many. */
+  /**
+   * Ava's own knowledge as documents (a file or page, its parts joined), for the extension: the newest
+   * `max`, and whether that is all of them.
+   */
+  ownKnowledgeDocs(max: number): { docs: BrainOwnDoc[]; complete: boolean } {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, facts, aliases, updated_at FROM data_items WHERE kind = 'knowledge' AND source = 'ava'
+         ORDER BY id`,
+      )
+      .all() as unknown as { id: string; title: string; facts: string; aliases: string; updated_at: number }[];
+    const byKey = new Map<string, BrainOwnDoc & { at: number; parts: number }>();
+    for (const row of rows) {
+      const key = ownDocKey(row.id);
+      const facts = JSON.parse(row.facts) as Record<string, string>;
+      const seen = byKey.get(key);
+      if (seen) {
+        seen.parts += 1;
+        seen.at = Math.max(seen.at, row.updated_at);
+        seen.version = `${seen.at}:${seen.parts}`;
+        continue;
+      }
+      const from = facts.from === 'link' ? 'link' : 'file';
+      byKey.set(key, {
+        key,
+        title: ((JSON.parse(row.aliases) as string[])[0] ?? row.title).slice(0, 500),
+        from,
+        where: ((from === 'link' ? facts.url : facts.path) ?? '').slice(0, 2000),
+        at: row.updated_at,
+        parts: 1,
+        version: `${row.updated_at}:1`,
+      });
+    }
+    const all = [...byKey.values()].sort((a, b) => b.at - a.at);
+    return {
+      docs: all.slice(0, max).map(({ key, title, version, from, where }) => ({ key, title, version, from, where })),
+      complete: all.length <= max,
+    };
+  }
+
+  /** One document's words: its parts in order, joined. */
+  ownKnowledgeText(key: string, maxChars: number): string | null {
+    const rows = this.db
+      .prepare(`SELECT id, text FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`)
+      .all(key.length + 1, `${key}:`) as unknown as { id: string; text: string }[];
+    if (!rows.length) return null;
+    const part = (id: string) => Number(id.slice(id.lastIndexOf(':') + 1)) || 0;
+    return rows
+      .sort((a, b) => part(a.id) - part(b.id))
+      .map(row => row.text)
+      .join('\n\n')
+      .slice(0, maxChars);
+  }
+
   /** How many of Ava's own knowledge items start with the prefix (a source's). */
   countOwnKnowledge(prefix: string): number {
     return Number(
@@ -541,3 +595,6 @@ function toItem(row: Row): DataItem {
     updatedAt: Number(row.updated_at),
   };
 }
+
+/** A document's key: an own item's id without its part number (`kf:<source>:<file>:<n>` → `kf:<source>:<file>`). */
+export const ownDocKey = (id: string) => id.slice(0, id.lastIndexOf(':'));

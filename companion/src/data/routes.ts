@@ -4,6 +4,9 @@ import {
   brainDataChangesRequestSchema,
   brainDataEditsRequestSchema,
   brainDataImportRequestSchema,
+  brainOwnKnowledgeRequestSchema,
+  BRAIN_OWN_DOC_CHARS,
+  BRAIN_OWN_KNOWLEDGE_MAX,
 } from '@protocol';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -52,6 +55,24 @@ export function dataRoutes(deps: { store: DataStore; now: () => number }): Route
         const parsed = brainDataEditsRequestSchema.safeParse(body);
         if (!parsed.success) fail('invalid', 'The request is not valid.');
         return json({ ok: true, ...deps.store.takeEdits(parsed.data.done, deps.now()) });
+      },
+    },
+    {
+      // The files and links he added in the app, for the extension's knowledge base (desktop-knowledge-memory, piece 3)
+      method: 'POST',
+      path: BRAIN_DATA_SYNC_ROUTES.own,
+      name: 'data.own',
+      auth: 'api',
+      rate: 'desktop',
+      async handler({ body }) {
+        const parsed = brainOwnKnowledgeRequestSchema.safeParse(body);
+        if (!parsed.success) fail('invalid', 'The request is not valid.');
+        const { docs, complete } = deps.store.ownKnowledgeDocs(BRAIN_OWN_KNOWLEDGE_MAX);
+        const texts = parsed.data.keys.flatMap(key => {
+          const text = deps.store.ownKnowledgeText(key, BRAIN_OWN_DOC_CHARS);
+          return text === null ? [] : [{ key, text }];
+        });
+        return json({ ok: true, docs, complete, texts });
       },
     },
   ];

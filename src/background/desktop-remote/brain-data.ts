@@ -19,6 +19,7 @@ import {
   personItem,
   taskItem,
 } from './brain-import';
+import { isFromBrain } from './brain-knowledge-sync';
 import type { BrainDataCursor, BrainDataSyncState } from './brain-import';
 
 const stateStorage = createStorage<BrainDataSyncState>('brain-data-sync', DEFAULT_BRAIN_DATA_SYNC, {
@@ -34,16 +35,20 @@ async function changed(kind: BrainDataKind, after: BrainDataCursor, limit: numbe
       .sort(byCursorOrder)
       .slice(0, limit);
   // In index order (updatedAt, then id), so the first `limit` after the cursor are the ones to send
-  const since = <T extends { updatedAt: number; id: string }>(table: Table<T, string>) =>
+  const since = <T extends { updatedAt: number; id: string }>(
+    table: Table<T, string>,
+    keep: (record: T) => boolean = () => true,
+  ) =>
     table
       .where('updatedAt')
       .aboveOrEqual(after.at)
-      .filter(record => afterCursor(record, after))
+      .filter(record => afterCursor(record, after) && keep(record))
       .limit(limit)
       .toArray()
       .then(take);
   if (kind === 'knowledge') {
-    const items = await since(db.kbItems);
+    // What came from Ava Brain (files and links he added in the app) is never sent back to it
+    const items = await since(db.kbItems, item => !isFromBrain(item));
     const out: BrainDataItem[] = [];
     // Each item's chunks read on their own
     for (const item of items)
@@ -67,7 +72,16 @@ async function ids(kind: BrainDataKind): Promise<string[]> {
       .slice(0, BRAIN_DATA_KIND_MAX)
       .map(item => item.id.slice(0, 200));
   }
-  const table = kind === 'knowledge' ? db.kbItems : kind === 'people' ? db.people : db.tasks;
+  if (kind === 'knowledge') {
+    const keys = await db.kbItems
+      .orderBy('updatedAt')
+      .reverse()
+      .filter(item => !isFromBrain(item))
+      .limit(BRAIN_DATA_KIND_MAX)
+      .primaryKeys();
+    return keys.map(key => String(key).slice(0, 200));
+  }
+  const table = kind === 'people' ? db.people : db.tasks;
   const keys = await table.orderBy('updatedAt').reverse().limit(BRAIN_DATA_KIND_MAX).primaryKeys();
   return keys.map(key => String(key).slice(0, 200));
 }

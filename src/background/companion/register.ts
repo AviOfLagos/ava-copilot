@@ -22,6 +22,7 @@ import {
   taskItem,
 } from '../desktop-remote/brain-import';
 import { brainDataSync } from '../desktop-remote/brain-data';
+import { isFromBrain } from '../desktop-remote/brain-knowledge-sync';
 
 const logger = createLogger('Brain');
 
@@ -149,7 +150,8 @@ command('brain_import', z.object({}), async () => {
       {
         // Each item's chunks read on their own, so a large knowledge base never sits in memory at once
         knowledge: async function* () {
-          for (const item of newest(await db.kbItems.toArray())) {
+          // What came from Ava Brain stays out: it has it already
+          for (const item of newest((await db.kbItems.toArray()).filter(item => !isFromBrain(item)))) {
             yield knowledgeItem(item, await db.kbChunks.where('itemId').equals(item.id).toArray());
           }
         },
