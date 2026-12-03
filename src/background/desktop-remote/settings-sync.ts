@@ -1,4 +1,9 @@
-import { SETTINGS_RECORDS, holdsSecretField, withoutLocalFields } from '@src/shared/lib/protocol/companion';
+import {
+  SETTINGS_RECORDS,
+  SETTINGS_RECORDS_ADDED_LATER,
+  holdsSecretField,
+  withoutLocalFields,
+} from '@src/shared/lib/protocol/companion';
 import type {
   SettingsRecord,
   SettingsRecordName,
@@ -26,6 +31,9 @@ export const DEFAULT_SETTINGS_SYNC_STATE: SettingsSyncState = { cursor: 0, recor
 
 // Ava Brain is asked for the app's changes this often; a change here goes on the next tick
 export const SETTINGS_PULL_MS = 5000;
+// An Ava Brain that refused the records added later is asked about them again after this long (he may update Ava)
+export const SETTINGS_LATER_RETRY_MS = 10 * 60_000;
+const LATER = new Set<SettingsRecordName>(SETTINGS_RECORDS_ADDED_LATER);
 
 export interface SettingsSyncDeps {
   read: (name: SettingsRecordName) => Promise<Record<string, unknown>>;
@@ -44,6 +52,8 @@ export class SettingsSync {
   private dirty = new Map<SettingsRecordName, number | null>(SETTINGS_RECORDS.map(name => [name, null]));
   private lastAt = -Infinity;
   private running: Promise<void> | null = null;
+  // Until then, the records added later are not sent: an older Ava Brain refused them
+  private laterHeldUntil = 0;
 
   constructor(private readonly deps: SettingsSyncDeps) {}
 
@@ -67,8 +77,10 @@ export class SettingsSync {
   private async once(): Promise<void> {
     const state = await this.deps.getState();
     const now = this.deps.now();
-    const names = [...this.dirty];
-    this.dirty.clear();
+    // Held back from an older Ava Brain that refuses them; they stay marked as changed for a later try
+    const holdLater = now < this.laterHeldUntil;
+    const names = [...this.dirty].filter(([name]) => !(holdLater && LATER.has(name)));
+    for (const [name] of names) this.dirty.delete(name);
     const again = () => {
       for (const [name, at] of names) if (!this.dirty.has(name)) this.dirty.set(name, at);
     };
@@ -88,7 +100,25 @@ export class SettingsSync {
         send.push({ name, value, updatedAt });
         known[name] = { text, updatedAt };
       }
-      const reply = await this.deps.sync({ records: send, since: state.cursor });
+      let reply: SettingsSyncReply;
+      try {
+        reply = await this.deps.sync({ records: send, since: state.cursor });
+      } catch (error) {
+        const later = send.filter(record => LATER.has(record.name));
+        if (!later.length || (error as { kind?: unknown }).kind !== 'invalid') throw error;
+        // An Ava Brain from before these records refuses the whole sync: the others go alone, these wait
+        this.deps.warn?.('Ava Brain is older than some shared settings; they wait until Ava is updated');
+        this.laterHeldUntil = now + SETTINGS_LATER_RETRY_MS;
+        for (const record of later) {
+          const was = state.records[record.name];
+          if (was) known[record.name] = was;
+          else delete known[record.name];
+          const changedAt = names.find(([name]) => name === record.name)?.[1] ?? null;
+          if (!this.dirty.has(record.name)) this.dirty.set(record.name, changedAt);
+        }
+        const rest = send.filter(record => !LATER.has(record.name));
+        reply = await this.deps.sync({ records: rest, since: state.cursor });
+      }
       this.lastAt = now;
       if (reply.cursor < state.cursor) {
         // Ava Brain lost its copy (a new data folder, or paired anew): everything is sent again, as on a first sync

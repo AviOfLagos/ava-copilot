@@ -5,7 +5,8 @@ import type {
   SettingsSyncReply,
   SettingsSyncRequest,
 } from '@src/shared/lib/protocol/companion';
-import { DEFAULT_SETTINGS_SYNC_STATE, SETTINGS_PULL_MS, SettingsSync } from '../settings-sync';
+import { SETTINGS_RECORDS, SETTINGS_RECORDS_ADDED_LATER } from '@src/shared/lib/protocol/companion';
+import { DEFAULT_SETTINGS_SYNC_STATE, SETTINGS_LATER_RETRY_MS, SETTINGS_PULL_MS, SettingsSync } from '../settings-sync';
 import type { SettingsSyncState } from '../settings-sync';
 
 type Value = Record<string, unknown>;
@@ -79,7 +80,7 @@ describe('SettingsSync', () => {
       'tracing-settings',
       0,
     ]);
-    expect(brain.requests[0].records).toHaveLength(8);
+    expect(brain.requests[0].records).toHaveLength(SETTINGS_RECORDS.length);
     // Nothing changed and the pull is not due: no request
     await sync.tick();
     expect(brain.requests).toHaveLength(1);
@@ -180,7 +181,53 @@ describe('SettingsSync', () => {
     await expect(inner.tick()).rejects.toThrow('network');
     fail = false;
     await inner.tick();
-    expect(brain.requests.at(-1)?.records).toHaveLength(8);
+    expect(brain.requests.at(-1)?.records).toHaveLength(SETTINGS_RECORDS.length);
+  });
+});
+
+describe('an older Ava Brain', () => {
+  it('gets the records it knows, and the ones added later wait until it is updated', async () => {
+    const brain = fakeBrain();
+    let old = true;
+    let now = 0;
+    const inner = new SettingsSync({
+      read: async () => ({ enabled: true }),
+      write: async () => undefined,
+      sync: async request => {
+        if (old && request.records.some(record => SETTINGS_RECORDS_ADDED_LATER.includes(record.name)))
+          throw Object.assign(new Error('The request is not valid.'), { kind: 'invalid' });
+        return brain.sync(request);
+      },
+      getState: async () => DEFAULT_SETTINGS_SYNC_STATE,
+      setState: async () => undefined,
+      now: () => now,
+    });
+    await inner.tick();
+    const known = SETTINGS_RECORDS.filter(name => !SETTINGS_RECORDS_ADDED_LATER.includes(name));
+    expect(brain.requests.at(-1)?.records.map(record => record.name)).toEqual(known);
+    // Not asked again on every tick
+    now += SETTINGS_PULL_MS;
+    await inner.tick();
+    expect(brain.requests.at(-1)?.records).toEqual([]);
+    // He updated Ava: after the wait they go
+    old = false;
+    now += SETTINGS_LATER_RETRY_MS;
+    await inner.tick();
+    expect(brain.requests.at(-1)?.records.map(record => record.name)).toEqual([...SETTINGS_RECORDS_ADDED_LATER]);
+  });
+
+  it('a refusal that is not about the records added later is not hidden', async () => {
+    const inner = new SettingsSync({
+      read: async () => ({ enabled: true }),
+      write: async () => undefined,
+      sync: async () => {
+        throw new Error('network');
+      },
+      getState: async () => DEFAULT_SETTINGS_SYNC_STATE,
+      setState: async () => undefined,
+      now: () => 0,
+    });
+    await expect(inner.tick()).rejects.toThrow('network');
   });
 });
 
@@ -192,5 +239,21 @@ describe('the Ava window’s voice lists', () => {
     expect(window.VOICE_LANGUAGES).toEqual(extension.VOICE_LANGUAGES);
     expect(window.DEFAULT_LIVE_VOICE).toBe(extension.DEFAULT_LIVE_VOICE);
     expect(window.DEFAULT_VOICE_LANGUAGE).toBe(extension.DEFAULT_VOICE_LANGUAGE);
+  });
+});
+
+describe('shared records', () => {
+  it('keeps each browser’s running state out of what is shared', async () => {
+    const { withoutLocalFields } = await import('@src/shared/lib/protocol/companion');
+    const rounds = { day: '2026-12-03', ran: { pulse: 1 }, findings: { failed: [] }, checkins: {}, enabled: false };
+    expect(withoutLocalFields('rounds', rounds)).toEqual({ enabled: false });
+    expect(
+      withoutLocalFields('brief-settings', { enabled: true, hour: 8, minute: 0, lastDay: 'x', lastThreadId: 't' }),
+    ).toEqual({ enabled: true, hour: 8, minute: 0 });
+    expect(
+      withoutLocalFields('meeting-settings', { autoNotes: true, consentShown: true, liveEndpoint: 'ws://x' }),
+    ).toEqual({
+      autoNotes: true,
+    });
   });
 });

@@ -1,5 +1,6 @@
 import {
   DESKTOP_SETTINGS_ROUTES,
+  SETTINGS_RECORDS,
   SETTINGS_ROUTES,
   desktopSettingsSetRequestSchema,
   settingsSyncRequestSchema,
@@ -24,7 +25,8 @@ export function settingsRoutes(deps: { store: SettingsStore; now: () => number }
       rate: 'desktop',
       maxBodyBytes: 4_000_000,
       async handler({ body }) {
-        const parsed = settingsSyncRequestSchema.safeParse(body);
+        // A record from a newer extension is skipped, not a reason to refuse the ones this Brain knows
+        const parsed = settingsSyncRequestSchema.safeParse(knownRecordsOnly(body));
         if (!parsed.success) fail('invalid', 'The request is not valid.');
         const { records, since } = parsed.data;
         const lost: SettingsRecord[] = [];
@@ -63,4 +65,16 @@ export function settingsRoutes(deps: { store: SettingsStore; now: () => number }
       },
     },
   ];
+}
+
+/** The request with only the records whose names this Brain knows. */
+function knownRecordsOnly(body: unknown): unknown {
+  if (!body || typeof body !== 'object' || !Array.isArray((body as { records?: unknown }).records)) return body;
+  const records = (body as { records: unknown[] }).records.filter(
+    record =>
+      !record ||
+      typeof record !== 'object' ||
+      (SETTINGS_RECORDS as readonly unknown[]).includes((record as { name?: unknown }).name),
+  );
+  return { ...body, records };
 }

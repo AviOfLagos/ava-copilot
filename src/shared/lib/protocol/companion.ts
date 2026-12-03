@@ -2892,11 +2892,40 @@ export const SETTINGS_RECORDS = [
   'voice-identity',
   // Memory › About you
   'about-you',
+  // Meetings: notes, the morning brief, Inbox's quiet hours, screen recordings (docs/desktop-parity.md)
+  'meeting-settings',
+  'brief-settings',
+  'inbox-settings',
+  'recording-settings',
+  // Connections › WhatsApp: what Ava messages him about first, her quiet hours, voice replies
+  'whatsapp-remote-settings',
+  // General › Rounds and check-ins: only whether they run (the day's runs and offers stay in the browser)
+  'rounds',
 ] as const;
 export type SettingsRecordName = (typeof SETTINGS_RECORDS)[number];
+/**
+ * Records an Ava Brain from before 2026-12-03 does not know. It refuses a whole sync that carries one, so the extension
+ * sends the others alone to such a Brain (src/background/desktop-remote/settings-sync.ts); a newer Brain skips names it
+ * does not know instead (companion/src/settings/routes.ts).
+ */
+export const SETTINGS_RECORDS_ADDED_LATER: readonly SettingsRecordName[] = [
+  'meeting-settings',
+  'brief-settings',
+  'inbox-settings',
+  'recording-settings',
+  'whatsapp-remote-settings',
+  'rounds',
+];
 // Fields that are one browser's running state, not a setting: never sent, and dropped if they arrive
 export const SETTINGS_RECORD_LOCAL_FIELDS: Partial<Record<SettingsRecordName, readonly string[]>> = {
   'tts-settings': ['lastSpokenMessageId'],
+  // Shown once in this browser; a test's address
+  'meeting-settings': ['consentShown', 'liveEndpoint'],
+  // Which day's brief this browser made, and its chat
+  'brief-settings': ['lastDay', 'lastThreadId'],
+  'recording-settings': ['driveNudged'],
+  // The day's rounds, findings and check-in offers are this browser's running state
+  rounds: ['day', 'ran', 'findings', 'checkins'],
 };
 // About you with 150 facts and their history is the largest; personalities' instructions are next
 export const SETTINGS_RECORD_BYTES = 400_000;

@@ -10,12 +10,14 @@ import { listPersonalities } from '../views/settings-personalities/Personalities
 
 // The Settings sections shared with the extension (docs/desktop-port.md §3, stage "settings")
 describe('settings sections', () => {
-  it('registers General, Voice, Personalities, Memory and Privacy in the extension’s page order', () => {
+  it('registers the settings sections in the extension’s page order', () => {
     expect(listSettingsSections().map(section => section.title)).toEqual([
       'General',
+      'Rounds and check-ins',
       'Voice',
       'Personalities & agents',
       'Memory',
+      'Meetings',
       'Privacy & safety',
     ]);
   });
@@ -77,5 +79,20 @@ describe('About you', () => {
     const facts = [fact('a', { status: 'proposed', source: 'said' }), fact('b')];
     expect(confirmFact(facts, 'a', 5)[0]).toMatchObject({ status: 'active', source: 'confirmed', updatedAt: 5 });
     expect(removeFact(facts, 'a').map(item => item.id)).toEqual(['b']);
+  });
+});
+
+describe('Meetings settings times', () => {
+  it('reads and writes times of day as the extension stores them', async () => {
+    const { clock, fromClock, minutesOf, timeOrNull } = await import('../views/settings-meetings/time');
+    expect(clock(8, 0)).toBe('08:00');
+    expect(clock(24, 0)).toBeNull();
+    expect(clock('8', 0)).toBeNull();
+    expect(fromClock('07:30')).toEqual({ hour: 7, minute: 30 });
+    expect(fromClock('7:30')).toBeNull();
+    expect(timeOrNull('22:00')).toBe('22:00');
+    expect(timeOrNull(null)).toBeNull();
+    expect(minutesOf(150, 1)).toBe(2.5);
+    expect(minutesOf(undefined, 2.5)).toBe(2.5);
   });
 });

@@ -40,7 +40,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Tasks (board, WhatsApp tasks, call tasks) | Tasks | 🟡 | `tasks` |
 | People (who's who, follow-up status) | People | 🟡 | `tasks`: follow-up status per person |
 | Knowledge base (search, save page, ask) | Knowledge | 🟡 | `knowledge`: save, notes, WhatsApp index (#261) |
-| Meetings (notes, ask, call tasks) | Meetings (read/search) | 🟡 / 🌐 capture | `parity`: Meetings settings (below); capture stays 🌐 |
+| Meetings (notes, ask, call tasks) | Meetings (read/search) | ✅ / 🌐 capture | Settings in Settings › Meetings; capture stays 🌐 |
 | Workflows | Workflows | ✅ | Drafting and approvals 🌐 |
 | Agents | Agents | ✅ | — |
 | Connectors | Connections › Connectors | ✅ | — |
@@ -59,7 +59,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | General › Look | Settings › Look | ✅ | `icons` for icon set |
 | General › Confirm before acting (gate), Site permissions | — | ❌ | `chat` |
 | General › Highlights, Agent | partly in Browser agent limits | 🟡 | `tasks` |
-| General › Check-ins (rounds) | — | ❌ | `parity` |
+| General › Check-ins (rounds) | Settings › Rounds and check-ins (on/off) | ✅ | What ran today and Run now 🌐 |
 | General › Setup checklist | Get Ava ready | 🟡 | `parity` |
 | Models | Models | ✅ | — |
 | Voice › read aloud, voice identity | Settings › Voice | ✅ | — |
@@ -70,8 +70,8 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Connections › Connectors, Obsidian, Calendar, Ava Brain | Connections | ✅ | — |
 | Connections › WhatsApp: link/unlink | Connections › WhatsApp | ✅ | — |
 | Connections › WhatsApp: your phone (code to text Ava), your other number, test message, shared folders, guests and join codes, groups on/off | Connections › WhatsApp | ✅ | `parity` (this PR). Joining, leaving and members of a group stay in the browser |
-| Connections › WhatsApp: what Ava messages you about, quiet hours | — | ❌ | `parity` (extension-side record; mirror it) |
-| Meetings › Meetings, Brief, Inbox, Ava in meetings, Recordings | — | ❌ | `parity` (settings mirror); recording itself 🌐 |
+| Connections › WhatsApp: what Ava messages you about, quiet hours, voice replies | Connections › WhatsApp › Notices | ✅ | Mirrored record; quiet hours also go to Ava Brain |
+| Meetings › Meetings, Brief, Inbox, Recordings | Settings › Meetings | ✅ | Mirrored records; recording itself and the Inbox's tab watchers 🌐 |
 | Privacy › Hosted tracing | Settings › Privacy & safety | ✅ | — |
 | Privacy › Firewall (page rules) | — | 🌐 | status line only |
 | Privacy › Installed skills review | Skills | 🟡 | 🌐 by design |
@@ -87,7 +87,7 @@ icons (`icons`).
 ## 3. Order of work for `parity`
 
 1. ~~WhatsApp settings in the app (number, test, shared folders, guests, groups).~~ Done; quiet hours and what Ava messages him about come with the settings mirror in 2.
-2. Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).
+2. ~~Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).~~ Done; an older Ava Brain gets the other settings and these wait until Ava is updated.
 3. Mac notifications when Ava waits for his click.
 4. Today on the app's home.
 5. Help › Feedback; first-run walk-through.

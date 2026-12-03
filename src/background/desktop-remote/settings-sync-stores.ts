@@ -1,6 +1,11 @@
 import {
   aboutYouStore,
   appearanceSettingsStore,
+  briefSettingsStore,
+  inboxSettingsStore,
+  meetingSettingsStore,
+  recordingSettingsStore,
+  roundsStore,
   coreIdentityStore,
   generalSettingsStore,
   normalizeAboutYou,
@@ -16,6 +21,8 @@ import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import type { SettingsRecordName } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
+import { whatsappRemoteSettingsStore } from '../whatsapp-remote/state';
+import type { WhatsAppRemoteSettings } from '../whatsapp-remote/state';
 import { createLogger } from '../log';
 import { DEFAULT_SETTINGS_SYNC_STATE, SettingsSync } from './settings-sync';
 import type { SettingsSyncState } from './settings-sync';
@@ -27,6 +34,8 @@ interface Shared {
   // The app's record over the one here, repaired as the store repairs what it reads
   take: (current: Value, value: Value) => Promise<void>;
 }
+
+const logger = createLogger('SettingsSync');
 
 const STORES: Record<SettingsRecordName, Shared> = {
   'general-settings': {
@@ -63,9 +72,40 @@ const STORES: Record<SettingsRecordName, Shared> = {
     get: () => aboutYouStore.getState(),
     take: (current, value) => aboutYouStore.set(normalizeAboutYou({ ...current, ...value } as Partial<AboutYouState>)),
   },
+  'meeting-settings': {
+    get: () => meetingSettingsStore.getSettings(),
+    take: (_current, value) => meetingSettingsStore.updateSettings(value),
+  },
+  'brief-settings': {
+    get: () => briefSettingsStore.getSettings(),
+    take: (_current, value) => briefSettingsStore.updateSettings(value),
+  },
+  'inbox-settings': {
+    get: () => inboxSettingsStore.getSettings(),
+    take: (_current, value) => inboxSettingsStore.updateSettings(value),
+  },
+  'recording-settings': {
+    get: () => recordingSettingsStore.getSettings(),
+    take: (_current, value) => recordingSettingsStore.updateSettings(value),
+  },
+  'whatsapp-remote-settings': {
+    get: () => whatsappRemoteSettingsStore.getSettings(),
+    take: async (_current, value) => {
+      const next = await whatsappRemoteSettingsStore.update(value as Partial<WhatsAppRemoteSettings>);
+      // Ava Brain keeps her quiet hours itself, as the panel's own change does (whatsapp-remote/register.ts)
+      await companionClient
+        .whatsappSetQuiet({ quietStart: next.quietStart, quietEnd: next.quietEnd })
+        .catch(error => logger.warning('WhatsApp quiet hours did not reach Ava Brain', error));
+    },
+  },
+  rounds: {
+    get: () => roundsStore.get(),
+    // Only whether rounds run is shared; the day's state stays this browser's
+    take: async (_current, value) => {
+      if (typeof value.enabled === 'boolean') await roundsStore.setEnabled(value.enabled);
+    },
+  },
 };
-
-const logger = createLogger('SettingsSync');
 
 const stateStorage = createStorage<SettingsSyncState>('settings-sync-state', DEFAULT_SETTINGS_SYNC_STATE, {
   storageEnum: StorageEnum.Local,

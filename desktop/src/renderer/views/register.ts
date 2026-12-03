@@ -18,5 +18,6 @@ import './settings-voice/register';
 import './settings-personalities/register';
 import './settings-memory/register';
 import './settings-privacy/register';
+import './settings-meetings/register';
 
 export {};

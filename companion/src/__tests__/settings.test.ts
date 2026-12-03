@@ -145,6 +145,16 @@ describe('settings routes', () => {
     );
     expect(first.records.map(record => record.name).sort()).toEqual(['appearance-settings', 'tracing-settings']);
 
+    // A record from a newer extension is skipped; the ones this Brain knows are still taken
+    const newer = await sync({
+      since: first.cursor,
+      records: [
+        { name: 'a-record-from-later', value: { on: true }, updatedAt: 0 },
+        { name: 'tracing-settings', value: { hostedEnabled: false, captureContent: false }, updatedAt: 0 },
+      ],
+    });
+    expect(newer.status).toBe(200);
+
     // His click in the window
     const set = await desktop(DESKTOP_SETTINGS_ROUTES.set, {
       name: 'appearance-settings',
@@ -169,8 +179,12 @@ describe('settings routes', () => {
     expect(next.records[0].value).toMatchObject({ theme: 'light' });
     expect(next.cursor).toBeGreaterThan(first.cursor);
 
-    // An unknown record, a secret, the wrong token
-    expect((await sync({ since: 0, records: [{ name: 'llm-api-keys', value: {}, updatedAt: 1 }] })).status).toBe(400);
+    // An unknown record is never kept (skipped, as from a newer extension); a secret; the wrong token
+    const unknown = await sync({ since: 0, records: [{ name: 'llm-api-keys', value: {}, updatedAt: 1 }] });
+    expect(unknown.status).toBe(200);
+    expect(settingsSyncReplySchema.parse(await unknown.json()).records.map(record => record.name)).not.toContain(
+      'llm-api-keys',
+    );
     expect(
       (await desktop(DESKTOP_SETTINGS_ROUTES.set, { name: 'tracing-settings', changes: { token: 'x' }, base: 0 }))
         .status,
