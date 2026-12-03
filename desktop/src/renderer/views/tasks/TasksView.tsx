@@ -7,6 +7,7 @@ import { Page, Status, callView, useView } from '../ui';
 import '../inbox/work.css';
 import { PENDING, TASKS_EMPTY, freshness, localDay, taskFrom, tasksDue, tasksIn } from '../inbox/work-text';
 import type { TaskTab } from '../inbox/work-text';
+import { AvaJobs } from './AvaJobs';
 
 // The rail's badge: open tasks due today or before
 let due: number | null = null;
@@ -30,6 +31,8 @@ export function TasksView({ active }: ViewProps) {
   const { loaded, reload } = useView(DESKTOP_WORK_ROUTES.tasksList, desktopTasksReplySchema, { active, everyMs: 5000 });
   const [tab, setTab] = useState<TaskTab>('open');
   const [error, setError] = useState<string | null>(null);
+  // A task from his board he handed to Ava
+  const [draft, setDraft] = useState<{ title: string; notes: string } | null>(null);
 
   useEffect(() => {
     if (loaded.state === 'ok') keepTasksCount(loaded.data.tasks);
@@ -47,6 +50,7 @@ export function TasksView({ active }: ViewProps) {
 
   return (
     <Page>
+      <AvaJobs active={active} draft={draft} onDraftUsed={() => setDraft(null)} />
       <Status loaded={loaded}>
         {data => {
           const note = freshness(data);
@@ -54,7 +58,7 @@ export function TasksView({ active }: ViewProps) {
           return (
             <>
               <header className="work-head">
-                <h1>Tasks</h1>
+                <h2>Your tasks</h2>
               </header>
               {note ? <div className="note note-wide">{note}</div> : null}
               {error ? <div className="note note-error note-wide">{error}</div> : null}
@@ -76,7 +80,12 @@ export function TasksView({ active }: ViewProps) {
               ) : (
                 <ul className="work-list" aria-label={`${TABS.find(item => item.id === tab)?.label} tasks`}>
                   {shown.map(task => (
-                    <TaskRow key={task.id} task={task} onSet={status => void set(task, status)} />
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      onSet={status => void set(task, status)}
+                      onGive={() => setDraft({ title: task.title, notes: task.notes })}
+                    />
                   ))}
                 </ul>
               )}
@@ -88,7 +97,7 @@ export function TasksView({ active }: ViewProps) {
   );
 }
 
-function TaskRow({ task, onSet }: { task: DesktopTask; onSet: (status: TaskTab) => void }) {
+function TaskRow({ task, onSet, onGive }: { task: DesktopTask; onSet: (status: TaskTab) => void; onGive: () => void }) {
   const done = task.status !== 'open';
   const meta = [
     task.due ? `due ${task.due}` : null,
@@ -113,6 +122,11 @@ function TaskRow({ task, onSet }: { task: DesktopTask; onSet: (status: TaskTab) 
       {task.source === 'ava' ? <span className="chip">Ava’s</span> : null}
       {task.doing ? <span className="chip chip-live">Doing</span> : null}
       {task.pending ? <span className="chip chip-muted">{PENDING}</span> : null}
+      {task.status === 'open' ? (
+        <button type="button" className="ghost" aria-label={`Ava, do "${task.title}"`} onClick={onGive}>
+          Ava, do this
+        </button>
+      ) : null}
       {task.status === 'open' ? (
         <button type="button" className="ghost" aria-label={`Drop "${task.title}"`} onClick={() => onSet('dropped')}>
           Drop
