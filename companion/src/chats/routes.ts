@@ -104,14 +104,20 @@ export function chatsRoutes(deps: {
       },
       { dedupe: true, maxBodyBytes: 520_000 },
     ),
-    route(DESKTOP_CHATS_ROUTES.live, 'chats.live', async ({ body }) => {
-      const { chatId, version } = parse(chatsLiveRequestSchema, body);
-      const live = assistant.live.get(chatId);
-      const busy = assistant.busyWith(chatId);
-      // Unchanged since the window's last read: no parts sent again
-      if (live && live.version === version) return json({ ok: true, busy, live: { ...live, parts: [] } });
-      return json({ ok: true, busy, live });
-    }),
+    route(
+      DESKTOP_CHATS_ROUTES.live,
+      'chats.live',
+      async ({ body }) => {
+        const { chatId, version } = parse(chatsLiveRequestSchema, body);
+        const live = assistant.live.get(chatId);
+        const busy = assistant.busyWith(chatId);
+        // Unchanged since the window's last read: no parts sent again
+        if (live && live.version === version) return json({ ok: true, busy, live: { ...live, parts: [] } });
+        return json({ ok: true, busy, live });
+        // Read several times a second while a turn streams: the view bucket, so sends never wait behind it
+      },
+      { rate: 'view' },
+    ),
     route(
       DESKTOP_CHATS_ROUTES.stop,
       'chats.stop',
@@ -127,7 +133,9 @@ export function chatsRoutes(deps: {
       async ({ body }) => {
         const { chatId, messageId } = parse(chatsRewindRequestSchema, body);
         idle(chatId);
-        return json({ ok: true, removed: chats.rewind(chatId, messageId) });
+        // The message's attachments go back to the window, so editing it sends them again
+        const attachments = chats.attachments(messageId);
+        return json({ ok: true, removed: chats.rewind(chatId, messageId), attachments });
       },
       { dedupe: true },
     ),

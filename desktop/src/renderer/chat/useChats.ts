@@ -5,6 +5,7 @@ import {
   chatsListReplySchema,
   chatsLiveReplySchema,
   chatsOkReplySchema,
+  chatsRewindReplySchema,
   chatsSendReplySchema,
   DESKTOP_CHATS_ROUTES,
 } from '@protocol';
@@ -43,7 +44,8 @@ export interface Chats {
   startNew: () => void;
   send: (text: string, attachments: ChatAttachment[]) => Promise<{ ok: boolean; message?: string }>;
   stop: () => void;
-  rewind: (messageId: number) => Promise<boolean>;
+  // The removed message's attachments, to send again with the edit; null when it could not rewind
+  rewind: (messageId: number) => Promise<ChatAttachment[] | null>;
   rename: (chatId: string, title: string) => Promise<void>;
   pin: (chatId: string, pinned: boolean) => Promise<void>;
   remove: (chatId: string) => Promise<boolean>;
@@ -67,6 +69,7 @@ export function useChats(args: {
   const [problem, setProblem] = useState<string | null>(null);
   const [compacting, setCompacting] = useState(false);
   const chatRef = useRef(chat);
+  const shown = useRef(new Map<string, ChatState['lines']>());
   chatRef.current = chat;
 
   const refreshList = useCallback(() => {
@@ -79,7 +82,7 @@ export function useChats(args: {
     async (chatId: string) => {
       const reply = await callView(DESKTOP_CHATS_ROUTES.get, { chatId }, chatsGetReplySchema);
       // He moved to another chat while this was read
-      if (chatRef.current.chatId !== chatId && reply.chat.id !== chatId) return;
+      if (chatRef.current.chatId !== chatId) return;
       setMeta({
         title: reply.chat.title,
         pinned: reply.chat.pinned,
@@ -131,6 +134,11 @@ export function useChats(args: {
       try {
         const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version }, chatsLiveReplySchema);
         if (stopped || chatRef.current.chatId !== chatId) return;
+        // Ava Brain finished work the window did not send (a compact, a turn from before it opened)
+        if (!reply.busy && !chatRef.current.sent) {
+          setChat(current => (current.chatId === chatId && !current.sent ? { ...current, working: false } : current));
+          return;
+        }
         if (!reply.live) return;
         if (reply.live.version !== version) {
           version = reply.live.version;
@@ -146,14 +154,19 @@ export function useChats(args: {
       stopped = true;
       clearInterval(timer);
     };
-  }, [chat.working, chat.chatId, active]);
+  }, [chat.working, chat.chatId, active, setChat]);
 
   const open = useCallback(
     async (chatId: string) => {
       if (chatId === chatRef.current.chatId) return;
       setLive(null);
       setMeta(null);
-      setChat(current => ({ ...emptyChat(chatId, current.seq) }));
+      setChat(current => {
+        // Lines Ava Brain does not keep (answers from the browser, notes) wait here for when he comes back
+        shown.current.set(current.chatId, current.lines);
+        const lines = shown.current.get(chatId) ?? [];
+        return { ...emptyChat(chatId, current.seq), lines };
+      });
       await load(chatId).catch(error => setProblem(message(error)));
     },
     [load, setChat],
@@ -162,7 +175,10 @@ export function useChats(args: {
   const startNew = useCallback(() => {
     setLive(null);
     setMeta(null);
-    setChat(current => emptyChat(newChatId(), current.seq));
+    setChat(current => {
+      shown.current.set(current.chatId, current.lines);
+      return emptyChat(newChatId(), current.seq);
+    });
   }, [setChat]);
 
   const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
@@ -187,10 +203,10 @@ export function useChats(args: {
   const rewind = useCallback(
     async (messageId: number) => {
       try {
-        await callView(
+        const reply = await callView(
           DESKTOP_CHATS_ROUTES.rewind,
           { requestId: requestId(), chatId: chatRef.current.chatId, messageId },
-          chatsOkReplySchema,
+          chatsRewindReplySchema,
         );
         // What was removed goes from the window too
         setChat(current => ({
@@ -198,10 +214,10 @@ export function useChats(args: {
           lines: current.lines.filter(line => line.mid === undefined || line.mid < messageId),
         }));
         await refresh();
-        return true;
+        return reply.attachments;
       } catch (error) {
         setProblem(message(error));
-        return false;
+        return null;
       }
     },
     [refresh, setChat],

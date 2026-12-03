@@ -472,10 +472,10 @@ export function App() {
     return () => window.removeEventListener('keydown', quiet);
   }, [voice.state.status, stopVoice, drawer]);
 
-  const send = async (words?: string, spoken = false) => {
+  const send = async (words?: string, spoken = false, again?: ChatAttachment[]) => {
     const text = (words ?? draft).trim();
-    // Typed words go with what he attached; words from his voice or a view go on their own
-    const files = words === undefined ? attachments : [];
+    // Typed words go with what he attached; words from his voice or a view go on their own; an edit keeps its own
+    const files = again ?? (words === undefined ? attachments : []);
     if (!text && !files.length) return;
     const id = `m${Date.now()}`;
     lastSendSpoken.current = words === undefined ? spokenDraft.current : spoken;
@@ -494,7 +494,8 @@ export function App() {
 
   // Edit and send again: what came after his message goes, then the new words are asked (Claude Code's rewind)
   const editResend = async (mid: number, text: string) => {
-    if (await chats.rewind(mid)) void send(text);
+    const files = await chats.rewind(mid);
+    if (files) void send(text, false, files);
   };
   const askAgain = (answer: ChatState['lines'][number]) => {
     const asked = askedBefore(chatRef.current, answer);
@@ -507,25 +508,27 @@ export function App() {
 
   // Files and pictures with the next message: picked, pasted or dropped
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [attachNote, setAttachNote] = useState<string | null>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const attach = async (files: FileList | File[]) => {
     setAttachNote(null);
-    let next = attachments;
     for (const file of Array.from(files)) {
       const picked = await readAttachment(file);
       if (!picked.ok) {
         setAttachNote(`${picked.name}: ${picked.why}`);
         continue;
       }
-      const why = canAdd(next, picked.file);
+      // Added to the list as it is now, so two quick drops or pastes both land
+      const why = canAdd(attachmentsRef.current, picked.file);
       if (why) {
         setAttachNote(why);
         break;
       }
-      next = [...next, picked.file];
+      attachmentsRef.current = [...attachmentsRef.current, picked.file];
+      setAttachments(attachmentsRef.current);
     }
-    setAttachments(next);
   };
 
   // His voice (docs/desktop-voice.md, V2): the words land in the box to read over, or go at once after Enter

@@ -25,7 +25,8 @@ export class LiveTurns {
   private readonly turns = new Map<string, LiveTurn>();
 
   start(conversation: string, at: number): LiveTurn {
-    const turn: LiveTurn = { version: 1, startedAt: at, phase: 'thinking', parts: [] };
+    // Numbered from its start time, so a later turn never repeats a number the window last read
+    const turn: LiveTurn = { version: at * 1000 + 1, startedAt: at, phase: 'thinking', parts: [] };
     this.turns.set(conversation, turn);
     return turn;
   }

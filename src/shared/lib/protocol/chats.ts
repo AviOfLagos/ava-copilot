@@ -154,3 +154,8 @@ export const chatsLiveReplySchema = z.object({
 });
 export const chatsSendReplySchema = z.object({ ok: z.literal(true), browserOpen: z.boolean() });
 export const chatsOkReplySchema = z.object({ ok: z.literal(true) });
+// Rewind gives back the removed message's attachments (an older Ava Brain sends none)
+export const chatsRewindReplySchema = z.object({
+  ok: z.literal(true),
+  attachments: z.array(chatAttachmentSchema).default([]),
+});

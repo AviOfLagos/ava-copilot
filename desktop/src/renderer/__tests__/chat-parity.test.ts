@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedBefore, emptyChat, fromStored, lastEditable } from '../chat';
+import { addSent, applyReplies, askedBefore, emptyChat, fromStored, lastEditable } from '../chat';
 import type { ChatState } from '../chat';
 import { parseBlocks, parseInline } from '../chat/markdown';
 
@@ -64,5 +64,34 @@ describe('The chat as Ava Brain keeps it', () => {
       ),
     );
     expect(next.lines.map(line => line.id)).toEqual(['s1', 's2', 'summary', 's3']);
+  });
+});
+
+describe('Working, as Ava Brain says', () => {
+  const id = 'dc_abcdefgh12';
+  it('ends when Ava Brain is no longer busy and he sent nothing (a compact)', () => {
+    const busy = fromStored(emptyChat(id), { ...view([]), busy: true });
+    expect(busy.working).toBe(true);
+    expect(fromStored(busy, view([])).working).toBe(false);
+  });
+  it('stays on for his own send until its answer comes', () => {
+    const sent = addSent(emptyChat(id), 'hi', 1000, 'm1');
+    expect(fromStored(sent, view([])).working).toBe(true);
+    const answered = applyReplies(sent, [{ seq: 1, chatId: id, kind: 'answer', text: 'hello', at: 2000 }]);
+    expect(answered.working).toBe(false);
+    expect(answered.sent).toBe(false);
+  });
+  it('shows a message with only attachments, and a long answer, once', () => {
+    let state = addSent(emptyChat(id), '', 1000, 'm1', [{ name: 'a.txt', kind: 'text', mime: 'text/plain', size: 3 }]);
+    const long = 'x'.repeat(25_000);
+    state = applyReplies(state, [{ seq: 1, chatId: id, kind: 'answer', text: long.slice(0, 20_000), at: 2000 }]);
+    const next = fromStored(
+      state,
+      view([
+        { id: 1, role: 'user', text: 'Have a look at what I attached.', at: 1000 },
+        { id: 2, role: 'assistant', text: long, at: 2000 },
+      ]),
+    );
+    expect(next.lines.map(line => line.role)).toEqual(['you', 'ava']);
   });
 });

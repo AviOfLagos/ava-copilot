@@ -153,6 +153,26 @@ describe('A window chat turn', () => {
     expect(assistant.busyWith(CHAT)).toBe(false);
   });
 
+  it('ends a compact he stops, so the chat is free again', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async ({ abortSignal }) =>
+        new Promise((_, reject) =>
+          abortSignal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+        ) as never,
+    });
+    const { store, assistant } = setup(model);
+    await assistant.setModel(MODEL, 'sk-test');
+    for (let i = 0; i < 6; i++) {
+      store.add(CHAT, { role: i % 2 ? 'assistant' : 'user', text: `line ${i}`, at: 1000 + i, tainted: false });
+    }
+    const work = assistant.compact(CHAT).catch(error => (error as Error).name);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(assistant.busyWith(CHAT)).toBe(true);
+    expect(assistant.stop(CHAT)).toBe(1);
+    expect(await work).toMatch(/Abort/);
+    expect(assistant.busyWith(CHAT)).toBe(false);
+  });
+
   it('uses the chat’s own model when he chose one', async () => {
     const used: string[] = [];
     const model = new MockLanguageModelV4({ doStream: [stream([...textParts('Hi.'), finish('stop')])] });

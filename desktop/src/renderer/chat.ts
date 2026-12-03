@@ -32,6 +32,8 @@ export interface ChatState {
   lines: ChatLine[];
   // The chat is working on something
   working: boolean;
+  // A message he sent is waiting for its answer on the reply list; until then only that answer ends `working`
+  sent?: boolean;
   // The newest answer read from Ava Brain
   seq: number;
 }
@@ -62,7 +64,7 @@ export function addSent(
   attachments: AttachmentMeta[] = [],
 ): ChatState {
   const line: ChatLine = { id, role: 'you', text, at, ...(attachments.length ? { attachments } : {}) };
-  return { ...state, working: true, lines: keep([...state.lines, line]) };
+  return { ...state, working: true, sent: true, lines: keep([...state.lines, line]) };
 }
 
 /** Ava Brain did not take a message: it stays, marked, with why. */
@@ -70,6 +72,7 @@ export function markFailed(state: ChatState, id: string, why: string): ChatState
   return {
     ...state,
     working: false,
+    sent: false,
     lines: state.lines.map(line => (line.id === id && line.role === 'you' ? { ...line, failed: why } : line)),
   };
 }
@@ -137,6 +140,7 @@ export function applyReplies(state: ChatState, replies: DesktopReply[], restarte
         break;
     }
   }
+  if (!next.working && next.sent) next = { ...next, sent: false };
   return next;
 }
 
@@ -234,9 +238,7 @@ export function fromStored(state: ChatState, view: ChatView): ChatState {
   const unmatched = local.filter(line => {
     if (line.role === 'note') return true;
     // His words or an answer Ava Brain now keeps: the kept one shows
-    return !stored.some(
-      kept => kept.role === line.role && kept.text === line.text && Math.abs(kept.at - line.at) < SAME_MS,
-    );
+    return !stored.some(kept => kept.role === line.role && Math.abs(kept.at - line.at) < SAME_MS && same(kept, line));
   });
   const lines = [...stored, ...unmatched].sort((a, b) => a.at - b.at);
   if (view.summary) {
@@ -250,10 +252,24 @@ export function fromStored(state: ChatState, view: ChatView): ChatState {
     };
     if (after >= 0) lines.splice(after, 0, note);
   }
-  return { ...state, chatId: view.id, lines: keep(lines), working: sameChat ? state.working || view.busy : view.busy };
+  // Ava Brain says whether the chat is busy; only a send still waiting for its answer keeps it working regardless
+  const waiting = sameChat && state.working && state.sent === true;
+  return { ...state, chatId: view.id, lines: keep(lines), working: waiting || view.busy, sent: waiting };
 }
 
 export const SUMMARY_ID = 'summary';
+
+// The words Ava Brain keeps for a message with only attachments (chats/routes.ts)
+export const ATTACHED_ONLY = 'Have a look at what I attached.';
+// A reply line is cut at this length; the kept answer is whole
+const REPLY_CUT = 20_000;
+
+/** Whether a kept message is the one the window shows from its send or its reply line. */
+function same(kept: ChatLine, line: ChatLine): boolean {
+  if (kept.text === line.text) return true;
+  if (line.role === 'you' && !line.text && (line.attachments?.length ?? 0) > 0) return kept.text === ATTACHED_ONLY;
+  return line.role === 'ava' && line.text.length >= REPLY_CUT && kept.text.startsWith(line.text.slice(0, 1000));
+}
 
 /** The newest line he can edit and send again: his last words Ava Brain keeps. */
 export function lastEditable(state: ChatState): (ChatLine & { role: 'you' }) | null {

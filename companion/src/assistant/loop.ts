@@ -263,15 +263,23 @@ export class Assistant {
     const chats = this.deps.chats;
     if (!chats || !CHAT_ID.test(conversation)) return Promise.resolve(false);
     if (this.busy.has(conversation)) fail('unavailable', 'Wait until Ava has answered, then compact.');
+    // His Stop ends it, and so does the turn time limit
+    const stop = new AbortController();
+    const stops = this.stops.get(conversation) ?? new Set<AbortController>();
+    stops.add(stop);
+    this.stops.set(conversation, stops);
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(TURN_MS)]);
     const work = (async () => {
       const model = await this.languageModel(conversation);
       const rows = chats.unsummarised(conversation);
-      return compactChat({ chats, chatId: conversation, model, rows, now: this.now(), keep: 2 });
+      return compactChat({ chats, chatId: conversation, model, rows, now: this.now(), keep: 2, signal });
     })();
     // Counts as busy, so nothing is sent or removed while the summary is written
     this.busy.set(conversation, work);
     void work
       .finally(() => {
+        stops.delete(stop);
+        if (!stops.size && this.stops.get(conversation) === stops) this.stops.delete(conversation);
         if (this.busy.get(conversation) === work) this.busy.delete(conversation);
       })
       .catch(() => undefined);
@@ -416,6 +424,13 @@ export class Assistant {
         await compactChat({ chats, chatId: conversation, model, rows, now: this.now(), signal });
         rows = chats.unsummarised(conversation);
       } catch (error) {
+        if (stopped?.aborted) {
+          // His Stop while the chat was summarised: his words are kept, with nothing said yet
+          this.deps.store.add(conversation, { role: 'user', text, at: asked, tainted: attachments.length > 0 });
+          chats.annotateLast(conversation, 'user', { attachments });
+          this.deps.store.add(conversation, { role: 'assistant', text: STOPPED_NOTE, at: this.now(), tainted: false });
+          return STOPPED_NOTE;
+        }
         if (signal.aborted) throw error;
         // A summary that failed is not his problem: the newest turns are read as before
         rows = rows.slice(-HISTORY_FALLBACK);
