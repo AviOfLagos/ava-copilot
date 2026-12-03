@@ -106,6 +106,8 @@ export class TwinService {
   /** The twin, opened at first use: an Ava Brain nobody asked about the twin makes no file. */
   get twin(): Twin {
     if (this.opened) return this.opened;
+    // Closed for good: something that was still waiting its turn does not open the file again
+    if (this.stopped) fail('invalid', 'Ava Brain is closing.');
     const file = this.deps.file ?? join(privateDir(this.folder), 'twin.db');
     this.opened = openTwin({
       file,
@@ -143,6 +145,11 @@ export class TwinService {
    * clicked meanwhile waits for it and then runs: nothing is written after a delete, or while off.
    */
   private alone<T>(run: () => Promise<T> | T): Promise<T> {
+    return this.inTurn(run);
+  }
+
+  /** The same turn-taking, for a route whose work is written at its end (a draft, a quiz round). */
+  inTurn<T>(run: () => Promise<T> | T): Promise<T> {
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => undefined);
     return next;

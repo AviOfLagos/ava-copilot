@@ -114,5 +114,6 @@ Paths the window gives are checked as knowledge sources are (inside the home fol
 folders). The words of other people never appear in a log line or an error.
 
 Reading an export, "Delete everything" and turning the twin off take turns in `TwinService`: an import in flight
-finishes, then the delete or the switch runs, so nothing is written after either. The Downloads watch looks only at
+finishes, then the delete or the switch runs, so nothing is written after either. A draft and a quiz round, which
+are written when the model has answered, wait their turn the same way. The Downloads watch looks only at
 plain files (never a link), asks again before each file whether it is still wanted, and never throws.

@@ -26,6 +26,8 @@ export interface PersonView {
   group: Group;
   groupBy: 'twin' | 'user';
   never: boolean;
+  // `never` only because a same-named account is "never", until the user says whether the two are one person
+  covered: boolean;
   avaId: string | null;
   handles: HandleView[];
   // The user's own messages to them, and theirs to the user, in one-to-one chats
@@ -98,6 +100,7 @@ export class People {
       group: person.grp,
       groupBy: person.grp_by,
       never: person.never !== 0,
+      covered: person.never === NEVER_COVERED,
       avaId: person.ava_id,
       handles: this.records.handlesOf(person.id).map(handleView),
       mine: counts.mine,
@@ -213,6 +216,8 @@ export class People {
     );
     const kept = this.records.merge(a, b, ['user'], 'user');
     if (kept === null) throw new TwinError('invalid', 'These two could not be joined.');
+    // What is now known about the joined person may settle, or raise, other questions
+    this.linker.run();
     this.records.uncover();
     this.changed();
     return this.get(kept);
@@ -227,7 +232,8 @@ export class People {
     const from = handle.person_id;
     const created = this.db.tx(() => {
       // "Never write as me" was said of the person this was part of: it holds for the part taken off
-      const never = this.records.person(from)?.never === NEVER_SAID ? NEVER_SAID : 0;
+      // (a cover is carried as a cover: it lifts when no open question holds it)
+      const never = this.records.person(from)?.never ?? 0;
       const id = this.db.run(
         'INSERT INTO people (name, never, created_at) VALUES (?, ?, ?)',
         handle.display,

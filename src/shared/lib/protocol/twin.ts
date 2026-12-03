@@ -29,6 +29,17 @@ export const DESKTOP_TWIN_ROUTES = {
   forgetAll: '/desktop/v1/twin/forget',
 } as const;
 
+// Calls that may take long (reading a large export, a model on this Mac writing a draft, or waiting their turn
+// behind either): the window gives these minutes, not seconds, before it says Ava Brain did not answer
+export const TWIN_SLOW_ROUTES: readonly string[] = [
+  DESKTOP_TWIN_ROUTES.settings,
+  DESKTOP_TWIN_ROUTES.addSource,
+  DESKTOP_TWIN_ROUTES.rebuild,
+  DESKTOP_TWIN_ROUTES.draft,
+  DESKTOP_TWIN_ROUTES.quizNext,
+  DESKTOP_TWIN_ROUTES.forgetAll,
+];
+
 // The extension: what it read in a chat, how to write to this person, and what became of a draft
 export const TWIN_API_ROUTES = {
   observe: '/v1/twin/observe',
@@ -151,6 +162,8 @@ export const twinPersonSchema = z.object({
   group: twinGroup,
   groupBy: z.enum(['twin', 'user']),
   never: z.boolean(),
+  // `never` only because someone with the same name on the same app is, until he says whether they are one person
+  covered: z.boolean(),
   // Where the twin knows them: "WhatsApp · +234 801…", "Instagram · @name"
   handles: z.array(z.object({ platform: z.string(), kind: z.string(), display: z.string() })),
   mine: z.number().int(),
