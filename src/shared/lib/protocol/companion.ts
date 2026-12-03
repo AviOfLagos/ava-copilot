@@ -2825,7 +2825,37 @@ export const DESKTOP_KNOWLEDGE_ROUTES = {
   memory: '/desktop/v1/knowledge/memory',
   forget: '/desktop/v1/knowledge/forget',
   save: '/desktop/v1/knowledge/memory/save',
+  sources: '/desktop/v1/knowledge/sources',
+  addSource: '/desktop/v1/knowledge/sources/add',
+  removeSource: '/desktop/v1/knowledge/sources/remove',
+  rereadSource: '/desktop/v1/knowledge/sources/reread',
 } as const;
+// What he added to his knowledge in the app (docs/desktop-knowledge-memory.md): a file, a folder (watched) or a link
+export const knowledgeSourceViewSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['file', 'folder', 'link']),
+  // The real path, or the address
+  target: z.string(),
+  // ~/Documents/Ava: always there, cannot be removed
+  builtin: z.boolean(),
+  state: z.enum(['reading', 'kept', 'failed', 'missing']),
+  // Why it failed, or what was left out ("2 files could not be read")
+  detail: z.string(),
+  files: z.number().int(),
+  items: z.number().int(),
+  addedAt: z.number(),
+  readAt: z.number().nullable(),
+});
+export type KnowledgeSourceView = z.infer<typeof knowledgeSourceViewSchema>;
+export const knowledgeSourcesReplySchema = z.object({
+  ok: z.literal(true),
+  sources: z.array(knowledgeSourceViewSchema),
+});
+export const knowledgeAddSourceRequestSchema = z.object({
+  kind: z.enum(['file', 'folder', 'link']),
+  target: z.string().trim().min(1).max(2000),
+});
+export const knowledgeSourceRequestSchema = z.object({ id: z.string().min(1).max(120) });
 export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),
   // A kind of item: 'note', 'meeting', 'thread', 'page'…; none: all
@@ -2836,6 +2866,8 @@ export const desktopKnowledgeEntrySchema = z.object({
   title: z.string(),
   from: z.string().nullable(),
   url: z.string().nullable(),
+  // A file he added in the app: where it is on his Mac
+  path: z.string().nullable().default(null),
   date: z.string().nullable(),
   snippet: z.string(),
   updatedAt: z.number(),
