@@ -1,10 +1,12 @@
 import { level, SpeechGate } from '@voice-gate';
+import { BLIND_LEVEL, ECHO_TAIL_MS, EchoGuard, isEcho } from './echo';
 
 /**
  * Talking with Ava (docs/desktop-voice.md, V3): he speaks, the end of what he said is found by the extension's speech
  * gate, the words are written down on this Mac (V2) and sent, Ava's answer is read aloud (V1), and then it listens
- * again. Talking over Ava stops her: while she speaks the gate asks for a louder voice, held a moment, so her own
- * voice from the speakers does not count as his. Plain code: the microphone, the chat and the voice are given to it.
+ * again. Talking over Ava pauses her; if what he said turns out to be nothing, or her own words heard back, she
+ * carries on, else she stops and his words are sent (LiveKit's "false interruption"). Her own voice is kept out by
+ * echo.ts. Plain code: the microphone, the chat and the voice are given to it.
  */
 
 export type TalkPhase = 'off' | 'listening' | 'hearing' | 'writing' | 'waiting' | 'speaking';
@@ -18,26 +20,48 @@ const MIN_SPEECH_MS = 300;
 const MAX_SPEECH_MS = 59_000;
 // After the answer came, how long to wait for her to start reading it before listening again (an error is not read)
 const READ_START_MS = 2000;
+// Over her voice, his must last this long before she is paused (her level known; a guess for the system voice)
+const BARGE_HOLD_MS = 300;
+const BLIND_HOLD_MS = 450;
+// ...within this much time (his syllables, with the dips between them)
+const BARGE_WINDOW_MS = 700;
+// Audio kept from just before he was heard over her, so his first word is not cut
+const PREROLL_MS = 400;
+// Her words this recent can come back through the microphone
+const SPOKEN_WINDOW_MS = 30_000;
 
 export interface TalkDeps {
   // The words in the samples, '' when none were heard; throws with a plain message when it could not be done
   transcribe: (samples: Float32Array) => Promise<string>;
   send: (text: string) => void;
   stopSpeaking: () => void;
+  // Talking over her pauses her until his words are known; then she resumes or stops
+  // Whether she was paused (false: she had already stopped)
+  pauseSpeaking?: () => boolean;
+  resumeSpeaking?: () => void;
+  // What she said in the last moments, newest last: words written down that are hers are dropped
+  spokenRecently?: (withinMs: number) => string[];
   onPhase: (phase: TalkPhase) => void;
   onError: (message: string) => void;
   later: (run: () => void, ms: number) => void;
+  now?: () => number;
 }
 
 export class TalkLoop {
   private phase: TalkPhase = 'off';
-  private readonly gate = new SpeechGate({
-    sampleRate: TALK_RATE,
-    hangoverMs: END_OF_TURN_MS,
-    // Over her voice: louder and longer than the gate's usual, since the Mac's voice is not echo-cancelled
-    playbackLevel: 0.05,
-    playbackHoldMs: 450,
-  });
+  private readonly gate = new SpeechGate({ sampleRate: TALK_RATE, hangoverMs: END_OF_TURN_MS });
+  private readonly echo = new EchoGuard();
+  // The last moments while her voice was audible: which frames were above her echo. Speech dips between syllables,
+  // so he counts when enough of a short window was loud, not only an unbroken run
+  private overHer: { loud: boolean; size: number }[] = [];
+  // The last frames while she was audible, for his first word
+  private preroll: Float32Array[] = [];
+  // Until then her echo may still be in the room
+  private tailUntil = 0;
+  // He was heard over her: she is paused, and resumes if it was not him
+  private interrupted = false;
+  // Her voice was in the room while what is being heard was said: only then can it be her words heard back
+  private overlapped = false;
   private heard: Float32Array[] = [];
   private heardSize = 0;
   // How much of what was heard was loud: his voice, not the lead-in or the pause after it
@@ -54,14 +78,16 @@ export class TalkLoop {
   start(): void {
     if (this.phase !== 'off') return;
     this.run++;
+    this.echo.reset();
     this.listen();
   }
 
   stop(): void {
     if (this.phase === 'off') return;
     this.run++;
-    const speaking = this.phase === 'speaking';
+    const speaking = this.phase === 'speaking' || this.interrupted;
     this.drop();
+    this.interrupted = false;
     this.set('off');
     if (speaking) this.deps.stopSpeaking();
   }
@@ -69,28 +95,86 @@ export class TalkLoop {
   /**
    * 16 kHz samples from the microphone, as they come. `playing`: Ava's voice is sounding now, from the speaker itself
    * and not from the phase, so an answer read while the loop listens (one he typed, one that came late) cannot be
-   * heard as his words.
+   * heard as his words. `herLevel`: how loud her voice is playing now (the window plays it), null when the window
+   * cannot know (the system voice, which macOS plays).
    */
-  frame(samples: Float32Array, playing: boolean): void {
+  frame(samples: Float32Array, playing: boolean, herLevel: number | null = null): void {
     if (this.phase === 'off' || this.phase === 'writing' || this.phase === 'waiting') return;
-    const loudNow = level(samples) > this.gate.threshold(false);
-    const result = this.gate.push(samples, { playing });
-    if (this.phase === 'listening' || this.phase === 'speaking') {
+    const now = this.now();
+    const loudness = level(samples);
+    if (playing) this.tailUntil = now + ECHO_TAIL_MS;
+    const audible = playing || now < this.tailUntil;
+    if (this.phase === 'hearing') {
+      if (audible) this.overlapped = true;
+      return this.hear(samples, loudness);
+    }
+    if (!audible) {
+      this.overHer = [];
+      this.preroll = [];
+      this.echo.push(0);
+      const result = this.gate.push(samples);
       if (result.send.length === 0) return;
-      // He started talking. Over Ava: she stops (the phase moves first, so her stopping does not restart listening)
-      this.heard = [];
-      this.heardSize = 0;
-      this.voiced = loudNow ? samples.length : 0;
-      this.keep(result.send);
-      this.set('hearing');
-      if (playing) this.deps.stopSpeaking();
+      this.startHearing(result.send, loudness > this.gate.threshold(false) ? samples.length : 0);
       return;
     }
-    // Hearing him
-    if (loudNow) this.voiced += samples.length;
+    // Her voice is (or was just) in the room: he counts only well above her echo, held a moment
+    this.keepPreroll(samples);
+    const known = herLevel !== null;
+    const ref = this.echo.push(playing ? (herLevel ?? 0) : this.echo.reference);
+    const bar = known ? this.echo.threshold(this.gate.threshold(false)) : Math.max(BLIND_LEVEL, this.gate.threshold());
+    const loud = loudness > bar;
+    const someoneElse = this.overHer.some(frame => frame.loud);
+    this.overHer.push({ loud, size: samples.length });
+    let size = this.overHer.reduce((sum, frame) => sum + frame.size, 0);
+    while (this.overHer.length > 1 && size - this.overHer[0].size >= (BARGE_WINDOW_MS / 1000) * TALK_RATE) {
+      size -= this.overHer[0].size;
+      this.overHer.shift();
+    }
+    // Only her echo is learned from: nothing loud lately, so he is not talking
+    if (!loud) {
+      if (known && ref > 0 && !someoneElse) this.echo.learn(loudness, bar);
+      return;
+    }
+    const loudSize = this.overHer.reduce((sum, frame) => sum + (frame.loud ? frame.size : 0), 0);
+    if (loudSize < ((known ? BARGE_HOLD_MS : BLIND_HOLD_MS) / 1000) * TALK_RATE) return;
+    // Him, over her: she pauses until his words are known
+    const lead = this.preroll;
+    this.preroll = [];
+    this.overHer = [];
+    this.gate.reset();
+    this.gate.force();
+    this.startHearing(lead, (BARGE_HOLD_MS / 1000) * TALK_RATE);
+    this.overlapped = true;
+    if (playing) {
+      if (!this.deps.pauseSpeaking) this.deps.stopSpeaking();
+      else this.interrupted = this.deps.pauseSpeaking();
+    }
+  }
+
+  private startHearing(lead: Float32Array[], voiced: number): void {
+    this.overlapped = false;
+    this.heard = [];
+    this.heardSize = 0;
+    this.voiced = voiced;
+    this.keep(lead);
+    this.set('hearing');
+  }
+
+  private hear(samples: Float32Array, loudness: number): void {
+    const result = this.gate.push(samples);
+    if (loudness > this.gate.threshold(false)) this.voiced += samples.length;
     this.keep(result.send);
     const tooLong = this.heardSize >= (MAX_SPEECH_MS / 1000) * TALK_RATE;
     if (result.ended || tooLong) void this.finish();
+  }
+
+  private keepPreroll(samples: Float32Array): void {
+    this.preroll.push(samples);
+    let size = this.preroll.reduce((sum, chunk) => sum + chunk.length, 0);
+    while (this.preroll.length > 1 && size - this.preroll[0].length >= (PREROLL_MS / 1000) * TALK_RATE) {
+      size -= this.preroll[0].length;
+      this.preroll.shift();
+    }
   }
 
   /** The chat stopped working on his message: Ava's answer (or an error) is in. */
@@ -109,6 +193,9 @@ export class TalkLoop {
 
   /** Ava finished (or was stopped): his turn again. */
   speechEnded(): void {
+    // Her end is his turn; her echo may still be in the room a moment
+    this.tailUntil = this.now() + ECHO_TAIL_MS;
+    this.interrupted = false;
     if (this.phase === 'speaking') this.listen();
   }
 
@@ -116,7 +203,7 @@ export class TalkLoop {
     const samples = concat(this.heard, this.heardSize);
     const voiced = this.voiced;
     this.drop();
-    if (voiced < (MIN_SPEECH_MS / 1000) * TALK_RATE) return this.listen();
+    if (voiced < (MIN_SPEECH_MS / 1000) * TALK_RATE) return this.notHim();
     this.set('writing');
     const run = this.run;
     let text = '';
@@ -125,12 +212,35 @@ export class TalkLoop {
     } catch (error) {
       if (this.run !== run) return;
       this.deps.onError(error instanceof Error ? error.message : 'That could not be written down.');
-      return this.listen();
+      return this.notHim();
     }
     if (this.run !== run) return;
-    if (!text) return this.listen();
+    // Nothing, or her own words heard back (only possible when she was audible as he spoke): not his turn
+    const overlapped = this.overlapped;
+    this.overlapped = false;
+    if (!text || (overlapped && isEcho(text, this.deps.spokenRecently?.(SPOKEN_WINDOW_MS) ?? []))) return this.notHim();
+    if (this.interrupted) {
+      this.interrupted = false;
+      this.deps.stopSpeaking();
+    }
     this.set('waiting');
     this.deps.send(text);
+  }
+
+  /** What was heard was not him: she carries on if he had paused her, else it listens again. */
+  private notHim(): void {
+    if (this.interrupted) {
+      this.interrupted = false;
+      this.drop();
+      this.set('speaking');
+      this.deps.resumeSpeaking?.();
+      return;
+    }
+    this.listen();
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   private listen(): void {
@@ -142,6 +252,8 @@ export class TalkLoop {
     this.heard = [];
     this.heardSize = 0;
     this.voiced = 0;
+    this.overHer = [];
+    this.preroll = [];
     this.gate.reset();
   }
 
