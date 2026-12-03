@@ -1,21 +1,39 @@
-import type { DesktopReply } from '@protocol';
+import type { ChatToolStep, ChatView, DesktopReply } from '@protocol';
 
 /**
  * The window's conversation, as plain data: what the owner sent, Ava's answers, and short notes ("waits for your
  * click in the browser"). Pure, so it is tested without a window.
  */
 
+export interface AttachmentMeta {
+  name: string;
+  kind: 'text' | 'image';
+  mime: string;
+  size: number;
+}
+
+// `mid`: the message's id in Ava Brain, once it is kept there (edit, ask again and copy work from it)
 export type ChatLine =
-  | { id: string; role: 'you'; text: string; at: number; failed?: string }
-  | { id: string; role: 'ava'; text: string; at: number }
+  | { id: string; role: 'you'; text: string; at: number; failed?: string; mid?: number; attachments?: AttachmentMeta[] }
+  | { id: string; role: 'ava'; text: string; at: number; mid?: number; tools?: ChatToolStep[] }
   // `fix`: an error his model setting fixes; the chat shows that setting under it
-  | { id: string; role: 'note'; tone: 'hold' | 'error' | 'info'; text: string; at: number; fix?: 'model' };
+  | {
+      id: string;
+      role: 'note';
+      tone: 'hold' | 'error' | 'info';
+      text: string;
+      at: number;
+      fix?: 'model';
+      mid?: undefined;
+    };
 
 export interface ChatState {
   chatId: string;
   lines: ChatLine[];
   // The chat is working on something
   working: boolean;
+  // A message he sent is waiting for its answer on the reply list; until then only that answer ends `working`
+  sent?: boolean;
   // The newest answer read from Ava Brain
   seq: number;
 }
@@ -38,8 +56,15 @@ export function emptyChat(chatId: string, seq = 0): ChatState {
 const keep = (lines: ChatLine[]) => lines.slice(-LINES_MAX);
 
 /** The owner's words, shown at once. */
-export function addSent(state: ChatState, text: string, at: number, id: string): ChatState {
-  return { ...state, working: true, lines: keep([...state.lines, { id, role: 'you', text, at }]) };
+export function addSent(
+  state: ChatState,
+  text: string,
+  at: number,
+  id: string,
+  attachments: AttachmentMeta[] = [],
+): ChatState {
+  const line: ChatLine = { id, role: 'you', text, at, ...(attachments.length ? { attachments } : {}) };
+  return { ...state, working: true, sent: true, lines: keep([...state.lines, line]) };
 }
 
 /** Ava Brain did not take a message: it stays, marked, with why. */
@@ -47,6 +72,7 @@ export function markFailed(state: ChatState, id: string, why: string): ChatState
   return {
     ...state,
     working: false,
+    sent: false,
     lines: state.lines.map(line => (line.id === id && line.role === 'you' ? { ...line, failed: why } : line)),
   };
 }
@@ -114,6 +140,7 @@ export function applyReplies(state: ChatState, replies: DesktopReply[], restarte
         break;
     }
   }
+  if (!next.working && next.sent) next = { ...next, sent: false };
   return next;
 }
 
@@ -176,4 +203,89 @@ export function restoreChat(saved: unknown, fallbackId: string): ChatState {
     working: false,
     seq: 0,
   };
+}
+
+// Ava Brain's clock and the window's are the same Mac's; this much apart still counts as the same message
+const SAME_MS = 5 * 60_000;
+
+/**
+ * The chat as Ava Brain keeps it (docs/desktop-chat-parity.md), with the window's own notes (errors, asks, waits) in
+ * their place by time, and words not kept there yet (sent and waiting, or not taken) after them. Where the chat's older
+ * messages are summarised for the model, a note says so.
+ */
+export function fromStored(state: ChatState, view: ChatView): ChatState {
+  const stored: ChatLine[] = view.messages.map(message =>
+    message.role === 'user'
+      ? {
+          id: `s${message.id}`,
+          role: 'you',
+          text: message.text,
+          at: message.at,
+          mid: message.id,
+          ...(message.attachments.length ? { attachments: message.attachments } : {}),
+        }
+      : {
+          id: `s${message.id}`,
+          role: 'ava',
+          text: message.text,
+          at: message.at,
+          mid: message.id,
+          tools: message.tools,
+        },
+  );
+  const sameChat = state.chatId === view.id;
+  const local = sameChat ? state.lines.filter(line => line.mid === undefined && line.id !== SUMMARY_ID) : [];
+  const unmatched = local.filter(line => {
+    if (line.role === 'note') return true;
+    // His words or an answer Ava Brain now keeps: the kept one shows
+    return !stored.some(kept => kept.role === line.role && Math.abs(kept.at - line.at) < SAME_MS && same(kept, line));
+  });
+  const lines = [...stored, ...unmatched].sort((a, b) => a.at - b.at);
+  if (view.summary) {
+    const after = lines.findIndex(line => line.mid !== undefined && line.mid > view.summary!.upTo);
+    const note: ChatLine = {
+      id: SUMMARY_ID,
+      role: 'note',
+      tone: 'info',
+      text: 'Ava reads the messages above as a summary, to keep this chat within her memory.',
+      at: view.summary.at,
+    };
+    if (after >= 0) lines.splice(after, 0, note);
+  }
+  // Ava Brain says whether the chat is busy; only a send still waiting for its answer keeps it working regardless
+  const waiting = sameChat && state.working && state.sent === true;
+  return { ...state, chatId: view.id, lines: keep(lines), working: waiting || view.busy, sent: waiting };
+}
+
+export const SUMMARY_ID = 'summary';
+
+// The words Ava Brain keeps for a message with only attachments (chats/routes.ts)
+export const ATTACHED_ONLY = 'Have a look at what I attached.';
+// A reply line is cut at this length; the kept answer is whole
+const REPLY_CUT = 20_000;
+
+/** Whether a kept message is the one the window shows from its send or its reply line. */
+function same(kept: ChatLine, line: ChatLine): boolean {
+  if (kept.text === line.text) return true;
+  if (line.role === 'you' && !line.text && (line.attachments?.length ?? 0) > 0) return kept.text === ATTACHED_ONLY;
+  return line.role === 'ava' && line.text.length >= REPLY_CUT && kept.text.startsWith(line.text.slice(0, 1000));
+}
+
+/** The newest line he can edit and send again: his last words Ava Brain keeps. */
+export function lastEditable(state: ChatState): (ChatLine & { role: 'you' }) | null {
+  for (let i = state.lines.length - 1; i >= 0; i--) {
+    const line = state.lines[i];
+    if (line.role === 'you') return line.mid !== undefined ? line : null;
+  }
+  return null;
+}
+
+/** The words an answer was given to, to ask again: the newest of his kept messages before it. */
+export function askedBefore(state: ChatState, answer: ChatLine): (ChatLine & { role: 'you' }) | null {
+  const at = state.lines.indexOf(answer);
+  for (let i = at - 1; i >= 0; i--) {
+    const line = state.lines[i];
+    if (line.role === 'you') return line.mid !== undefined ? line : null;
+  }
+  return null;
 }

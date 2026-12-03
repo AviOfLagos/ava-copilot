@@ -4147,3 +4147,6 @@ export const desktopJobCommandRequestSchema = z.object({
   id: jobSchema.shape.id,
   command: z.enum(JOB_COMMANDS),
 });
+
+// The Ava window's chats (docs/desktop-chat-parity.md)
+export * from './chats';

@@ -5,16 +5,15 @@ import {
   ArrowUp,
   AudioLines,
   Mic,
+  Paperclip,
   PanelLeft,
   Pause,
   Play,
   SkipForward,
   Square,
-  Volume2,
-  VolumeOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
+import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserLive } from './BrowserLive';
@@ -22,9 +21,11 @@ import { changeLook as shareLook, onLook } from './views/settings-look/look';
 import {
   addSent,
   applyReplies,
+  askedBefore,
   clearFix,
   emptyChat,
   lastAnswer,
+  lastEditable,
   lineKey,
   lastSent,
   markFailed,
@@ -32,7 +33,13 @@ import {
   pendingFix,
   restoreChat,
 } from './chat';
-import type { ChatLine, ChatState } from './chat';
+import type { ChatState } from './chat';
+import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
+import { ChatList } from './chat/ChatList';
+import { ChatTop } from './chat/ChatTop';
+import { LiveTurn, Message } from './chat/Message';
+import { useChats } from './chat/useChats';
+import './chat/chat.css';
 import { Agents } from './Agents';
 import { describeRequest, waitingFirst } from './agents-text';
 import { Keys } from './Keys';
@@ -61,6 +68,7 @@ declare global {
 }
 
 const CHAT_KEY = 'ava-desktop-chat';
+const CHATS_LIST_KEY = 'ava-desktop-chats-list';
 const READ_MS = 1500;
 const STATUS_MS = 5000;
 // The Keys view reads often while shown (an agent waits on him), and slowly for the tab's count otherwise
@@ -87,26 +95,6 @@ function loadChat(): ChatState {
   } catch {
     return emptyChat(newChatId());
   }
-}
-
-function Line({ line, voice, speakKey }: { line: ChatLine; voice: VoiceOut; speakKey: string }) {
-  if (line.role === 'note') return <div className={`note note-${line.tone}`}>{line.text}</div>;
-  const reading = line.role === 'ava' && voice.state.lineId === speakKey;
-  return (
-    <div className={`bubble bubble-${line.role}`}>
-      <div className="bubble-text">{line.text}</div>
-      {line.role === 'you' && line.failed ? <div className="bubble-failed">Not sent: {line.failed}</div> : null}
-      {line.role === 'ava' ? (
-        <button
-          type="button"
-          className="ghost bubble-read"
-          onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}>
-          <Icon icon={reading ? VolumeOff : Volume2} size={14} />
-          {reading ? 'Stop reading' : 'Read aloud'}
-        </button>
-      ) : null}
-    </div>
-  );
 }
 
 /** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
@@ -342,6 +330,20 @@ export function App() {
   chatRef.current = chat;
   const bottom = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
+  // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
+  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on' });
+  const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
+  const toggleList = useCallback(() => {
+    setListOpen(open => {
+      localStorage.setItem(CHATS_LIST_KEY, open ? 'closed' : 'open');
+      return !open;
+    });
+  }, []);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  // The kept message ↑ brought back into the box: sending it edits that message
+  const [editingMid, setEditingMid] = useState<number | null>(null);
+  useEffect(() => setEditingMid(null), [chat.chatId]);
 
   // Appearance: the record from the main process, the system's dark mode, applied as on the panel
   useEffect(() => {
@@ -471,20 +473,63 @@ export function App() {
     return () => window.removeEventListener('keydown', quiet);
   }, [voice.state.status, stopVoice, drawer]);
 
-  const send = async (words?: string, spoken = false) => {
+  const send = async (words?: string, spoken = false, again?: ChatAttachment[]) => {
     const text = (words ?? draft).trim();
-    if (!text) return;
+    // Typed words go with what he attached; words from his voice or a view go on their own; an edit keeps its own
+    const files = again ?? (words === undefined ? attachments : []);
+    if (!text && !files.length) return;
     const id = `m${Date.now()}`;
     lastSendSpoken.current = words === undefined ? spokenDraft.current : spoken;
     spokenDraft.current = false;
-    if (words === undefined) setDraft('');
+    if (words === undefined) {
+      setDraft('');
+      setAttachments([]);
+    }
     // He moved on: what she was reading stops
     stopVoice();
-    setChat(current => addSent(current, text, Date.now(), id));
-    const result = await window.ava
-      .send(chatRef.current.chatId, text)
-      .catch(() => ({ ok: false as const, message: 'Ava Brain did not take it.' }));
+    const meta = files.map(file => ({ name: file.name, kind: file.kind, mime: file.mime, size: file.size }));
+    setChat(current => addSent(current, text, Date.now(), id, meta));
+    const result = await chats.send(text, files);
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
+  };
+
+  // Edit and send again: what came after his message goes, then the new words are asked (Claude Code's rewind)
+  const editResend = async (mid: number, text: string) => {
+    const files = await chats.rewind(mid);
+    if (files) void send(text, false, files);
+  };
+  const askAgain = (answer: ChatState['lines'][number]) => {
+    const asked = askedBefore(chatRef.current, answer);
+    if (asked?.mid !== undefined) void editResend(asked.mid, asked.text);
+  };
+  const retry = (line: ChatState['lines'][number] & { role: 'you' }) => {
+    setChat(current => ({ ...current, lines: current.lines.filter(item => item.id !== line.id) }));
+    void send(line.text);
+  };
+
+  // Files and pictures with the next message: picked, pasted or dropped
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  const [attachNote, setAttachNote] = useState<string | null>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const attach = async (files: FileList | File[]) => {
+    setAttachNote(null);
+    for (const file of Array.from(files)) {
+      const picked = await readAttachment(file);
+      if (!picked.ok) {
+        setAttachNote(`${picked.name}: ${picked.why}`);
+        continue;
+      }
+      // Added to the list as it is now, so two quick drops or pastes both land
+      const why = canAdd(attachmentsRef.current, picked.file);
+      if (why) {
+        setAttachNote(why);
+        break;
+      }
+      attachmentsRef.current = [...attachmentsRef.current, picked.file];
+      setAttachments(attachmentsRef.current);
+    }
   };
 
   // His voice (docs/desktop-voice.md, V2): the words land in the box to read over, or go at once after Enter
@@ -551,6 +596,36 @@ export function App() {
     voiceIn.toggle();
   };
 
+  // Claude Code's keys (docs/desktop-chat-parity.md): ⌘N new chat, ⌘K search, ⌘⇧S the list, Escape stops Ava
+  const { startNew: newChat, stop: stopTurn } = chats;
+  const working = chat.working;
+  useEffect(() => {
+    if (tab !== 'chat' || firstRun) return;
+    const keys = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && !event.shiftKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        newChat();
+        requestAnimationFrame(() => composerRef.current?.focus());
+      } else if (mod && !event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (!listOpen) toggleList();
+        requestAnimationFrame(() => searchRef.current?.focus());
+      } else if (mod && event.shiftKey && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        toggleList();
+      } else if (event.key === 'Escape' && working && !event.defaultPrevented) {
+        stopTurn();
+      }
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [tab, firstRun, newChat, stopTurn, working, listOpen, toggleList]);
+  // The chat's model picker offers the provider set in Settings
+  useEffect(() => {
+    if (tab === 'chat' && brain?.state === 'on') readModel();
+  }, [tab, brain?.state, readModel]);
+
   // A view hands words to Ava: the chat shows, and they are sent
   const ask = (words: string) => {
     setTab('chat');
@@ -599,7 +674,7 @@ export function App() {
         collapsed={collapsed && !narrow}
         open={drawer}
         onNewChat={() => {
-          setChat(emptyChat(newChatId(), chat.seq));
+          chats.startNew();
           setTab('chat');
         }}
       />
@@ -672,102 +747,231 @@ export function App() {
             </section>
           </div>
         ) : null}
-        <main className="chat" aria-live="polite" hidden={tab !== 'chat' || firstRun}>
-          {chat.lines.length === 0 ? (
-            <div className="empty">
-              <h1>What can I do for you?</h1>
-              <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
-              {needsModel ? (
-                <p className="muted">
-                  Set the model I think with below, and I answer here even with the browser closed.
+        <div className="chat-wrap" hidden={tab !== 'chat' || firstRun}>
+          {listOpen ? <ChatList chats={chats} currentId={chat.chatId} searchRef={searchRef} /> : null}
+          <div className="chat-col">
+            <ChatTop
+              chatId={chat.chatId}
+              chats={chats}
+              model={model}
+              listOpen={listOpen}
+              onToggleList={toggleList}
+              hasMessages={chat.lines.some(line => line.mid !== undefined)}
+              busy={chat.working}
+            />
+            {chats.problem ? (
+              <div className="note note-error chat-problem" role="alert">
+                {chats.problem}{' '}
+                <button type="button" className="ghost small" onClick={chats.clearProblem}>
+                  OK
+                </button>
+              </div>
+            ) : null}
+            <main className="chat" aria-live="polite">
+              {chat.lines.length === 0 ? (
+                <div className="empty">
+                  <h1>What can I do for you?</h1>
+                  <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
+                  {needsModel ? (
+                    <p className="muted">
+                      Set the model I think with below, and I answer here even with the browser closed.
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                chat.lines.map((line, index) => (
+                  <Message
+                    key={lineKey(index, line)}
+                    line={line}
+                    voice={voice}
+                    speakKey={lineKey(index, line)}
+                    busy={chat.working}
+                    canAskAgain={line.role === 'ava' && line.mid !== undefined && index === chat.lines.length - 1}
+                    onEdit={(you, words) => {
+                      if (you.mid !== undefined) void editResend(you.mid, words);
+                    }}
+                    onAskAgain={askAgain}
+                    onRetry={retry}
+                  />
+                ))
+              )}
+              {formWanted && !showModelForm ? (
+                <p className="muted chat-fix">
+                  <button type="button" className="ghost" onClick={() => setModelOpen(true)}>
+                    Set Ava’s model
+                  </button>{' '}
+                  and I answer here even with the browser closed.
                 </p>
               ) : null}
-            </div>
-          ) : (
-            chat.lines.map((line, index) => (
-              <Line key={lineKey(index, line)} line={line} voice={voice} speakKey={lineKey(index, line)} />
-            ))
-          )}
-          {formWanted && !showModelForm ? (
-            <p className="muted chat-fix">
-              <button type="button" className="ghost" onClick={() => setModelOpen(true)}>
-                Set Ava’s model
-              </button>{' '}
-              and I answer here even with the browser closed.
-            </p>
-          ) : null}
-          {showModelForm ? (
-            <div className="card chat-fix">
-              <Settings inline status={model} onChanged={readModel} onSaved={savedInChat} />
-              <p className="muted">
-                {fix ? 'Saving asks your last message again. ' : ''}
-                <button type="button" className="ghost" onClick={toModel}>
-                  Open Settings › Model
-                </button>
-              </p>
-            </div>
-          ) : null}
-          <BrowserLive chatId={chat.chatId} working={chat.working} />
-          {chat.working ? <div className="working">Ava is working…</div> : null}
-          <div ref={bottom} />
-        </main>
+              {showModelForm ? (
+                <div className="card chat-fix">
+                  <Settings inline status={model} onChanged={readModel} onSaved={savedInChat} />
+                  <p className="muted">
+                    {fix ? 'Saving asks your last message again. ' : ''}
+                    <button type="button" className="ghost" onClick={toModel}>
+                      Open Settings › Model
+                    </button>
+                  </p>
+                </div>
+              ) : null}
+              <BrowserLive chatId={chat.chatId} working={chat.working} />
+              {chat.working ? <LiveTurn live={chats.live} onStop={chats.stop} /> : null}
+              <div ref={bottom} />
+            </main>
 
-        <footer className="composer" hidden={tab !== 'chat' || firstRun}>
-          {browserClosed ? (
-            <div className="note note-hold">Your browser is closed. Open it and I’ll answer; your message waits.</div>
-          ) : null}
-          <TalkNote talk={talk} />
-          <ListenNotes voiceIn={voiceIn} />
-          <form
-            onSubmit={event => {
-              event.preventDefault();
-              void send();
-            }}>
-            <textarea
-              aria-label="Message Ava"
-              placeholder="Message Ava"
-              value={draft}
-              rows={2}
-              onChange={event => {
-                setDraft(event.target.value);
-                if (!event.target.value.trim()) spokenDraft.current = false;
+            <footer
+              className="composer"
+              onDragOver={event => {
+                if (event.dataTransfer.types.includes('Files')) event.preventDefault();
               }}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+              onDrop={event => {
+                if (!event.dataTransfer.files.length) return;
+                event.preventDefault();
+                void attach(event.dataTransfer.files);
+              }}>
+              {browserClosed ? (
+                <div className="note note-hold">
+                  Your browser is closed. Open it and I’ll answer; your message waits.
+                </div>
+              ) : null}
+              {attachments.length ? (
+                <div className="attach-row">
+                  {attachments.map((file, index) => (
+                    <span key={`${file.name}-${index}`} className="attach-chip">
+                      {file.kind === 'image' ? '🖼' : '📄'} {file.name}{' '}
+                      <span className="muted">{sizeLabel(file.size)}</span>
+                      <button
+                        type="button"
+                        className="ghost small"
+                        aria-label={`Remove ${file.name}`}
+                        onClick={() => setAttachments(current => current.filter((_, at) => at !== index))}>
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              {attachNote ? <div className="note note-info">{attachNote}</div> : null}
+              <TalkNote talk={talk} />
+              <ListenNotes voiceIn={voiceIn} />
+              <form
+                onSubmit={event => {
                   event.preventDefault();
-                  if (listening) void voiceIn.finish(true);
-                  // While his words are being written down, Enter waits for them
-                  else if (voiceIn.status !== 'writing') void send();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className={`mic${listening ? ' mic-on' : ''}`}
-              aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
-              aria-pressed={listening}
-              title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
-              disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
-              onClick={micClick}>
-              <Icon icon={listening ? Square : Mic} />
-              {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
-            </button>
-            <button
-              type="button"
-              className={`mic${talk.on ? ' mic-on' : ''}`}
-              aria-pressed={talk.on}
-              title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
-              disabled={listening || voiceIn.status === 'writing'}
-              onClick={talkClick}>
-              <Icon icon={talk.on || talk.starting ? Square : AudioLines} />
-              {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
-            </button>
-            <button type="submit" className="primary" disabled={!draft.trim() || listening}>
-              <Icon icon={ArrowUp} />
-              Send
-            </button>
-          </form>
-        </footer>
+                  void send();
+                }}>
+                <input
+                  ref={filePicker}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={event => {
+                    if (event.target.files?.length) void attach(event.target.files);
+                    event.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  className="ghost attach-button"
+                  aria-label="Attach a file or picture"
+                  title="Attach a file or picture (or paste one)"
+                  onClick={() => filePicker.current?.click()}>
+                  <Icon icon={Paperclip} />
+                </button>
+                <textarea
+                  ref={composerRef}
+                  aria-label="Message Ava"
+                  placeholder="Message Ava"
+                  value={draft}
+                  rows={2}
+                  onPaste={event => {
+                    const files = Array.from(event.clipboardData.files);
+                    if (!files.length) return;
+                    event.preventDefault();
+                    void attach(files);
+                  }}
+                  onChange={event => {
+                    setDraft(event.target.value);
+                    if (!event.target.value.trim()) spokenDraft.current = false;
+                  }}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowUp' && !draft && !chat.working) {
+                      // ↑ in an empty box edits his last message, as in Claude Code
+                      const last = lastEditable(chatRef.current);
+                      if (last) {
+                        event.preventDefault();
+                        setDraft(last.text);
+                        setEditingMid(last.mid ?? null);
+                      }
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      if (editingMid !== null && draft.trim()) {
+                        const mid = editingMid;
+                        setEditingMid(null);
+                        const words = draft.trim();
+                        setDraft('');
+                        void editResend(mid, words);
+                        return;
+                      }
+                      if (listening) void voiceIn.finish(true);
+                      // While his words are being written down, Enter waits for them
+                      else if (voiceIn.status !== 'writing') void send();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className={`mic${listening ? ' mic-on' : ''}`}
+                  aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
+                  aria-pressed={listening}
+                  title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
+                  disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
+                  onClick={micClick}>
+                  <Icon icon={listening ? Square : Mic} />
+                  {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
+                </button>
+                <button
+                  type="button"
+                  className={`mic${talk.on ? ' mic-on' : ''}`}
+                  aria-pressed={talk.on}
+                  title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
+                  disabled={listening || voiceIn.status === 'writing'}
+                  onClick={talkClick}>
+                  <Icon icon={talk.on || talk.starting ? Square : AudioLines} />
+                  {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
+                </button>
+                {chat.working ? (
+                  <button type="button" className="primary" onClick={chats.stop} title="Stop (Escape)">
+                    <Icon icon={Square} />
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={(!draft.trim() && !attachments.length) || listening}>
+                    <Icon icon={ArrowUp} />
+                    Send
+                  </button>
+                )}
+              </form>
+              {editingMid !== null ? (
+                <p className="muted small-print">
+                  Editing your last message: Enter sends it again and removes what came after.{' '}
+                  <button
+                    type="button"
+                    className="ghost small"
+                    onClick={() => {
+                      setEditingMid(null);
+                      setDraft('');
+                    }}>
+                    Cancel
+                  </button>
+                </p>
+              ) : null}
+            </footer>
+          </div>
+        </div>
       </section>
     </div>
   );
