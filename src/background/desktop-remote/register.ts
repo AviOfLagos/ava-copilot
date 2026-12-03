@@ -27,6 +27,7 @@ import { brainDataSync } from './brain-data';
 import { meetingsSync } from './meetings-wire';
 import { settingsSync } from './settings-sync-stores';
 import type { HandsState } from './hands';
+import { captureSmall, LiveDescriber, showTab } from './live';
 
 const logger = createLogger('DesktopRemote');
 
@@ -70,11 +71,35 @@ const handsStorage = createStorage<HandsState>('browser-hands-state', DEFAULT_HA
   liveUpdate: false,
 });
 
+// The app's live card (docs/desktop-tasks-browser.md, part 1)
+const live = new LiveDescriber({
+  getThread: id => threadStore.get(id),
+  messages: id => threadStore.messages(id),
+  isPaused: id => services().threads.isPausedRun(id),
+  currentTab: id => services().threads.currentTabOf(id),
+  tab: id => chrome.tabs.get(id).catch(() => undefined),
+  capture: (windowId, tabId) => captureSmall(windowId, tabId),
+  now: Date.now,
+});
+
 export const browserHands = new BrowserHandsWorker({
   pull: async () => {
     const reply = await companionClient.browserPull();
-    return { tasks: reply.tasks, cancelled: reply.cancelled };
+    return { tasks: reply.tasks, cancelled: reply.cancelled, commands: reply.commands };
   },
+  command: async (threadId, command) => {
+    const thread = await threadStore.get(threadId);
+    // Only a chat Ava Brain started: his clicks in the app never reach his own chats
+    if (thread?.origin !== 'brain') return;
+    if (command === 'show') {
+      const tabId = services().threads.currentTabOf(threadId) ?? thread.boundTabIds[0];
+      if (tabId !== undefined) await showTab(tabId);
+      return;
+    }
+    services().threads.pauseRun(threadId, command === 'pause');
+  },
+  describe: id => live.describe(id),
+  progress: items => companionClient.browserProgress({ items }),
   done: request => companionClient.browserDone(request),
   startTask: text => services().threads.send({ threadId: null, text, origin: 'brain' }),
   stopTask: threadId => services().threads.cancel(threadId),

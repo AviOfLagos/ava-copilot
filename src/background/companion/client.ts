@@ -97,6 +97,7 @@ import {
   whatsappGroupAdminReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  BrowserProgressRequest,
   AvaConnectorCallRequest,
   BrowserDoneRequest,
   BrainAgent,
@@ -906,6 +907,17 @@ export class CompanionClient {
       path: CAPABILITY_ROUTES.browserPull,
       body: {},
       schema: browserPullReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** How the running page tasks go, for the Ava app's live card. */
+  browserProgress(request: BrowserProgressRequest) {
+    return this.call({
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserProgress,
+      body: request,
+      schema: okReplySchema,
       timeoutMs: 8000,
     });
   }
