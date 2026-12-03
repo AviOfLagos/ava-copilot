@@ -15,7 +15,7 @@ import type { Predictor } from './predict/types';
 import { Db } from './store/db';
 import { Ingest } from './store/ingest';
 import type { IngestCounts } from './store/ingest';
-import { normalizeHandle, Records } from './store/records';
+import { Records } from './store/records';
 import { nameKey } from './text';
 import type { SeenContact, SeenHandle, Settings, TextGenerator } from './types';
 import { TwinError } from './types';
@@ -243,8 +243,9 @@ export function openTwin(options: TwinOptions) {
         db.run('DELETE FROM drafts WHERE person_id = ?', person);
         db.run("DELETE FROM pairs WHERE origin = 'feedback' AND person_id = ?", person);
       }
-      db.run('DELETE FROM feedback WHERE person_id IS NULL');
-      db.run('DELETE FROM drafts WHERE person_id IS NULL');
+      // The counts stay (how drafts fared is not anyone's words); the words go
+      db.run("UPDATE feedback SET final = NULL, note = '' WHERE person_id IS NULL");
+      db.run("UPDATE drafts SET incoming = '', ask = '', candidates = '[]' WHERE person_id IS NULL");
       db.run('DELETE FROM quiz_rounds WHERE pair_id NOT IN (SELECT id FROM pairs) AND answer IS NULL');
       db.run("UPDATE quiz_rounds SET incoming = '', real = '', draft = '' WHERE pair_id NOT IN (SELECT id FROM pairs)");
     });
@@ -341,21 +342,9 @@ export function openTwin(options: TwinOptions) {
         );
         const group = input.group === true;
         const nameHandle = (name: string): SeenHandle => ({ platform, kind: 'name', value: name, display: name });
-        // An export may know this chat by another key (Instagram's folder): when exactly one chat on the app is
-        // with this name, the live read is that chat, not a second person
-        let key = chat;
-        if (!group && !db.get('SELECT id FROM conversations WHERE platform = ? AND key = ?', platform, chat)) {
-          const value = normalizeHandle(nameHandle(chat), null)?.value;
-          const named = value
-            ? db.all<{ key: string }>(
-                `SELECT c.key AS key FROM conversations c JOIN handles h ON h.id = c.handle_id
-                  WHERE c.platform = ? AND c.is_group = 0 AND h.kind = 'name' AND h.value = ? LIMIT 2`,
-                platform,
-                value,
-              )
-            : [];
-          if (named.length === 1) key = named[0].key;
-        }
+        // The chat is known by the name the page shows. An export that knows it by another key (Instagram's
+        // folder) is not matched on the name: two accounts can show one name, so the user is asked instead
+        const key = chat;
         const result = db.tx(() => {
           const ingest = new Ingest(db, sourceId, db.settings());
           const conversationId = ingest.conversation({

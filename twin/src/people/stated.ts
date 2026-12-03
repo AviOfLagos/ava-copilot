@@ -84,10 +84,11 @@ export function learnStated(db: Db, sourceId?: number): number {
     if (seen.handle.how === 'seen') db.run("UPDATE handles SET how = 'stated' WHERE id = ?", seen.handle.id);
     if (seen.added) learned += 1;
     else if (seen.handle.person_id !== person.id) {
-      // Someone else said it first (a couple's shared account, a forwarded line), or the two are in the same app
-      // side by side: one statement does not make two chats one person
+      // Joined at once only when the account was merely seen (a followers list): no one had claimed it. Held from
+      // someone's card, said by someone else first (a couple's shared account, a forwarded line), put there by the
+      // user, or the two in one app side by side: one statement does not make two people one
       const owner = seen.handle.person_id;
-      if (seen.handle.how === 'stated' || sideBySide(db, owner, person.id)) {
+      if (seen.handle.how !== 'seen' || sideBySide(db, owner, person.id)) {
         records.ask(person.id, owner, 'same_stated_handle');
       } else if (records.merge(person.id, owner, ['stated'], 'twin') !== null) learned += 1;
     }

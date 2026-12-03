@@ -193,15 +193,67 @@ describe('two people are never taken for one', () => {
     expect(twin.people.questions()).toHaveLength(asked);
   });
 
-  it('takes a live read for the chat an export already holds', async () => {
+  it('does not put a live read into a same-named person’s chat', async () => {
     igThread('kemiade_301', 'Kemi Ade', [
       ['Kemi Ade', 'hello'],
       [ME, 'hi kemi'],
     ]);
     await twin.sources.add(`${files.dir}/ig`);
+    // The page shows a name, not which account: another Kemi Ade would look the same
     twin.sources.observe({ platform: 'instagram', chat: 'Kemi Ade', messages: [{ mine: false, text: 'are you in?' }] });
-    expect(people()).toHaveLength(1);
-    expect(twin.people.questions()).toEqual([]);
+    expect(people()).toHaveLength(2);
+    expect(twin.people.questions().map(question => question.signals)).toEqual([['same_account_name']]);
+    // The same chat read again is the same chat
+    twin.sources.observe({ platform: 'instagram', chat: 'Kemi Ade', messages: [{ mine: true, text: 'yes' }] });
+    expect(people()).toHaveLength(2);
+  });
+
+  it('asks before joining someone to an account that is on another person’s card', async () => {
+    cards([
+      {
+        name: 'Tunde Kareem',
+        handles: [
+          { platform: 'contacts', kind: 'phone', value: '0800 555 0750' },
+          { platform: 'instagram', kind: 'username', value: 'https://instagram.com/thekareems' },
+        ],
+      },
+      card('Bisi Kareem', '0800 555 0751'),
+    ]);
+    await chat('Bisi Kareem', [
+      ['Bisi Kareem', 'my ig is @thekareems'],
+      [ME, 'ok'],
+    ]);
+    expect(
+      people()
+        .map(person => person.name)
+        .sort(),
+    ).toEqual(['Bisi Kareem', 'Tunde Kareem']);
+    expect(twin.people.questions().map(question => question.signals)).toEqual([['same_stated_handle']]);
+    // An account only seen in a list of followers is joined on the owner's word
+    twin.sources.addPeople({ kind: 'test_followers', label: 'Followers' }, [
+      {
+        platform: 'instagram',
+        handles: [{ platform: 'instagram', kind: 'username', value: 'ngozi.bakes', how: 'seen' }],
+      },
+    ]);
+    await chat('Ngozi Eze', [
+      ['Ngozi Eze', 'my ig is @ngozi.bakes'],
+      [ME, 'following'],
+    ]);
+    expect(people()).toHaveLength(3);
+  });
+
+  it('finds a card’s person again after the user said the two are different and it joined another', () => {
+    const both = [card('Tunde Kareem', '0800 555 0760'), card('Bisi Kareem', '0800 555 0760')];
+    cards(both);
+    twin.people.answer(twin.people.questions()[0].id, 'different');
+    cards([{ platform: 'ava', name: 'Bisi Kareem', handles: [], hostId: 'p-9' }], 'ava_people');
+    const bisis = people().filter(person => person.name === 'Bisi Kareem');
+    if (bisis.length === 2) twin.people.merge(bisis[0].id, bisis[1].id);
+    const settled = people().length;
+    cards(both);
+    expect(people()).toHaveLength(settled);
+    expect(twin.people.questions().filter(question => question.signals.includes('shared_number'))).toEqual([]);
   });
 
   it('keeps "never write as me" on a handle taken off, and on what joins', async () => {

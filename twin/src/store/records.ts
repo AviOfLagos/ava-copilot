@@ -211,6 +211,7 @@ export class Records {
         const moves =
           ASKED_ON_A_FACT.test(link.signals) &&
           other !== kept.id &&
+          !this.apart(kept.id, other) &&
           this.db.get('SELECT id FROM links WHERE a = ? AND b = ?', low, high) === undefined;
         if (moves) this.db.run('UPDATE links SET a = ?, b = ? WHERE id = ?', low, high, link.id);
         else this.db.run('DELETE FROM links WHERE id = ?', link.id);

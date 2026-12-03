@@ -31,7 +31,7 @@ Everything a host does goes through this object. The groups below are the whole 
 |---|---|
 | `detect(path)` | Which importer would take this file, folder or zip, and how sure it is |
 | `add(path, { kind? })` | Reads a file, a zip or a folder (a folder may hold several exports). Returns `{ imported: [{ source, conversations, messages, mine, handles, people, skipped }], failed, linked, questions, version }`. Reading the same export again adds nothing. Fails with `needs_name` when it cannot tell which side of a chat is the user |
-| `observe({ platform?, chat, group?, messages })` | Live messages, e.g. from Ava's WhatsApp Web read. Each message: `{ mine, text, at?, sender? }`. Only when the twin is on |
+| `observe({ platform?, chat, group?, messages })` | Live messages, e.g. from Ava's WhatsApp Web read. Each message: `{ mine, text, at?, sender? }`. Only when the twin is on. The chat is known by the name the page shows: where an export knows it by another key (Instagram), the live chat is a person of its own and the user is asked once whether the two are one |
 | `kinds()`, `register(importer)` | The importers there are; adding one |
 | `addPeople(source, people)` | People a host already knows (Ava's People), each with names and contacts |
 | `list()`, `remove(id)`, `setCloud(id, allowed)` | The sources, deleting one, allowing a cloud model for one |
@@ -90,7 +90,8 @@ Everything a host does goes through this object. The groups below are the whole 
 Forgetting removes the words, not only the rows that pointed at them: the messages (a person's lines in group chats
 too), the reply index, drafts, corrections and what was learned from them, quiz rounds not yet answered (answered
 ones keep their count and lose their text), the person's own rules and cards, a source that held only that person,
-and every draft made for no one in particular (nothing says whose words those hold). What was learned for other
+and the words of every draft made for no one in particular (nothing says whose they hold; how those drafts fared
+is still counted). What was learned for other
 people stays. The database runs with
 `secure_delete` on and its log is cut back after each of these, so the bytes are gone from `twin.db` and
 `twin.db-wal`, not merely unlinked. `safety.test.ts` reads the file to check.

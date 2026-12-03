@@ -83,17 +83,22 @@ export class Ingest {
     if (personId === null && shared.length && contact.name) {
       // Read before: the person this card made then, known by the question it left
       const nameValue = normalizeHandle({ platform, kind: 'name', value: contact.name }, null)?.value ?? '';
-      const before = this.db.get<{ id: number }>(
-        `SELECT h.person_id AS id FROM handles h
-          WHERE h.platform = ? AND h.kind = 'name' AND h.value = ? AND h.person_id != ?
-            AND EXISTS (SELECT 1 FROM links l WHERE (l.a = h.person_id AND l.b = ?) OR (l.b = h.person_id AND l.a = ?))
-          ORDER BY h.person_id LIMIT 1`,
-        platform,
-        nameValue,
-        shared[0].owner,
-        shared[0].owner,
-        shared[0].owner,
-      );
+      const owner = shared[0].owner;
+      const before = this.db
+        .all<{ id: number }>(
+          `SELECT DISTINCT person_id AS id FROM handles
+            WHERE platform = ? AND kind = 'name' AND value = ? AND person_id != ? ORDER BY person_id`,
+          platform,
+          nameValue,
+          owner,
+        )
+        .find(
+          each =>
+            // The question it left, or the user's answer to it
+            this.records.apart(each.id, owner) ||
+            this.db.get('SELECT id FROM links WHERE (a = ?1 AND b = ?2) OR (a = ?2 AND b = ?1)', each.id, owner) !==
+              undefined,
+        );
       personId = before?.id ?? null;
     }
     const seen = contact.name ? [...own, { platform, kind: 'name' as const, value: contact.name }] : own;
