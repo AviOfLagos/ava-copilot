@@ -5,6 +5,9 @@ import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGE
 import { voicesFor } from '../../voice/speaker';
 import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
 import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
+import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices';
+import type { AudioDevice, DeviceKind } from '../../voice/devices';
+import { WebAudioOut } from '../../voice/player';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -73,6 +76,7 @@ export function VoiceSettings() {
                 }
                 rate={num(value, 'rate', 1)}
               />
+              <DevicesRows />
             </Section>
           );
         }}
@@ -127,15 +131,18 @@ function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
   const voices = voicesFor(useMacVoices(), lang);
   const [chosen, setChosen] = useState(chosenMacVoice() ?? '');
   const hear = () => {
-    const synth = window.speechSynthesis;
     const voice = voices.find(item => item.voiceURI === chosen);
-    const utterance = new SpeechSynthesisUtterance('Hello, this is how I sound on this Mac.');
-    utterance.rate = rate;
-    utterance.lang = voice?.lang ?? lang;
-    if (voice) utterance.voice = voice;
+    const words = 'Hello, this is how I sound on this Mac.';
     window.dispatchEvent(new Event(VOICE_STOP_EVENT));
-    synth.cancel();
-    synth.speak(utterance);
+    // As the chat plays her: the Mac voice rendered to sound, on the speaker he chose
+    void sample(words, voice?.name ?? null, voice?.lang ?? lang, rate).catch(() => {
+      const utterance = new SpeechSynthesisUtterance(words);
+      utterance.rate = rate;
+      utterance.lang = voice?.lang ?? lang;
+      if (voice) utterance.voice = voice;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    });
   };
   return (
     <Row
@@ -158,6 +165,64 @@ function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
       <button type="button" className="ghost" onClick={hear}>
         Hear it
       </button>
+    </Row>
+  );
+}
+
+// One player for the samples in Settings, so a second "Hear it" replaces the first
+let samplePlayer: WebAudioOut | null = null;
+async function sample(words: string, voice: string | null, lang: string, rate: number): Promise<void> {
+  const reply = await window.ava.speak(words, voice, lang, rate);
+  if (!reply.ok) throw new Error(reply.message);
+  samplePlayer ??= new WebAudioOut();
+  samplePlayer.play(await samplePlayer.decode(reply.audio), () => undefined);
+}
+
+/**
+ * The microphone and speaker for voice in the app (docs/desktop-voice.md): the Mac's default unless he picks one, and
+ * the default again whenever the one he picked is unplugged.
+ */
+function DevicesRows() {
+  const { inputs, outputs } = useAudioDevices();
+  return (
+    <>
+      <DeviceRow
+        kind="audioinput"
+        label="Microphone"
+        hint="What Talk and Hands-free listen with. Headphones with a mic keep Ava’s voice out of what you say."
+        devices={inputs}
+      />
+      <DeviceRow
+        kind="audiooutput"
+        label="Speaker"
+        hint="Where Ava’s voice plays. Hear it above plays here too."
+        devices={outputs}
+      />
+    </>
+  );
+}
+
+function DeviceRow(props: { kind: DeviceKind; label: string; hint: string; devices: AudioDevice[] }) {
+  const [chosen, setChosen] = useState(chosenDevice(props.kind) ?? '');
+  const gone = chosen !== '' && props.devices.length > 0 && !props.devices.some(device => device.id === chosen);
+  return (
+    <Row
+      label={props.label}
+      hint={gone ? 'The one you chose is not connected: the Mac’s default is used until it is.' : props.hint}>
+      <select
+        aria-label={props.label}
+        value={gone ? '' : chosen}
+        onChange={event => {
+          setChosen(event.target.value);
+          chooseDevice(props.kind, event.target.value || null);
+        }}>
+        <option value="">The Mac’s default</option>
+        {props.devices.map(device => (
+          <option key={device.id} value={device.id}>
+            {device.label}
+          </option>
+        ))}
+      </select>
     </Row>
   );
 }
