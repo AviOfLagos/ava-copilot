@@ -16,23 +16,41 @@ export function SourcesPanel({ active }: { active: boolean }) {
   const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const call = async (path: string, body: unknown) => {
-    setError(null);
-    setBusy(true);
+  // One call, its error shown; `quiet` keeps busy and the error for a run of several (adding files)
+  const send = async (path: string, body: unknown): Promise<string | null> => {
     try {
       await callView(path, body, knowledgeSourcesReplySchema);
-      return true;
+      return null;
     } catch (failure) {
-      setError((failure as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-      reload();
+      return (failure as Error).message;
     }
   };
+  const run = async (calls: [string, unknown][]) => {
+    setError(null);
+    setBusy(true);
+    const errors: string[] = [];
+    try {
+      for (const [path, body] of calls) {
+        const why = await send(path, body);
+        if (why && !errors.includes(why)) errors.push(why);
+      }
+    } finally {
+      setBusy(false);
+      if (errors.length) setError(errors.join(' '));
+      reload();
+    }
+    return errors.length === 0;
+  };
+  const call = (path: string, body: unknown) => run([[path, body]]);
   const choose = async (kind: 'file' | 'folder') => {
-    const paths = await window.ava.choosePaths(kind);
-    for (const target of paths) await call(DESKTOP_KNOWLEDGE_ROUTES.addSource, { kind, target });
+    let paths: string[];
+    try {
+      paths = await window.ava.choosePaths(kind);
+    } catch (failure) {
+      setError((failure as Error).message);
+      return;
+    }
+    if (paths.length) await run(paths.map(target => [DESKTOP_KNOWLEDGE_ROUTES.addSource, { kind, target }]));
   };
   const now = Date.now();
   return (

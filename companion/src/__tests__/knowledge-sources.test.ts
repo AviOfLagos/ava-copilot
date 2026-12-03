@@ -180,4 +180,38 @@ describe('KnowledgeSources', () => {
     expect(refusedPlace('/System/Library', '/Users/a', 'folder', ['/System'])).toContain('system');
     expect(refusedPlace('/Users/a/Documents/Ava', '/Users/a', 'folder', ['/System'])).toBeNull();
   });
+
+  it('follows a redirect, checking each hop, and gives up on a sign-in link', async () => {
+    const pages: Record<string, () => Response> = {
+      'http://example.com/a': () => new Response(null, { status: 301, headers: { location: '/b/' } }),
+      'http://example.com/b/': () => new Response('<p>Landed.</p>', { headers: { 'content-type': 'text/html' } }),
+      'https://example.com/c': () =>
+        new Response(null, { status: 302, headers: { location: 'https://me:pw@example.com/d' } }),
+    };
+    const { sources, data } = setup(
+      (async (url: string) => pages[String(url)]?.() ?? new Response('', { status: 404 })) as unknown as typeof fetch,
+    );
+    const a = await sources.add('link', 'http://example.com/a');
+    await sources.read(a.id);
+    expect(data.search('knowledge', 'landed')).toHaveLength(1);
+    const c = await sources.add('link', 'https://example.com/c');
+    await sources.read(c.id);
+    expect(sources.list().find(item => item.id === c.id)).toMatchObject({ state: 'failed' });
+  });
+
+  it('leaves nothing behind when a source is removed while it is being read', async () => {
+    let release!: () => void;
+    const held = new Promise<void>(ok => (release = ok));
+    const { sources, own } = setup((async () => {
+      await held;
+      return new Response('Late words.', { headers: { 'content-type': 'text/plain' } });
+    }) as unknown as typeof fetch);
+    const added = await sources.add('link', 'https://example.com/slow');
+    const reading = sources.read(added.id);
+    await new Promise(ok => setTimeout(ok, 20));
+    sources.remove(added.id);
+    release();
+    await reading;
+    expect(own()).toEqual([]);
+  });
 });

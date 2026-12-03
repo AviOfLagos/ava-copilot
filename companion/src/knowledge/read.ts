@@ -63,7 +63,7 @@ export async function readFileWords(path: string, run: ProcessRunner): Promise<F
 export function words(text: string): FileWords {
   const clean = text
     .replace(/\r\n?/g, '\n')
-    .replace(/\u0000/g, '')
+    .replaceAll('\u0000', '')
     .replace(/[ \t\f\v]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()

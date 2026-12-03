@@ -180,21 +180,29 @@ export class KnowledgeSources {
 
   private async readNow(id: string): Promise<void> {
     const row = this.row(id);
-    if (!row) return;
+    if (!row) return this.dropRemoved(id);
     this.setState(id, { state: 'reading' });
-    if (row.kind === 'link') return this.readLink(row);
-    if (row.kind === 'file') return this.readOneFile(row);
-    return this.readFolder(row);
+    try {
+      if (row.kind === 'link') await this.readLink(row);
+      else if (row.kind === 'file') await this.readOneFile(row);
+      else await this.readFolder(row);
+    } finally {
+      // Removed while it was being read: what the read wrote after the removal goes too
+      if (!this.row(id)) this.dropRemoved(id);
+    }
+  }
+
+  private dropRemoved(id: string): void {
+    this.unwatch(id);
+    this.deps.db.prepare('DELETE FROM knowledge_files WHERE source_id = ?').run(id);
+    this.deps.data.removeOwnKnowledge(`kf:${id}:`);
   }
 
   private async readLink(row: SourceRow): Promise<void> {
     let got: FileWords;
     let title = row.target;
     try {
-      const response = await this.deps.fetch(row.target, {
-        signal: AbortSignal.timeout(20_000),
-        headers: { Accept: 'text/html, text/plain;q=0.9, */*;q=0.5' },
-      });
+      const response = await this.fetchFollowing(row.target);
       if (!response.ok) {
         this.setState(row.id, { state: 'failed', detail: `The page answered ${response.status}.` });
         return;
@@ -216,6 +224,23 @@ export class KnowledgeSources {
     const items = itemsOf(`kf:${row.id}:page`, decodeEntities(title), got.text, { from: 'link', url: row.target }, at);
     this.deps.data.putOwnKnowledge(items);
     this.setState(row.id, { state: 'kept', detail: '', files: 1, items: items.length, readAt: at });
+  }
+
+  /** Fetches a page, following up to 5 redirects; each hop is checked as a pasted link and fetched public-only. */
+  private async fetchFollowing(start: string): Promise<Response> {
+    let url = start;
+    const signal = AbortSignal.timeout(20_000);
+    for (let hop = 0; ; hop++) {
+      const response = await this.deps.fetch(url, {
+        signal,
+        redirect: 'manual',
+        headers: { Accept: 'text/html, text/plain;q=0.9, */*;q=0.5' },
+      });
+      const location = response.headers.get('location');
+      if (response.status < 300 || response.status >= 400 || !location || hop >= 5) return response;
+      void response.body?.cancel().catch(() => undefined);
+      url = checkedLink(new URL(location, url).href);
+    }
   }
 
   private async readOneFile(row: SourceRow): Promise<void> {
@@ -244,6 +269,7 @@ export class KnowledgeSources {
       this.setState(row.id, { state: 'missing', detail: 'The folder is not there.', files: 0, items: 0 });
       return;
     }
+    if (!this.row(row.id)) return;
     this.watchFolder(row);
     const { files, cut } = await walk(row.target);
     const known = new Map(
@@ -255,6 +281,7 @@ export class KnowledgeSources {
     );
     const seen = new Set<string>();
     for (const path of files) {
+      if (!this.row(row.id)) return;
       seen.add(path);
       const fileInfo = await stat(path).catch(() => null);
       if (!fileInfo?.isFile()) continue;
@@ -376,7 +403,7 @@ export class KnowledgeSources {
   }
 
   private countItems(id: string): number {
-    return this.deps.data.list('knowledge').filter(item => item.id.startsWith(`kf:${id}:`)).length;
+    return this.deps.data.countOwnKnowledge(`kf:${id}:`);
   }
 
   private setState(

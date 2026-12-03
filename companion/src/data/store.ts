@@ -251,6 +251,19 @@ export class DataStore {
   }
 
   /** Removes Ava's own knowledge items whose ids start with `prefix`. Returns how many. */
+  /** How many of Ava's own knowledge items start with the prefix (a source's). */
+  countOwnKnowledge(prefix: string): number {
+    return Number(
+      (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`,
+          )
+          .get(prefix.length, prefix) as { n: number }
+      ).n,
+    );
+  }
+
   removeOwnKnowledge(prefix: string): number {
     return Number(
       this.db
