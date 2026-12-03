@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -56,12 +56,22 @@ const chatWithKemi = () => {
   return waExport(rows);
 };
 
-function setup(options: { writer?: TwinWriter; people?: HostPerson[]; now?: () => number } = {}) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'ava-twin-')));
-  made.push(home);
+function setup(
+  options: {
+    writer?: TwinWriter;
+    people?: HostPerson[];
+    now?: () => number;
+    home?: string;
+    before?: (dir: string) => void;
+  } = {},
+) {
+  const home = options.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'ava-twin-')));
+  if (!options.home) made.push(home);
   const dir = join(home, 'brain');
-  mkdirSync(dir);
-  mkdirSync(join(home, 'Downloads'));
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(home, 'Downloads'), { recursive: true });
+  options.before?.(dir);
+  const warned: string[] = [];
   const service = new TwinService({
     dir,
     home,
@@ -70,6 +80,7 @@ function setup(options: { writer?: TwinWriter; people?: HostPerson[]; now?: () =
     random: () => 0.25,
     writer: options.writer,
     people: options.people ? () => options.people! : undefined,
+    warn: message => warned.push(message),
   });
   open.push(service);
   const routes = twinRoutes({ service });
@@ -88,7 +99,7 @@ function setup(options: { writer?: TwinWriter; people?: HostPerson[]; now?: () =
     await call(DESKTOP_TWIN_ROUTES.settings, { enabled: true, addName: ME });
     return call;
   };
-  return { home, dir, service, routes, call, file, turnOn };
+  return { home, dir, service, routes, call, file, turnOn, warned };
 }
 
 describe('the twin in Ava Brain', () => {
@@ -287,6 +298,95 @@ describe('the twin in Ava Brain', () => {
     // What it remembers of a file is its size and time, never its name
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(join(dir, 'twin', 'downloads-seen.json'), 'utf8')).not.toContain('Kemi');
+  });
+
+  it('does not follow a link in Downloads, and looks again once he gives the name an export needed', async () => {
+    const { call, file, service, home, warned } = setup();
+    await call(DESKTOP_TWIN_ROUTES.settings, { enabled: true, autoImport: true });
+    // The click started a look at the (empty) folder: let it end, since one look at a time is all there is
+    await new Promise(done => setTimeout(done, 50));
+    const elsewhere = join(home, 'elsewhere.txt');
+    writeFileSync(elsewhere, chatWithKemi());
+    symlinkSync(elsewhere, join(home, 'Downloads', 'WhatsApp Chat with A Link.txt'));
+    expect(await service.scanDownloads()).toBe(0);
+    expect(service.twin.sources.list()).toEqual([]);
+
+    // A real file whose name does not say who the chat is with: it cannot tell which side is him yet, says so
+    // without a name in the line, and waits
+    file('_chat.txt', chatWithKemi());
+    expect(await service.scanDownloads()).toBe(0);
+    expect(warned.join(' ')).toMatch(/needs your name/);
+    expect(warned.join(' ')).not.toContain('Kemi');
+    await call(DESKTOP_TWIN_ROUTES.settings, { addName: ME });
+    for (let tries = 0; tries < 100 && service.twin.status().mine === 0; tries += 1) {
+      await new Promise(done => setTimeout(done, 20));
+    }
+    expect(service.twin.status().mine).toBe(36);
+  });
+
+  it('keeps Ava Brain up when its file cannot be opened: the Downloads watch says so and reads nothing', async () => {
+    const { service, warned } = setup({
+      before: dir => {
+        mkdirSync(join(dir, 'twin'));
+        writeFileSync(join(dir, 'twin', 'twin.db'), 'this is not a database, and never was one');
+      },
+    });
+    await expect(service.scanDownloads()).resolves.toBe(0);
+    expect(warned).toEqual(['The twin could not look in Downloads.']);
+  });
+
+  it('lets a read finish before "Delete everything", so nothing comes back after it', async () => {
+    const { turnOn, file, service, dir } = setup();
+    const call = await turnOn();
+    await call(DESKTOP_TWIN_ROUTES.settings, { autoImport: true });
+    await service.scanDownloads();
+    const adding = call(DESKTOP_TWIN_ROUTES.addSource, {
+      path: file(`WhatsApp Chat with ${KEMI}.txt`, chatWithKemi()),
+    });
+    const forgetting = call(DESKTOP_TWIN_ROUTES.forgetAll, { confirm: true });
+    await Promise.all([adding, forgetting]);
+    const overview = twinOverviewReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.overview));
+    expect(overview.settings.enabled).toBe(false);
+    expect(overview.counts).toMatchObject({ messages: 0, people: 0 });
+    expect(overview.sources).toEqual([]);
+    expect(existsSync(join(dir, 'twin', 'downloads-seen.json'))).toBe(false);
+  });
+
+  it('reads nothing once he turned it off, even an export that was already waiting its turn', async () => {
+    const { turnOn, file, service } = setup();
+    const call = await turnOn();
+    const path = file(`WhatsApp Chat with ${KEMI}.txt`, chatWithKemi());
+    const off = call(DESKTOP_TWIN_ROUTES.settings, { enabled: false });
+    const adding = call(DESKTOP_TWIN_ROUTES.addSource, { path });
+    await expect(adding).rejects.toThrow(/off/);
+    await off;
+    expect(service.twin.status()).toMatchObject({ enabled: false, messages: 0 });
+  });
+
+  it('keeps Ava’s People removed once he removed them, across a restart, until he switches them back on', async () => {
+    const people: HostPerson[] = [{ id: 'p-1', name: KEMI, contacts: ['kemi@example.com'] }];
+    const first = setup({ people });
+    const kinds = async (call: typeof first.call) => {
+      await call(DESKTOP_TWIN_ROUTES.people);
+      return twinOverviewReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.overview));
+    };
+    await first.turnOn();
+    const before = await kinds(first.call);
+    expect(before.settings.hostPeople).toBe(true);
+    const source = before.sources.find(each => each.kind === 'ava_people')!;
+    await first.call(DESKTOP_TWIN_ROUTES.removeSource, { id: source.id });
+    const after = await kinds(first.call);
+    expect(after.sources).toEqual([]);
+    expect(after.settings.hostPeople).toBe(false);
+    expect(after.counts.people).toBe(0);
+
+    first.service.stop();
+    const again = setup({ people, home: first.home });
+    expect((await kinds(again.call)).sources).toEqual([]);
+    await again.call(DESKTOP_TWIN_ROUTES.settings, { hostPeople: true });
+    expect((await kinds(again.call)).sources.map(each => each.kind)).toEqual(['ava_people']);
+    await again.call(DESKTOP_TWIN_ROUTES.settings, { hostPeople: false });
+    expect((await kinds(again.call)).sources).toEqual([]);
   });
 
   it('gives the extension nothing while off, and style, never his messages, to a cloud model he has not allowed', async () => {

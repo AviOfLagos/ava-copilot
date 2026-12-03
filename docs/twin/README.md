@@ -36,6 +36,10 @@ the scenes… from scratch up and connecting it to Ava." It becomes its own prod
 
 1. **Local by default.** Exports are read and kept on the Mac in `twin.db`. A cloud model sees a draft's context only
    when the user turned that on, per source, after reading a plain list of what leaves the Mac.
+   *What a model may see.* The host says whether its model runs on the Mac. Ava Brain takes an address on this Mac
+   (`localhost`) for a local model, unless the model's name says cloud (Ollama serves its `…-cloud` models from the
+   local address). A local proxy that forwards to a cloud model under another name cannot be told apart: whoever
+   sets one up has chosen where their prompts go.
 2. **Only the user's messages teach the style.** Other people's messages are stored as context (what was being
    answered) and for linking a handle they stated themselves. They never enter a style card, never become an example
    of how to write, and no profile of them is built.

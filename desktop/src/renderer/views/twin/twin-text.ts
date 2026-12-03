@@ -98,12 +98,26 @@ export function quizLine(stats: TwinQuizStats): string {
 
 /** Who would write a draft, in his words. */
 export function writerLine(writer: TwinOverview['writer'], cloudDrafts: boolean): string {
-  if (writer === 'local') return 'Drafts are written by your model on this Mac, from your own past replies.';
+  if (writer === 'local') {
+    return 'Drafts are written by the model in Settings, which is at an address on this Mac, from your own past replies.';
+  }
   if (writer === 'cloud' && cloudDrafts) {
-    return 'Your cloud model may help write drafts, only for chats from sources you opened to it below.';
+    return 'Your cloud model may help write drafts, only for chats from the sources you opened to it under “Teach it”.';
   }
   if (writer === 'cloud') return 'Drafts are picked from your own past replies. Your cloud model sees nothing.';
   return 'Drafts are picked from your own past replies. No model is used.';
+}
+
+/** What leaves this Mac for one draft a cloud model helps write: all of it, plainly. */
+export const CLOUD_SEES =
+  'For each draft it is sent: how you write, the name of the person, the last messages of that chat (theirs and yours), and a few of your past replies. Never your contacts or your other chats.';
+
+/** The line under the title: where what it learns is kept, and what may leave. */
+export function keptLine(writer: TwinOverview['writer'] | null, cloudDrafts: boolean): string {
+  if (writer === 'cloud' && cloudDrafts) {
+    return 'It never sends a message. What it learns is kept on this Mac; your cloud model is sent what a draft needs, for the sources you allowed.';
+  }
+  return 'It never sends a message, and what it learns stays on this Mac.';
 }
 
 /** Why there is no draft, when there is none. */

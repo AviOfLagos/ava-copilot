@@ -23,7 +23,7 @@ when the file is opened. A migration only adds; a breaking change copies into a 
 
 | Table | Holds | Notes |
 |---|---|---|
-| `people` | `name`, `name_by` and `grp_by` (`twin` or `user`), `grp` (`family`, `friend`, `work`, `customer`, `other`), `hints` (labels from their card: a company, "Family", "close friend"), `never` (never twin), `autopilot` (reserved, always 0 in phase 1), `ava_id` (the Ava person this is) | A group or a name the user set is never overwritten |
+| `people` | `name`, `name_by` and `grp_by` (`twin` or `user`), `grp` (`family`, `friend`, `work`, `customer`, `other`), `hints` (labels from their card: a company, "Family", "close friend"), `never` (never twin: 0, 1 said by the user, 2 covered by an open same-name question), `autopilot` (reserved, always 0 in phase 1), `ava_id` (the Ava person this is) | A group or a name the user set is never overwritten |
 | `links` | A pair of people the linker thinks are the same: `score`, `signals` (which rules fired), `state` (`open`, `same`, `different`) | `open` rows are the questions shown to the user |
 | `merges` | What a merge moved (`kept`, `dropped`, the handles moved, the signals) | the record an undo will read (the call is phase 2) |
 | `apart` | Two handles the user said are not the same person | checked before any link; survives rebuilds |
@@ -43,7 +43,7 @@ when the file is opened. A migration only adds; a breaking change copies into a 
 |---|---|---|
 | `drafts` | `person_id`, `incoming`, `candidates` (JSON: words, predictor, score), `model_version`, `generator` (`none`, `local`, `cloud`, or `host` when Ava's own model wrote it), `sensitive`, `at` | what was offered. A moment with no draft is kept too, so the user's own words for it can be learned |
 | `feedback` | `draft_id`, `person_id`, `kind` (`used`, `edited`, `rejected`, `not_me`), `final` (the words the user went with), `note`, `model_version`, `at` | append-only; the raw material for every later improvement |
-| `quiz_rounds` | `pair_id`, `person_id`, `incoming`, `real`, `draft`, `real_first`, `predictor`, `model_version`, `answer`, `correct`, times | one row per question; unanswered rows can be asked again |
+| `quiz_rounds` | `pair_id`, `person_id`, `incoming`, `real`, `draft`, `real_first`, `predictor`, `model_version`, `answer`, `correct`, times | one row per question; unanswered rows can be asked again, `answer = 'skipped'` ones are neither counted nor asked again |
 | `settings` | key and JSON value: `enabled`, `my_names`, `dial_code`, `auto_import`, `cloud_drafts`, … | |
 
 ## What "learned from the user only" means in the tables
@@ -74,6 +74,10 @@ when the file is opened. A migration only adds; a breaking change copies into a 
 - **One source:** its messages, its conversations left empty, handles no other source showed, people left with no
   handle, then pairs and cards are rebuilt. Feedback and quiz rows about a deleted person go too.
 - **Never twin:** the person's pairs, drafts, feedback and quiz rows are deleted and they are skipped from then on.
-  Their messages stay as an imported source until that source is deleted.
+  Their messages stay as an imported source until that source is deleted. `people.never` is 1 for them. A same-named
+  account on the same app that the user has not yet told apart may be the same person read another way, so it is
+  covered (`never` = 2): no draft and no learning meanwhile, and nothing of it deleted. The cover lifts when the
+  user answers "different", takes the "never" back, or allows drafts for that account; "same" joins the two, and
+  the joined person is never twin.
 - **One person:** their one-to-one chats and messages, their handles, what was learned from them, and the person.
 - **Everything:** every table is emptied and the file is vacuumed; the host may remove the file.

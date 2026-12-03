@@ -55,6 +55,8 @@ export const twinSettingsSchema = z.object({
   dialCode: z.string().nullable(),
   autoImport: z.boolean(),
   cloudDrafts: z.boolean(),
+  // The people Ava already has are one of its sources (until he removes them)
+  hostPeople: z.boolean(),
 });
 export type TwinSettingsView = z.infer<typeof twinSettingsSchema>;
 
@@ -106,6 +108,7 @@ export const twinSettingsRequestSchema = z.object({
   enabled: z.boolean().optional(),
   autoImport: z.boolean().optional(),
   cloudDrafts: z.boolean().optional(),
+  hostPeople: z.boolean().optional(),
   // His own name as an app shows it in exports, added to the ones known
   addName: z.string().trim().min(1).max(120).optional(),
   dialCode: z
@@ -261,6 +264,8 @@ export const twinQuizRoundSchema = z.object({
   first: z.string(),
   second: z.string(),
 });
+// `skip`: the round on the page that he would rather not judge; it is not counted and not shown again
+export const twinQuizNextRequestSchema = z.object({ skip: twinId.optional() });
 export const twinQuizNextReplySchema = z.object({
   ok: z.literal(true),
   // null: not enough of his own replies yet to ask

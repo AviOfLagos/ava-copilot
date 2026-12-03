@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { openTwin, TwinError } from '@twin';
-import type { ImportReport, SeenContact, SeenHandle, TextGenerator, Twin } from '@twin';
+import type { ImportReport, SeenContact, SeenHandle, Settings, TextGenerator, Twin } from '@twin';
 import { privateDir } from '../config';
 import { fail } from '../errors';
 import { refusedPlace } from '../knowledge/sources';
@@ -52,6 +52,11 @@ const DOWNLOADS_EVERY_MS = 5 * 60_000;
 const DOWNLOADS_FRESH_MS = 30 * 24 * 60 * 60_000;
 const SEEN_MAX = 500;
 
+/** Ava's People, as a source in the twin. */
+export const HOST_PEOPLE_KIND = 'ava_people';
+const OFF = 'The twin is off. Turn it on first.';
+const UNREAD = 'An export in Downloads could not be read by the twin.';
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^\+?[\d\s().-]{7,24}$/;
 
@@ -87,6 +92,11 @@ export class TwinService {
   private peopleMark = '';
   private timer: NodeJS.Timeout | null = null;
   private scanning = false;
+  private stopped = false;
+  // Reads and deletes take turns (see `alone`)
+  private queue: Promise<unknown> = Promise.resolve();
+  // Downloads exports that could not tell which side is him: read again once he gives his name
+  private readonly unnamed = new Set<string>();
 
   constructor(private readonly deps: TwinServiceDeps) {
     this.home = deps.home ?? homedir();
@@ -118,7 +128,24 @@ export class TwinService {
     const writer = this.deps.writer;
     const kind = writer?.kind() ?? 'none';
     if (!writer || kind === 'none') return null;
-    return { local: kind === 'local', write: (prompt, signal) => writer.write(prompt, signal) };
+    return {
+      local: kind === 'local',
+      write: (prompt, signal) => {
+        // The twin chose what to show by `kind`. A model changed in Settings since then gets none of it
+        if (writer.kind() !== kind) throw new Error('The model changed while the draft was being written.');
+        return writer.write(prompt, signal);
+      },
+    };
+  }
+
+  /**
+   * One at a time. Reading an export takes a while and only writes at its end, so "Delete everything" or "off"
+   * clicked meanwhile waits for it and then runs: nothing is written after a delete, or while off.
+   */
+  private alone<T>(run: () => Promise<T> | T): Promise<T> {
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 
   /** A file, a zip or a folder he chose, resolved and allowed: never the system, ~/Library, or anything hidden. */
@@ -143,8 +170,18 @@ export class TwinService {
    * Reads an export he chose. null: the twin could not tell which side of the chats is him, and the page asks his
    * name as that app shows it.
    */
-  async addSource(path: string, kind?: string): Promise<ImportReport | null> {
+  addSource(path: string, kind?: string): Promise<ImportReport | null> {
+    return this.alone(() => this.read(path, kind));
+  }
+
+  private async read(path: string, kind?: string, watched = false): Promise<ImportReport | null> {
     const real = await this.place(path);
+    // Asked again here: it may have been turned off while this waited its turn
+    const settings = this.twin.settings.get();
+    if (!settings.enabled || (watched && !settings.autoImport)) fail('invalid', OFF);
+    // Downloads: only a file that is one of the exports it knows is read at all
+    if (watched && !(await this.twin.sources.detect(real)))
+      return { imported: [], failed: [], linked: 0, questions: 0, version: null };
     try {
       const report = await this.twin.sources.add(real, { kind });
       // Every chat in it needed his name: the same question, not a list of failures
@@ -158,9 +195,56 @@ export class TwinService {
     }
   }
 
-  /** Ava's People, given to the twin as one source when they changed. Only while the twin is on. */
+  /** Removes one source. Removing Ava's People is a choice that stays: they are not read again by themselves. */
+  removeSource(id: number): void {
+    const twin = this.twin;
+    const source = twin.sources.list().find(each => each.id === id);
+    twin.sources.remove(id);
+    if (source?.kind === HOST_PEOPLE_KIND) {
+      twin.settings.set({ hostPeople: false });
+      this.peopleMark = '';
+    }
+  }
+
+  /**
+   * His settings. Turning the twin off waits for a read in flight; Ava's People switched off are removed from the
+   * twin, and switched on are read now; a name he gave is tried on the Downloads exports that needed one.
+   */
+  async setSettings(patch: Partial<Settings>): Promise<Settings> {
+    const before = this.twin.settings.get();
+    const after =
+      patch.enabled === false ? await this.alone(() => this.twin.settings.set(patch)) : this.twin.settings.set(patch);
+    if (before.hostPeople !== after.hostPeople) {
+      this.peopleMark = '';
+      if (after.hostPeople) this.syncPeople();
+      else
+        for (const source of this.twin.sources.list())
+          if (source.kind === HOST_PEOPLE_KIND) this.twin.sources.remove(source.id);
+    }
+    const named = after.myNames.length > before.myNames.length && this.unnamed.size > 0;
+    if (named) this.unsee(this.unnamed);
+    // Turning the watch on reads Downloads now, not in five minutes
+    if (after.enabled && after.autoImport && (named || !(before.enabled && before.autoImport))) {
+      void this.scanDownloads();
+    }
+    return after;
+  }
+
+  /** Everything the twin holds, and what Ava Brain kept beside it. An import in flight finishes first, then goes too. */
+  forgetEverything(): Promise<void> {
+    return this.alone(() => {
+      this.twin.forget.everything();
+      rmSync(this.seenFile(), { force: true });
+      this.unnamed.clear();
+      this.peopleMark = '';
+    });
+  }
+
+  /** Ava's People, given to the twin as one source when they changed. Only while the twin is on and he kept them. */
   syncPeople(): void {
-    if (!this.deps.people || !this.on()) return;
+    if (!this.deps.people) return;
+    const settings = this.twin.settings.get();
+    if (!settings.enabled || !settings.hostPeople) return;
     let people: HostPerson[];
     try {
       people = this.deps.people();
@@ -170,18 +254,19 @@ export class TwinService {
     const mark = `${people.length}:${people.map(person => `${person.id}\n${person.name}\n${person.contacts.join(',')}`).join('\n').length}`;
     if (mark === this.peopleMark) return;
     const cards = people.map(cardOf).filter((card): card is SeenContact => card !== null);
-    if (cards.length) this.twin.sources.addPeople({ kind: 'ava_people', label: 'Ava’s People' }, cards);
+    if (cards.length) this.twin.sources.addPeople({ kind: HOST_PEOPLE_KIND, label: 'Ava’s People' }, cards);
     this.peopleMark = mark;
   }
 
   /** The Downloads watch: only ever reads while he has both the twin and "watch Downloads" on. */
   start(): void {
-    if (this.timer) return;
+    if (this.timer || this.stopped) return;
     this.timer = setInterval(() => void this.scanDownloads(), DOWNLOADS_EVERY_MS);
     this.timer.unref?.();
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     this.opened?.close();
@@ -201,48 +286,76 @@ export class TwinService {
     }
   }
 
+  private unsee(marks: Set<string>): void {
+    try {
+      const left = this.seen().filter(mark => !marks.has(mark));
+      writeFileSync(this.seenFile(), JSON.stringify(left), { mode: 0o600 });
+    } catch {
+      // Not written: those files are simply not read again by themselves
+    }
+    marks.clear();
+  }
+
   /**
    * New exports in ~/Downloads, read once each. Returns how many were read. Only names the apps give their exports
-   * are looked at, and a file is remembered by its size and time, never by its name.
+   * are looked at, and a file is remembered by its size and time, never by its name. It never throws: this runs
+   * on a timer, where a database that cannot be opened must not take Ava Brain down with it.
    */
   async scanDownloads(): Promise<number> {
-    if (this.scanning) return 0;
-    // Before the twin was ever opened there is no setting to have turned on
-    if (!this.opened && this.deps.file === undefined && !existsSync(join(this.folder, 'twin.db'))) return 0;
-    const settings = this.twin.settings.get();
-    if (!settings.enabled || !settings.autoImport) return 0;
+    if (this.scanning || this.stopped) return 0;
     this.scanning = true;
-    let read = 0;
     try {
-      const folder = join(this.home, 'Downloads');
-      const names = await readdir(folder).catch(() => [] as string[]);
-      const seen = this.seen();
-      const known = new Set(seen);
-      const now = this.deps.now();
-      for (const name of names) {
-        if (name.startsWith('.') || !EXPORT_NAME.test(name)) continue;
-        const path = join(folder, name);
-        const info = await stat(path).catch(() => null);
-        if (!info?.isFile() || now - info.mtimeMs > DOWNLOADS_FRESH_MS) continue;
-        const mark = `${info.size}:${Math.round(info.mtimeMs)}`;
-        if (known.has(mark)) continue;
-        known.add(mark);
-        seen.push(mark);
-        try {
-          if (!(await this.twin.sources.detect(path))) continue;
-          const report = await this.addSource(path);
-          if (report?.imported.length) read += 1;
-          else this.deps.warn?.('An export in Downloads could not be read by the twin.');
-        } catch {
-          this.deps.warn?.('An export in Downloads could not be read by the twin.');
-        }
-      }
-      if (seen.length) {
-        privateDir(this.folder);
-        writeFileSync(this.seenFile(), JSON.stringify(seen.slice(-SEEN_MAX)), { mode: 0o600 });
-      }
+      return await this.scan();
+    } catch {
+      this.deps.warn?.('The twin could not look in Downloads.');
+      return 0;
     } finally {
       this.scanning = false;
+    }
+  }
+
+  private watching(): boolean {
+    if (this.stopped) return false;
+    const settings = this.twin.settings.get();
+    return settings.enabled && settings.autoImport;
+  }
+
+  private async scan(): Promise<number> {
+    // Before the twin was ever opened there is no setting to have turned on
+    if (!this.opened && this.deps.file === undefined && !existsSync(join(this.folder, 'twin.db'))) return 0;
+    if (!this.watching()) return 0;
+    let read = 0;
+    const folder = join(this.home, 'Downloads');
+    const names = await readdir(folder).catch(() => [] as string[]);
+    const seen = this.seen();
+    const known = new Set(seen);
+    const now = this.deps.now();
+    for (const name of names) {
+      if (name.startsWith('.') || !EXPORT_NAME.test(name)) continue;
+      const path = join(folder, name);
+      // The file itself, never where a link points: a link in Downloads could lead anywhere
+      const info = await lstat(path).catch(() => null);
+      if (!info?.isFile() || now - info.mtimeMs > DOWNLOADS_FRESH_MS) continue;
+      const mark = `${info.size}:${Math.round(info.mtimeMs)}`;
+      if (known.has(mark)) continue;
+      // Switched off, or everything deleted, while the last file was being read: nothing more is
+      if (!this.watching()) break;
+      known.add(mark);
+      seen.push(mark);
+      try {
+        const report = await this.alone(() => this.read(path, undefined, true));
+        if (report === null) {
+          this.unnamed.add(mark);
+          this.deps.warn?.('An export in Downloads needs your name as that app shows it: add it on the Twin page.');
+        } else if (report.imported.length) read += 1;
+        else if (report.failed.length) this.deps.warn?.(UNREAD);
+      } catch {
+        this.deps.warn?.(UNREAD);
+      }
+    }
+    if (seen.length && this.watching()) {
+      privateDir(this.folder);
+      writeFileSync(this.seenFile(), JSON.stringify(seen.slice(-SEEN_MAX)), { mode: 0o600 });
     }
     return read;
   }

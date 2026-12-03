@@ -255,6 +255,30 @@ describe('Assistant', () => {
     await expect(assistant.setModel({ ...MODEL, baseUrl: 'http://example.com/v1' }, 'sk-x')).rejects.toThrow(/https/);
   });
 
+  it('says where the model runs: an address on this Mac is local, unless the model is named a cloud one', async () => {
+    const assistant = new Assistant({
+      store: new AvaStore(':memory:'),
+      keys: memoryKeys(),
+      capabilities: new Capabilities(),
+      fetch,
+    });
+    expect(assistant.modelKind()).toBe('none');
+    await assistant.setModel(MODEL, null);
+    expect(assistant.modelKind()).toBe('none');
+    await assistant.setModel(MODEL, 'sk-test');
+    expect(assistant.modelKind()).toBe('cloud');
+    const ollama = { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1' };
+    await assistant.setModel({ ...ollama, model: 'llama3.2' }, null);
+    expect(assistant.modelKind()).toBe('local');
+    // Ollama serves these from the local address and runs them on its own servers
+    for (const model of ['gpt-oss:120b-cloud', 'glm-4.6:cloud', 'qwen3-coder:480b-Cloud']) {
+      await assistant.setModel({ ...ollama, model }, null);
+      expect(assistant.modelKind()).toBe('cloud');
+    }
+    await assistant.setModel({ ...ollama, model: 'cloudy-day:7b' }, null);
+    expect(assistant.modelKind()).toBe('local');
+  });
+
   it('never sends a kept key to another address', async () => {
     const store = new AvaStore(':memory:');
     const keys = memoryKeys();

@@ -362,8 +362,10 @@ export function QuizSection({ stats, changed }: { stats: TwinQuizStats; changed:
   const { busy, error, act } = useAct(changed);
 
   const next = async () => {
+    // A round left unpicked is skipped: it is not counted, and that reply is not asked about again
+    const skip = round && !result ? { skip: round.id } : {};
     setResult(null);
-    const reply = await act(() => callView(DESKTOP_TWIN_ROUTES.quizNext, {}, twinQuizNextReplySchema));
+    const reply = await act(() => callView(DESKTOP_TWIN_ROUTES.quizNext, skip, twinQuizNextReplySchema));
     if (!reply) return;
     setRound(reply.round);
     setNone(reply.round === null);

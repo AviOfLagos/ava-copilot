@@ -14,6 +14,7 @@ import {
   twinObserveRequestSchema,
   twinPeopleRequestSchema,
   twinQuizAnswerRequestSchema,
+  twinQuizNextRequestSchema,
   twinRecordRequestSchema,
   twinRemoveRuleRequestSchema,
   twinSetPersonRequestSchema,
@@ -187,21 +188,19 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
     desktop(DESKTOP_TWIN_ROUTES.overview, 'desktop.twin', async () => json(overview())),
     desktop(DESKTOP_TWIN_ROUTES.settings, 'desktop.twinSettings', async ({ body }) => {
       const { addName, ...patch } = parse(twinSettingsRequestSchema, body);
-      const twin = service.twin;
-      const before = twin.settings.get();
+      const before = service.twin.settings.get();
       const myNames =
         addName && !before.myNames.some(name => name.toLowerCase() === addName.toLowerCase())
           ? [...before.myNames, addName].slice(-20)
           : before.myNames;
-      const after = twin.settings.set({
+      await service.setSettings({
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
         ...(patch.autoImport !== undefined ? { autoImport: patch.autoImport } : {}),
         ...(patch.cloudDrafts !== undefined ? { cloudDrafts: patch.cloudDrafts } : {}),
+        ...(patch.hostPeople !== undefined ? { hostPeople: patch.hostPeople } : {}),
         ...(patch.dialCode !== undefined ? { dialCode: patch.dialCode } : {}),
         myNames,
       });
-      // Turning the watch on reads Downloads now, not in five minutes
-      if (after.enabled && after.autoImport && !(before.enabled && before.autoImport)) void service.scanDownloads();
       return json(overview());
     }),
     desktop(DESKTOP_TWIN_ROUTES.addSource, 'desktop.twinAddSource', async ({ body }) => {
@@ -227,7 +226,7 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
       return json(reply);
     }),
     desktop(DESKTOP_TWIN_ROUTES.removeSource, 'desktop.twinRemoveSource', async ({ body }) => {
-      service.twin.sources.remove(parse(twinSourceRequestSchema, body).id);
+      service.removeSource(parse(twinSourceRequestSchema, body).id);
       return json({ ok: true });
     }),
     desktop(DESKTOP_TWIN_ROUTES.cloudSource, 'desktop.twinCloudSource', async ({ body }) => {
@@ -315,9 +314,11 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
       return json({ ok: true, learned: result.learned });
     }),
 
-    desktop(DESKTOP_TWIN_ROUTES.quizNext, 'desktop.twinQuizNext', async () => {
+    desktop(DESKTOP_TWIN_ROUTES.quizNext, 'desktop.twinQuizNext', async ({ body }) => {
+      const { skip } = parse(twinQuizNextRequestSchema, body);
       needOn();
       const twin = service.twin;
+      if (skip !== undefined) twin.quiz.skip(skip);
       const round = await twin.quiz.next();
       return json({ ok: true, round, stats: quizView(twin.quiz.stats()) });
     }),
@@ -330,7 +331,7 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
 
     desktop(DESKTOP_TWIN_ROUTES.forgetAll, 'desktop.twinForgetAll', async ({ body }) => {
       parse(twinForgetAllRequestSchema, body);
-      service.twin.forget.everything();
+      await service.forgetEverything();
       return json({ ok: true });
     }),
 

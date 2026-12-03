@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLOUD_SEES,
   addedLine,
   ago,
   basisLine,
   candidateLine,
+  keptLine,
   learnedLine,
   noDraftLine,
   personLine,
@@ -19,7 +21,14 @@ import {
 
 /** The Twin page's words. Every name here is made up. */
 
-const settings = { enabled: true, autoImport: false, cloudDrafts: false, myNames: [], dialCode: '' };
+const settings = {
+  enabled: true,
+  autoImport: false,
+  cloudDrafts: false,
+  hostPeople: true,
+  myNames: [],
+  dialCode: '',
+};
 const counts = { sources: 1, people: 3, conversations: 3, messages: 40, mine: 21, pairs: 12, questions: 0 };
 const person = (over: Record<string, unknown> = {}) => ({
   id: 1,
@@ -96,8 +105,17 @@ describe('the Twin page’s words', () => {
   it('says who writes a draft and what a cloud model would see', () => {
     expect(writerLine('none', false)).toContain('No model is used');
     expect(writerLine('cloud', false)).toContain('Your cloud model sees nothing');
-    expect(writerLine('cloud', true)).toContain('only for chats from sources you opened to it');
-    expect(writerLine('local', true)).toContain('on this Mac');
+    expect(writerLine('cloud', true)).toContain('only for chats from the sources you opened to it under “Teach it”');
+    expect(writerLine('local', true)).toContain('at an address on this Mac');
+    // Everything that leaves, named: the person's name and the chat's last messages too
+    expect(CLOUD_SEES).toContain('the name of the person');
+    expect(CLOUD_SEES).toContain('the last messages of that chat (theirs and yours)');
+    // "Stays on this Mac" is only said while it is true
+    expect(keptLine('cloud', false)).toContain('stays on this Mac');
+    expect(keptLine('local', true)).toContain('stays on this Mac');
+    expect(keptLine(null, false)).toContain('stays on this Mac');
+    expect(keptLine('cloud', true)).not.toContain('stays on this Mac');
+    expect(keptLine('cloud', true)).toContain('your cloud model is sent what a draft needs');
     expect(candidateLine({ predictor: 'retrieval' }, 'cloud')).toBe('What you said before, in a moment like this');
     expect(candidateLine({ predictor: 'styled' }, 'cloud')).toContain('cloud model');
     expect(candidateLine({ predictor: 'styled' }, 'local')).toContain('on this Mac');

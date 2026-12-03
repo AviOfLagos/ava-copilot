@@ -228,7 +228,7 @@ describe('two people are never taken for one', () => {
     expect(twin.status().pairs).toBe(0);
   });
 
-  it('covers a same-named account not yet told apart when "never write as me" is set later', async () => {
+  const twoKemis = async () => {
     const rows: [string, string][] = [];
     for (let round = 0; round < 4; round += 1) rows.push(['Kemi Ade', 'are you in?'], [ME, 'yes o']);
     igThread('kemiade_303', 'Kemi Ade', rows);
@@ -241,15 +241,64 @@ describe('two people are never taken for one', () => {
         { mine: true, text: 'the amber gate is open' },
       ],
     });
-    const [first, second] = people().sort((a, b) => a.id - b.id);
+    return people().sort((a, b) => a.id - b.id);
+  };
+  const draftsKept = () => twin.learn.stats().reduce((sum, each) => sum + each.drafts, 0);
+
+  it('covers a same-named account not yet told apart when "never write as me" is set later, deleting nothing of it', async () => {
+    const [first, second] = await twoKemis();
+    // What the user corrected for the second account is theirs, whoever the first turns out to be
+    twin.learn.record(
+      { person: second.id, incoming: 'are you in?', offered: 'yes' },
+      { kind: 'edited', final: 'on my way' },
+    );
+    const kept = draftsKept();
+    expect(kept).toBeGreaterThan(0);
+    const messages = twin.status().messages;
+
     twin.people.setNever(first.id, true);
     expect(twin.people.get(second.id).never).toBe(true);
-    expect(twin.status().pairs).toBe(0);
-    // Once the user says they are two people, each has its own setting
+    expect(await twin.predict.reply({ person: second.id, incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+    // Covered, not forgotten
+    expect(draftsKept()).toBe(kept);
+    expect(twin.status().messages).toBe(messages);
+
+    // Once the user says they are two people, the cover lifts by itself and the first keeps their setting
     twin.people.answer(twin.people.questions()[0].id, 'different');
+    expect(twin.people.get(first.id).never).toBe(true);
+    expect(twin.people.get(second.id).never).toBe(false);
+    const draft = await twin.predict.reply({ person: second.id, incoming: 'are you in?' });
+    expect(draft.reason).not.toBe('never_twin');
+    expect(draft.candidates.map(candidate => candidate.text)).toContain('on my way');
+  });
+
+  it('lifts the cover when "never write as me" is taken back, or drafts are allowed for that account', async () => {
+    const [first, second] = await twoKemis();
+    twin.people.setNever(first.id, true);
+    expect(twin.people.get(second.id).never).toBe(true);
+    twin.people.setNever(first.id, false);
+    expect(people().map(person => person.never)).toEqual([false, false]);
+
+    twin.people.setNever(first.id, true);
     twin.people.setNever(second.id, false);
     expect(twin.people.get(first.id).never).toBe(true);
     expect(twin.people.get(second.id).never).toBe(false);
+  });
+
+  it('makes the joined person "never write as me" when the user says the covered account is the same', async () => {
+    const [first] = await twoKemis();
+    twin.people.setNever(first.id, true);
+    const joined = twin.people.answer(twin.people.questions()[0].id, 'same').person!;
+    expect(joined.never).toBe(true);
+    expect(people()).toHaveLength(1);
+    expect(await twin.predict.reply({ person: joined.id, incoming: 'are you in?' })).toMatchObject({
+      candidates: [],
+      reason: 'never_twin',
+    });
+    expect(twin.status().pairs).toBe(0);
   });
 
   it('asks before joining someone to an account that is on another person’s card', async () => {

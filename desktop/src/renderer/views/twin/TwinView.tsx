@@ -8,7 +8,7 @@ import '../knowledge/knowledge.css';
 import './twin.css';
 import { PeopleSection, TeachSection } from './TwinTeach';
 import { QuizSection, TrySection, VoiceSection } from './TwinVoice';
-import { learnedLine, writerLine } from './twin-text';
+import { CLOUD_SEES, keptLine, learnedLine, writerLine } from './twin-text';
 import { Armed, Oops, useAct } from './twin-ui';
 
 /**
@@ -41,8 +41,11 @@ export function TwinView({ active }: ViewProps) {
       <header className="work-head">
         <h1>Twin</h1>
         <p className="muted">
-          Learns how you write to each person, from your own chats, and drafts replies in your words. It never sends
-          anything, and what it learns stays on this Mac.
+          Learns how you write to each person, from your own chats, and drafts replies in your words.{' '}
+          {keptLine(
+            loaded.state === 'ok' ? loaded.data.writer : null,
+            loaded.state === 'ok' && loaded.data.settings.cloudDrafts,
+          )}
         </p>
       </header>
       <Oops>{error}</Oops>
@@ -70,7 +73,8 @@ export function TwinView({ active }: ViewProps) {
               </>
             ) : (
               <div className="empty-line">
-                Turn it on, then add an export of your WhatsApp or Instagram chats. Nothing is read until you add it.
+                Turn it on, then add an export of your WhatsApp or Instagram chats. No chat is read until you add it. It
+                starts with the names and numbers Ava already has under People, which you can switch off.
               </div>
             )}
           </>
@@ -106,10 +110,20 @@ function PrivacySection({
         />
       </Row>
       <Row
+        label="Use the people Ava already knows"
+        hint="Names, numbers and email addresses from Ava’s People, so the twin knows who is who. Off removes them from the twin.">
+        <Toggle
+          label="Use the people Ava already knows"
+          checked={settings.hostPeople}
+          disabled={busy}
+          onChange={hostPeople => set({ hostPeople })}
+        />
+      </Row>
+      <Row
         label="Let your cloud model help write drafts"
         hint={
           writer === 'cloud'
-            ? `${writerLine(writer, settings.cloudDrafts)} It is shown how you write, the message being answered, and a few of your own past replies. Never your contacts or other chats.`
+            ? `${writerLine(writer, settings.cloudDrafts)} ${CLOUD_SEES}`
             : writerLine(writer, settings.cloudDrafts)
         }>
         <Toggle

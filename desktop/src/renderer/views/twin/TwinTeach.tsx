@@ -217,47 +217,62 @@ export function PeopleSection({
     reload();
     changed();
   });
+  // The questions and the search box stay while a search reloads the list under them: remembered from the last
+  // answer, so the box keeps its focus as he types and a question does not blink
+  const [known, setKnown] = useState(false);
+  const [questions, setQuestions] = useState<TwinQuestionView[]>([]);
+  const latest = loaded.state === 'ok' ? loaded.data : null;
+  useEffect(() => {
+    if (!latest) return;
+    setQuestions(latest.questions);
+    if (!query) setKnown(latest.total > 0);
+  }, [latest, query]);
 
   return (
     <section className="ks" aria-label="People">
       <h2>People it knows</h2>
       <Oops>{error}</Oops>
+      {questions.slice(0, 3).map(question => (
+        <QuestionCard key={question.id} question={question} busy={busy} act={act} />
+      ))}
+      {questions.length > 3 ? <p className="muted">{questions.length - 3} more questions after these.</p> : null}
+      {/* Outside what reloads with each search, so the box keeps its focus while he types */}
+      {known || typed ? (
+        <input
+          type="search"
+          className="work-search"
+          placeholder="Find a person"
+          aria-label="Find a person"
+          value={typed}
+          onChange={event => setTyped(event.target.value)}
+        />
+      ) : null}
       <Status loaded={loaded}>
-        {data => (
-          <>
-            {data.questions.slice(0, 3).map(question => (
-              <QuestionCard key={question.id} question={question} busy={busy} act={act} />
-            ))}
-            {data.questions.length > 3 ? (
-              <p className="muted">{data.questions.length - 3} more questions after these.</p>
-            ) : null}
-            {data.total === 0 && !query ? (
-              <p className="muted">No one yet. People appear here as you add exports.</p>
-            ) : (
-              <>
-                <input
-                  type="search"
-                  className="work-search"
-                  placeholder="Find a person"
-                  aria-label="Find a person"
-                  value={typed}
-                  onChange={event => setTyped(event.target.value)}
-                />
-                {data.people.length === 0 ? <p className="muted">No one called “{query}”.</p> : null}
-                <ul className="work-list" aria-label="People">
-                  {(all || query ? data.people : data.people.slice(0, SHOWN)).map(person => (
-                    <PersonRow key={person.id} person={person} busy={busy} act={act} showStyle={showStyle} />
-                  ))}
-                </ul>
-                {!all && !query && data.people.length > SHOWN ? (
-                  <button type="button" className="ghost twin-more" onClick={() => setAll(true)}>
-                    Show all {data.total.toLocaleString('en')}
-                  </button>
-                ) : null}
-              </>
-            )}
-          </>
-        )}
+        {data =>
+          data.total === 0 && !query ? (
+            <p className="muted">No one yet. People appear here as you add exports.</p>
+          ) : (
+            <>
+              {data.people.length === 0 ? <p className="muted">No one called “{query}”.</p> : null}
+              <ul className="work-list" aria-label="People">
+                {(all || query ? data.people : data.people.slice(0, SHOWN)).map(person => (
+                  <PersonRow key={person.id} person={person} busy={busy} act={act} showStyle={showStyle} />
+                ))}
+              </ul>
+              {!all && !query && data.people.length > SHOWN ? (
+                <button type="button" className="ghost twin-more" onClick={() => setAll(true)}>
+                  Show more
+                </button>
+              ) : null}
+              {(all || query) && data.total > data.people.length ? (
+                <p className="muted">
+                  Showing {data.people.length.toLocaleString('en')} of {data.total.toLocaleString('en')}. Search to find
+                  the rest.
+                </p>
+              ) : null}
+            </>
+          )
+        }
       </Status>
     </section>
   );

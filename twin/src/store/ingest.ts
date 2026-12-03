@@ -1,7 +1,7 @@
 import { fold, nameTokens, shortHash } from '../text';
 import type { SeenContact, SeenConversation, SeenMessage, Settings } from '../types';
 import type { Db } from './db';
-import { Records, normalizeHandle, parseHints } from './records';
+import { NEVER_COVERED, NEVER_SAID, Records, normalizeHandle, parseHints } from './records';
 
 /**
  * What an importer or a live read saw, written into the store for one source. Seeing the same thing again adds
@@ -157,7 +157,7 @@ export class Ingest {
       const normal = normalizeHandle(seen.with, this.settings.dialCode);
       if (normal?.kind === 'name' && !row?.handle_id) {
         const taken = this.db.get<{ n: number; never: number | null }>(
-          `SELECT COUNT(*) AS n, MAX(p.never) AS never
+          `SELECT COUNT(*) AS n, MAX(p.never = ${NEVER_SAID}) AS never
              FROM conversations c JOIN handles h ON h.id = c.handle_id JOIN people p ON p.id = h.person_id
             WHERE c.platform = ? AND c.is_group = 0 AND c.key != ? AND h.platform = ? AND h.kind = 'name' AND h.value = ?`,
           platform,
@@ -166,12 +166,12 @@ export class Ingest {
           normal.value,
         )!;
         if (taken.n) {
-          // "Never write as me" said of someone with this name here holds for this chat too, until the user says
+          // "Never write as me" said of someone with this name here covers this chat too, until the user says
           // they are two people: it may well be the same person, read another way
           personId = this.db.run(
             'INSERT INTO people (name, never, created_at) VALUES (?, ?, ?)',
             normal.display,
-            taken.never ? 1 : 0,
+            taken.never ? NEVER_COVERED : 0,
             this.db.now(),
           ).id;
         }
