@@ -52,12 +52,21 @@ function Notes() {
             'On Meet, Zoom and Teams, from the call’s captions. Alt+Shift+M adds its audio.',
           )}
           {toggle(value, 'includeMic', 'Include my microphone', 'Mix your own voice into the recording.')}
-          {toggle(
-            value,
-            'liveCaptions',
-            'Live captions',
-            'Instant captions from Gemini Live while recording, about $0.30 an hour. Needs a Gemini key. The full transcript is made either way.',
-          )}
+          <Row
+            label="Live captions"
+            hint={
+              bool(value, 'liveCaptions')
+                ? 'Instant captions from Gemini Live while recording, about $0.30 an hour. The full transcript is made either way.'
+                : 'Off. They send audio to Gemini and cost about $0.30 an hour, so they are turned on in Ava Copilot’s Settings in Chrome.'
+            }>
+            <Toggle
+              label="Live captions"
+              checked={bool(value, 'liveCaptions')}
+              // Turning them on sends audio out and spends: that is his click in Chrome
+              disabled={!bool(value, 'liveCaptions')}
+              onChange={() => void save({ liveCaptions: false })}
+            />
+          </Row>
           <Row
             label="Refresh the summary every (minutes)"
             hint="How often the “So far” summary updates while recording.">

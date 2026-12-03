@@ -67,7 +67,10 @@ export class SettingsSync {
   /** One sync, when something changed here or the pull is due; one at a time. */
   tick(): Promise<void> {
     if (this.running) return this.running;
-    if (!this.dirty.size && this.deps.now() - this.lastAt < SETTINGS_PULL_MS) return Promise.resolve();
+    const now = this.deps.now();
+    // Records held back from an older Ava Brain do not count as a change to send
+    const waiting = [...this.dirty.keys()].some(name => !(now < this.laterHeldUntil && LATER.has(name)));
+    if (!waiting && now - this.lastAt < SETTINGS_PULL_MS) return Promise.resolve();
     this.running = this.once().finally(() => {
       this.running = null;
     });
@@ -105,7 +108,11 @@ export class SettingsSync {
         reply = await this.deps.sync({ records: send, since: state.cursor });
       } catch (error) {
         const later = send.filter(record => LATER.has(record.name));
-        if (!later.length || (error as { kind?: unknown }).kind !== 'invalid') throw error;
+        // Ava Brain's own refusal (400), not this side failing to read its answer
+        const refused =
+          (error as { kind?: unknown; status?: unknown }).kind === 'invalid' &&
+          (error as { status?: unknown }).status === 400;
+        if (!later.length || !refused) throw error;
         // An Ava Brain from before these records refuses the whole sync: the others go alone, these wait
         this.deps.warn?.('Ava Brain is older than some shared settings; they wait until Ava is updated');
         this.laterHeldUntil = now + SETTINGS_LATER_RETRY_MS;

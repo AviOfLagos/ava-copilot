@@ -195,7 +195,7 @@ describe('an older Ava Brain', () => {
       write: async () => undefined,
       sync: async request => {
         if (old && request.records.some(record => SETTINGS_RECORDS_ADDED_LATER.includes(record.name)))
-          throw Object.assign(new Error('The request is not valid.'), { kind: 'invalid' });
+          throw Object.assign(new Error('The request is not valid.'), { kind: 'invalid', status: 400 });
         return brain.sync(request);
       },
       getState: async () => DEFAULT_SETTINGS_SYNC_STATE,
@@ -205,9 +205,14 @@ describe('an older Ava Brain', () => {
     await inner.tick();
     const known = SETTINGS_RECORDS.filter(name => !SETTINGS_RECORDS_ADDED_LATER.includes(name));
     expect(brain.requests.at(-1)?.records.map(record => record.name)).toEqual(known);
-    // Not asked again on every tick
+    // Not asked again on every tick, and the held records do not make it sync more often than the pull
+    const before = brain.requests.length;
+    now += 2000;
+    await inner.tick();
+    expect(brain.requests).toHaveLength(before);
     now += SETTINGS_PULL_MS;
     await inner.tick();
+    expect(brain.requests).toHaveLength(before + 1);
     expect(brain.requests.at(-1)?.records).toEqual([]);
     // He updated Ava: after the wait they go
     old = false;

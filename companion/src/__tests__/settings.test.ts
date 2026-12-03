@@ -103,6 +103,23 @@ describe('SettingsStore guards', () => {
     expect(settings.change('general-settings', { dailyCostCapUsd: 12 }, 1, 3).value.dailyCostCapUsd).toBe(12);
   });
 
+  it('the window changes only the fields of the newer records it shows, with values of the right kind', () => {
+    const settings = store();
+    settings.offer({ name: 'meeting-settings', value: { liveCaptions: true, autoNotes: true }, updatedAt: 1 }, NOW);
+    settings.offer({ name: 'inbox-settings', value: { speakUp: true, quietHoursStart: null }, updatedAt: 1 }, NOW);
+    settings.offer({ name: 'whatsapp-remote-settings', value: { quietStart: '22:00' }, updatedAt: 1 }, NOW);
+    // Reading his tabs, the wake word and turning live captions on stay in Chrome
+    expect(() => settings.change('inbox-settings', { watchGmail: true }, 1, 2)).toThrow(/Chrome/);
+    expect(() => settings.change('meeting-settings', { wakeWord: true }, 1, 2)).toThrow(/Chrome/);
+    expect(settings.change('meeting-settings', { liveCaptions: false }, 1, 2).value.liveCaptions).toBe(false);
+    expect(() => settings.change('meeting-settings', { liveCaptions: true }, 2, 3)).toThrow(/Chrome/);
+    expect(() => settings.change('meeting-settings', { summaryEverySeconds: 'x' }, 2, 3)).toThrow(/whole number/);
+    expect(() => settings.change('whatsapp-remote-settings', { quietStart: 5 }, 1, 2)).toThrow(/time/);
+    expect(() => settings.change('whatsapp-remote-settings', { notify: { spam: true } }, 1, 2)).toThrow(/each kind/);
+    expect(settings.change('inbox-settings', { quietHoursStart: '23:30' }, 1, 2).value.quietHoursStart).toBe('23:30');
+    expect(settings.change('inbox-settings', { quietHoursStart: null }, 2, 3).value.quietHoursStart).toBeNull();
+  });
+
   it('refuses a change that makes the record too large', () => {
     const settings = store();
     settings.offer({ name: 'about-you', value: { facts: [] }, updatedAt: 1 }, NOW);
