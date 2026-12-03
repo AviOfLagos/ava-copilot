@@ -4090,3 +4090,92 @@ export const desktopSkillsChangeRequestSchema = z.object({
   // His second click on an edit: what he saves becomes guidance Ava follows
   confirmed: z.boolean().default(false),
 });
+
+// ── Tasks Ava does (docs/desktop-tasks-browser.md, part 2) ─────────────────────────────────────────────────────────
+// A job is work Ava does on her own, now, at a time, or again and again: one unattended turn of her loop per run, in
+// Ava Brain. A job made by a turn that read outside content is only proposed: it waits for his Start click.
+export const JOB_STATUSES = ['proposed', 'queued', 'running', 'done', 'failed', 'stopped'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+export const JOB_ORIGINS = ['app', 'chat', 'whatsapp'] as const;
+export const jobTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const jobScheduleSchema = z.discriminatedUnion('kind', [
+  // Once, at this time (ms)
+  z.object({ kind: z.literal('once'), at: z.number().int() }),
+  z.object({ kind: z.literal('daily'), time: jobTimeSchema }),
+  z.object({ kind: z.literal('weekdays'), time: jobTimeSchema }),
+  // 0 is Sunday
+  z.object({ kind: z.literal('weekly'), day: z.number().int().min(0).max(6), time: jobTimeSchema }),
+]);
+export type JobSchedule = z.infer<typeof jobScheduleSchema>;
+export const JOB_TITLE_MAX = 200;
+export const JOB_INSTRUCTIONS_MAX = 4000;
+export const JOB_RESULT_MAX = 8000;
+export const jobRunSchema = z.object({
+  id: z.number().int(),
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  status: z.enum(['running', 'done', 'failed', 'stopped', 'interrupted']),
+  result: z.string().max(JOB_RESULT_MAX).nullable(),
+  error: z.string().max(1000).nullable(),
+  // What it did, in plain words, one line each
+  log: z.array(z.string().max(300)).max(60),
+});
+export type JobRun = z.infer<typeof jobRunSchema>;
+export const jobSchema = z.object({
+  id: z.string().regex(/^job_[A-Za-z0-9_-]{8,40}$/),
+  title: z.string().max(JOB_TITLE_MAX),
+  instructions: z.string().max(JOB_INSTRUCTIONS_MAX),
+  origin: z.enum(JOB_ORIGINS),
+  status: z.enum(JOB_STATUSES),
+  schedule: jobScheduleSchema.nullable(),
+  // His pause of a repeating job: it does not run until he resumes it
+  paused: z.boolean(),
+  // When it runs next (null: not planned)
+  nextAt: z.number().nullable(),
+  // Tries of the current run that failed
+  attempts: z.number().int(),
+  // Why it is not running yet, or why it failed, in plain words
+  note: z.string().max(500).nullable(),
+  // The newest result
+  result: z.string().max(JOB_RESULT_MAX).nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  // Where its browser tasks are said: the live card reads this conversation
+  conversation: z.string().max(100),
+  // How the newest run stands: notifications and the badge read this, since a repeating job goes back to queued
+  lastRun: z.object({ id: z.number().int(), status: jobRunSchema.shape.status }).nullable().default(null),
+});
+export type Job = z.infer<typeof jobSchema>;
+
+export const DESKTOP_JOB_ROUTES = {
+  list: '/desktop/v1/jobs/list',
+  get: '/desktop/v1/jobs/get',
+  create: '/desktop/v1/jobs/create',
+  command: '/desktop/v1/jobs/command',
+} as const;
+export const desktopJobsReplySchema = z.object({
+  ok: z.literal(true),
+  jobs: z.array(jobSchema).max(500),
+  // Whether Ava has a model to work with: without one, nothing runs
+  ready: z.boolean(),
+});
+export type DesktopJobsReply = z.infer<typeof desktopJobsReplySchema>;
+export const desktopJobGetRequestSchema = z.object({ id: jobSchema.shape.id });
+export const desktopJobReplySchema = z.object({
+  ok: z.literal(true),
+  job: jobSchema,
+  runs: z.array(jobRunSchema).max(50),
+});
+export type DesktopJobReply = z.infer<typeof desktopJobReplySchema>;
+export const desktopJobCreateRequestSchema = z.object({
+  requestId: requestIdSchema,
+  title: z.string().trim().min(2).max(JOB_TITLE_MAX),
+  instructions: z.string().trim().max(JOB_INSTRUCTIONS_MAX).default(''),
+  // Null: now
+  schedule: jobScheduleSchema.nullable(),
+});
+export const JOB_COMMANDS = ['start', 'run', 'stop', 'retry', 'pause', 'resume', 'delete'] as const;
+export const desktopJobCommandRequestSchema = z.object({
+  id: jobSchema.shape.id,
+  command: z.enum(JOB_COMMANDS),
+});
