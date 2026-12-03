@@ -58,6 +58,7 @@ function Step({ step, running }: { step: ChatToolStep; running?: boolean }) {
 
 export function ToolSteps({ steps }: { steps: ChatToolStep[] }) {
   if (!steps.length) return null;
+  if (steps.length === 1) return <Step step={steps[0]} />;
   const failed = steps.filter(step => !step.ok).length;
   return (
     <details className="tool-steps">

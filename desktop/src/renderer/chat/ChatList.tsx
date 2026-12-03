@@ -129,9 +129,6 @@ export function ChatList({
   return (
     <nav className="chat-list" aria-label="Chats">
       <div className="chat-list-top">
-        <button type="button" className="primary small" onClick={chats.startNew} title="New chat (⌘N)">
-          New chat
-        </button>
         <input
           ref={searchRef}
           type="search"

@@ -55,6 +55,9 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 
 ## Not in scope (said plainly)
 
+- A chat answered by the browser (only when Ava Brain has no model of its own) is not kept in the chats list, and
+  takes no attachments; it shows in the window as before.
+
 - Claude Code's file-edit diffs and shell tools: Ava has no file-writing or shell tool, so "accept edits" means her own
   notes, tasks and memory.
 - Branching a chat into two (Claude Code's fork): edit-and-resend replaces the turns after the edited message instead.
