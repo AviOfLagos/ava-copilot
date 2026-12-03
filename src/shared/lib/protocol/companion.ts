@@ -4110,6 +4110,8 @@ export const jobSchema = z.object({
   updatedAt: z.number(),
   // Where its browser tasks are said: the live card reads this conversation
   conversation: z.string().max(100),
+  // How the newest run stands: notifications and the badge read this, since a repeating job goes back to queued
+  lastRun: z.object({ id: z.number().int(), status: jobRunSchema.shape.status }).nullable().default(null),
 });
 export type Job = z.infer<typeof jobSchema>;
 

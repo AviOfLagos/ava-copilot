@@ -29,7 +29,15 @@ interface JobRow {
   result: string | null;
   created_at: number;
   updated_at: number;
+  last_run_id: number | null;
+  last_run_status: string | null;
 }
+
+// Each job with its newest run's id and status
+const SELECT_JOBS = `SELECT j.*,
+  (SELECT r.id FROM ava_job_runs r WHERE r.job_id = j.id ORDER BY r.id DESC LIMIT 1) AS last_run_id,
+  (SELECT r.status FROM ava_job_runs r WHERE r.job_id = j.id ORDER BY r.id DESC LIMIT 1) AS last_run_status
+  FROM ava_jobs j`;
 
 interface RunRow {
   id: number;
@@ -105,6 +113,10 @@ export class JobStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       conversation: conversationOf(row.id),
+      lastRun:
+        row.last_run_id !== null && row.last_run_status !== null
+          ? { id: row.last_run_id, status: row.last_run_status as JobRunStatus }
+          : null,
     };
   }
 
@@ -144,14 +156,14 @@ export class JobStore {
   }
 
   get(id: string): Job | null {
-    const row = this.db.prepare('SELECT * FROM ava_jobs WHERE id = ?').get(id) as JobRow | undefined;
+    const row = this.db.prepare(`${SELECT_JOBS} WHERE j.id = ?`).get(id) as JobRow | undefined;
     return row ? this.view(row) : null;
   }
 
   /** Newest first. */
   list(): Job[] {
     return (
-      this.db.prepare('SELECT * FROM ava_jobs ORDER BY created_at DESC LIMIT ?').all(JOBS_MAX) as unknown as JobRow[]
+      this.db.prepare(`${SELECT_JOBS} ORDER BY j.created_at DESC LIMIT ?`).all(JOBS_MAX) as unknown as JobRow[]
     ).map(row => this.view(row));
   }
 
@@ -160,7 +172,7 @@ export class JobStore {
     return (
       this.db
         .prepare(
-          "SELECT * FROM ava_jobs WHERE status = 'queued' AND paused = 0 AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at LIMIT 20",
+          `${SELECT_JOBS} WHERE j.status = 'queued' AND j.paused = 0 AND j.next_at IS NOT NULL AND j.next_at <= ? ORDER BY j.next_at LIMIT 20`,
         )
         .all(now) as unknown as JobRow[]
     ).map(row => this.view(row));

@@ -197,7 +197,7 @@ function JobDetail({
           <button type="button" className="ghost danger" onClick={() => onCommand('stop')}>
             Stop
           </button>
-        ) : job.status !== 'proposed' ? (
+        ) : job.status !== 'proposed' && !job.paused ? (
           <button type="button" className="ghost" onClick={() => onCommand(job.status === 'failed' ? 'retry' : 'run')}>
             {job.status === 'failed' ? 'Retry' : 'Run now'}
           </button>

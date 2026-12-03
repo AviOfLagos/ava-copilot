@@ -115,8 +115,7 @@ export function localTime(text: string, timeZone: string): number | null {
   if (!match) return null;
   const [, y, mo, d, h, mi] = match.map(Number);
   const guess = Date.UTC(y, mo - 1, d, h, mi);
-  // The zone's offset at that moment, found by reading the guess back in the zone
-  const parts = new Intl.DateTimeFormat('en-GB', {
+  const format = new Intl.DateTimeFormat('en-GB', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -124,10 +123,16 @@ export function localTime(text: string, timeZone: string): number | null {
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(new Date(guess));
-  const part = (type: string) => Number(parts.find(item => item.type === type)?.value);
-  const shown = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'));
-  const at = guess - (shown - guess);
+  });
+  // The zone's offset at a moment, found by reading it back in the zone
+  const offset = (at: number) => {
+    const parts = format.formatToParts(new Date(at));
+    const part = (type: string) => Number(parts.find(item => item.type === type)?.value);
+    return Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute')) - at;
+  };
+  // Twice: the offset at the guess can differ from the offset at the answer near a clock change
+  const first = guess - offset(guess);
+  const at = guess - offset(first);
   return Number.isFinite(at) ? at : null;
 }
 
@@ -163,7 +168,9 @@ function jobTools(jobs: JobsForAva, turn: TurnState, now: () => number): ToolSet
             minute: '2-digit',
             hourCycle: 'h23',
           });
-          const time = /(\d{2}:\d{2})/.exec(local)?.[1] ?? '09:00';
+          // His own HH:MM for a repeat, not one read back from an instant (a clock change could move it)
+          const time =
+            (at ? /(\d{2}:\d{2})$/.exec(at.trim())?.[1] : null) ?? /(\d{2}:\d{2})/.exec(local)?.[1] ?? '09:00';
           const day = WEEKDAYS.findIndex(name => local.toLowerCase().startsWith(name));
           schedule =
             repeat === 'daily'

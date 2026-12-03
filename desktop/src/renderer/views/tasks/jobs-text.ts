@@ -56,9 +56,13 @@ export function nextLine(job: Job, now: number): string | null {
     : `Next: ${at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
 }
 
+/** A repeating job whose last run failed for good: it is queued again, but that run needs his look. */
+const lastRunFailed = (job: Job) => job.status === 'queued' && job.attempts === 0 && job.lastRun?.status === 'failed';
+
 /** What needs him: proposals to start, failures, and runs waiting for his click (the rail's badge). */
 export const jobsNeedingHim = (jobs: readonly Job[]) =>
-  jobs.filter(job => job.status === 'proposed' || job.status === 'failed' || waitsForClick(job)).length;
+  jobs.filter(job => job.status === 'proposed' || job.status === 'failed' || lastRunFailed(job) || waitsForClick(job))
+    .length;
 
 /** Active first (working, needs him, planned), then the rest newest first. */
 export function sortJobs(jobs: readonly Job[]): Job[] {
@@ -107,19 +111,25 @@ export function jobEvents(before: ReadonlyMap<string, string> | null, jobs: read
     const is = jobSign(job);
     if (was === is) continue;
     const short = (text: string | null) => (text ? (text.length > 160 ? `${text.slice(0, 159)}…` : text) : '');
+    // A run that ended since the last read, however quickly: its run differs from the one seen before
+    const runEnded = Boolean(job.lastRun) && runOf(was) !== runOf(is);
     if (waitsForClick(job)) events.push({ job, title: `Ava needs your click: ${job.title}`, body: short(job.note) });
     else if (job.status === 'proposed' && !was)
       events.push({ job, title: `Ava suggests a task: ${job.title}`, body: 'Open Tasks to start it.' });
-    else if (job.status === 'failed')
-      events.push({ job, title: `Ava couldn’t do: ${job.title}`, body: short(job.note) });
-    else if (was?.startsWith('running') && (job.status === 'done' || (job.status === 'queued' && job.attempts === 0)))
+    else if (runEnded && job.lastRun?.status === 'done')
       events.push({ job, title: `Ava finished: ${job.title}`, body: short(job.result) });
+    // A failed try that will be tried again is not news yet; one that won't be is
+    else if (runEnded && job.lastRun?.status === 'failed' && (job.status === 'failed' || lastRunFailed(job)))
+      events.push({ job, title: `Ava couldn’t do: ${job.title}`, body: short(job.note) });
   }
   return events;
 }
 
-/** A job's state as the events compare it. */
-export const jobSign = (job: Job) => `${job.status}|${waitsForClick(job) ? 'click' : ''}|${job.updatedAt}`;
+/** A job's state as the events compare it; its last part is the newest run and how it stands. */
+export const jobSign = (job: Job) =>
+  `${job.status}|${waitsForClick(job) ? 'click' : ''}|${job.updatedAt}|${job.lastRun ? `${job.lastRun.id}:${job.lastRun.status}` : ''}`;
+
+const runOf = (sign: string | undefined) => sign?.split('|')[3] ?? '';
 
 export const signsOf = (jobs: readonly Job[]) => new Map(jobs.map(job => [job.id, jobSign(job)]));
 

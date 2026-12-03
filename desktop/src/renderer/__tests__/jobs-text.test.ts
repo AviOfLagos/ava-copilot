@@ -26,6 +26,7 @@ const job = (over: Partial<Job> = {}): Job => ({
   createdAt: 1,
   updatedAt: 1,
   conversation: 'job:job_abcdefghij',
+  lastRun: null,
   ...over,
 });
 
@@ -71,21 +72,57 @@ describe('Ava is doing: words', () => {
   });
 
   it('tells him once when a run finishes, fails or needs him, never on the first read', () => {
-    const running = job({ status: 'running', updatedAt: 2 });
+    const running = job({ status: 'running', updatedAt: 2, lastRun: { id: 1, status: 'running' } });
     expect(jobEvents(null, [running])).toEqual([]);
     const before = signsOf([running]);
-    expect(jobEvents(before, [job({ status: 'done', result: 'Two invoices.', updatedAt: 3 })])[0]).toMatchObject({
+    const done = job({ status: 'done', result: 'Two invoices.', updatedAt: 3, lastRun: { id: 1, status: 'done' } });
+    expect(jobEvents(before, [done])[0]).toMatchObject({
       title: 'Ava finished: Check the inbox',
       body: 'Two invoices.',
     });
-    expect(jobEvents(before, [job({ status: 'failed', note: 'No model', updatedAt: 3 })])[0].title).toMatch(/couldn’t/);
+    const failed = job({ status: 'failed', note: 'No model', updatedAt: 3, lastRun: { id: 1, status: 'failed' } });
+    expect(jobEvents(before, [failed])[0].title).toMatch(/couldn’t/);
     expect(
-      jobEvents(before, [job({ status: 'running', note: 'Waiting for your click in Brave: send it', updatedAt: 3 })])[0]
-        .title,
+      jobEvents(before, [job({ ...running, note: 'Waiting for your click in Brave: send it', updatedAt: 3 })])[0].title,
     ).toMatch(/needs your click/);
     // A retry after a failed try is not news
-    expect(jobEvents(before, [job({ status: 'queued', attempts: 1, updatedAt: 3 })])).toEqual([]);
+    const retrying = job({ status: 'queued', attempts: 1, updatedAt: 3, lastRun: { id: 1, status: 'failed' } });
+    expect(jobEvents(before, [retrying])).toEqual([]);
     expect(jobEvents(before, [running])).toEqual([]);
+    // A run he stopped is not news either
+    expect(
+      jobEvents(before, [job({ status: 'stopped', updatedAt: 3, lastRun: { id: 1, status: 'stopped' } })]),
+    ).toEqual([]);
+  });
+
+  it('tells a repeating job’s ending by its run, not by its status going back to queued', () => {
+    const daily = { schedule: { kind: 'daily' as const, time: '09:00' } };
+    const running = job({ ...daily, status: 'running', updatedAt: 2, lastRun: { id: 4, status: 'running' } });
+    const before = signsOf([running]);
+    const failedRun = job({
+      ...daily,
+      note: 'The last run failed: x',
+      result: 'old',
+      updatedAt: 3,
+      lastRun: { id: 4, status: 'failed' },
+    });
+    const events = jobEvents(before, [failedRun]);
+    expect(events).toHaveLength(1);
+    expect(events[0].title).toMatch(/couldn’t/);
+    expect(jobsNeedingHim([failedRun])).toBe(1);
+    const stopped = job({ ...daily, result: 'old', updatedAt: 3, lastRun: { id: 4, status: 'stopped' } });
+    expect(jobEvents(before, [stopped])).toEqual([]);
+  });
+
+  it('tells a run that started and ended between two reads', () => {
+    const planned = job({ updatedAt: 1, lastRun: null });
+    const before = signsOf([planned]);
+    const quick = job({ status: 'done', result: 'It is 09:00.', updatedAt: 5, lastRun: { id: 1, status: 'done' } });
+    expect(jobEvents(before, [quick])[0].title).toBe('Ava finished: Check the inbox');
+    // And the next run of a repeating job, also between reads
+    const daily = { schedule: { kind: 'daily' as const, time: '09:00' } };
+    const afterOne = signsOf([job({ ...daily, updatedAt: 5, lastRun: { id: 1, status: 'done' } })]);
+    expect(jobEvents(afterOne, [job({ ...daily, updatedAt: 9, lastRun: { id: 2, status: 'done' } })])).toHaveLength(1);
   });
 
   it('puts what needs him first and counts it', () => {

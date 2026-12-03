@@ -142,7 +142,8 @@ export class JobRunner {
       }
       case 'run':
       case 'retry': {
-        if (going || job.status === 'proposed') return job;
+        // A paused schedule is resumed first: the app offers no "Run now" while paused
+        if (going || job.status === 'proposed' || job.paused) return job;
         const queued = store.update(id, { status: 'queued', nextAt: now, attempts: 0, note: null }, now);
         this.tick();
         return queued;

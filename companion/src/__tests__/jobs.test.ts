@@ -62,7 +62,7 @@ describe('Ava’s jobs', () => {
     await test.runner.settled();
     expect(test.turns[0]).toMatchObject({ conversation: conversationOf(job.id), instructions: 'Check the weather' });
     const done = test.store.get(job.id)!;
-    expect(done).toMatchObject({ status: 'done', result: 'Sunny all day.', nextAt: null });
+    expect(done).toMatchObject({ status: 'done', result: 'Sunny all day.', nextAt: null, lastRun: { status: 'done' } });
     expect(test.store.runs(job.id)[0]).toMatchObject({ status: 'done', log: ['Used your browser: Read the weather'] });
     expect(test.told).toEqual(['done: Ava finished "Check the weather": Sunny all day.']);
   });
@@ -192,6 +192,10 @@ describe('Ava’s jobs', () => {
       proposed: false,
     });
     test.runner.command(job.id, 'pause');
+    // Run now waits for the schedule to be resumed
+    test.runner.command(job.id, 'run');
+    expect(test.store.get(job.id)!.paused).toBe(true);
+    expect(test.store.get(job.id)!.lastRun).toBeNull();
     test.tick(8 * 86_400_000);
     test.runner.command(job.id, 'resume');
     expect(test.store.get(job.id)!.nextAt!).toBeGreaterThan(test.at());
@@ -211,6 +215,11 @@ describe('job words and times', () => {
     expect(nextRun({ kind: 'once', at: 5 }, 10, TZ)).toBeNull();
     expect(localTime('2026-07-01 09:00', TZ)).toBe(Date.UTC(2026, 6, 1, 8, 0));
     expect(localTime('tomorrow', TZ)).toBeNull();
+    // Right at a clock change, in a zone either side of UTC
+    expect(localTime('2026-03-29 01:30', 'Europe/Berlin')).toBe(Date.UTC(2026, 2, 29, 0, 30));
+    expect(localTime('2026-10-25 01:30', 'Europe/Berlin')).toBe(Date.UTC(2026, 9, 24, 23, 30));
+    expect(localTime('2026-03-08 05:00', 'America/New_York')).toBe(Date.UTC(2026, 2, 8, 9, 0));
+    expect(localTime('2026-11-01 04:00', 'America/New_York')).toBe(Date.UTC(2026, 10, 1, 9, 0));
     expect(jobIdOf(conversationOf('job_abcdefghij'))).toBe('job_abcdefghij');
     expect(jobIdOf('dc_abcdefgh')).toBeUndefined();
     expect(stepLine('read_web_page', { url: 'https://example.com' })).toBe('Read a web page: https://example.com');
