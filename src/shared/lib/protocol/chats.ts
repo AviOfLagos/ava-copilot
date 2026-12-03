@@ -151,6 +151,10 @@ export const chatsLiveReplySchema = z.object({
   ok: z.literal(true),
   busy: z.boolean(),
   live: chatLiveSchema.nullable(),
+  // Asks waiting for his click (PR 2); an older Ava Brain sends none
+  asks: z
+    .array(z.object({ code: z.string(), action: z.string(), until: z.number(), canAlways: z.boolean() }))
+    .default([]),
 });
 export const chatsSendReplySchema = z.object({ ok: z.literal(true), browserOpen: z.boolean() });
 export const chatsOkReplySchema = z.object({ ok: z.literal(true) });

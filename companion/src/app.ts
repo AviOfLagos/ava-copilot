@@ -51,6 +51,8 @@ import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
 import { chatsRoutes } from './chats/routes';
+import { PermissionsStore } from './permissions/store';
+import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
 import { ListenModels } from './voice/models';
 import { voiceRoutes } from './voice/routes';
@@ -285,9 +287,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   // The window's chats: list, names, a model each, summaries (docs/desktop-chat-parity.md)
   const chatsStore = new ChatsStore(avaStore.database);
+  // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
+  const permissionsStore = new PermissionsStore(avaStore.database, now);
   const assistant = new Assistant({
     memory: memoryBook,
     chats: chatsStore,
+    permissions: permissionsStore,
     store: avaStore,
     data: dataStore,
     keys,
@@ -313,6 +318,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
   server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop }));
+  server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
   const agentRunner = new AgentRunner({

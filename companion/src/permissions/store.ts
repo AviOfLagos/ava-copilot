@@ -44,6 +44,18 @@ export const AVA_TOOLS: ToolInfo[] = [
   { name: 'add_task', label: 'Add a task', kind: 'change', description: 'Adds a task to your list in Ava.' },
   { name: 'set_task_status', label: 'Change a task', kind: 'change', description: 'Moves a task she added.' },
   {
+    name: 'list_ava_tasks',
+    label: 'Read her own jobs',
+    kind: 'read',
+    description: 'Work Ava does on her own, and when.',
+  },
+  {
+    name: 'give_ava_task',
+    label: 'Give herself a job',
+    kind: 'change',
+    description: 'Work for later or on a schedule. One planned after reading outside content waits for your Start.',
+  },
+  {
     name: 'send_whatsapp',
     label: 'Send a WhatsApp message',
     kind: 'send',

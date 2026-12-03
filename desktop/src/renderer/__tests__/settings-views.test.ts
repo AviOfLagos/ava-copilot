@@ -10,12 +10,13 @@ import { listPersonalities } from '../views/settings-personalities/Personalities
 
 // The Settings sections shared with the extension (docs/desktop-port.md §3, stage "settings")
 describe('settings sections', () => {
-  it('registers General, Voice, Personalities, Memory and Privacy in the extension’s page order', () => {
+  it('registers General, Voice, Personalities, Memory, Permissions and Privacy in the extension’s page order', () => {
     expect(listSettingsSections().map(section => section.title)).toEqual([
       'General',
       'Voice',
       'Personalities & agents',
       'Memory',
+      'Permissions',
       'Privacy & safety',
     ]);
   });
