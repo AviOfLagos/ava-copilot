@@ -3814,3 +3814,6 @@ export const desktopSkillsChangeRequestSchema = z.object({
   // His second click on an edit: what he saves becomes guidance Ava follows
   confirmed: z.boolean().default(false),
 });
+
+// The Ava window's chats (docs/desktop-chat-parity.md)
+export * from './chats';

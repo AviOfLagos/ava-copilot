@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto';
+import {
+  chatIdRequestSchema,
+  chatsCompactRequestSchema,
+  chatsListRequestSchema,
+  chatsLiveRequestSchema,
+  chatsModelRequestSchema,
+  chatsPinRequestSchema,
+  chatsRemoveRequestSchema,
+  chatsRenameRequestSchema,
+  chatsRewindRequestSchema,
+  chatsSendRequestSchema,
+  DESKTOP_CHATS_ROUTES,
+  DESKTOP_TEXT_MAX,
+} from '@protocol';
+import type { z } from 'zod';
+import { fail } from '../errors';
+import { json } from '../http/server';
+import type { Route } from '../http/server';
+import type { Assistant } from '../assistant/loop';
+import { plainTurnError, turnErrorFix } from '../assistant/loop';
+import type { DesktopChannel } from '../desktop/channel';
+import { defaultTitle } from './store';
+import type { ChatsStore } from './store';
+
+function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) fail('invalid', parsed.error.issues[0]?.message ?? 'The request is not valid.');
+  return parsed.data;
+}
+
+/**
+ * The window's chats (docs/desktop-chat-parity.md), auth 'desktop'. Sending goes the way `/desktop/send` does (his
+ * "YES <code>" first, then Ava's own loop, else the browser), with attachments; the answer still comes back on the
+ * window's reply list, and these routes add the list, the stream, Stop and the rest.
+ */
+export function chatsRoutes(deps: {
+  chats: ChatsStore;
+  assistant: Pick<Assistant, 'ready' | 'approve' | 'answer' | 'stop' | 'busyWith' | 'compact' | 'live'>;
+  channel: DesktopChannel;
+}): Route[] {
+  const { chats, assistant, channel } = deps;
+  const route = (path: string, name: string, handler: Route['handler'], extra: Partial<Route> = {}): Route => ({
+    method: 'POST',
+    path,
+    name,
+    auth: 'desktop',
+    rate: 'desktop',
+    handler,
+    ...extra,
+  });
+  const idle = (chatId: string) => {
+    if (assistant.busyWith(chatId)) fail('unavailable', 'Ava is still answering in this chat. Stop her first.');
+  };
+  return [
+    route(DESKTOP_CHATS_ROUTES.list, 'chats.list', async ({ body }) => {
+      const { query } = parse(chatsListRequestSchema, body);
+      return json({ ok: true, chats: chats.list(query) });
+    }),
+    route(DESKTOP_CHATS_ROUTES.get, 'chats.get', async ({ body }) => {
+      const { chatId } = parse(chatIdRequestSchema, body);
+      const meta = chats.meta(chatId);
+      const messages = chats.messages(chatId);
+      const summary = chats.summary(chatId);
+      const first = messages.find(message => message.role === 'user')?.text ?? '';
+      return json({
+        ok: true,
+        chat: {
+          id: chatId,
+          title: meta.title || defaultTitle(first),
+          pinned: meta.pinned,
+          model: meta.model,
+          messages,
+          summary: summary ? { upTo: summary.upTo, at: summary.at } : null,
+          busy: assistant.busyWith(chatId),
+        },
+      });
+    }),
+    route(
+      DESKTOP_CHATS_ROUTES.send,
+      'chats.send',
+      async ({ body }) => {
+        const request = parse(chatsSendRequestSchema, body);
+        // His "YES <code>" for a waiting send: settled here, not in line behind the turn that asked
+        const approval = request.attachments.length ? null : assistant.approve(request.chatId, request.text);
+        if (approval) {
+          channel.reply(request.chatId, 'answer', approval);
+          return json({ ok: true, browserOpen: channel.browserOpen() });
+        }
+        if (!assistant.ready()) {
+          if (request.attachments.length) {
+            fail('unavailable', 'Attachments need Ava’s own model on this Mac. Choose one in Settings › Model.');
+          }
+          channel.send(request.chatId, request.text);
+          return json({ ok: true, browserOpen: channel.browserOpen() });
+        }
+        channel.reply(request.chatId, 'working', '');
+        const text = request.text || 'Have a look at what I attached.';
+        assistant
+          .answer(request.chatId, text, undefined, request.attachments)
+          .then(answer => channel.reply(request.chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX)))
+          .catch(error => channel.reply(request.chatId, 'error', plainTurnError(error), turnErrorFix(error)));
+        return json({ ok: true, browserOpen: channel.browserOpen() });
+      },
+      { dedupe: true, maxBodyBytes: 520_000 },
+    ),
+    route(DESKTOP_CHATS_ROUTES.live, 'chats.live', async ({ body }) => {
+      const { chatId, version } = parse(chatsLiveRequestSchema, body);
+      const live = assistant.live.get(chatId);
+      const busy = assistant.busyWith(chatId);
+      // Unchanged since the window's last read: no parts sent again
+      if (live && live.version === version) return json({ ok: true, busy, live: { ...live, parts: [] } });
+      return json({ ok: true, busy, live });
+    }),
+    route(
+      DESKTOP_CHATS_ROUTES.stop,
+      'chats.stop',
+      async ({ body }) => {
+        const { chatId } = parse(chatIdRequestSchema, body);
+        return json({ ok: true, stopped: assistant.stop(chatId) });
+      },
+      { dedupe: false },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.rewind,
+      'chats.rewind',
+      async ({ body }) => {
+        const { chatId, messageId } = parse(chatsRewindRequestSchema, body);
+        idle(chatId);
+        return json({ ok: true, removed: chats.rewind(chatId, messageId) });
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.rename,
+      'chats.rename',
+      async ({ body }) => {
+        const { chatId, title } = parse(chatsRenameRequestSchema, body);
+        chats.rename(chatId, title);
+        return json({ ok: true });
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.pin,
+      'chats.pin',
+      async ({ body }) => {
+        const { chatId, pinned } = parse(chatsPinRequestSchema, body);
+        chats.pin(chatId, pinned);
+        return json({ ok: true });
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.remove,
+      'chats.delete',
+      async ({ body }) => {
+        const { chatId } = parse(chatsRemoveRequestSchema, body);
+        idle(chatId);
+        chats.delete(chatId);
+        return json({ ok: true });
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.compact,
+      'chats.compact',
+      async ({ body }) => {
+        const { chatId } = parse(chatsCompactRequestSchema, body);
+        idle(chatId);
+        // A summary takes longer than the window waits for a reply: it reads the chat again to see it done
+        void assistant.compact(chatId).catch(error => channel.reply(chatId, 'error', plainTurnError(error)));
+        return json({ ok: true });
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.model,
+      'chats.model',
+      async ({ body }) => {
+        const { chatId, model } = parse(chatsModelRequestSchema, body);
+        chats.setModel(chatId, model);
+        return json({ ok: true, id: `cm_${randomUUID()}` });
+      },
+      { dedupe: true },
+    ),
+  ];
+}

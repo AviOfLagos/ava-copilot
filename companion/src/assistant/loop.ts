@@ -1,6 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { generateText, stepCountIs } from 'ai';
-import type { LanguageModel, ModelMessage } from 'ai';
+import { generateText, stepCountIs, streamText } from 'ai';
+import type { LanguageModel, ModelMessage, UserContent } from 'ai';
 import type { AssistantModel } from '@protocol';
 import { assistantModelSchema } from '@protocol';
 import { AppError, fail } from '../errors';
@@ -12,6 +12,12 @@ import type { Capabilities } from './capabilities/capability';
 import type { DataStore } from '../data/store';
 import type { AvaStore } from './store';
 import { assistantTools } from './tools';
+import { compactChat, needsCompact } from '../chats/compact';
+import type { HistoryRow } from '../chats/compact';
+import { addText, LiveTurns, setPhase, stepsOf, textOf, toolEnded, toolStarted } from '../chats/live';
+import type { LiveTurn } from '../chats/live';
+import { CHAT_ID } from '../chats/store';
+import type { Attachment, ChatsStore } from '../chats/store';
 import type { PeopleOnWhatsApp, TurnState } from './tools';
 
 /**
@@ -42,6 +48,9 @@ export interface AssistantDeps {
   // Ava's own connectors (docs/desktop-app.md §7.12)
   connectors?: ConnectorsForAva;
   people?: PeopleOnWhatsApp;
+  // The window's chats (docs/desktop-chat-parity.md): when given, a window chat streams, shows its tools, keeps its
+  // own model and is summarised when it grows long
+  chats?: ChatsStore;
   now?: () => number;
   timeZone?: string;
   // Tests give a scripted model
@@ -103,8 +112,14 @@ export function agentSystemPrompt(args: {
   ].join('\n');
 }
 
+// Said at the end of an answer he stopped part way
+export const STOPPED_NOTE = '(Stopped)';
+
 export class Assistant {
   private readonly busy = new Map<string, Promise<unknown>>();
+  // The window chats' turns as they run, and his Stop for each conversation's turns (running and waiting)
+  readonly live = new LiveTurns();
+  private readonly stops = new Map<string, Set<AbortController>>();
   private readonly now: () => number;
   private readonly timeZone: string;
 
@@ -175,9 +190,16 @@ export class Assistant {
     this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
   }
 
-  private async languageModel(): Promise<LanguageModel> {
-    const { model, keySet } = this.model();
-    if (!model) fail('invalid', NO_MODEL);
+  /** The model a chat uses: the one set in Settings, or another of the same provider he chose for this chat. */
+  chatModel(conversation: string): string | null {
+    return this.deps.chats && CHAT_ID.test(conversation) ? this.deps.chats.meta(conversation).model : null;
+  }
+
+  private async languageModel(conversation?: string): Promise<LanguageModel> {
+    const { model: set, keySet } = this.model();
+    if (!set) fail('invalid', NO_MODEL);
+    const own = conversation ? this.chatModel(conversation) : null;
+    const model = own ? { ...set, model: own } : set;
     const key = keySet ? await this.deps.keys.get(MODEL_KEY_REF) : null;
     if (!key && !isLocal(model.baseUrl)) fail('invalid', NO_KEY);
     if (this.deps.modelFor) return this.deps.modelFor(model, key);
@@ -198,16 +220,62 @@ export class Assistant {
    * One turn: his words in, Ava's answer out (both kept in the conversation once it answered). Turns of one
    * conversation wait in line; each has TURN_MS from when it starts, not from when it was asked.
    */
-  answer(conversation: string, text: string, signal?: AbortSignal): Promise<string> {
+  answer(conversation: string, text: string, signal?: AbortSignal, attachments: Attachment[] = []): Promise<string> {
+    // His Stop reaches this turn whether it runs now or waits in line
+    const stop = new AbortController();
+    const stops = this.stops.get(conversation) ?? new Set<AbortController>();
+    stops.add(stop);
+    this.stops.set(conversation, stops);
+    const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     const before = this.busy.get(conversation) ?? Promise.resolve();
-    const turn = before.catch(() => undefined).then(() => this.turn(conversation, text, signal));
+    const turn = before
+      .catch(() => undefined)
+      .then(() => {
+        if (stop.signal.aborted) fail('cancelled', STOPPED_BEFORE);
+        return this.turn(conversation, text, both, undefined, attachments, stop.signal);
+      });
     this.busy.set(conversation, turn);
     void turn
       .finally(() => {
+        stops.delete(stop);
+        if (!stops.size && this.stops.get(conversation) === stops) this.stops.delete(conversation);
         if (this.busy.get(conversation) === turn) this.busy.delete(conversation);
       })
       .catch(() => undefined);
     return turn;
+  }
+
+  /** His Stop: the conversation's running turn ends with what it has said, and turns waiting behind it do not start. */
+  stop(conversation: string): number {
+    const stops = this.stops.get(conversation);
+    if (!stops) return 0;
+    for (const stop of stops) stop.abort();
+    return stops.size;
+  }
+
+  /** Whether a turn is running or waiting in this conversation. */
+  busyWith(conversation: string): boolean {
+    return this.busy.has(conversation);
+  }
+
+  /** His "Compact now": the chat's older turns summarised, the newest few kept word for word. */
+  compact(conversation: string): Promise<boolean> {
+    const chats = this.deps.chats;
+    if (!chats || !CHAT_ID.test(conversation)) return Promise.resolve(false);
+    if (this.busy.has(conversation)) fail('unavailable', 'Wait until Ava has answered, then compact.');
+    const work = (async () => {
+      const model = await this.languageModel(conversation);
+      const rows = chats.unsummarised(conversation);
+      return compactChat({ chats, chatId: conversation, model, rows, now: this.now(), keep: 2 });
+    })();
+    // Counts as busy, so nothing is sent or removed while the summary is written
+    this.busy.set(conversation, work);
+    void work
+      .finally(() => {
+        if (this.busy.get(conversation) === work) this.busy.delete(conversation);
+      })
+      .catch(() => undefined);
+    return work;
   }
 
   /**
@@ -218,10 +286,36 @@ export class Assistant {
     return this.turn(agent.conversation, agent.instructions, agent.signal, agent);
   }
 
-  private async turn(conversation: string, text: string, caller?: AbortSignal, agent?: AgentTurn): Promise<string> {
+  private async turn(
+    conversation: string,
+    text: string,
+    caller?: AbortSignal,
+    agent?: AgentTurn,
+    attachments: Attachment[] = [],
+    stopped?: AbortSignal,
+  ): Promise<string> {
     const signal = caller ? AbortSignal.any([caller, AbortSignal.timeout(TURN_MS)]) : AbortSignal.timeout(TURN_MS);
     const deadline = this.now() + TURN_MS;
-    const model = await this.languageModel();
+    const chats = !agent && this.deps.chats && CHAT_ID.test(conversation) ? this.deps.chats : null;
+    const live = chats ? this.live.start(conversation, this.now()) : null;
+    try {
+      const model = await this.languageModel(chats ? conversation : undefined);
+      if (chats && live)
+        return await this.chatTurn(chats, live, model, conversation, text, signal, deadline, attachments, stopped);
+      return await this.plainTurn(model, conversation, text, signal, deadline, agent);
+    } finally {
+      if (live) this.live.end(conversation, live);
+    }
+  }
+
+  private async plainTurn(
+    model: LanguageModel,
+    conversation: string,
+    text: string,
+    signal: AbortSignal,
+    deadline: number,
+    agent?: AgentTurn,
+  ): Promise<string> {
     const history = agent ? [] : this.deps.store.history(conversation);
     const asked = this.now();
     const state: TurnState = {
@@ -298,6 +392,176 @@ export class Assistant {
     this.deps.store.add(conversation, { role: 'assistant', text: answer, at: this.now(), tainted: state.tainted });
     return answer;
   }
+  /**
+   * A window chat's turn (docs/desktop-chat-parity.md): read back from its summary and newest messages (summarised
+   * first when it grew long), streamed so the window shows words and tool steps as they come, with his attachments.
+   * Stopped by him, it keeps and answers with what was said so far.
+   */
+  private async chatTurn(
+    chats: ChatsStore,
+    live: LiveTurn,
+    model: LanguageModel,
+    conversation: string,
+    text: string,
+    signal: AbortSignal,
+    deadline: number,
+    attachments: Attachment[],
+    stopped?: AbortSignal,
+  ): Promise<string> {
+    const asked = this.now();
+    let rows: HistoryRow[] = chats.unsummarised(conversation);
+    if (needsCompact(rows)) {
+      setPhase(live, 'compacting');
+      try {
+        await compactChat({ chats, chatId: conversation, model, rows, now: this.now(), signal });
+        rows = chats.unsummarised(conversation);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        // A summary that failed is not his problem: the newest turns are read as before
+        rows = rows.slice(-HISTORY_FALLBACK);
+      }
+      setPhase(live, 'thinking');
+    }
+    const summary = chats.summary(conversation);
+    const tainted = Boolean(summary?.tainted) || rows.some(row => row.tainted) || attachments.length > 0;
+    const state: TurnState = {
+      conversation,
+      userText: text,
+      // A file he attached may come from anywhere: what it says is held to the outside-content rules
+      tainted,
+      readWeb: false,
+      readPrivate: Boolean(summary?.tainted) || rows.some(row => row.tainted),
+      signal,
+      deadline,
+      sent: [],
+    };
+    const capabilities = this.deps.capabilities.list().map(item => ({
+      label: item.label,
+      tool: item.tool.name,
+      ...item.status(),
+    }));
+    const messages: ModelMessage[] = [
+      ...rows.map(row => {
+        if (row.role === 'assistant') return { role: 'assistant', content: row.text } as ModelMessage;
+        return { role: 'user', content: withFiles(row.text, chats.attachments(row.id), false) } as ModelMessage;
+      }),
+      { role: 'user', content: withFiles(text, attachments, true) } as ModelMessage,
+    ];
+    const now = new Date(this.now()).toLocaleString('en-GB', {
+      timeZone: this.timeZone,
+      dateStyle: 'full',
+      timeStyle: 'short',
+    });
+    const system = [
+      systemPrompt({ now, capabilities }),
+      'Write answers in Markdown when it helps (lists, code blocks); keep them short.',
+      ...(summary
+        ? [`Summary of the earlier part of this chat (older messages are not shown to you):\n${summary.text}`]
+        : []),
+    ].join('\n');
+    let finalText = '';
+    let failure: unknown = null;
+    try {
+      const result = streamText({
+        model,
+        system,
+        messages,
+        tools: assistantTools({
+          store: this.deps.store,
+          data: this.deps.data,
+          approvals: this.deps.approvals,
+          people: this.deps.people,
+          capabilities: this.deps.capabilities,
+          connectors: this.deps.connectors,
+          fetch: this.deps.fetch,
+          now: this.now,
+          timeZone: this.timeZone,
+          turn: state,
+        }),
+        stopWhen: stepCountIs(TURN_STEPS),
+        abortSignal: signal,
+      });
+      let stepText = '';
+      for await (const part of result.fullStream) {
+        switch (part.type) {
+          case 'start-step':
+            stepText = '';
+            break;
+          case 'text-delta':
+            stepText += part.text;
+            addText(live, part.text);
+            break;
+          case 'tool-call':
+            toolStarted(live, part.toolCallId, part.toolName, part.input);
+            break;
+          case 'tool-result':
+            toolEnded(live, part.toolCallId, true, part.output);
+            break;
+          case 'tool-error':
+            toolEnded(live, part.toolCallId, false, plainTurnError(part.error));
+            break;
+          case 'error':
+            failure = part.error;
+            break;
+          default:
+            break;
+        }
+        if (failure) break;
+      }
+      // The answer is the last step's words, as generateText gives it
+      finalText = stepText;
+    } catch (error) {
+      failure = error;
+    }
+    const steps = stepsOf(live);
+    const keep = (answer: string) => {
+      this.deps.store.add(conversation, { role: 'user', text, at: asked, tainted: attachments.length > 0 });
+      chats.annotateLast(conversation, 'user', { attachments });
+      this.deps.store.add(conversation, { role: 'assistant', text: answer, at: this.now(), tainted: state.tainted });
+      chats.annotateLast(conversation, 'assistant', { tools: steps });
+    };
+    if (failure || signal.aborted) {
+      // His Stop: what was said and done so far is kept and is the answer
+      if (stopped?.aborted) {
+        const said = textOf(live);
+        const done = state.sent.length ? `\n\nDone before you stopped: ${state.sent.join('; ')}` : '';
+        const answer = `${said ? `${said}\n\n` : ''}${STOPPED_NOTE}${done}`;
+        keep(answer);
+        return answer;
+      }
+      if (state.sent.length) {
+        keep(`(The turn stopped after this was done) ${state.sent.join('; ')}`);
+        fail('timeout', `${plainTurnError(failure)} Before it stopped: ${state.sent.join('; ')}`.slice(0, 600));
+      }
+      throw failure ?? new DOMException('The turn stopped.', 'AbortError');
+    }
+    const answer = finalText.trim() || textOf(live) || 'I could not put an answer together. Try asking another way.';
+    keep(answer);
+    return answer;
+  }
+}
+
+// When a summary cannot be made, the newest messages read instead
+const HISTORY_FALLBACK = 30;
+const STOPPED_BEFORE = 'You stopped this before Ava started on it.';
+
+/**
+ * His words with the files he attached: a text file's words follow his, marked as a file; a picture goes with the
+ * message that carried it, and reads as its name in later turns (it was answered then).
+ */
+export function withFiles(text: string, attachments: Attachment[], current: boolean): UserContent {
+  const files = attachments.filter(file => file.kind === 'text');
+  const pictures = attachments.filter(file => file.kind === 'image');
+  const words = [
+    text,
+    ...files.map(file => `<attached_file name="${file.name.replace(/"/g, "'")}">\n${file.content}\n</attached_file>`),
+    ...(current ? [] : pictures.map(file => `[He attached a picture: ${file.name}]`)),
+  ].join('\n\n');
+  if (!current || !pictures.length) return words;
+  return [
+    { type: 'text', text: words },
+    ...pictures.map(file => ({ type: 'image' as const, image: file.content, mediaType: file.mime })),
+  ];
 }
 
 const NO_MODEL = 'Ava has no model to answer with yet. Choose one and paste its key in Settings › Model.';

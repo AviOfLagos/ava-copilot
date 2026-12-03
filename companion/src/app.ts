@@ -50,6 +50,8 @@ import { TraceStore } from './traces/store';
 import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
+import { chatsRoutes } from './chats/routes';
+import { ChatsStore } from './chats/store';
 import { ListenModels } from './voice/models';
 import { voiceRoutes } from './voice/routes';
 import { Transcriber } from './voice/transcribe';
@@ -256,7 +258,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const approvals = new Approvals({ tell, now });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);
+  // The window's chats: list, names, a model each, summaries (docs/desktop-chat-parity.md)
+  const chatsStore = new ChatsStore(avaStore.database);
   const assistant = new Assistant({
+    chats: chatsStore,
     store: avaStore,
     data: dataStore,
     keys,
@@ -281,6 +286,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
+  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
   const agentRunner = new AgentRunner({
