@@ -23,6 +23,9 @@ export function micConstraints(deviceId: string | null): MediaStreamConstraints 
   return { audio: deviceId ? { ...CLEANUP, deviceId: { exact: deviceId } } : { ...CLEANUP } };
 }
 
+// Sent when a microphone opened: the device names can be read now (Chromium hides them until it is allowed)
+export const DEVICES_EVENT = 'ava-devices';
+
 type GetUserMedia = (constraints: MediaStreamConstraints) => Promise<MediaStream>;
 
 /**
@@ -33,14 +36,18 @@ export async function openMic(
   get: GetUserMedia = constraints => navigator.mediaDevices.getUserMedia(constraints),
   chosen: string | null = chosenDevice('audioinput'),
 ): Promise<MediaStream> {
-  if (!chosen) return get(micConstraints(null));
-  try {
-    return await get(micConstraints(chosen));
-  } catch (error) {
-    const name = (error as { name?: string } | null)?.name;
-    if (name !== 'OverconstrainedError' && name !== 'NotFoundError') throw error;
-    return get(micConstraints(null));
-  }
+  const opened = await (async () => {
+    if (!chosen) return get(micConstraints(null));
+    try {
+      return await get(micConstraints(chosen));
+    } catch (error) {
+      const name = (error as { name?: string } | null)?.name;
+      if (name !== 'OverconstrainedError' && name !== 'NotFoundError') throw error;
+      return get(micConstraints(null));
+    }
+  })();
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(DEVICES_EVENT));
+  return opened;
 }
 
 export interface AudioDevice {
@@ -73,10 +80,14 @@ export function useAudioDevices(): { inputs: AudioDevice[]; outputs: AudioDevice
         .then(list => live && setDevices(list))
         .catch(() => undefined);
     media.addEventListener('devicechange', read);
+    window.addEventListener(DEVICES_EVENT, read);
+    window.addEventListener('focus', read);
     read();
     return () => {
       live = false;
       media.removeEventListener('devicechange', read);
+      window.removeEventListener(DEVICES_EVENT, read);
+      window.removeEventListener('focus', read);
     };
   }, []);
   return { inputs: listDevices(devices, 'audioinput'), outputs: listDevices(devices, 'audiooutput') };

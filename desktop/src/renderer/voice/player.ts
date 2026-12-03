@@ -213,6 +213,8 @@ export class WebAudioOut implements AudioOut {
   private readonly samples = new Float32Array(8192);
   // The speaker it plays on ('' the Mac's default)
   private sink = '';
+  // Each routing's number: a late failure of an older choice does not undo a newer one
+  private routing = 0;
 
   constructor(private readonly speaker: () => string | null = () => chosenDevice('audiooutput')) {}
 
@@ -223,7 +225,9 @@ export class WebAudioOut implements AudioOut {
     const sinkable = context as AudioContext & { setSinkId?: (id: string) => Promise<void> };
     if (want === this.sink || !sinkable.setSinkId) return;
     this.sink = want;
+    const mine = ++this.routing;
     sinkable.setSinkId(want).catch(() => {
+      if (mine !== this.routing) return;
       this.sink = '';
       void sinkable.setSinkId?.('').catch(() => undefined);
     });

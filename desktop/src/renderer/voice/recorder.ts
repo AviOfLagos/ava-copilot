@@ -128,10 +128,17 @@ export class LiveMic {
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
+  // Bumped by stop: a microphone that opens after it is let go at once
+  private generation = 0;
 
   async start(onFrame: (samples: Float32Array) => void): Promise<void> {
     this.stop();
+    const generation = this.generation;
     const stream = await openMic();
+    if (generation !== this.generation) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     this.stream = stream;
     // The context resamples the microphone to what the speech model reads
     const context = new AudioContext({ sampleRate: LISTEN_RATE });
@@ -147,6 +154,7 @@ export class LiveMic {
   }
 
   stop(): void {
+    this.generation++;
     if (this.processor) this.processor.onaudioprocess = null;
     this.processor?.disconnect();
     this.processor = null;

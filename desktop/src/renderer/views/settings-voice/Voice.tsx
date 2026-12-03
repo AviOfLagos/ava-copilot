@@ -174,7 +174,11 @@ let samplePlayer: WebAudioOut | null = null;
 async function sample(words: string, voice: string | null, lang: string, rate: number): Promise<void> {
   const reply = await window.ava.speak(words, voice, lang, rate);
   if (!reply.ok) throw new Error(reply.message);
-  samplePlayer ??= new WebAudioOut();
+  if (!samplePlayer) {
+    const player = new WebAudioOut();
+    window.addEventListener(VOICE_STOP_EVENT, () => player.stop());
+    samplePlayer = player;
+  }
   samplePlayer.play(await samplePlayer.decode(reply.audio), () => undefined);
 }
 
@@ -204,7 +208,10 @@ function DevicesRows() {
 
 function DeviceRow(props: { kind: DeviceKind; label: string; hint: string; devices: AudioDevice[] }) {
   const [chosen, setChosen] = useState(chosenDevice(props.kind) ?? '');
-  const gone = chosen !== '' && props.devices.length > 0 && !props.devices.some(device => device.id === chosen);
+  const listed = props.devices.some(device => device.id === chosen);
+  const gone = chosen !== '' && props.devices.length > 0 && !listed;
+  // The names are hidden until the microphone was allowed: his choice still holds, shown as such
+  const unknown = chosen !== '' && props.devices.length === 0;
   return (
     <Row
       label={props.label}
@@ -217,6 +224,7 @@ function DeviceRow(props: { kind: DeviceKind; label: string; hint: string; devic
           chooseDevice(props.kind, event.target.value || null);
         }}>
         <option value="">The Mac’s default</option>
+        {unknown ? <option value={chosen}>The one you chose</option> : null}
         {props.devices.map(device => (
           <option key={device.id} value={device.id}>
             {device.label}
