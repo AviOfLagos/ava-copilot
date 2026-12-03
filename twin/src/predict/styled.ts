@@ -30,10 +30,9 @@ export const clean = (text: string) =>
 
 /**
  * The user's past answers to show as examples: those to this person, and phrases they use with several people. What
- * was being answered is someone else's words: it goes along only when it is this same person's, or the reader is on
- * this computer.
+ * was being answered is someone else's words: it goes along only when it is this same person's, whoever reads it.
  */
-export function examplesFrom(hits: Hit[], personId: number | null, local: boolean, max = EXAMPLES_MAX): Example[] {
+export function examplesFrom(hits: Hit[], personId: number | null, max = EXAMPLES_MAX): Example[] {
   const seen = new Set<string>();
   const examples: Example[] = [];
   for (const hit of hits) {
@@ -44,7 +43,7 @@ export function examplesFrom(hits: Hit[], personId: number | null, local: boolea
     // Words said to someone else are shown only when they are how the user talks, by the rule drafts go by: a
     // number, an address or a long answer given to another person was about that person
     if (!same && !sharedPhrase(hit.pair.reply, hit.pair.spread)) continue;
-    examples.push({ incoming: local || same ? clean(hit.pair.incoming) : null, reply });
+    examples.push({ incoming: same ? clean(hit.pair.incoming) : null, reply });
     if (examples.length >= max) break;
   }
   return examples;
@@ -117,7 +116,7 @@ export const styled: Predictor = {
   async predict(input: PredictInput): Promise<Candidate[]> {
     if (!input.generator) return [];
     if (!input.incoming && !input.ask) return [];
-    const examples = examplesFrom(input.hits, input.personId, input.generator.local);
+    const examples = examplesFrom(input.hits, input.personId);
     const prompt = buildPrompt({ ...input, examples });
     const written = (await input.generator.write(prompt, input.signal)).trim();
     if (!written) return [];

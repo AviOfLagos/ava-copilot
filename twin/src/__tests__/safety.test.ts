@@ -88,6 +88,9 @@ describe('two people are never taken for one', () => {
     expect(usernameFromUrl('https://instagram.com/ada.cakes?igshid=abc')).toBe('ada.cakes');
     expect(usernameFromUrl('https://www.linkedin.com/in/ada-obi')).toBe('ada-obi');
     expect(usernameFromUrl('tiktok.com/@ada_cakes')).toBe('ada_cakes');
+    for (const page of ['facebook.com/marketplace', 'facebook.com/me', 'facebook.com/friends', 'x.com/notifications']) {
+      expect(usernameFromUrl(`https://${page}`), page).toBeNull();
+    }
     expect(normalizeUsername('@Ada.Cakes')).toBe('ada.cakes');
     expect(normalizeUsername('https://example.com/login')).toBeNull();
 
@@ -130,9 +133,108 @@ describe('two people are never taken for one', () => {
     cards([card('Tunde Kareem', '0800 555 0700'), card('Bisi Kareem', '0800 555 0700')]);
     expect(people()).toHaveLength(2);
     expect(twin.people.questions()).toHaveLength(1);
-    // One person under two names of their own is still one
-    cards([card('Ada Obi', '0800 555 0701'), card('Ada Work Line', '0800 555 0701')]);
+    // The same card written twice, once with the full name, is one person
+    cards([card('Ada Obi', '0800 555 0701'), card('Ada', '0800 555 0701')]);
     expect(people()).toHaveLength(3);
+    // A first word in common is not: an uncle and an uncle, two Adas in one house
+    cards([card('Uncle Tunde', '0800 555 0702'), card('Uncle Bayo', '0800 555 0702')]);
+    cards([card('Ngozi Obi', '0800 555 0703'), card('Ngozi Eze', '0800 555 0703')]);
+    expect(people()).toHaveLength(7);
+    expect(twin.people.questions()).toHaveLength(3);
+  });
+
+  it('asks about two contacts whose cards carry the same account', () => {
+    const withPage = (name: string, phone: string): SeenContact => ({
+      name,
+      handles: [
+        { platform: 'contacts', kind: 'phone', value: phone },
+        { platform: 'instagram', kind: 'username', value: 'https://instagram.com/acme_bakery' },
+      ],
+    });
+    cards([withPage('Tunde Kareem', '0800 555 0720'), withPage('Bisi Ojo', '0800 555 0721')]);
+    expect(
+      people()
+        .map(person => person.name)
+        .sort(),
+    ).toEqual(['Bisi Ojo', 'Tunde Kareem']);
+    expect(twin.people.questions().map(question => question.signals)).toEqual([['shared_account']]);
+    cards([withPage('Tunde Kareem', '0800 555 0720'), withPage('Bisi Ojo', '0800 555 0721')]);
+    expect(people()).toHaveLength(2);
+    expect(twin.people.questions()).toHaveLength(1);
+  });
+
+  it('does not join two chats because both said the same account is theirs', async () => {
+    await chat('Tunde Kareem', [
+      ['Tunde Kareem', 'my ig is @thekareems'],
+      [ME, 'ok'],
+    ]);
+    await chat('Bisi Kareem', [
+      ['Bisi Kareem', 'my ig is @thekareems'],
+      [ME, 'nice'],
+    ]);
+    expect(people()).toHaveLength(2);
+    expect(twin.people.questions().map(question => question.signals)).toEqual([['same_stated_handle']]);
+  });
+
+  it('does not make a second person of a card read again after its chat joined it', async () => {
+    await chat('Bisi Kareem', [
+      ['Bisi Kareem', 'hello'],
+      [ME, 'good morning ma'],
+    ]);
+    const both = [card('Tunde Kareem', '0800 555 0730'), card('Bisi Kareem', '0800 555 0730')];
+    cards(both);
+    const after = people().length;
+    const asked = twin.people.questions().length;
+    expect(after).toBe(2);
+    expect(asked).toBe(1);
+    cards(both);
+    cards(both);
+    expect(people()).toHaveLength(after);
+    expect(twin.people.questions()).toHaveLength(asked);
+  });
+
+  it('takes a live read for the chat an export already holds', async () => {
+    igThread('kemiade_301', 'Kemi Ade', [
+      ['Kemi Ade', 'hello'],
+      [ME, 'hi kemi'],
+    ]);
+    await twin.sources.add(`${files.dir}/ig`);
+    twin.sources.observe({ platform: 'instagram', chat: 'Kemi Ade', messages: [{ mine: false, text: 'are you in?' }] });
+    expect(people()).toHaveLength(1);
+    expect(twin.people.questions()).toEqual([]);
+  });
+
+  it('keeps "never write as me" on a handle taken off, and on what joins', async () => {
+    cards([
+      {
+        name: 'Kemi Ade',
+        handles: [
+          { platform: 'contacts', kind: 'phone', value: '0800 555 0740' },
+          { platform: 'contacts', kind: 'email', value: 'kemi@example.com' },
+        ],
+      },
+    ]);
+    await chat('Kemi Ade', [
+      ['Kemi Ade', 'are you coming?'],
+      [ME, 'yes o'],
+    ]);
+    const kemi = people()[0];
+    twin.people.setNever(kemi.id, true);
+    const email = twin.people.get(kemi.id).handles.find(handle => handle.kind === 'email')!;
+    expect(twin.people.unlink(email.id).person.never).toBe(true);
+
+    await chat('Tobi Ojo', [
+      ['Tobi Ojo', 'are you coming?'],
+      [ME, 'on my way'],
+    ]);
+    const tobi = people().find(person => person.name === 'Tobi Ojo')!;
+    const draft = await twin.predict.reply({ person: tobi.id, incoming: 'are you coming?' });
+    twin.learn.feedback(draft.id!, { kind: 'not_me', final: 'the teal door is open' });
+    expect(twin.learn.stats()).not.toEqual([]);
+    const joined = twin.people.merge(kemi.id, tobi.id);
+    expect(joined.never).toBe(true);
+    expect(twin.learn.stats()).toEqual([]);
+    expect((await twin.predict.reply({ person: joined.id, incoming: 'are you coming?' })).candidates).toEqual([]);
   });
 
   it('asks, never joins, when a contact card and one of the host’s people share only a name', () => {
@@ -254,6 +356,12 @@ describe('forgetting', () => {
     await onDisk.sources.add(`${files.dir}/grp`);
     const kemi = onDisk.people.list().people.find(person => person.name === 'Kemi Ade')!;
     onDisk.voice.addRule(`person:${kemi.id}`, 'always call her "aunty kemi"');
+    // A draft made for no one in particular: nothing says whose words it holds
+    await onDisk.predict.reply({ incoming: 'where is the lilac envelope?' });
+    onDisk.learn.record(
+      { chat: 'Someone New', incoming: 'the lilac envelope?', offered: 'In the drawer.' },
+      { kind: 'edited', final: 'lilac envelope is in the drawer' },
+    );
 
     onDisk.forget.person(kemi.id);
     expect(onDisk.people.list().people.map(person => person.name)).not.toContain('Kemi Ade');
@@ -263,7 +371,38 @@ describe('forgetting', () => {
     expect(left).not.toContain('purple parcel');
     expect(left).not.toContain('zebra umbrella');
     expect(left).not.toContain('aunty kemi');
+    expect(left).not.toContain('lilac envelope');
+    // The export of their chat carried their name: it is not listed any more
+    expect(left).not.toContain('Chat with Kemi Ade');
     expect(left).toContain('noted');
+  });
+
+  it('keeps what was learned for other people when one is forgotten', async () => {
+    cards([card('Bola Ade', '0800 555 0810')]);
+    await chat('Kemi Ade', kemiRows());
+    const bola = people().find(person => person.name === 'Bola Ade')!;
+    const kemi = people().find(person => person.name === 'Kemi Ade')!;
+    // A correction for someone known only from a card (a reply Ava drafted in a chat not exported yet)
+    twin.learn.record(
+      { person: bola.id, incoming: 'are you home?', offered: 'Yes I am.' },
+      { kind: 'edited', final: 'i dey house' },
+    );
+    const before = twin.learn.stats();
+    twin.forget.person(kemi.id);
+    expect(twin.learn.stats()).toEqual(before);
+    // The corrected pair is still in the reply index
+    expect(twin.status().pairs).toBe(1);
+  });
+
+  it('forgets the rules of a person who was joined to another', async () => {
+    await chat('Kemi Ade', kemiRows());
+    cards([card('Kemi A', '0800 555 0820')]);
+    const [first, second] = people().sort((a, b) => a.id - b.id);
+    twin.voice.addRule(`person:${second.id}`, 'sign off with "your girl"');
+    const kept = twin.people.merge(first.id, second.id);
+    expect(twin.voice.rules().map(rule => rule.scope)).toEqual([`person:${kept.id}`]);
+    twin.forget.person(kept.id);
+    expect(twin.voice.rules()).toEqual([]);
   });
 
   it('leaves nothing in the file or its log after "forget everything", while still open', async () => {
@@ -382,6 +521,41 @@ describe('the prompt', () => {
     expect(twin.predict.guidance({ person: chidi.id, incoming: 'where do i pay?', cloud: false })!.text).not.toContain(
       '0123456789',
     );
+  });
+});
+
+describe('what another person said', () => {
+  it('is in no prompt, guidance or example for someone else, even with a model on this computer', async () => {
+    const theirs = 'my account is 0123456789 with zenith';
+    await chat('Ada Obi', [
+      ['Ada Obi', theirs],
+      [ME, 'no wahala'],
+      ['Ada Obi', 'thanks'],
+      [ME, 'no wahala'],
+    ]);
+    await chat('Bola Ade', [
+      ['Bola Ade', 'i have sent it'],
+      [ME, 'no wahala'],
+      ['Bola Ade', 'thanks'],
+      [ME, 'no wahala'],
+    ]);
+    await chat('Chidi Eze', [
+      ['Chidi Eze', 'hello'],
+      [ME, 'hi'],
+    ]);
+    const chidi = people().find(person => person.name === 'Chidi Eze')!;
+    const prompts: string[] = [];
+    model = { local: true, write: async prompt => (prompts.push(`${prompt.system}\n${prompt.user}`), 'no wahala') };
+    const draft = await twin.predict.reply({ person: chidi.id, incoming: 'my account is with zenith' });
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain('0123456789');
+    expect(JSON.stringify(draft.examples)).not.toContain('0123456789');
+    const guidance = twin.predict.guidance({ person: chidi.id, incoming: 'my account is with zenith', cloud: false });
+    expect(guidance!.text).not.toContain('0123456789');
+    // To Ada herself it is her own message: there it may be shown
+    const ada = people().find(person => person.name === 'Ada Obi')!;
+    const own = await twin.predict.reply({ person: ada.id, incoming: 'my account is with zenith' });
+    expect(own.examples.some(example => example.incoming?.includes('0123456789'))).toBe(true);
   });
 });
 

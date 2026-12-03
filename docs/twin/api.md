@@ -89,7 +89,9 @@ Everything a host does goes through this object. The groups below are the whole 
 
 Forgetting removes the words, not only the rows that pointed at them: the messages (a person's lines in group chats
 too), the reply index, drafts, corrections and what was learned from them, quiz rounds not yet answered (answered
-ones keep their count and lose their text), the person's own rules and cards. The database runs with
+ones keep their count and lose their text), the person's own rules and cards, a source that held only that person,
+and every draft made for no one in particular (nothing says whose words those hold). What was learned for other
+people stays. The database runs with
 `secure_delete` on and its log is cut back after each of these, so the bytes are gone from `twin.db` and
 `twin.db-wal`, not merely unlinked. `safety.test.ts` reads the file to check.
 
@@ -100,10 +102,10 @@ ones keep their count and lose their text), the person's own rules and cards. Th
 `companion/src/twin/routes.ts` mirrors the calls above, one POST route each, checked with zod schemas in
 `src/shared/lib/protocol/twin.ts`.
 
-- **The window** (`auth: 'desktop'`): `/desktop/v1/twin/<group>/<call>`, for example `/desktop/v1/twin/status`,
+- **The window** (`auth: 'desktop'`): `/desktop/v1/twin/<group>/<call>`, for example `/desktop/v1/twin/overview`,
   `/desktop/v1/twin/sources/add`, `/desktop/v1/twin/people/answer`, `/desktop/v1/twin/quiz/next`.
-- **The paired extension** (`auth: 'api'`): `/api/v1/twin/observe`, `/api/v1/twin/guidance`,
-  `/api/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people.
+- **The paired extension** (`auth: 'api'`): `/v1/twin/observe`, `/v1/twin/guidance`,
+  `/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people.
 
 Paths the window gives are checked as knowledge sources are (inside the home folder, not hidden, not system
 folders). The words of other people never appear in a log line or an error.

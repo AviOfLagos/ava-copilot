@@ -65,9 +65,9 @@ name. Every handle belongs to exactly one person. The linker proposes which peop
 
 | Signal | Strength | What happens |
 |---|---|---|
-| Same phone number or email | strong | linked at once, unless two contact cards with different names share it (a household, an office line): then asked once |
+| Same phone number, email or account | strong | linked at once, unless two contact cards with different names share it (a household, an office line, a shop's page): then asked once. "Ada" and "Ada Obi" are one name; "Ada Obi" and "Ada Eze", or "Uncle Tunde" and "Uncle Bayo", are not |
 | A profile field on a contact card (their Instagram on their vCard) | strong | linked at once. A web address counts only when its host is that app and its path is one profile name; a page of a site (`profile.php`, `/browse`, a post) is not an account |
-| They stated it in a chat, in the first person ("my IG is @…", "follow me on tiktok @…", "I'm @… on snap") | strong | linked at once. "ig: @…" alone, or a handle after someone else is named ("my sister is on ig @…"), is not a statement |
+| They stated it in a chat, in the first person ("my IG is @…", "follow me on tiktok @…", "I'm @… on snap") | strong | linked at once. "ig: @…" alone, or a handle after someone else is named ("my sister is on ig @…"), is not a statement. When someone else already said the same account is theirs, or the two have chats side by side in one app, it is asked, not joined |
 | A chat in an app that names chats from the address book (WhatsApp), saved under exactly the name on one contact card, when that name is one person's on both sides | strong | linked at once |
 | Same full name on two apps; a username made of the name | medium | asked once |
 | Two contact cards with the same name, or a contact card and one of Ava's People with the same name | medium | asked once (often one person's old and new number) |
@@ -172,8 +172,11 @@ stored per style-model version, so a change that made drafts worse shows up as a
 - **The app**: a Twin page (import, sources, people to confirm, the style card, try a draft, the quiz, privacy).
 - **Ava's chat**: a `write_like_me` tool, so "reply to Ada that I'll be late" comes out in the user's voice. The
   words still go through `send_whatsapp`'s approval.
-- **The extension**: `whatsapp_read_chat` sends what it read to `observe` (when the user turned the twin on) and gets
-  guidance back for that chat, which the agent uses when it calls `whatsapp_draft_reply`. Sending still waits for the
-  user's click.
+- **The extension** (`src/background/twin`): `whatsapp_read_chat` sends what it read to `observe` (kept only when
+  the user turned the twin on) and gets guidance back for that chat, which the agent uses when it calls
+  `whatsapp_draft_reply`. Sending still waits for the user's click, and a reply that was sent is reported back as
+  one the user stands behind. A chat is handed over only when the page says who sent each message: a group is told
+  from one person by the senders' names, and a chat that cannot be told is not learned from. All of it is best
+  effort; with Ava Brain away, reading and drafting work as before.
 - **Memory and knowledge** are not duplicated: facts about the user stay in the `about-you` memory, documents stay in
   knowledge. The twin holds only messages, handles and how the user writes.

@@ -15,7 +15,7 @@ import type { Predictor } from './predict/types';
 import { Db } from './store/db';
 import { Ingest } from './store/ingest';
 import type { IngestCounts } from './store/ingest';
-import { Records } from './store/records';
+import { normalizeHandle, Records } from './store/records';
 import { nameKey } from './text';
 import type { SeenContact, SeenHandle, Settings, TextGenerator } from './types';
 import { TwinError } from './types';
@@ -217,17 +217,34 @@ export function openTwin(options: TwinOptions) {
     return { linked, questions, version: models.active()?.version ?? null };
   };
 
+  /** The people the user has a chat of their own with. */
+  const chatPeople = (): Set<number> =>
+    new Set(
+      db
+        .all<{ id: number }>(
+          `SELECT DISTINCT h.person_id AS id FROM conversations c JOIN handles h ON h.id = c.handle_id
+            WHERE c.is_group = 0`,
+        )
+        .map(row => row.id),
+    );
+
   /**
    * After chats went: what was kept of their words elsewhere goes too. Drafts, corrections and corrected pairs of
-   * people left with no chat; quiz rounds whose real reply is gone (an answered round keeps its count, not its text).
+   * the people who had a chat before (`had`) and have none now; drafts made for no one in particular, since nothing
+   * says whose words they hold; quiz rounds whose real reply is gone (an answered round keeps its count, not its
+   * text). What was kept for anyone else is theirs and stays.
    */
-  const eraseLeftovers = (): void => {
-    const noChat = `person_id IS NOT NULL AND person_id NOT IN (
-      SELECT h.person_id FROM conversations c JOIN handles h ON h.id = c.handle_id WHERE c.is_group = 0)`;
+  const eraseLeftovers = (had: Set<number>): void => {
+    const have = chatPeople();
     db.tx(() => {
-      db.run(`DELETE FROM feedback WHERE ${noChat}`);
-      db.run(`DELETE FROM drafts WHERE ${noChat}`);
-      db.run(`DELETE FROM pairs WHERE origin = 'feedback' AND ${noChat}`);
+      for (const person of had) {
+        if (have.has(person)) continue;
+        db.run('DELETE FROM feedback WHERE person_id = ?', person);
+        db.run('DELETE FROM drafts WHERE person_id = ?', person);
+        db.run("DELETE FROM pairs WHERE origin = 'feedback' AND person_id = ?", person);
+      }
+      db.run('DELETE FROM feedback WHERE person_id IS NULL');
+      db.run('DELETE FROM drafts WHERE person_id IS NULL');
       db.run('DELETE FROM quiz_rounds WHERE pair_id NOT IN (SELECT id FROM pairs) AND answer IS NULL');
       db.run("UPDATE quiz_rounds SET incoming = '', real = '', draft = '' WHERE pair_id NOT IN (SELECT id FROM pairs)");
     });
@@ -236,6 +253,7 @@ export function openTwin(options: TwinOptions) {
 
   const removeSource = (id: number): void => {
     if (!sourceRow(id)) throw new TwinError('not_found', 'That source is not here any more.');
+    const had = chatPeople();
     db.tx(() => {
       db.run('DELETE FROM messages WHERE source_id = ?', id);
       db.run(
@@ -256,7 +274,7 @@ export function openTwin(options: TwinOptions) {
       db.run('DELETE FROM sources WHERE id = ?', id);
     });
     syncPairs(db);
-    eraseLeftovers();
+    eraseLeftovers(had);
     behind = false;
     const left = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE mine = 1')?.n ?? 0;
     if (left) models.refresh('a source was removed');
@@ -323,11 +341,26 @@ export function openTwin(options: TwinOptions) {
         );
         const group = input.group === true;
         const nameHandle = (name: string): SeenHandle => ({ platform, kind: 'name', value: name, display: name });
+        // An export may know this chat by another key (Instagram's folder): when exactly one chat on the app is
+        // with this name, the live read is that chat, not a second person
+        let key = chat;
+        if (!group && !db.get('SELECT id FROM conversations WHERE platform = ? AND key = ?', platform, chat)) {
+          const value = normalizeHandle(nameHandle(chat), null)?.value;
+          const named = value
+            ? db.all<{ key: string }>(
+                `SELECT c.key AS key FROM conversations c JOIN handles h ON h.id = c.handle_id
+                  WHERE c.platform = ? AND c.is_group = 0 AND h.kind = 'name' AND h.value = ? LIMIT 2`,
+                platform,
+                value,
+              )
+            : [];
+          if (named.length === 1) key = named[0].key;
+        }
         const result = db.tx(() => {
           const ingest = new Ingest(db, sourceId, db.settings());
           const conversationId = ingest.conversation({
             platform,
-            key: chat,
+            key,
             title: chat,
             group,
             with: group ? undefined : nameHandle(chat),
@@ -335,7 +368,7 @@ export function openTwin(options: TwinOptions) {
           for (const message of input.messages) {
             ingest.message({
               platform,
-              conversation: chat,
+              conversation: key,
               mine: message.mine,
               sender: !message.mine && group && message.sender ? nameHandle(message.sender) : undefined,
               at: message.at ?? null,
@@ -500,7 +533,16 @@ export function openTwin(options: TwinOptions) {
       /** Everything the twin holds about one person, and the person. Their messages go with their chats. */
       person(id: number): void {
         if (!records.person(id)) throw new TwinError('not_found', 'That person is not here any more.');
+        const had = chatPeople();
         db.tx(() => {
+          // A source that held only this person (the export of their chat) carries their name: it goes with them
+          const sources = db.all<{ id: number }>(
+            `SELECT DISTINCT source_id AS id FROM handle_sources
+              WHERE handle_id IN (SELECT id FROM handles WHERE person_id = ?1)
+             UNION SELECT DISTINCT m.source_id FROM messages m JOIN conversations c ON c.id = m.conversation_id
+              WHERE c.is_group = 0 AND c.handle_id IN (SELECT id FROM handles WHERE person_id = ?1)`,
+            id,
+          );
           const chats = db.all<{ id: number }>(
             'SELECT id FROM conversations WHERE is_group = 0 AND handle_id IN (SELECT id FROM handles WHERE person_id = ?)',
             id,
@@ -517,13 +559,21 @@ export function openTwin(options: TwinOptions) {
             db.run('DELETE FROM apart WHERE a = ?1 OR b = ?1', handle.id);
           }
           db.run('DELETE FROM handles WHERE person_id = ?', id);
-          db.run('DELETE FROM style_rules WHERE scope = ?', `person:${id}`);
           records.forgetPerson(id, true);
+          for (const source of sources) {
+            db.run(
+              `DELETE FROM sources WHERE id = ?1 AND origin != 'live'
+                  AND id NOT IN (SELECT source_id FROM messages)
+                  AND id NOT IN (SELECT source_id FROM conversations)
+                  AND id NOT IN (SELECT source_id FROM handle_sources)`,
+              source.id,
+            );
+          }
         });
         // Now, not at the next read: the pairs and the cards hold their words until measured again
         behind = false;
         syncPairs(db);
-        eraseLeftovers();
+        eraseLeftovers(had);
         const left = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE mine = 1')?.n ?? 0;
         if (left) models.refresh('a person was forgotten');
         else {

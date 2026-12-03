@@ -20,6 +20,8 @@ export interface IngestCounts {
 export const TEXT_MAX = 4000;
 // Where a name is one the user wrote on a card, not one an app shows
 const CARD_PLATFORMS = new Set(['contacts', 'ava']);
+// What two differently named cards have in common, as the question's reason
+const SHARED_RULE = { phone: 'shared_number', email: 'shared_email', username: 'shared_account' } as const;
 const MINUTE = 60_000;
 
 export const conversationKey = (key: string) => fold(key).replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -49,23 +51,9 @@ export class Ingest {
       .map(handle => nameTokens(handle.display));
     if (!names.length || !cardTokens.length) return false;
     const within = (one: string[], other: string[]) => one.every(token => other.includes(token));
-    // "Ada Obi" and "Ada Work Line" are one Ada; "Tunde Kareem" and "Bisi Kareem" on one line are a household
-    return names.every(
-      tokens => tokens[0] !== cardTokens[0] && !within(tokens, cardTokens) && !within(cardTokens, tokens),
-    );
-  }
-
-  /** Asks the user whether two people are one, with the reason; never twice, and never once they answered. */
-  private ask(a: number, b: number, rule: string): void {
-    if (a === b || this.records.apart(a, b)) return;
-    const [low, high] = a < b ? [a, b] : [b, a];
-    this.db.run(
-      `INSERT INTO links (a, b, score, signals, state, at) VALUES (?, ?, 0.5, ?, 'open', ?) ON CONFLICT(a, b) DO NOTHING`,
-      low,
-      high,
-      JSON.stringify([{ rule, weight: 0.5 }]),
-      this.db.now(),
-    );
+    // "Ada" and "Ada Obi" are one card written twice. A first name alone says nothing: "Uncle Tunde" and "Uncle
+    // Bayo", "Ada Obi" and "Ada Eze" on one line are two people, and so, until the user says, are any other two
+    return names.every(tokens => !within(tokens, cardTokens) && !within(cardTokens, tokens));
   }
 
   /** A contact card: its handles are one person. Returns the person, or null when the card held nothing usable. */
@@ -86,10 +74,10 @@ export class Ingest {
       if (
         known &&
         known.person_id !== personId &&
-        (normal.kind === 'phone' || normal.kind === 'email') &&
+        normal.kind !== 'name' &&
         this.namedOtherwise(known.person_id, cardTokens)
       ) {
-        shared.push({ owner: known.person_id, rule: normal.kind === 'phone' ? 'shared_number' : 'shared_email' });
+        shared.push({ owner: known.person_id, rule: SHARED_RULE[normal.kind] });
       } else own.push(item);
     }
     if (personId === null && shared.length && contact.name) {
@@ -132,7 +120,7 @@ export class Ingest {
       }
     }
     if (personId === null) return null;
-    for (const each of shared) this.ask(personId, each.owner, each.rule);
+    for (const each of shared) this.records.ask(personId, each.owner, each.rule);
     this.counts.people += 1;
     const person = this.records.person(personId)!;
     const hints = [...new Set([...parseHints(person.hints), ...(contact.hints ?? []).map(hint => hint.slice(0, 80))])];

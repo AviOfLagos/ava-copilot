@@ -206,7 +206,7 @@ export class Predict {
       id: null,
       personId,
       candidates,
-      examples: candidates.length ? examplesFrom(hits, personId, true, 5) : [],
+      examples: candidates.length ? examplesFrom(hits, personId, 5) : [],
       sensitive: sensitive ?? sensitiveIn(...candidates.map(candidate => candidate.text)),
       generator: wrote ? (usable!.local ? 'local' : 'cloud') : 'none',
       version,
@@ -265,7 +265,7 @@ export class Predict {
     if (person?.never || !card) return null;
     const cloud = request.cloud !== false;
     const allowed = !cloud || this.cloudAllowed(personId);
-    const examples = allowed ? examplesFrom(cloud ? this.cloudHits(hits, personId) : hits, personId, !cloud, 6) : [];
+    const examples = allowed ? examplesFrom(cloud ? this.cloudHits(hits, personId) : hits, personId, 6) : [];
     const sensitive = sensitiveIn(incoming);
     const text = [
       voiceBlock(card, rules, examples, person?.name ?? null),

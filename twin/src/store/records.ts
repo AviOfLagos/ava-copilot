@@ -37,6 +37,9 @@ export interface NormalHandle {
   display: string;
 }
 
+// Questions put by ingest on a shared identifier, not scored by the linker
+const ASKED_ON_A_FACT = /"rule":"(?:shared_number|shared_email|shared_account|same_stated_handle)"/;
+
 /** A handle as it is stored and compared, or null when what was written is not one. */
 export function normalizeHandle(seen: SeenHandle, dialCode: string | null): NormalHandle | null {
   const written = stripInvisible(seen.value ?? '').trim();
@@ -196,7 +199,26 @@ export class Records {
         kept.grp_by === 'user' || dropped.grp_by === 'user' ? 'user' : 'twin',
         kept.id,
       );
-      this.db.run('DELETE FROM links WHERE (a = ?1 OR b = ?1) AND state = ?2', dropped.id, 'open');
+      // A question the linker worked out is worked out again for the one kept. One asked on a fact (a number, an
+      // address or an account two cards share; an account two people both called theirs) is not: it moves to the
+      // one kept, so it is not asked again as if new, and a card read again finds its person by it
+      for (const link of this.db.all<{ id: number; a: number; b: number; signals: string }>(
+        "SELECT id, a, b, signals FROM links WHERE (a = ?1 OR b = ?1) AND state = 'open'",
+        dropped.id,
+      )) {
+        const other = link.a === dropped.id ? link.b : link.a;
+        const [low, high] = kept.id < other ? [kept.id, other] : [other, kept.id];
+        const moves =
+          ASKED_ON_A_FACT.test(link.signals) &&
+          other !== kept.id &&
+          this.db.get('SELECT id FROM links WHERE a = ? AND b = ?', low, high) === undefined;
+        if (moves) this.db.run('UPDATE links SET a = ?, b = ? WHERE id = ?', low, high, link.id);
+        else this.db.run('DELETE FROM links WHERE id = ?', link.id);
+      }
+      // The user's rules for the one that went are rules for this person
+      this.db.run('UPDATE style_rules SET scope = ? WHERE scope = ?', `person:${kept.id}`, `person:${dropped.id}`);
+      // "Never write as me to them" covers what was kept of either
+      if (kept.never || dropped.never) this.forgetPerson(kept.id, false);
       this.db.run('DELETE FROM people WHERE id = ?', dropped.id);
       this.db.run(
         'INSERT INTO merges (kept, dropped, handles, signals, by, at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -210,6 +232,19 @@ export class Records {
       this.rename(kept.id);
       return kept.id;
     });
+  }
+
+  /** Asks the user whether two people are one, with the reason; never twice, and never once they answered. */
+  ask(a: number, b: number, rule: string): void {
+    if (a === b || this.apart(a, b)) return;
+    const [low, high] = a < b ? [a, b] : [b, a];
+    this.db.run(
+      `INSERT INTO links (a, b, score, signals, state, at) VALUES (?, ?, 0.5, ?, 'open', ?) ON CONFLICT(a, b) DO NOTHING`,
+      low,
+      high,
+      JSON.stringify([{ rule, weight: 0.5 }]),
+      this.db.now(),
+    );
   }
 
   /** The best name the handles give, unless the user named the person. */
@@ -242,6 +277,8 @@ export class Records {
       this.db.run(`DELETE FROM ${table} WHERE person_id = ?`, id);
     }
     if (row) {
+      this.db.run('DELETE FROM style_rules WHERE scope = ?', `person:${id}`);
+      this.db.run('DELETE FROM style_cards WHERE scope = ?', `person:${id}`);
       this.db.run('DELETE FROM links WHERE a = ?1 OR b = ?1', id);
       this.db.run('DELETE FROM people WHERE id = ?', id);
     }

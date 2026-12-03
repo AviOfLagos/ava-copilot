@@ -48,6 +48,8 @@ const RULE_WORDS: Record<string, string> = {
   same_account_name: 'two accounts with the same name on one app',
   shared_number: 'two contacts with the same number',
   shared_email: 'two contacts with the same email address',
+  shared_account: 'two contacts with the same account',
+  same_stated_handle: 'both said the same account is theirs',
   same_full_name: 'the same full name',
   same_first_name: 'the same first name',
   similar_name: 'a very similar name',
@@ -220,7 +222,14 @@ export class People {
     if (!others.length) throw new TwinError('invalid', 'That is this person’s only handle.');
     const from = handle.person_id;
     const created = this.db.tx(() => {
-      const id = this.db.run('INSERT INTO people (name, created_at) VALUES (?, ?)', handle.display, this.db.now()).id;
+      // "Never write as me" was said of the person this was part of: it holds for the part taken off
+      const never = this.records.person(from)?.never ? 1 : 0;
+      const id = this.db.run(
+        'INSERT INTO people (name, never, created_at) VALUES (?, ?, ?)',
+        handle.display,
+        never,
+        this.db.now(),
+      ).id;
       this.db.run('UPDATE handles SET person_id = ? WHERE id = ?', id, handle.id);
       for (const other of others) this.records.keepApart(handle.id, other.id);
       this.records.rename(from);

@@ -83,12 +83,28 @@ export function learnStated(db: Db, sourceId?: number): number {
     // Known before from a list of followers: now the person has said it is theirs
     if (seen.handle.how === 'seen') db.run("UPDATE handles SET how = 'stated' WHERE id = ?", seen.handle.id);
     if (seen.added) learned += 1;
-    else if (
-      seen.handle.person_id !== person.id &&
-      records.merge(person.id, seen.handle.person_id, ['stated'], 'twin') !== null
-    ) {
-      learned += 1;
+    else if (seen.handle.person_id !== person.id) {
+      // Someone else said it first (a couple's shared account, a forwarded line), or the two are in the same app
+      // side by side: one statement does not make two chats one person
+      const owner = seen.handle.person_id;
+      if (seen.handle.how === 'stated' || sideBySide(db, owner, person.id)) {
+        records.ask(person.id, owner, 'same_stated_handle');
+      } else if (records.merge(person.id, owner, ['stated'], 'twin') !== null) learned += 1;
     }
   }
   return learned;
+}
+
+/** Whether two people each have a chat of their own in one app: then they are two accounts there. */
+function sideBySide(db: Db, a: number, b: number): boolean {
+  const platforms = (person: number) =>
+    db
+      .all<{ platform: string }>(
+        `SELECT DISTINCT c.platform AS platform FROM conversations c JOIN handles h ON h.id = c.handle_id
+          WHERE c.is_group = 0 AND h.person_id = ?`,
+        person,
+      )
+      .map(row => row.platform);
+  const first = new Set(platforms(a));
+  return platforms(b).some(platform => first.has(platform));
 }

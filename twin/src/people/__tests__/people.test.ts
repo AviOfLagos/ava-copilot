@@ -68,7 +68,7 @@ describe('handles', () => {
 
 describe('who is the same person', () => {
   it('joins a card and a chat saved under the card’s name, and a number seen twice', async () => {
-    cards([card('Ada Obi', '0800 555 0101'), card('Ada Work Line', '+234 800 555 0101')]);
+    cards([card('Ada Obi', '0800 555 0101'), card('Ada', '+234 800 555 0101')]);
     expect(names()).toEqual(['Ada Obi']);
     await chatWith('Ada Obi');
     const [ada] = twin.people.list().people;
