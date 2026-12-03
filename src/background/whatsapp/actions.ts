@@ -294,13 +294,17 @@ export function registerWhatsappActions(): void {
             includeInMemory: true,
           });
         }
-        // What stands in the box as it goes: the user may have changed the draft before approving
+        // What stands in the box as it goes, read as it was read right after typing
         const boxed = (await probeTab(found.tabId, found.sel)).composerText;
         await page.sendKeys('Enter');
         const verification = await verifyCommit(context, page, review.commit);
-        // The twin learns only what really went: the words left the box
-        if (boxed && !(await probeTab(found.tabId, found.sel)).composerText) {
-          void recordWhatsappSend(recipient, input.message, boxed);
+        // The twin learns only a draft that really went as typed: the box held those words, and this chat's box
+        // is seen empty now. A box that could not be read (a tab reloading) is not "sent".
+        if (boxed && boxed === typed.text) {
+          const after = await probeTab(found.tabId, found.sel);
+          if (after.state === 'chat_open' && sameChat(after.header.trim()) && !after.composerText) {
+            void recordWhatsappSend(recipient, input.message);
+          }
         }
         const message = `Sent to ${recipient} on WhatsApp${verification ? ` - ${verification}` : ''}`;
         void context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, message);

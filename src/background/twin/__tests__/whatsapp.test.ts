@@ -91,6 +91,14 @@ describe('a chat handed to the twin', () => {
     expect(chat!.group).toBe(false);
   });
 
+  it('lets go of a contact’s emoji only when the chat’s own name has none', () => {
+    // A flag on their messages that the title does not draw: still the one person
+    expect(liveChat('Kemi Ade', [them('hello', 'Kemi Ade 🇬🇧')], NOW)!.group).toBe(false);
+    expect(liveChat('Kemi Ade 🇬🇧', [them('hello', 'Kemi Ade 🇬🇧')], NOW)!.group).toBe(false);
+    // A group named after one of its people, with an emoji: not that person, even when only they spoke
+    expect(liveChat('Ada 💍', [them('hello', 'Ada')], NOW)!.group).toBe(true);
+  });
+
   it('is a group as soon as someone else speaks in it, and says who', () => {
     const chat = liveChat(
       'Choir Friends',
@@ -145,17 +153,40 @@ describe('what leaves the extension', () => {
     brain.twinRecord.mockResolvedValue({ ok: true, on: true, learned: true });
   });
 
-  it('sends nothing of a chat while the twin is off, and asks again only after a while', async () => {
+  it('sends nothing of a chat while the twin is off, and asks again only after a short while', async () => {
     brain.twinStatus.mockResolvedValue({ ok: true, on: false });
     expect(await twinStyleFor('Kemi Ade', read, NOW)).toBeNull();
-    expect(await twinStyleFor('Kemi Ade', read, NOW + 60_000)).toBeNull();
+    expect(await twinStyleFor('Kemi Ade', read, NOW + 10_000)).toBeNull();
     expect(brain.twinStatus).toHaveBeenCalledTimes(1);
     expect(brain.twinStatus).toHaveBeenCalledWith();
     expect(brain.twinObserve).not.toHaveBeenCalled();
     expect(brain.twinGuidance).not.toHaveBeenCalled();
-    // He turned it on meanwhile: noticed once the answer is old
+    // He turned it on meanwhile: noticed within the minute
     brain.twinStatus.mockResolvedValue({ ok: true, on: true });
-    expect(await twinStyleFor('Kemi Ade', read, NOW + 3 * 60_000)).toBe('- Writes short, in lower case.');
+    expect(await twinStyleFor('Kemi Ade', read, NOW + 40_000)).toBe('- Writes short, in lower case.');
+  });
+
+  it('never remembers that the twin is on: turned off, the very next read stays in the extension', async () => {
+    expect(await twinStyleFor('Kemi Ade', read, NOW)).toBe('- Writes short, in lower case.');
+    expect(brain.twinObserve).toHaveBeenCalledTimes(1);
+    brain.twinStatus.mockResolvedValue({ ok: true, on: false });
+    // The reply to the chat read while it was on is not told
+    await recordWhatsappSend('Kemi Ade', 'On my way with it.', NOW + 1000);
+    expect(brain.twinStatus).toHaveBeenCalledTimes(2);
+    const group = [...read, { from: 'them' as const, text: 'me too', sender: 'Tobi Ojo', stamp: '10:18, 29/11/2026' }];
+    expect(await twinStyleFor('Kemi Ade', read, NOW + 2000)).toBeNull();
+    expect(await twinStyleFor('Choir Friends', group, NOW + 3000)).toBeNull();
+    expect(brain.twinObserve).toHaveBeenCalledTimes(1);
+    expect(brain.twinGuidance).toHaveBeenCalledTimes(1);
+    expect(brain.twinRecord).not.toHaveBeenCalled();
+  });
+
+  it('stops asking for a while when an answer says the twin went off in between', async () => {
+    brain.twinGuidance.mockResolvedValue(guidance(null, false));
+    expect(await twinStyleFor('Kemi Ade', read, NOW)).toBeNull();
+    expect(await twinStyleFor('Kemi Ade', read, NOW + 5000)).toBeNull();
+    expect(brain.twinStatus).toHaveBeenCalledTimes(1);
+    expect(brain.twinObserve).toHaveBeenCalledTimes(1);
   });
 
   it('sends nothing, and breaks nothing, when Ava Brain is away', async () => {
@@ -165,7 +196,7 @@ describe('what leaves the extension', () => {
     brain.twinStatus.mockResolvedValue({ ok: true, on: true });
     brain.twinObserve.mockRejectedValue(new Error('down'));
     brain.twinGuidance.mockRejectedValue(new Error('down'));
-    expect(await twinStyleFor('Kemi Ade', read, NOW + 3 * 60_000)).toBeNull();
+    expect(await twinStyleFor('Kemi Ade', read, NOW + 60_000)).toBeNull();
   });
 
   it('hands over a chat with one person, and asks how he writes to them about their last message', async () => {
@@ -191,10 +222,10 @@ describe('what leaves the extension', () => {
     expect(brain.twinStatus).not.toHaveBeenCalled();
   });
 
-  it('teaches a sent reply with what it answered: as drafted, or as he changed it', async () => {
+  it('teaches a reply sent as drafted, with what it answered, and only once', async () => {
     await twinStyleFor('Kemi Ade', read, NOW);
-    await recordWhatsappSend('Kemi Ade', 'On my way with it.', 'On my way with it.', NOW + 60_000);
-    expect(brain.twinRecord).toHaveBeenLastCalledWith({
+    await recordWhatsappSend('Kemi Ade', 'On my way with it.', NOW + 60_000);
+    expect(brain.twinRecord).toHaveBeenCalledWith({
       platform: 'whatsapp',
       chat: 'Kemi Ade',
       incoming: 'bring the flyer',
@@ -202,39 +233,52 @@ describe('what leaves the extension', () => {
       kind: 'used',
       final: 'On my way with it.',
     });
-    await recordWhatsappSend('Kemi Ade', 'On my way with it.', 'on my way o', NOW + 60_000);
-    expect(brain.twinRecord).toHaveBeenLastCalledWith(
-      expect.objectContaining({ offered: 'On my way with it.', kind: 'edited', final: 'on my way o' }),
-    );
+    // A second reply is not an answer to the same message
+    await recordWhatsappSend('Kemi Ade', 'Outside now.', NOW + 90_000);
+    expect(brain.twinRecord).toHaveBeenCalledTimes(1);
   });
 
   it('teaches nothing it would have to guess', async () => {
     // A chat not read: what the reply answered is not known
-    await recordWhatsappSend('Kemi Ade', 'hello', 'hello', NOW);
-    await twinStyleFor('Kemi Ade', read, NOW);
+    await recordWhatsappSend('Kemi Ade', 'hello', NOW);
     // Read too long ago
-    await recordWhatsappSend('Kemi Ade', 'hello', 'hello', NOW + 31 * 60_000);
-    // Nothing stood in the box
-    await recordWhatsappSend('Kemi Ade', 'hello', '  ', NOW + 60_000);
-    // Several lines, changed: the box does not give its lines
-    await recordWhatsappSend('Kemi Ade', 'hello\nsee you at 5', 'hello see you at 6', NOW + 60_000);
+    await twinStyleFor('Kemi Ade', read, NOW);
+    await recordWhatsappSend('Kemi Ade', 'hello', NOW + 31 * 60_000);
+    // No words
+    await twinStyleFor('Kemi Ade', read, NOW);
+    await recordWhatsappSend('Kemi Ade', '   ', NOW + 60_000);
     expect(brain.twinRecord).not.toHaveBeenCalled();
-    // Several lines, unchanged: sent as drafted, with its lines
-    await recordWhatsappSend(
-      'Kemi Ade',
-      'hello\nsee you at 5',
-      'hellosee you at 5'.replace('hello', 'hello '),
-      NOW + 60_000,
-    );
-    expect(brain.twinRecord).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: 'used', final: 'hello\nsee you at 5' }),
-    );
   });
 
-  it('teaches nothing from a reply in a group', async () => {
+  it('pairs a reply only with words the read ended on', async () => {
+    // He had answered already: a reply sent next answers nothing that was read
+    await twinStyleFor('Kemi Ade', read.slice(0, 2), NOW);
+    expect(brain.twinGuidance).toHaveBeenLastCalledWith(expect.objectContaining({ incoming: '' }));
+    await recordWhatsappSend('Kemi Ade', 'running late', NOW + 60_000);
+    // Her last bubble is a voice note, which the page names no sender for: the reply answers that, not her text
+    await twinStyleFor('Kemi Ade', [...read, { from: 'them' as const, text: '0:12', stamp: '' }], NOW);
+    await recordWhatsappSend('Kemi Ade', 'ok will listen', NOW + 60_000);
+    // A read that ended on her words, then a later read that did not: the first is forgotten
+    await twinStyleFor('Kemi Ade', read, NOW);
+    await twinStyleFor('Kemi Ade', [...read, { from: 'me' as const, text: 'ok', sender: 'Dayo', stamp: '' }], NOW);
+    await recordWhatsappSend('Kemi Ade', 'one more thing', NOW + 60_000);
+    expect(brain.twinRecord).not.toHaveBeenCalled();
+  });
+
+  it('never files one chat’s message under another chat whose name looks alike', async () => {
+    await twinStyleFor('Mum', [{ from: 'them', text: 'call me', sender: 'Mum', stamp: '' }], NOW);
+    await recordWhatsappSend('mum', 'calling now', NOW + 60_000);
+    await recordWhatsappSend('Mum 2', 'calling now', NOW + 60_000);
+    expect(brain.twinRecord).not.toHaveBeenCalled();
+    await recordWhatsappSend(' Mum ', 'calling now', NOW + 60_000);
+    expect(brain.twinRecord).toHaveBeenCalledWith(expect.objectContaining({ chat: 'Mum', incoming: 'call me' }));
+  });
+
+  it('teaches nothing from a reply in a group, even one read as a person before', async () => {
+    await twinStyleFor('Choir Friends', [{ from: 'them', text: 'hi', sender: 'Choir Friends', stamp: '' }], NOW);
     const group = [...read, { from: 'them' as const, text: 'me too', sender: 'Tobi Ojo', stamp: '10:18, 29/11/2026' }];
     await twinStyleFor('Choir Friends', group, NOW);
-    await recordWhatsappSend('Choir Friends', 'hello all', 'hello all', NOW + 60_000);
+    await recordWhatsappSend('Choir Friends', 'hello all', NOW + 60_000);
     expect(brain.twinRecord).not.toHaveBeenCalled();
   });
 });

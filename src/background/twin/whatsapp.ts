@@ -19,19 +19,31 @@ export interface ReadMessage {
   stamp?: string;
 }
 
-/** A name as two places on the page may write it: marks that do not show, emoji and spacing aside. */
-const plain = (name: string) =>
+/** A name as the page writes it, marks that do not show, spacing and case aside. */
+const norm = (name: string) =>
   name
     .normalize('NFKC')
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/\ufe0f/g, '')
-    .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-const same = (a: string, b: string) => {
-  const [one, other] = [plain(a), plain(b)];
-  return one || other ? one === other : a.trim() === b.trim();
+/** The same, without its emoji: faces and things, flags, skin tones, keycaps and tag marks. */
+const bare = (name: string) =>
+  norm(
+    name.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u20e3\u{e0020}-\u{e007f}]/gu, ''),
+  );
+
+/**
+ * Whether a message's sender is the chat's own name, so the chat is one person. The page may show a contact's
+ * emoji on their messages and not in the chat's title, so a sender's emoji are let go, but only when the chat's
+ * name has none: a chat named with an emoji is compared whole, since a group called "Ada" with a ring after it is not the person
+ * "Ada". When in doubt it is a group, which is learned as no one's style.
+ */
+const same = (sender: string, chat: string) => {
+  const shown = norm(chat);
+  if (bare(chat) !== shown) return norm(sender) === shown;
+  return (bare(sender) || norm(sender)) === shown;
 };
 
 interface StampParts {
@@ -139,31 +151,37 @@ export function liveChat(chat: string, messages: readonly ReadMessage[], now = D
   };
 }
 
-// Whether the user has the twin on, asked of Ava Brain without a word of any chat, and remembered a short while:
-// while it is off, or Ava Brain is away, nothing that was read leaves the extension
-const ON_FOR_MS = 2 * 60_000;
-let known: { on: boolean; until: number } | null = null;
+// Whether the user has the twin on is asked of Ava Brain, without a word of any chat, before each time something
+// read would leave the extension. "On" is never remembered: turned off, the very next read stays here. "Off", or
+// Ava Brain away, is remembered a short while, so a chat read with the twin off costs one small local call.
+const OFF_FOR_MS = 30_000;
+let offUntil = 0;
+
+const markOff = (now: number) => {
+  offUntil = now + OFF_FOR_MS;
+};
 
 async function twinOn(now: number): Promise<boolean> {
-  if (known && now < known.until) return known.on;
+  if (now < offUntil) return false;
   let on = false;
   try {
     on = (await companionClient.twinStatus()).on;
   } catch {
     on = false;
   }
-  known = { on, until: now + ON_FOR_MS };
+  if (!on) markOff(now);
   return on;
 }
 
-// What the other person last said in a chat that was read, for a little while: what a reply sent next was answering
+// What the other person said last in a chat that was read, when the read ended on their words: what a reply sent
+// next is answering. Kept a little while, by the chat's name as the page shows it, and for one reply only.
 const ANSWERING_FOR_MS = 30 * 60_000;
 const ANSWERING_MAX = 50;
 const answering = new Map<string, { text: string; at: number }>();
 
 /** For tests: what this module remembers between calls. */
 export function forgetTwinState(): void {
-  known = null;
+  offUntil = 0;
   answering.clear();
 }
 
@@ -178,65 +196,68 @@ export async function twinStyleFor(
   messages: readonly ReadMessage[],
   now = Date.now(),
 ): Promise<string | null> {
+  const key = chat.trim();
   const request = liveChat(chat, messages, now);
+  // A read that ended on the other person's typed words is what a reply would answer. Anything else after them (the
+  // user's own message, a voice note, a photo) and the next reply answers that, or nothing: it is not paired.
+  const end = messages[messages.length - 1];
+  const asked =
+    request && !request.group && end?.from === 'them' && end.text.trim() && end.sender?.trim() ? end.text : null;
+  answering.delete(key);
   if (!request || !(await twinOn(now))) return null;
-  void companionClient.twinObserve(request).catch((error: unknown) => {
-    // Never the words themselves
-    logger.debug('The twin was not told about a chat', (error as Error).name);
-  });
+  void companionClient
+    .twinObserve(request)
+    .then(reply => {
+      if (!reply.on) markOff(now);
+    })
+    .catch((error: unknown) => {
+      // Never the words themselves
+      logger.debug('The twin was not told about a chat', (error as Error).name);
+    });
   if (request.group) return null;
-  const last = [...request.messages].reverse().find(message => !message.mine);
-  if (last) {
-    answering.delete(plain(request.chat));
-    answering.set(plain(request.chat), { text: last.text, at: now });
+  if (asked) {
+    answering.set(key, { text: asked, at: now });
     while (answering.size > ANSWERING_MAX) answering.delete(answering.keys().next().value as string);
   }
   try {
     const reply = await companionClient.twinGuidance({
       platform: 'whatsapp',
       chat: request.chat,
-      incoming: last?.text.slice(0, 4000) ?? '',
+      incoming: asked?.slice(0, 4000) ?? '',
       // The agent's model is taken to be a cloud one: past replies are then given only where the user allowed it
       cloud: true,
     });
-    if (!reply.on) known = { on: false, until: now + ON_FOR_MS };
+    if (!reply.on) markOff(now);
     return reply.on && reply.text ? reply.text : null;
   } catch {
     return null;
   }
 }
 
-const spaced = (text: string) => text.replace(/\s+/g, ' ').trim();
-
 /**
- * Tells the twin what the user sent after Ava drafted it: `offered` is Ava's draft, `boxed` what stood in the chat
- * box when it went. The same words are a draft they stood behind; other words are their correction. Told only
- * when the chat was read a little while ago (so it is known what was being answered, and that it is one person),
- * and never a guess: a reply of several lines that was changed is left out, since the box does not give its lines.
+ * Tells the twin that the user sent a reply as Ava drafted it: a draft they stood behind. The caller says so only
+ * when the words in the chat box were the draft as typed and then left it. Told only when the chat was read a little
+ * while ago and that read ended on the other person's words, so it is known what was being answered and that it is
+ * one person; and once: a second reply is not an answer to the same message. A draft the user changed is never
+ * sent by Ava (the gate refuses a changed box), so there is no correction to tell here.
  */
-export async function recordWhatsappSend(
-  chat: string,
-  offered: string,
-  boxed: string,
-  now = Date.now(),
-): Promise<void> {
+export async function recordWhatsappSend(chat: string, offered: string, now = Date.now()): Promise<void> {
   const name = chat.trim();
   const draft = offered.trim();
-  const sent = boxed.trim();
-  const before = answering.get(plain(name));
-  if (!name || !draft || !sent || !before || now - before.at > ANSWERING_FOR_MS) return;
-  const unchanged = spaced(draft) === spaced(sent);
-  if (!unchanged && draft.includes('\n')) return;
+  const before = answering.get(name);
+  answering.delete(name);
+  if (!name || !draft || !before || now - before.at > ANSWERING_FOR_MS) return;
   if (!(await twinOn(now))) return;
   try {
-    await companionClient.twinRecord({
+    const reply = await companionClient.twinRecord({
       platform: 'whatsapp',
       chat: name,
       incoming: before.text.slice(0, 4000),
       offered: draft.slice(0, 4000),
-      kind: unchanged ? 'used' : 'edited',
-      final: (unchanged ? draft : sent).slice(0, 4000),
+      kind: 'used',
+      final: draft.slice(0, 4000),
     });
+    if (!reply.on) markOff(now);
   } catch (error) {
     logger.debug('The twin was not told about a sent reply', (error as Error).name);
   }

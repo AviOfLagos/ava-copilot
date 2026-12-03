@@ -108,9 +108,11 @@ people stays. The database runs with
 - **The window** (`auth: 'desktop'`): `/desktop/v1/twin/<group>/<call>`, for example `/desktop/v1/twin/overview`,
   `/desktop/v1/twin/sources/add`, `/desktop/v1/twin/people/answer`, `/desktop/v1/twin/quiz/next`.
 - **The paired extension** (`auth: 'api'`): `/v1/twin/status`, `/v1/twin/observe`, `/v1/twin/guidance`,
-  `/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people. It asks `status` first
-  (the answer is `on`, nothing else, and it remembers it for two minutes), and sends nothing of a chat while the
-  twin is off or Ava Brain is away.
+  `/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people. It asks `status` before
+  each time something read would leave it (the answer is `on`, nothing else). "On" is never remembered, so the
+  next read after the twin is turned off stays in the extension; "off", or Ava Brain away, is remembered for half
+  a minute. A switch flipped in the instant between that answer and the hand-over is caught by Ava Brain, which
+  keeps nothing while the twin is off.
 
 ### What the extension hands over (`src/background/twin/whatsapp.ts`)
 
@@ -120,9 +122,14 @@ people stays. The database runs with
   is kept as a group and gets no one person's style.
 - Times are settled once for a read (day and month order by a day above 12, "never from the future", or the
   messages being in order). When that cannot be settled, no message of the read is given a time.
-- A reply the user approved and that left the box is recorded with the message it answered: `used` when it went as
-  drafted, `edited` with the words that stood in the box when they changed it. Nothing is recorded for a chat that
-  was not read in the last half hour, or for a group.
+- A reply the user approved is recorded as `used`, with the message it answered, only when the box held the draft
+  as typed and this chat's box was then seen empty. There is no `edited` from here: the gate refuses to send a box
+  the user changed. Nothing is recorded unless the chat was read in the last half hour and that read ended on the
+  other person's typed words (not on the user's own message, a voice note or a photo), nor for a group, nor for a
+  second reply to the same message.
+- A sender's emoji are set aside when comparing names only if the chat's own name has none. When in doubt the chat
+  is a group. Known gap: a group whose name is exactly its only recent speaker's name is read as that person, and
+  the twin does not yet turn a conversation into a group when a later read shows one (phase 2).
 
 Paths the window gives are checked as knowledge sources are (inside the home folder, not hidden, not system
 folders). The words of other people never appear in a log line or an error.
