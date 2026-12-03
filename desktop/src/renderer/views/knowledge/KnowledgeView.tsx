@@ -8,9 +8,10 @@ import '../inbox/work.css';
 import './knowledge.css';
 import { freshness } from '../inbox/work-text';
 import { askWords, kindLabel, kindsOf, safeUrl } from './knowledge-text';
+import { SourcesPanel } from './SourcesPanel';
 import { Icon } from '../../icons';
 
-type Tab = 'ask' | 'saved';
+type Tab = 'ask' | 'saved' | 'sources';
 
 /** Waits a moment after the last key before searching. */
 function useSettled(value: string, ms = 250): string {
@@ -33,7 +34,8 @@ export function KnowledgeView({ active, ask, go }: ViewProps) {
       <header className="work-head">
         <h1>Knowledge base</h1>
         <p className="muted">
-          Past chats, meeting notes, your notes and saved pages. What Ava remembers about you is in{' '}
+          Past chats, meeting notes, your notes, saved pages, and the files and links you add. What Ava remembers about
+          you is in{' '}
           <button type="button" className="link" onClick={() => go('memory')}>
             Memory
           </button>
@@ -45,6 +47,7 @@ export function KnowledgeView({ active, ask, go }: ViewProps) {
           [
             ['ask', 'Ask'],
             ['saved', 'Saved'],
+            ['sources', 'Files and links'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -60,6 +63,7 @@ export function KnowledgeView({ active, ask, go }: ViewProps) {
       </div>
       {tab === 'ask' ? <AskTab ask={ask} /> : null}
       {tab === 'saved' ? <SavedTab active={active} /> : null}
+      {tab === 'sources' ? <SourcesPanel active={active} /> : null}
     </Page>
   );
 }
@@ -203,6 +207,7 @@ function ItemDetail({ id, onBack }: { id: string; onBack: () => void }) {
                     </a>
                   </>
                 ) : null}
+                {item.path ? ` · ${item.path.replace(/^\/Users\/[^/]+/, '~')}` : ''}
               </p>
               {/* Saved words from pages, meetings and others: shown as text, never as markup */}
               <p className="work-body">{item.text || 'No text was kept for this item.'}</p>
