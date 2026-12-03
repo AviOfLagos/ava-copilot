@@ -1,0 +1,218 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentTurn } from '../assistant/loop';
+import { localTime } from '../assistant/tools';
+import { memoryLogger } from '../log';
+import { JOB_BACKOFF_MS, JobRunner, stepLine } from '../jobs/runner';
+import { nextRun, scheduleWords } from '../jobs/schedule';
+import { conversationOf, jobIdOf, JobStore } from '../jobs/store';
+
+const TZ = 'Europe/London';
+let runners: JobRunner[] = [];
+afterEach(async () => {
+  await Promise.all(runners.map(runner => runner.stop()));
+  runners = [];
+});
+
+function setup(answer: (turn: AgentTurn) => Promise<string>, options: { needed?: () => boolean } = {}) {
+  let now = Date.UTC(2026, 11, 3, 8, 0);
+  const store = new JobStore(new DatabaseSync(':memory:'));
+  const told: string[] = [];
+  const turns: AgentTurn[] = [];
+  const runner = new JobRunner({
+    store,
+    assistant: {
+      ready: () => true,
+      // As the real loop: a stop ends the turn
+      runAgent: turn => {
+        turns.push(turn);
+        return Promise.race([
+          answer(turn),
+          new Promise<string>((_resolve, reject) =>
+            turn.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }),
+          ),
+        ]);
+      },
+    },
+    browserNeeded: options.needed ?? (() => false),
+    plainError: error => (error as Error).message,
+    needsFix: error => (error as Error).message === 'no model',
+    tell: (_job, event, text) => told.push(`${event}: ${text}`),
+    log: memoryLogger(),
+    now: () => now,
+    timeZone: TZ,
+  });
+  runners.push(runner);
+  return { runner, store, told, turns, tick: (ms: number) => (now += ms), at: () => now };
+}
+
+describe('Ava’s jobs', () => {
+  it('runs a job now as an unattended turn, logs its steps and keeps its result', async () => {
+    const test = setup(async turn => {
+      turn.onStep?.([{ toolName: 'use_browser', input: { task: 'Read the weather' } }]);
+      return 'Sunny all day.';
+    });
+    const job = test.runner.create({
+      title: 'Check the weather',
+      instructions: '',
+      schedule: null,
+      origin: 'app',
+      proposed: false,
+    });
+    await test.runner.settled();
+    expect(test.turns[0]).toMatchObject({ conversation: conversationOf(job.id), instructions: 'Check the weather' });
+    const done = test.store.get(job.id)!;
+    expect(done).toMatchObject({ status: 'done', result: 'Sunny all day.', nextAt: null });
+    expect(test.store.runs(job.id)[0]).toMatchObject({ status: 'done', log: ['Used your browser: Read the weather'] });
+    expect(test.told).toEqual(['done: Ava finished "Check the weather": Sunny all day.']);
+  });
+
+  it('only proposes a job made from outside words, until his Start', async () => {
+    const test = setup(async () => 'ok');
+    const job = test.runner.create({
+      title: 'Do what the page said',
+      instructions: '',
+      schedule: null,
+      origin: 'chat',
+      proposed: true,
+    });
+    await test.runner.settled();
+    expect(test.turns).toHaveLength(0);
+    expect(test.store.get(job.id)?.status).toBe('proposed');
+    // Run now does not start a proposal: only Start does
+    test.runner.command(job.id, 'run');
+    expect(test.store.get(job.id)?.status).toBe('proposed');
+    test.runner.command(job.id, 'start');
+    await test.runner.settled();
+    expect(test.store.get(job.id)?.status).toBe('done');
+  });
+
+  it('tries a failure that may pass again after 1, 5 and 15 minutes, then fails with why', async () => {
+    const test = setup(async () => {
+      throw new Error('The model did not answer.');
+    });
+    const job = test.runner.create({
+      title: 'Read the news',
+      instructions: '',
+      schedule: null,
+      origin: 'app',
+      proposed: false,
+    });
+    await test.runner.settled();
+    for (let i = 0; i < JOB_BACKOFF_MS.length; i++) {
+      const waiting = test.store.get(job.id)!;
+      expect(waiting).toMatchObject({ status: 'queued', attempts: i + 1 });
+      expect(waiting.nextAt).toBe(test.at() + JOB_BACKOFF_MS[i]);
+      test.tick(JOB_BACKOFF_MS[i]);
+      test.runner.command(job.id, 'resume');
+      await test.runner.settled();
+    }
+    expect(test.store.get(job.id)).toMatchObject({ status: 'failed', note: 'The model did not answer.' });
+    expect(test.told.at(-1)).toMatch(/^failed: /);
+    expect(test.store.runs(job.id)).toHaveLength(4);
+  });
+
+  it('does not try again what only his fix helps', async () => {
+    const test = setup(async () => {
+      throw new Error('no model');
+    });
+    const job = test.runner.create({
+      title: 'Anything',
+      instructions: '',
+      schedule: null,
+      origin: 'app',
+      proposed: false,
+    });
+    await test.runner.settled();
+    expect(test.store.get(job.id)?.status).toBe('failed');
+  });
+
+  it('waits for Brave when the run found it away', async () => {
+    const test = setup(async () => 'Brave is not connected.', { needed: () => true });
+    const job = test.runner.create({
+      title: 'Read my inbox',
+      instructions: '',
+      schedule: null,
+      origin: 'app',
+      proposed: false,
+    });
+    await test.runner.settled();
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', attempts: 1 });
+    expect(test.store.get(job.id)?.note).toMatch(/Brave wasn’t connected/);
+  });
+
+  it('keeps a repeating job on its schedule after a run, and stops it on his Stop', async () => {
+    let release: (value: string) => void = () => undefined;
+    const test = setup(() => new Promise(resolve => (release = resolve)));
+    const job = test.runner.create({
+      title: 'Morning check',
+      instructions: '',
+      schedule: { kind: 'daily', time: '09:00' },
+      origin: 'app',
+      proposed: false,
+    });
+    expect(job.nextAt).toBe(Date.UTC(2026, 11, 3, 9, 0));
+    test.runner.command(job.id, 'run');
+    expect(test.store.get(job.id)?.status).toBe('running');
+    release('All fine.');
+    await test.runner.settled();
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', result: 'All fine.' });
+    test.runner.command(job.id, 'run');
+    test.runner.command(job.id, 'stop');
+    await test.runner.settled();
+    expect(test.store.runs(job.id)[0].status).toBe('stopped');
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', note: expect.stringMatching(/You stopped/) });
+  });
+
+  it('marks a run cut off by a restart as interrupted and runs it again', () => {
+    const store = new JobStore(new DatabaseSync(':memory:'));
+    const job = store.add({
+      title: 'x',
+      instructions: '',
+      origin: 'app',
+      status: 'queued',
+      schedule: null,
+      nextAt: 1,
+      at: 1,
+    });
+    store.update(job.id, { status: 'running' }, 1);
+    const run = store.startRun(job.id, 1);
+    expect(store.endInterrupted(5)).toEqual([job.id]);
+    expect(store.runs(job.id).find(item => item.id === run)?.status).toBe('interrupted');
+    expect(store.get(job.id)).toMatchObject({ status: 'queued', nextAt: 5 });
+  });
+
+  it('pauses and resumes a schedule, skipping a time missed while paused', async () => {
+    const test = setup(async () => 'ok');
+    const job = test.runner.create({
+      title: 'Weekly',
+      instructions: '',
+      schedule: { kind: 'weekly', day: 1, time: '10:00' },
+      origin: 'app',
+      proposed: false,
+    });
+    test.runner.command(job.id, 'pause');
+    test.tick(8 * 86_400_000);
+    test.runner.command(job.id, 'resume');
+    expect(test.store.get(job.id)!.nextAt!).toBeGreaterThan(test.at());
+    test.runner.command(job.id, 'delete');
+    expect(test.store.get(job.id)).toBeNull();
+  });
+});
+
+describe('job words and times', () => {
+  it('says schedules plainly and finds their next time in his zone', () => {
+    expect(scheduleWords({ kind: 'weekdays', time: '09:00' }, TZ)).toBe('every weekday at 09:00');
+    expect(scheduleWords({ kind: 'weekly', day: 1, time: '10:30' }, TZ)).toBe('every Monday at 10:30');
+    // 3 Dec 2026 is a Thursday
+    expect(nextRun({ kind: 'weekdays', time: '09:00' }, Date.UTC(2026, 11, 4, 10, 0), TZ)).toBe(
+      Date.UTC(2026, 11, 7, 9, 0),
+    );
+    expect(nextRun({ kind: 'once', at: 5 }, 10, TZ)).toBeNull();
+    expect(localTime('2026-07-01 09:00', TZ)).toBe(Date.UTC(2026, 6, 1, 8, 0));
+    expect(localTime('tomorrow', TZ)).toBeNull();
+    expect(jobIdOf(conversationOf('job_abcdefghij'))).toBe('job_abcdefghij');
+    expect(jobIdOf('dc_abcdefgh')).toBeUndefined();
+    expect(stepLine('read_web_page', { url: 'https://example.com' })).toBe('Read a web page: https://example.com');
+  });
+});
