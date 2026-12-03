@@ -156,18 +156,22 @@ export class Ingest {
       let personId: number | undefined;
       const normal = normalizeHandle(seen.with, this.settings.dialCode);
       if (normal?.kind === 'name' && !row?.handle_id) {
-        const taken = this.db.get<{ n: number }>(
-          `SELECT COUNT(*) AS n FROM conversations c JOIN handles h ON h.id = c.handle_id
+        const taken = this.db.get<{ n: number; never: number | null }>(
+          `SELECT COUNT(*) AS n, MAX(p.never) AS never
+             FROM conversations c JOIN handles h ON h.id = c.handle_id JOIN people p ON p.id = h.person_id
             WHERE c.platform = ? AND c.is_group = 0 AND c.key != ? AND h.platform = ? AND h.kind = 'name' AND h.value = ?`,
           platform,
           key,
           normal.platform,
           normal.value,
-        )!.n;
-        if (taken) {
+        )!;
+        if (taken.n) {
+          // "Never write as me" said of someone with this name here holds for this chat too, until the user says
+          // they are two people: it may well be the same person, read another way
           personId = this.db.run(
-            'INSERT INTO people (name, created_at) VALUES (?, ?)',
+            'INSERT INTO people (name, never, created_at) VALUES (?, ?, ?)',
             normal.display,
+            taken.never ? 1 : 0,
             this.db.now(),
           ).id;
         }

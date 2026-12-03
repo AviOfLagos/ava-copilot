@@ -208,6 +208,26 @@ describe('two people are never taken for one', () => {
     expect(people()).toHaveLength(2);
   });
 
+  it('keeps "never write as me" when a live read of that person’s chat is taken for someone new', async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Kemi Ade', 'are you in?'], [ME, 'yes o']);
+    igThread('kemiade_302', 'Kemi Ade', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    twin.people.setNever(people()[0].id, true);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Kemi Ade',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    expect(people().map(person => person.never)).toEqual([true, true]);
+    const draft = await twin.predict.reply({ platform: 'instagram', chat: 'Kemi Ade', incoming: 'are you in?' });
+    expect(draft).toMatchObject({ candidates: [], reason: 'never_twin' });
+    expect(twin.status().pairs).toBe(0);
+  });
+
   it('asks before joining someone to an account that is on another person’s card', async () => {
     cards([
       {

@@ -23,6 +23,8 @@ it; and plays the quiz.
 - The draft the user actually sent is compared with what was offered, without them pressing anything.
 - Twin handles written back to Ava's People cards (through the extension's `people.observe`), and the People page
   showing them.
+- Undoing a merge (the `merges` table already records what each one moved), and folding a live-read chat into the
+  export's chat when the user says the two are one person: until then that person's replies in it are counted twice.
 - Relationship memory: promises ("I'll send it tomorrow"), last contact, who is waiting.
 - A weekly quiz nudge in the Inbox; the quiz result on the page per version.
 
