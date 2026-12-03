@@ -190,7 +190,7 @@ describe('BrowserHands, when things go wrong', () => {
     expect(waited).toEqual(['dc_x: Waiting for your click']);
     stop.abort();
     expect((await answer).answer).toMatch(/stopped/);
-    expect(hands.pull()).toEqual({ tasks: [], cancelled: [task.id] });
+    expect(hands.pull()).toEqual({ tasks: [], cancelled: [task.id], commands: [] });
     // Again until a minute passed, in case that reply was lost
     expect(hands.pull().cancelled).toEqual([task.id]);
     now += 60_000;

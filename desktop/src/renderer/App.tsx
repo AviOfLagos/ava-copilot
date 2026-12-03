@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { applyAppearance, cachedAppearance } from './appearance';
+import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
 import {
   addSent,
@@ -557,7 +558,12 @@ export function App() {
     lang: voice.lang,
     send: words => void send(words, true),
     stopSpeaking: stopVoice,
+    pauseSpeaking: voice.pause,
+    resumeSpeaking: voice.resume,
     speaking: voice.state.status !== 'idle',
+    playing: voice.state.status === 'speaking',
+    level: voice.level,
+    spokenWithin: voice.spokenWithin,
     working: chat.working,
     lastReply:
       chat.lines.length && chat.lines[chat.lines.length - 1].role !== 'you'
@@ -808,6 +814,7 @@ export function App() {
                   </p>
                 </div>
               ) : null}
+              <BrowserLive chatId={chat.chatId} working={chat.working} />
               {chat.working ? <LiveTurn live={chats.live} onStop={chats.stop} /> : null}
               <div ref={bottom} />
             </main>

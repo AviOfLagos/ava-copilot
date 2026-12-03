@@ -80,6 +80,16 @@ export interface AvaBridge {
     language: string,
     samples: Float32Array,
   ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+  // Opens his browser (Brave, or Chrome when Brave is not installed), so Ava can use web pages again
+  openBrowser: () => Promise<{ ok: boolean; message?: string }>;
+  // One sentence of Ava's voice rendered by the Mac's own voices to a WAV file, which the window plays itself so the
+  // echo canceller hears it (docs/desktop-voice.md). `voice` is the Mac voice's name, null for his language's default.
+  speak: (
+    text: string,
+    voice: string | null,
+    lang: string,
+    rate: number,
+  ) => Promise<{ ok: true; audio: Uint8Array } | { ok: false; message: string }>;
 }
 
 export const IPC = {
@@ -108,6 +118,8 @@ export const IPC = {
   readyShow: 'ava:ready-show',
   readyDone: 'ava:ready-done',
   transcribe: 'ava:transcribe',
+  speak: 'ava:speak',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
+  openBrowser: 'ava:open-browser',
 } as const;

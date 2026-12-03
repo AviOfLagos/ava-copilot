@@ -961,3 +961,93 @@ button.link {
   padding-bottom: var(--s);
   font-size: 13px;
 }
+
+/* The chat's live browser card (docs/desktop-tasks-browser.md, part 1) */
+.browser-live {
+  align-self: stretch;
+  display: grid;
+  gap: calc(var(--s) * 0.75);
+  font-size: 13px;
+}
+.browser-live-head {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--s) * 0.75);
+}
+.browser-live-head .muted {
+  margin-left: auto;
+}
+.browser-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(var(--primary-rgb));
+  animation: browser-live-pulse 1.4s ease-in-out infinite;
+}
+.browser-live-dot.held {
+  background: rgb(var(--hold-rgb));
+  animation: none;
+}
+.browser-live-dot.paused {
+  background: var(--color-muted-foreground);
+  animation: none;
+}
+@keyframes browser-live-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-live-dot {
+    animation: none;
+  }
+}
+.browser-live-task {
+  margin: 0;
+  color: var(--color-foreground);
+}
+.browser-live-page {
+  display: flex;
+  gap: calc(var(--s) * 1);
+  align-items: center;
+  min-width: 0;
+}
+.browser-live-page img {
+  width: 160px;
+  max-width: 45%;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+}
+.browser-live-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-live-page > div {
+  min-width: 0;
+}
+.browser-live-steps {
+  margin: 0;
+  padding-left: calc(var(--s) * 2.5);
+  display: grid;
+  gap: 2px;
+  color: var(--color-muted-foreground);
+  overflow-wrap: anywhere;
+}
+.browser-live-steps li.current {
+  color: var(--color-foreground);
+}
+.browser-live-actions {
+  display: flex;
+  gap: calc(var(--s) * 0.75);
+  flex-wrap: wrap;
+}
+button.ghost.danger {
+  color: rgb(var(--destructive-rgb));
+}
+.browser-away {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--s) * 1);
+}

@@ -68,9 +68,8 @@ the plan for giving the app its own voice. It works with Chrome closed, and it d
   with synthetic audio and checked with a real spoken clip; `useTalk.ts` gives it the microphone (`LiveMic`, 16 kHz
   frames from a ScriptProcessor, since an AudioWorklet module is not served under the window's CSP), the chat and the
   voice.
-- Talking over Ava stops her. While she speaks the gate wants a louder voice (0.05) held for 450 ms, so her own voice
-  from the Mac's speakers does not count: the Mac voices are not echo-cancelled the way a call is. With headphones
-  there is no echo at all.
+- Talking over Ava pauses her. If what he said turns out to be nothing, or her own words heard back, she carries on;
+  otherwise she stops and his words are sent. See "Her voice is never his" below.
 - A cough or a knock is not a turn: under 300 ms of loud audio is dropped. Nothing he says while Ava thinks is taken.
   An answer that is not read (an error) gives the turn back after two seconds.
 - **Stop**, **Escape**, or leaving the chat ends it, and the microphone is let go (macOS's orange dot goes).
@@ -78,6 +77,42 @@ the plan for giving the app its own voice. It works with Chrome closed, and it d
   come from a speaker in the room.
 - Later, optionally: Gemini Live, the extension's live voice, for faster talk. It bills per second on his key, so it is
   his choice and off by default. Not built.
+
+## Her voice is never his (fixed 2026-12-02)
+
+Avi saw Hands-free write Ava's own voice down as his. The cause: `speechSynthesis` hands the words to macOS, which
+plays them outside Chromium. Chromium's echo canceller (asked for on every microphone) only removes sound Chromium
+itself played, so her voice reached the microphone whole. Measured on the MacBook Air's speakers at volume 88, the same
+sentence: played by macOS, the microphone heard her at a median RMS of 0.047 and peaks of 0.48 (39 of 83 frames over
+the old 0.05 bar for talking over her); played by the window, a median of 0.0002 and a peak of 0.009, about 45 dB less.
+Fed back into the loop, the old code sent her sentence as his message; the new one does not even write it down.
+
+Three layers, each enough on its own most of the time:
+
+1. **She is played by the window.** `src/main/say.ts` renders each sentence with the Mac's own voices
+   (`/usr/bin/say -o … --data-format=LEI16@22050`, the words on stdin, his chosen voice or his language's), and
+   `voice/player.ts` plays it through Web Audio, two sentences rendered ahead so there is no gap (about 0.7 s before
+   the first word). Same voices, same controls, free and offline. If a line cannot be rendered, the rest of it goes to
+   the system voice as before.
+2. **A double-talk guard** (`voice/echo.ts`, Geigel's rule from phone echo cancellers). The window knows how loud she
+   is playing at every moment, so while she plays the microphone counts as him only when it is three times (about
+   10 dB) above what her voice has been reaching it. It starts cautious and learns that share as she speaks, never
+   from moments he may be talking, so loud speakers raise the bar and headphones lower it. His voice must fill 300 ms
+   of a 700 ms window (speech dips between syllables), and the 400 ms before is kept so his first word is not cut.
+   Her echo lingers 300 ms after she stops (the extension's `ECHO_TAIL_MS`, `src/offscreen/voice.ts`).
+3. **Her words heard back are dropped.** Whatever is written down is compared, word pair by word pair, with what she
+   said in the last 30 s; mostly hers means not his (short commands like "stop" and "wait" always count as his).
+
+Talking over her pauses rather than stops her, and she resumes when it was not him: LiveKit Agents' "false
+interruption" handling (`resume_false_interruption`) and Pipecat's interruption strategies. Considered and not taken:
+Silero VAD through `@ricky0123/vad-web` (onnxruntime-web needs wasm and an AudioWorklet module, which the window's
+CSP does not serve from file://; the extension's speech gate plus the guard above is enough once the echo is
+cancelled), and a realtime speech model (OpenAI Realtime, Gemini Live) for turn-taking, which bills per second.
+
+Checked with real audio through this Mac's speakers: an Electron page played her sentence both ways while recording
+the microphone, and a second voice played by macOS (a person in the room, as far as the canceller knows) talked over
+her. Fed into `TalkLoop`: her voice alone is never written down; the second voice paused her 0.4 s after it began and
+was sent. Tests: `desktop/src/renderer/__tests__/voice-{talk,echo,player}.test.ts`, `desktop/src/main/__tests__/say.test.ts`.
 
 ## Order
 

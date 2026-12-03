@@ -177,6 +177,29 @@ describe('WhatsApp groups', () => {
     expect(JSON.stringify(groups)).not.toContain('@g.us');
   });
 
+  it('asks WhatsApp for the groups one fetch at a time, and waits a minute after one fails', async () => {
+    const { driver, service, advance } = await linked({ phone: true });
+    let calls = 0;
+    let failing = true;
+    driver.groups = async () => {
+      calls++;
+      await new Promise(resolve => setTimeout(resolve, 5));
+      if (failing) throw new Error('rate-overlimit');
+      return [{ chatId: CLUB, name: 'Book club', size: 12 }];
+    };
+    // Two reads at once share one fetch
+    await Promise.all([service.groupList({ action: 'list' }), service.groupList({ action: 'list' })]);
+    expect(calls).toBe(1);
+    // After it failed, reads within the minute do not ask again
+    advance(30_000);
+    expect(await service.groupList({ action: 'list' })).toEqual([]);
+    expect(calls).toBe(1);
+    advance(31_000);
+    failing = false;
+    expect((await service.groupList({ action: 'list' })).map(group => group.name)).toEqual(['Book club']);
+    expect(calls).toBe(2);
+  });
+
   it('reads nothing from a group that is off', async () => {
     const { driver, service, settle } = await withGroups();
     driver.deliver(said(CLUB, '@424242 hi Ava', { mentions: [AVA_LID] }));

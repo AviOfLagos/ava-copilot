@@ -22,6 +22,9 @@ export const RATE_RULES = {
   internal: { capacity: 200, perMinute: 2000 },
   // The desktop app reads every second or two, and the extension pulls its queue: their own bucket
   desktop: { capacity: 60, perMinute: 400 },
+  // The app's live browser card and the extension's progress for it: their own bucket, so a busy card never makes
+  // the browser's pull wait (a refused pull reads as the browser being away)
+  browserLive: { capacity: 60, perMinute: 240 },
   // The Keys MCP processes (#61): an ask_human waits on its answer every two seconds
   keys: { capacity: 60, perMinute: 300 },
   // Ava stopping or leaving a call: a bucket of its own, so a busy minute never holds it back

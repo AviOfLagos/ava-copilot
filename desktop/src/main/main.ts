@@ -34,6 +34,7 @@ import { appLog } from './applog';
 import { Startup } from './startup';
 import type { LoginItems } from './startup';
 import { RUNNING_MARK } from './watch';
+import { MacSpeech, SPEAK_TEXT_MAX } from './say';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -44,6 +45,7 @@ const location = brainLocation();
 // Ava's diary: when it opened, why it quit, when Ava Brain stopped (~/Library/Logs/Ava/app.log)
 const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
 const brain = new BrainClient({ location });
+const macSpeech = new MacSpeech();
 let tray: Tray | null = null;
 let host: BrainHost | null = null;
 
@@ -372,7 +374,43 @@ function registerIpc(): void {
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not write it down.' };
     }
   });
+  ipcMain.handle(IPC.openBrowser, async () => {
+    log('open browser');
+    return openBrowser();
+  });
+  ipcMain.handle(IPC.speak, async (_event, text: unknown, voice: unknown, lang: unknown, rate: unknown) => {
+    const valid =
+      typeof text === 'string' &&
+      text.length <= SPEAK_TEXT_MAX &&
+      (voice === null || (typeof voice === 'string' && voice.length <= 100)) &&
+      typeof lang === 'string' &&
+      lang.length <= 20 &&
+      typeof rate === 'number';
+    if (!valid) return { ok: false, message: 'That could not be read aloud.' };
+    try {
+      return { ok: true, audio: await macSpeech.render(text, voice, lang, rate) };
+    } catch {
+      return { ok: false, message: 'The Mac voice did not speak.' };
+    }
+  });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
+}
+
+// His browser, by name: Brave first (the one he uses), Chrome when Brave is not there. Only these two, never a path
+const BROWSERS = ['Brave Browser', 'Google Chrome'] as const;
+function openBrowser(): Promise<{ ok: boolean; message?: string }> {
+  const tryOne = (index: number): Promise<{ ok: boolean; message?: string }> =>
+    new Promise(resolve => {
+      const name = BROWSERS[index];
+      if (!name) {
+        resolve({ ok: false, message: 'Neither Brave nor Chrome is installed on this Mac.' });
+        return;
+      }
+      execFile('/usr/bin/open', ['-a', name], { timeout: 15_000 }, error =>
+        error ? void tryOne(index + 1).then(resolve) : resolve({ ok: true }),
+      );
+    });
+  return tryOne(0);
 }
 
 const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;
