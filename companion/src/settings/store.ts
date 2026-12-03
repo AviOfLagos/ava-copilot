@@ -1,5 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  MEMORY_RECORD,
+  forgottenBetween,
+  joinMarks,
+  memoryMarks,
+  mergeMemory,
   SETTINGS_RECORD_BYTES,
   SETTINGS_RECORDS,
   holdsSecretField,
@@ -61,6 +66,14 @@ export class SettingsStore {
     // A time ahead of this clock would win every later write: it counts as now
     const updatedAt = Math.min(record.updatedAt, now);
     const current = this.get(record.name);
+    if (current && record.name === MEMORY_RECORD) {
+      // His memory is merged fact by fact: both sides write it, and neither may lose the other's fact
+      const merged = checked(record.name, mergeMemory(current.value, value, updatedAt > current.updatedAt));
+      if (JSON.stringify(merged) === JSON.stringify(current.value)) return false;
+      // Never older than what it replaces, so the extension takes the merge back
+      this.write(record.name, merged, Math.max(updatedAt, current.updatedAt + 1));
+      return true;
+    }
     if (current && updatedAt <= current.updatedAt) return false;
     this.write(record.name, value, updatedAt);
     return true;
@@ -79,7 +92,12 @@ export class SettingsStore {
     if (current.updatedAt !== base) fail('invalid', 'This changed in Chrome a moment ago. Look again and redo it.');
     const problem = windowChangeProblem(name, changes);
     if (problem) fail('invalid', problem);
-    const value = checked(name, { ...current.value, ...changes });
+    let value = checked(name, { ...current.value, ...changes });
+    if (name === MEMORY_RECORD) {
+      // A fact taken out here is marked forgotten, so the extension's copy of it does not come back on the merge
+      const marks = forgottenBetween(current.value, value, now);
+      if (marks.length) value = { ...value, forgotten: joinMarks(memoryMarks(current.value), marks) };
+    }
     // Never older than what it replaces, even if the clock went back
     this.write(name, value, Math.max(now, current.updatedAt + 1));
     return this.get(name)!;
