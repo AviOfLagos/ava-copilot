@@ -103,6 +103,23 @@ describe('SettingsStore guards', () => {
     expect(settings.change('general-settings', { dailyCostCapUsd: 12 }, 1, 3).value.dailyCostCapUsd).toBe(12);
   });
 
+  it('the window changes only the fields of the newer records it shows, with values of the right kind', () => {
+    const settings = store();
+    settings.offer({ name: 'meeting-settings', value: { liveCaptions: true, autoNotes: true }, updatedAt: 1 }, NOW);
+    settings.offer({ name: 'inbox-settings', value: { speakUp: true, quietHoursStart: null }, updatedAt: 1 }, NOW);
+    settings.offer({ name: 'whatsapp-remote-settings', value: { quietStart: '22:00' }, updatedAt: 1 }, NOW);
+    // Reading his tabs, the wake word and turning live captions on stay in Chrome
+    expect(() => settings.change('inbox-settings', { watchGmail: true }, 1, 2)).toThrow(/Chrome/);
+    expect(() => settings.change('meeting-settings', { wakeWord: true }, 1, 2)).toThrow(/Chrome/);
+    expect(settings.change('meeting-settings', { liveCaptions: false }, 1, 2).value.liveCaptions).toBe(false);
+    expect(() => settings.change('meeting-settings', { liveCaptions: true }, 2, 3)).toThrow(/Chrome/);
+    expect(() => settings.change('meeting-settings', { summaryEverySeconds: 'x' }, 2, 3)).toThrow(/whole number/);
+    expect(() => settings.change('whatsapp-remote-settings', { quietStart: 5 }, 1, 2)).toThrow(/time/);
+    expect(() => settings.change('whatsapp-remote-settings', { notify: { spam: true } }, 1, 2)).toThrow(/each kind/);
+    expect(settings.change('inbox-settings', { quietHoursStart: '23:30' }, 1, 2).value.quietHoursStart).toBe('23:30');
+    expect(settings.change('inbox-settings', { quietHoursStart: null }, 2, 3).value.quietHoursStart).toBeNull();
+  });
+
   it('refuses a change that makes the record too large', () => {
     const settings = store();
     settings.offer({ name: 'about-you', value: { facts: [] }, updatedAt: 1 }, NOW);
@@ -145,6 +162,16 @@ describe('settings routes', () => {
     );
     expect(first.records.map(record => record.name).sort()).toEqual(['appearance-settings', 'tracing-settings']);
 
+    // A record from a newer extension is skipped; the ones this Brain knows are still taken
+    const newer = await sync({
+      since: first.cursor,
+      records: [
+        { name: 'a-record-from-later', value: { on: true }, updatedAt: 0 },
+        { name: 'tracing-settings', value: { hostedEnabled: false, captureContent: false }, updatedAt: 0 },
+      ],
+    });
+    expect(newer.status).toBe(200);
+
     // His click in the window
     const set = await desktop(DESKTOP_SETTINGS_ROUTES.set, {
       name: 'appearance-settings',
@@ -169,8 +196,12 @@ describe('settings routes', () => {
     expect(next.records[0].value).toMatchObject({ theme: 'light' });
     expect(next.cursor).toBeGreaterThan(first.cursor);
 
-    // An unknown record, a secret, the wrong token
-    expect((await sync({ since: 0, records: [{ name: 'llm-api-keys', value: {}, updatedAt: 1 }] })).status).toBe(400);
+    // An unknown record is never kept (skipped, as from a newer extension); a secret; the wrong token
+    const unknown = await sync({ since: 0, records: [{ name: 'llm-api-keys', value: {}, updatedAt: 1 }] });
+    expect(unknown.status).toBe(200);
+    expect(settingsSyncReplySchema.parse(await unknown.json()).records.map(record => record.name)).not.toContain(
+      'llm-api-keys',
+    );
     expect(
       (await desktop(DESKTOP_SETTINGS_ROUTES.set, { name: 'tracing-settings', changes: { token: 'x' }, base: 0 }))
         .status,
