@@ -10,7 +10,7 @@ memory) · `parity` (everything else, and QA).
 **Marks:** ✅ in the app and checked · 🟡 in the app, part missing · ❌ not in the app · 🌐 browser-only by design
 (`docs/desktop-port.md` §1), the app shows status or points to the browser.
 
-Last checked: 2026-12-02 against `feat/restyle` e4f54964.
+Last checked: 2026-12-03 against `feat/restyle` 55b84d19.
 
 ## 1. Extension changes since the desktop port began (2026-11-25)
 
@@ -97,6 +97,12 @@ icons (`icons`).
 Daily end-to-end on the installed Ava.app: every page opens, chat answers, Back works, no console errors, pairing
 with the extension, WhatsApp answering. Newest first.
 
+- 2026-12-03: installed Ava.app from 55b84d19 (#289), signature verifies. Its pages against a scratch Ava Brain run
+  from the app, paired as a stand-in extension: all 18 rail pages open, no console errors, none says it failed.
+  Settings › Meetings, Rounds and WhatsApp notices show the synced values (brief 08:30, quiet from 22:00); turning
+  rounds off in the window is saved in Ava Brain; live captions can only be turned on in Chrome (the toggle is
+  disabled when off and Ava Brain refuses it, 400). Not checked: chat answering, Back, pairing with the real
+  extension, WhatsApp answering (no linked WhatsApp in the scratch home).
 - 2026-12-02: extension unit tests on `feat/restyle` e4f54964: 3879 passed, 0 failed. Ava Brain tests: all pass alone;
   `sessions.test.ts` needs `companion/spike/eve-probe` fixtures removed in 631aa92a (fails locally only).
   App window (built renderer against a scratch Ava Brain): Connections opens with no console errors; adding a shared
