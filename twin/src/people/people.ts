@@ -262,13 +262,25 @@ export class People {
   setNever(id: number, never: boolean): PersonView {
     if (!this.records.person(id)) throw new TwinError('not_found', 'That person is not here any more.');
     this.db.tx(() => {
-      this.db.run('UPDATE people SET never = ? WHERE id = ?', never ? 1 : 0, id);
+      const ids = [id];
       if (never) {
-        this.records.forgetPerson(id, false);
-        // Their card is made of the user's words to them: gone now, not at the next measure
-        this.db.run('DELETE FROM style_cards WHERE scope = ?', `person:${id}`);
-        this.db.touch('pairs');
+        // A same-named account on the same app that the user has not yet told apart may be this person, read
+        // another way: "never" covers it until they say it is someone else
+        for (const link of this.db.all<{ a: number; b: number; signals: string }>(
+          "SELECT a, b, signals FROM links WHERE (a = ?1 OR b = ?1) AND state = 'open'",
+          id,
+        )) {
+          if (link.signals.includes('"same_account_name"')) ids.push(link.a === id ? link.b : link.a);
+        }
       }
+      for (const each of ids) {
+        this.db.run('UPDATE people SET never = ? WHERE id = ?', never ? 1 : 0, each);
+        if (!never) continue;
+        this.records.forgetPerson(each, false);
+        // Their card is made of the user's words to them: gone now, not at the next measure
+        this.db.run('DELETE FROM style_cards WHERE scope = ?', `person:${each}`);
+      }
+      if (never) this.db.touch('pairs');
     });
     this.changed();
     return this.get(id);

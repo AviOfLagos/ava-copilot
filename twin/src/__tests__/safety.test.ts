@@ -228,6 +228,30 @@ describe('two people are never taken for one', () => {
     expect(twin.status().pairs).toBe(0);
   });
 
+  it('covers a same-named account not yet told apart when "never write as me" is set later', async () => {
+    const rows: [string, string][] = [];
+    for (let round = 0; round < 4; round += 1) rows.push(['Kemi Ade', 'are you in?'], [ME, 'yes o']);
+    igThread('kemiade_303', 'Kemi Ade', rows);
+    await twin.sources.add(`${files.dir}/ig`);
+    twin.sources.observe({
+      platform: 'instagram',
+      chat: 'Kemi Ade',
+      messages: [
+        { mine: false, text: 'are you in?' },
+        { mine: true, text: 'the amber gate is open' },
+      ],
+    });
+    const [first, second] = people().sort((a, b) => a.id - b.id);
+    twin.people.setNever(first.id, true);
+    expect(twin.people.get(second.id).never).toBe(true);
+    expect(twin.status().pairs).toBe(0);
+    // Once the user says they are two people, each has its own setting
+    twin.people.answer(twin.people.questions()[0].id, 'different');
+    twin.people.setNever(second.id, false);
+    expect(twin.people.get(first.id).never).toBe(true);
+    expect(twin.people.get(second.id).never).toBe(false);
+  });
+
   it('asks before joining someone to an account that is on another person’s card', async () => {
     cards([
       {

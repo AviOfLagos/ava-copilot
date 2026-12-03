@@ -229,6 +229,24 @@ export class Assistant {
     );
   }
 
+  /** The model in Settings as a part with its own prompt may use it: none usable, on this Mac, or a cloud one. */
+  modelKind(): 'none' | 'local' | 'cloud' {
+    const { model, keySet } = this.model();
+    if (!model) return 'none';
+    if (isLocal(model.baseUrl)) return 'local';
+    return keySet ? 'cloud' : 'none';
+  }
+
+  /**
+   * One plain answer from the model in Settings: no tools, no memory, no chat. For a part that brings its own
+   * prompt (the twin's drafts), which decides by `modelKind` what a cloud model may be shown.
+   */
+  async complete(prompt: { system: string; user: string }, signal?: AbortSignal): Promise<string> {
+    const model = await this.languageModel();
+    const result = await generateText({ model, system: prompt.system, prompt: prompt.user, abortSignal: signal });
+    return result.text;
+  }
+
   /**
    * His words answering a waiting approval in this conversation ("YES 4821"): the reply to give him, or null when
    * they are an ordinary message for `answer`. Checked before the words go in line behind the turn that asked.

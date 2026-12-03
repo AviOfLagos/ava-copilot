@@ -1,0 +1,183 @@
+import type {
+  TwinDraftReply,
+  TwinOverview,
+  TwinPersonView,
+  TwinQuestionView,
+  TwinQuizStats,
+  TwinSourceView,
+} from '@protocol';
+
+/** The Twin page's words (docs/twin): plain sentences from what Ava Brain answered, so they can be tested alone. */
+
+const count = (value: number, one: string, many = `${one}s`) =>
+  `${value.toLocaleString('en')} ${value === 1 ? one : many}`;
+
+export function ago(then: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - then) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+/** The one line under the title: what it has learned from, or what to do first. */
+export function learnedLine(overview: Pick<TwinOverview, 'settings' | 'counts' | 'model'>): string {
+  if (!overview.settings.enabled) return 'Off. It learns nothing and writes nothing.';
+  if (!overview.model || overview.counts.mine === 0) {
+    return 'On, with nothing learned yet. Add an export of your chats below.';
+  }
+  return `Learned from ${count(overview.counts.mine, 'message')} of yours to ${count(overview.counts.people, 'person', 'people')}. Style version ${overview.model.version}.`;
+}
+
+const KIND_NAMES: Record<string, string> = {
+  whatsapp_export: 'WhatsApp export',
+  whatsapp_live: 'WhatsApp Web, read by Ava',
+  instagram: 'Instagram export',
+  contacts: 'Contacts',
+  ava_people: 'Ava’s People',
+};
+export const kindName = (kind: string) => KIND_NAMES[kind] ?? kind.replace(/_/g, ' ');
+
+export function sourceLine(source: TwinSourceView, now: number): string {
+  if (source.status === 'failed')
+    return `${kindName(source.kind)} · Could not read it${source.error ? `: ${source.error}` : '.'}`;
+  if (source.status === 'reading') return `${kindName(source.kind)} · Reading…`;
+  const parts = [kindName(source.kind)];
+  if (source.messages) {
+    parts.push(`${count(source.conversations, 'chat')}, ${count(source.mine, 'message')} of yours`);
+  }
+  if (source.readAt) parts.push(`read ${ago(source.readAt, now)}`);
+  return parts.join(' · ');
+}
+
+const GROUP_NAMES: Record<string, string> = {
+  family: 'Family',
+  friend: 'Friends',
+  work: 'Work',
+  customer: 'Customers',
+  other: 'Other',
+};
+export const groupName = (group: string) => GROUP_NAMES[group] ?? group;
+
+/** Where the twin knows someone: "WhatsApp, Instagram · 214 messages from you". */
+export function personLine(person: TwinPersonView): string {
+  const places = [...new Set(person.handles.map(handle => handle.platform))];
+  const parts = [places.join(', ') || 'No app yet'];
+  if (person.mine) parts.push(`${count(person.mine, 'message')} from you`);
+  return parts.join(' · ');
+}
+
+/** One side of a "same person?" question: the name and where it is from. */
+export function sideLine(person: TwinPersonView): string {
+  const handle = person.handles.find(each => each.kind !== 'name') ?? person.handles[0];
+  if (!handle) return person.name;
+  const shown = handle.kind === 'name' || handle.display === person.name ? '' : ` (${handle.display})`;
+  return `${person.name}${shown} on ${handle.platform}`;
+}
+
+export function questionLine(question: TwinQuestionView): string {
+  return `Is ${sideLine(question.a)} the same person as ${sideLine(question.b)}?`;
+}
+
+export function whyLine(question: TwinQuestionView): string {
+  return question.why.length ? `Asked because of ${question.why.join(' and ')}.` : '';
+}
+
+const percent = (value: number) => `${Math.round(value * 100)}%`;
+
+/** How often he took the twin's reply for his own, honestly: a few rounds say little. */
+export function quizLine(stats: TwinQuizStats): string {
+  if (!stats.asked) return 'No rounds yet.';
+  const base = `It fooled you ${stats.fooled} of ${count(stats.asked, 'time')}`;
+  if (stats.rate === null || stats.low === null || stats.high === null) return `${base}.`;
+  if (stats.asked < 10) return `${base}. Play ${10 - stats.asked} more for a number worth trusting.`;
+  return `${base} (${percent(stats.rate)}; with this many rounds, the truth is between ${percent(stats.low)} and ${percent(stats.high)}). 50% means you cannot tell it from yourself.`;
+}
+
+/** Who would write a draft, in his words. */
+export function writerLine(writer: TwinOverview['writer'], cloudDrafts: boolean): string {
+  if (writer === 'local') return 'Drafts are written by your model on this Mac, from your own past replies.';
+  if (writer === 'cloud' && cloudDrafts) {
+    return 'Your cloud model may help write drafts, only for chats from sources you opened to it below.';
+  }
+  if (writer === 'cloud') return 'Drafts are picked from your own past replies. Your cloud model sees nothing.';
+  return 'Drafts are picked from your own past replies. No model is used.';
+}
+
+/** Why there is no draft, when there is none. */
+export function noDraftLine(reason: TwinDraftReply['reason']): string {
+  if (reason === 'never_twin') return 'You told the twin never to write as you to this person.';
+  if (reason === 'nothing_learned') return 'Nothing is learned yet. Add an export of your chats first.';
+  return 'You have not answered anything like this before. Type what you would say, and it learns it.';
+}
+
+export function sensitiveLine(sensitive: TwinDraftReply['sensitive']): string | null {
+  if (!sensitive) return null;
+  const about = sensitive === 'money' ? 'money' : sensitive === 'legal' ? 'a legal matter' : 'health';
+  return `This is about ${about}. Ava only ever drafts these: read it before anything goes.`;
+}
+
+export const scopeName = (scope: string, people: readonly TwinPersonView[] = []): string => {
+  if (scope === 'all') return 'Everyone';
+  if (scope.startsWith('group:')) return groupName(scope.slice(6));
+  const person = people.find(each => `person:${each.id}` === scope);
+  return person ? person.name : 'One person';
+};
+
+/** A card that leans on a wider one says so: few messages to one person say little alone. */
+export function basisLine(card: { messages: number; basis: string }, scope: string): string {
+  const own = `From ${count(card.messages, 'message')} of yours here.`;
+  if (card.basis === scope) return own;
+  const wider =
+    card.basis === 'all'
+      ? 'how you write to everyone'
+      : `how you write to ${groupName(card.basis.slice(6)).toLowerCase()}`;
+  return `${own} That is few, so it leans on ${wider}.`;
+}
+
+/** What adding exports did, in one line. */
+export function addedLine(sum: {
+  chats: number;
+  mine: number;
+  failed: string[];
+  questions: number;
+  read: number;
+}): string {
+  const parts: string[] = [];
+  if (sum.chats || sum.mine) {
+    parts.push(`Read ${count(sum.chats, 'chat')} with ${count(sum.mine, 'message')} of yours.`);
+  } else if (!sum.failed.length) {
+    parts.push('Read it. Nothing new in it.');
+  }
+  if (sum.failed.length) {
+    parts.push(`Could not read ${count(sum.failed.length, 'file')}: ${sum.failed[0]}`);
+  }
+  if (sum.questions) {
+    parts.push(`${count(sum.questions, 'question')} for you under People.`);
+  }
+  return parts.join(' ');
+}
+
+/** Where a draft came from: his own past reply, or a model writing in his style. */
+export function candidateLine(candidate: { predictor: string }, generator: TwinDraftReply['generator']): string {
+  if (candidate.predictor === 'retrieval') return 'What you said before, in a moment like this';
+  if (generator === 'cloud') return 'Written in your style by your cloud model';
+  if (generator === 'local') return 'Written in your style by your model on this Mac';
+  return 'Written in your style';
+}
+
+/** One style version: what it was learned from and how its drafts fared. */
+export function versionLine(
+  version: { messages: number; note: string },
+  stats?: { drafts: number; used: number; edited: number; rejected: number; notMe: number },
+): string {
+  const parts = [`${count(version.messages, 'message')}`];
+  if (version.note) parts.push(version.note);
+  if (stats?.drafts) {
+    const kept = stats.used + stats.edited;
+    parts.push(`${kept} of ${count(stats.drafts, 'draft')} used`);
+  }
+  return parts.join(' · ');
+}

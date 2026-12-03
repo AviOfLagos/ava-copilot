@@ -4275,3 +4275,6 @@ export const desktopJobCommandRequestSchema = z.object({
 
 // The Ava window's chats (docs/desktop-chat-parity.md)
 export * from './chats';
+
+// The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
+export * from './twin';

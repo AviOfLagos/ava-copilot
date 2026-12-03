@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: /^@protocol$/, replacement: resolve(repo, 'src/shared/lib/protocol/companion.ts') },
+      { find: /^@twin$/, replacement: resolve(repo, 'twin/src/index.ts') },
       { find: /^@voice-catalog$/, replacement: resolve(repo, 'src/shared/lib/voice-models/catalog.ts') },
       { find: /^@engine\/(.*)$/, replacement: resolve(repo, 'src/background/workflows/$1') },
       { find: /^@extension\/shared$/, replacement: resolve(import.meta.dirname, 'src/engine/shared.ts') },

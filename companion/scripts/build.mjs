@@ -22,6 +22,8 @@ await build({
   // Applied before any tsconfig paths, so the extension's own aliases (which reach React code) never apply
   alias: {
     '@protocol': resolve(repo, 'src/shared/lib/protocol/companion.ts'),
+    // The twin (docs/twin): its own package, compiled in from source
+    '@twin': resolve(repo, 'twin/src/index.ts'),
     '@engine': resolve(repo, 'src/background/workflows'),
     // The extension's pinned voice models (docs/desktop-voice.md, V2): the same files and sums
     '@voice-catalog': resolve(repo, 'src/shared/lib/voice-models/catalog.ts'),
