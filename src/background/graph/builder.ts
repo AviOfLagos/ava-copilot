@@ -111,8 +111,10 @@ export class GraphBuilder {
       if (note) reading = readingFromNote(note);
     }
     // The user's own Obsidian notes join as they are, without a model call each: a vault can be large
-    // Imported AI sessions too: there can be thousands, and the workspace summaries read them instead
-    const fromVault = item.sourceId.startsWith('vault:') || item.sourceType === 'ai-session';
+    // Imported AI sessions too: there can be thousands, and the workspace summaries read them instead. So do the files
+    // and links he added in the Ava app (a whole Documents folder), which are reference, not things to do
+    const fromVault =
+      item.sourceId.startsWith('vault:') || item.sourceId.startsWith('brain:') || item.sourceType === 'ai-session';
     if (text.trim() && !fromVault && !(await this.deps.overCap())) {
       try {
         const { output } = await generateStructured({

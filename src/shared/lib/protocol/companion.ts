@@ -2685,7 +2685,11 @@ const withV1 = (url: string) => (/\/v1$/.test(url) ? url : `${url}/v1`);
 // changed, every id it has, so a deletion reaches Ava Brain too. His edits in the Ava window (a task's status, an
 // Inbox item read or done) wait in Ava Brain until the extension takes them and applies them through its own stores;
 // the change then comes back on the next tick. Ava Brain never changes an imported item on its own.
-export const BRAIN_DATA_SYNC_ROUTES = { changes: '/v1/data/changes', edits: '/v1/data/edits' } as const;
+export const BRAIN_DATA_SYNC_ROUTES = {
+  changes: '/v1/data/changes',
+  edits: '/v1/data/edits',
+  own: '/v1/data/own-knowledge',
+} as const;
 export const brainDataChangesRequestSchema = z.object({
   kind: z.enum(BRAIN_DATA_KINDS),
   items: z.array(brainDataItemSchema).max(BRAIN_DATA_PART_MAX),
@@ -2731,6 +2735,37 @@ export const brainDataEditsReplySchema = z.object({
   edits: z.array(brainDataEditSchema).max(BRAIN_DATA_EDITS_MAX),
 });
 export type BrainDataEditsReply = z.infer<typeof brainDataEditsReplySchema>;
+
+// The files and links he added in the Ava app (docs/desktop-knowledge-memory.md, piece 3), for the extension's own
+// knowledge base: the list of them, and the words of the few asked for. The extension keeps them as documents with
+// sourceId `brain:<key>`, never sends those back, and drops one Ava Brain no longer lists.
+export const BRAIN_OWN_KNOWLEDGE_MAX = 1000;
+export const BRAIN_OWN_KNOWLEDGE_TEXT_MAX = 10;
+export const BRAIN_OWN_DOC_CHARS = 200_000;
+export const brainOwnKnowledgeRequestSchema = z.object({
+  // Whose words to send, from the list
+  keys: z.array(z.string().min(1).max(300)).max(BRAIN_OWN_KNOWLEDGE_TEXT_MAX),
+});
+export const brainOwnDocSchema = z.object({
+  key: z.string().min(1).max(300),
+  title: z.string().max(500),
+  // Changes when the file or page was read again
+  version: z.string().max(100),
+  from: z.enum(['file', 'link']),
+  // The page, or the file's path on the Mac
+  where: z.string().max(2000),
+});
+export type BrainOwnDoc = z.infer<typeof brainOwnDocSchema>;
+export const brainOwnKnowledgeReplySchema = z.object({
+  ok: z.literal(true),
+  docs: z.array(brainOwnDocSchema).max(BRAIN_OWN_KNOWLEDGE_MAX),
+  // False: there are more than the list holds, so nothing missing from it may be dropped
+  complete: z.boolean(),
+  texts: z
+    .array(z.object({ key: z.string().min(1).max(300), text: z.string().max(BRAIN_OWN_DOC_CHARS) }))
+    .max(BRAIN_OWN_KNOWLEDGE_TEXT_MAX),
+});
+export type BrainOwnKnowledgeReply = z.infer<typeof brainOwnKnowledgeReplySchema>;
 
 // ── Inbox, Tasks and People in the Ava window (docs/desktop-port.md §3, stage "work") ──────────────────────────────
 export const DESKTOP_WORK_ROUTES = {
@@ -2825,6 +2860,7 @@ export const DESKTOP_KNOWLEDGE_ROUTES = {
   memory: '/desktop/v1/knowledge/memory',
   forget: '/desktop/v1/knowledge/forget',
   save: '/desktop/v1/knowledge/memory/save',
+  learn: '/desktop/v1/knowledge/memory/learn',
   sources: '/desktop/v1/knowledge/sources',
   addSource: '/desktop/v1/knowledge/sources/add',
   removeSource: '/desktop/v1/knowledge/sources/remove',
@@ -2910,7 +2946,10 @@ export const desktopMemoryReplySchema = z.object({
   notes: z.array(desktopMemoryNoteSchema),
   // To label a fact and move it: his workspaces as the extension last sent them
   workspaces: z.array(z.object({ id: z.string(), name: z.string() })),
+  // Ava suggests facts from his quiet app chats (they wait for his OK); an older Ava Brain leaves it out
+  learn: z.boolean().optional(),
 });
+export const desktopMemoryLearnRequestSchema = z.object({ on: z.boolean() });
 export type DesktopMemoryReply = z.infer<typeof desktopMemoryReplySchema>;
 export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.string().min(1).max(120) });
 // Add (no id) or change one: words, category, workspace (null: everywhere), or his OK on a proposed one

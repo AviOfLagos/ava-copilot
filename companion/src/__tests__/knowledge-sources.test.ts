@@ -214,4 +214,22 @@ describe('KnowledgeSources', () => {
     await reading;
     expect(own()).toEqual([]);
   });
+
+  it('gives its files to the extension as whole documents, parts joined in order', async () => {
+    const { home, data, sources } = setup();
+    writeFileSync(
+      join(home, 'long.md'),
+      Array.from({ length: 12 }, (_, i) => `Part ${i} ${'word '.repeat(300)}`).join('\n\n'),
+    );
+    const added = await sources.add('file', join(home, 'long.md'));
+    await sources.read(added.id);
+    const { docs, complete } = data.ownKnowledgeDocs(10);
+    expect(complete).toBe(true);
+    expect(docs).toHaveLength(1);
+    expect(docs[0]).toMatchObject({ title: 'long.md', from: 'file', where: join(home, 'long.md') });
+    const text = data.ownKnowledgeText(docs[0].key, 1_000_000)!;
+    expect(text.indexOf('Part 0')).toBeLessThan(text.indexOf('Part 11'));
+    expect(data.ownKnowledgeText('kf:nope:x', 100)).toBeNull();
+    expect(data.ownKnowledgeDocs(0).complete).toBe(false);
+  });
 });

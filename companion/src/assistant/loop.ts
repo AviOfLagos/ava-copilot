@@ -233,6 +233,18 @@ export class Assistant {
     );
   }
 
+  /** One short answer from his model, with no tools and no chat (Ava learning from a quiet chat). */
+  async quickAnswer(system: string, prompt: string, signal?: AbortSignal): Promise<string> {
+    const { text } = await generateText({
+      model: await this.languageModel(),
+      system,
+      prompt,
+      maxOutputTokens: 400,
+      abortSignal: signal ?? AbortSignal.timeout(60_000),
+    });
+    return text;
+  }
+
   /**
    * His words answering a waiting approval in this conversation ("YES 4821"): the reply to give him, or null when
    * they are an ordinary message for `answer`. Checked before the words go in line behind the turn that asked.
