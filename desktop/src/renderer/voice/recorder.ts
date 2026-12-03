@@ -1,3 +1,5 @@
+import { openMic } from './devices';
+
 /**
  * The microphone in the window (docs/desktop-voice.md, V2): records one thing he says, then turns it into what the
  * speech model reads, 16 kHz mono samples. Nothing is kept: the samples go to Ava Brain on this Mac and are dropped.
@@ -57,9 +59,7 @@ export class MicRecorder {
     let stream: MediaStream;
     try {
       this.release();
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      stream = await openMic();
     } finally {
       this.starting = false;
     }
@@ -128,12 +128,17 @@ export class LiveMic {
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
   private processor: ScriptProcessorNode | null = null;
+  // Bumped by stop: a microphone that opens after it is let go at once
+  private generation = 0;
 
   async start(onFrame: (samples: Float32Array) => void): Promise<void> {
     this.stop();
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    const generation = this.generation;
+    const stream = await openMic();
+    if (generation !== this.generation) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     this.stream = stream;
     // The context resamples the microphone to what the speech model reads
     const context = new AudioContext({ sampleRate: LISTEN_RATE });
@@ -149,6 +154,7 @@ export class LiveMic {
   }
 
   stop(): void {
+    this.generation++;
     if (this.processor) this.processor.onaudioprocess = null;
     this.processor?.disconnect();
     this.processor = null;
