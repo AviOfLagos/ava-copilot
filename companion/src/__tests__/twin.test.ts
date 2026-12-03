@@ -391,6 +391,8 @@ describe('the twin in Ava Brain', () => {
 
   it('gives the extension nothing while off, and style, never his messages, to a cloud model he has not allowed', async () => {
     const { call, file } = setup();
+    // Asked first by the extension: it carries nothing of any chat
+    expect(await call(TWIN_API_ROUTES.status)).toEqual({ ok: true, on: false });
     const off = twinObserveReplySchema.parse(
       await call(TWIN_API_ROUTES.observe, { chat: KEMI, messages: [{ mine: true, text: 'hello' }] }),
     );
@@ -401,6 +403,7 @@ describe('the twin in Ava Brain', () => {
     });
 
     await call(DESKTOP_TWIN_ROUTES.settings, { enabled: true, addName: ME });
+    expect(await call(TWIN_API_ROUTES.status)).toEqual({ ok: true, on: true });
     await call(DESKTOP_TWIN_ROUTES.addSource, { path: file(`WhatsApp Chat with ${KEMI}.txt`, chatWithKemi()) });
     const seen = twinObserveReplySchema.parse(
       await call(TWIN_API_ROUTES.observe, {

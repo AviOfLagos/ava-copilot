@@ -107,8 +107,22 @@ people stays. The database runs with
 
 - **The window** (`auth: 'desktop'`): `/desktop/v1/twin/<group>/<call>`, for example `/desktop/v1/twin/overview`,
   `/desktop/v1/twin/sources/add`, `/desktop/v1/twin/people/answer`, `/desktop/v1/twin/quiz/next`.
-- **The paired extension** (`auth: 'api'`): `/v1/twin/observe`, `/v1/twin/guidance`,
-  `/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people.
+- **The paired extension** (`auth: 'api'`): `/v1/twin/status`, `/v1/twin/observe`, `/v1/twin/guidance`,
+  `/v1/twin/feedback`. Nothing else: the extension cannot import, delete or read people. It asks `status` first
+  (the answer is `on`, nothing else, and it remembers it for two minutes), and sends nothing of a chat while the
+  twin is off or Ava Brain is away.
+
+### What the extension hands over (`src/background/twin/whatsapp.ts`)
+
+- Only messages the page names a sender for, on both sides: typed text and captions. A photo, a voice note, a
+  sticker or a deleted message has no sender there, and is never taught as something the user wrote.
+- A chat is one person when every message of theirs carries the chat's own name; anything else is a group, which
+  is kept as a group and gets no one person's style.
+- Times are settled once for a read (day and month order by a day above 12, "never from the future", or the
+  messages being in order). When that cannot be settled, no message of the read is given a time.
+- A reply the user approved and that left the box is recorded with the message it answered: `used` when it went as
+  drafted, `edited` with the words that stood in the box when they changed it. Nothing is recorded for a chat that
+  was not read in the last half hour, or for a group.
 
 Paths the window gives are checked as knowledge sources are (inside the home folder, not hidden, not system
 folders). The words of other people never appear in a log line or an error.

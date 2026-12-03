@@ -188,6 +188,8 @@ export interface WaMessage {
   text: string;
   /** The sender's name as the page writes it on the message; empty when it gives none. Never shown to the model. */
   sender?: string;
+  /** "10:15, 29/11/2026" as the page writes it on the message; empty when it gives none. */
+  stamp?: string;
 }
 
 /** The last messages of the open chat, oldest first. */
@@ -211,12 +213,12 @@ export const readOpenChat = (arg: { sel: Sel; limit: number }): WaMessage[] => {
     nodes = [];
   }
   const outgoing = (arg.sel.outgoing ?? []).join(', ');
-  // "[10:15, 29/11/2026] Name: " -> "Name"
-  const senderOf = (node: Element): string => {
+  // "[10:15, 29/11/2026] Name: " -> "10:15, 29/11/2026" and "Name"
+  const preOf = (node: Element): { stamp: string; sender: string } => {
     let meta: Element | null = findIn('messageMeta', node);
     if (!meta && node.hasAttribute('data-pre-plain-text')) meta = node;
-    const match = /^\s*\[[^\]]{1,40}\]\s*([^:]{1,80}):/.exec(meta?.getAttribute('data-pre-plain-text') || '');
-    return match ? match[1].trim() : '';
+    const match = /^\s*\[([^\]]{1,40})\]\s*(?:([^:]{1,80}):)?/.exec(meta?.getAttribute('data-pre-plain-text') || '');
+    return { stamp: match ? match[1].trim() : '', sender: match?.[2] ? match[2].trim() : '' };
   };
   return nodes.slice(-arg.limit).map(node => {
     const textEl = findIn('messageText', node) ?? node;
@@ -229,7 +231,7 @@ export const readOpenChat = (arg: { sel: Sel; limit: number }): WaMessage[] => {
     return {
       from: mine ? 'me' : 'them',
       text: (textEl.textContent || '').trim().slice(0, 1000),
-      sender: senderOf(node),
+      ...preOf(node),
     };
   });
 };

@@ -42,6 +42,7 @@ export const TWIN_SLOW_ROUTES: readonly string[] = [
 
 // The extension: what it read in a chat, how to write to this person, and what became of a draft
 export const TWIN_API_ROUTES = {
+  status: '/v1/twin/status',
   observe: '/v1/twin/observe',
   guidance: '/v1/twin/guidance',
   feedback: '/v1/twin/feedback',
@@ -299,6 +300,9 @@ export type TwinQuizAnswerReply = z.infer<typeof twinQuizAnswerReplySchema>;
 export const twinForgetAllRequestSchema = z.object({ confirm: z.literal(true) });
 
 // ── The extension ────────────────────────────────────────────────────────────────────────────────────────────────
+// Whether he has the twin on: asked first, so that nothing of a chat is sent while it is off
+export const twinStatusReplySchema = z.object({ ok: z.literal(true), on: z.boolean() });
+
 // A chat it read on a page he has open. Kept only while the twin is on; `on: false` says it was not.
 export const twinObserveRequestSchema = z.object({
   platform,

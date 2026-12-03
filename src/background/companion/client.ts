@@ -155,6 +155,7 @@ import {
   twinGuidanceReplySchema,
   twinObserveReplySchema,
   twinRecordReplySchema,
+  twinStatusReplySchema,
 } from '@src/shared/lib/protocol/twin';
 import type { TwinGuidanceRequest, TwinObserveRequest, TwinRecordRequest } from '@src/shared/lib/protocol/twin';
 import { BRAIN_TOKEN_REF, brainSettingsStore } from './state';
@@ -1368,6 +1369,17 @@ export class CompanionClient {
   }
 
   // ── The twin (src/background/twin, docs/twin) ──
+
+  /** Whether the user has the twin on. Carries nothing of any chat. */
+  twinStatus() {
+    return this.call({
+      method: 'POST',
+      path: TWIN_API_ROUTES.status,
+      body: {},
+      schema: twinStatusReplySchema,
+      timeoutMs: 3000,
+    });
+  }
 
   /** Hands the twin a chat Ava read on a page the user has open. Kept only while the twin is on. */
   twinObserve(request: TwinObserveRequest) {

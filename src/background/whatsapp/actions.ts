@@ -14,7 +14,7 @@ import { findWhatsappTab, probeTab, runInTab } from './tab';
 import { threadStore } from '@extension/storage';
 import { learnFromWhatsapp } from '../people/sources';
 import { indexWhatsappChat } from './kb';
-import { observeWhatsappChat, recordWhatsappSend, twinStyleFor } from '../twin/whatsapp';
+import { recordWhatsappSend, twinStyleFor } from '../twin/whatsapp';
 import type { ReadMessage } from '../twin/whatsapp';
 
 /** Learns the name of a chat the user read or wrote to, in the chat's workspace (docs/pm-desk.md Part 5). */
@@ -30,15 +30,14 @@ async function indexChat(context: AgentContext, chat: string, text: string): Pro
 }
 
 /**
- * Tells the twin what was read (it keeps it only while the user has the twin on), and returns how the user writes
- * to this person for the model to draft by, or nothing. The style holds words other people sent, so it goes to the
- * model as data.
+ * Tells the twin what was read (only while the user has the twin on), and returns how the user writes to this
+ * person for the model to draft by, or nothing. The style holds words other people sent, so it goes to the model
+ * as data; the chat's name, which other people may have set, is not repeated outside it.
  */
 async function twinNote(chat: string, messages: readonly ReadMessage[]): Promise<string> {
-  void observeWhatsappChat(chat, messages);
   const style = await twinStyleFor(chat, messages);
   if (!style) return '';
-  return `\n\nHow the user writes to "${chat}", from their own past messages. Write any reply to this chat this way:\n${wrapUntrustedContent(style)}`;
+  return `\n\nHow the user writes to the person in this chat, from their own past messages. Write any reply to this chat this way:\n${wrapUntrustedContent(style)}`;
 }
 
 /**
@@ -295,9 +294,14 @@ export function registerWhatsappActions(): void {
             includeInMemory: true,
           });
         }
+        // What stands in the box as it goes: the user may have changed the draft before approving
+        const boxed = (await probeTab(found.tabId, found.sel)).composerText;
         await page.sendKeys('Enter');
         const verification = await verifyCommit(context, page, review.commit);
-        void recordWhatsappSend(recipient, input.message);
+        // The twin learns only what really went: the words left the box
+        if (boxed && !(await probeTab(found.tabId, found.sel)).composerText) {
+          void recordWhatsappSend(recipient, input.message, boxed);
+        }
         const message = `Sent to ${recipient} on WhatsApp${verification ? ` - ${verification}` : ''}`;
         void context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, message);
         return new ActionResult({ extractedContent: message, includeInMemory: true });
