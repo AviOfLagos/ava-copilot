@@ -317,6 +317,8 @@ export const twinObserveRequestSchema = z.object({
         text: z.string().max(20_000),
         at: z.number().nullable().optional(),
         sender: z.string().max(200).optional(),
+        // Something that is not handed over (a photo, a voice note) stood in the chat before this message
+        gap: z.boolean().optional(),
       }),
     )
     .max(TWIN_OBSERVE_MAX),

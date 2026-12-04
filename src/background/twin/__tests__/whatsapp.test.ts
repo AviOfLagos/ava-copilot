@@ -134,6 +134,10 @@ describe('a chat handed to the twin', () => {
       [false, 'are you coming?'],
       [true, 'yes o'],
     ]);
+    // But it says where one stood: the twin must not take the two messages around it for neighbours
+    expect(chat!.messages.map(message => message.gap ?? false)).toEqual([true, true]);
+    const plain = liveChat('Kemi Ade', [them('are you coming?'), me('yes o'), them('10:20', ''), them('ok')], NOW);
+    expect(plain!.messages.map(message => message.gap ?? false)).toEqual([false, false, true]);
   });
 
   it('is not handed over when the page does not say who sent what', () => {

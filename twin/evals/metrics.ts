@@ -590,11 +590,12 @@ export async function lookalikeMetrics(): Promise<Metric[]> {
 /**
  * Learning from what was really sent, in a small world of its own (it needs a clock that moves): drafts are offered
  * for a live chat, the user answers in the chat, and the next read must settle each draft as what it was, and must
- * settle nothing it would have to guess.
+ * settle nothing it would have to guess. Half the reads carry the page's times and half do not, as on the page.
  */
 export async function seenMetrics(): Promise<Metric[]> {
   let clock = new Date(2026, 2, 1, 12, 0).getTime();
   const minute = 60_000;
+  const day = 24 * 60 * minute;
   const twin = openTwin({ file: ':memory:', now: () => clock });
   // What they said, what was offered, what the user then sent, and what that makes the draft
   const cases: [incoming: string, offered: string, sent: string, expected: 'used' | 'edited' | 'rejected'][] = [
@@ -603,53 +604,129 @@ export async function seenMetrics(): Promise<Metric[]> {
     ['did you see the invoice?', 'Yes, I have seen it.', 'yes i have seen it, paying friday', 'edited'],
     ['are you bringing the speaker?', 'Yes, I will bring it.', 'ask tunde abeg', 'rejected'],
     ['where should i park?', 'Behind the church.', 'anywhere you see space', 'rejected'],
+    ['you don chop?', '👍', '😂😂', 'rejected'],
   ];
   let right = 0;
   let guessed = 0;
   let taught = 0;
   try {
     twin.settings.set({ enabled: true });
-    const read = (chat: string, ...messages: [mine: boolean, text: string][]) =>
-      twin.sources.observe({ chat, messages: messages.map(([mine, text]) => ({ mine, text })) });
+    type Said = [mine: boolean, text: string, at?: number];
+    const read = (chat: string, ...messages: Said[]) =>
+      twin.sources.observe({ chat, messages: messages.map(([mine, text, at]) => ({ mine, text, at })) });
     const settled = () => twin.learn.stats().reduce((sum, each) => sum + each.seen, 0);
+    const offer = (incoming: string, offered: string, chat = 'Bisi Alao') =>
+      twin.learn.offered({ chat, incoming, offered });
     read('Bisi Alao', [false, 'hello'], [true, 'hi bisi']);
     const person = twin.people.list({ limit: 10 }).people.find(each => each.name === 'Bisi Alao')!.id;
-    for (const [incoming, offered, sent, expected] of cases) {
+    for (const [index, [incoming, offered, sent, expected]] of cases.entries()) {
+      // Odd cases are read with the page's times, even ones without
+      const timed = index % 2 === 1;
+      if (expected === 'edited') {
+        // History says otherwise, three times: the correction must still come first afterwards
+        for (const back of [3, 2, 1]) {
+          const at = clock - back * day;
+          read('Bisi Alao', [false, incoming, at], [true, 'i no sure yet', at + minute]);
+        }
+      }
       clock += minute;
-      read('Bisi Alao', [false, incoming]);
+      const asked: Said = [false, incoming, timed ? clock : undefined];
+      read('Bisi Alao', asked);
       clock += minute;
-      twin.learn.offered({ chat: 'Bisi Alao', incoming, offered });
-      clock += minute;
-      const seen = read('Bisi Alao', [true, sent]).seen;
+      offer(incoming, offered);
+      // Longer than any allowance between two clocks
+      clock += 7 * minute;
+      const seen = read('Bisi Alao', asked, [true, sent, timed ? clock : undefined]).seen;
       const got = seen.used ? 'used' : seen.edited ? 'edited' : seen.own ? 'rejected' : 'none';
       if (got === expected) right += 1;
       if (expected !== 'edited') continue;
       const next = await twin.predict.reply({ person, incoming }, { keep: false });
       if (next.candidates[0]?.text === sent) taught += 1;
     }
-    // Nothing here may be settled: each would be a guess
+
+    // Nothing below may be settled: each would be a guess
     const before = settled();
+    // They wrote again before the answer
     clock += minute;
     read('Bisi Alao', [false, 'can you call me?']);
-    twin.learn.offered({ chat: 'Bisi Alao', incoming: 'can you call me?', offered: 'calling now' });
+    offer('can you call me?', 'calling now');
     clock += minute;
-    // They wrote again before the answer
-    read('Bisi Alao', [false, 'or text me the address'], [true, 'calling now']);
+    read('Bisi Alao', [false, 'can you call me?'], [false, 'or text me the address'], [true, 'calling now']);
     // A draft made of a moment the chat shows was answered before it
     clock += 10 * minute;
-    twin.learn.offered({ chat: 'Bisi Alao', incoming: 'hello', offered: 'hi bisi' });
-    twin.learn.reconcile();
-    // A message the chat never held
-    twin.learn.offered({ chat: 'Bisi Alao', incoming: 'what colour?', offered: 'blue' });
+    offer('hello', 'hi bisi');
+    read('Bisi Alao', [false, 'hello'], [true, 'hi bisi']);
+    // A message no read ever showed
+    offer('what colour?', 'blue');
     clock += minute;
     read('Bisi Alao', [true, 'blue']);
-    // Someone on the never list
-    read('Femi Cole', [false, 'send the file']);
-    twin.people.setNever(twin.people.list({ limit: 10 }).people.find(each => each.name === 'Femi Cole')!.id, true);
-    twin.learn.offered({ chat: 'Femi Cole', incoming: 'send the file', offered: 'sending now' });
+    // Two reads days apart: what was said between them was never seen, with times and without
+    read('Bisi Alao', [false, 'have you paid?', clock]);
+    offer('have you paid?', 'ok, thank you');
+    clock += 2 * day;
+    read('Bisi Alao', [true, 'ok thank you!', clock - minute], [false, 'see you', clock]);
+    read('Bisi Alao', [false, 'who is driving?']);
+    offer('who is driving?', 'see you tomorrow then');
+    clock += 2 * day;
+    read('Bisi Alao', [true, 'see you tomorrow then']);
+    // Words the page already showed before the draft, read without times, with the real answer after them
+    read('Bisi Alao', [false, 'you fit send am today?'], [true, 'yes'], [false, 'good evening']);
+    clock += 20_000;
+    offer('good evening', 'yes');
     clock += minute;
-    read('Femi Cole', [true, 'sending now']);
-    guessed = settled() - before;
+    const real = read(
+      'Bisi Alao',
+      [false, 'you fit send am today?'],
+      [true, 'yes'],
+      [false, 'good evening'],
+      [true, 'evening o, how far'],
+    ).seen;
+    // That one is settled, and as the user's own words: taking the old "yes" for the answer would be the guess
+    if (real.used || real.edited) guessed += 1;
+    const allowed = real.own;
+    // A reply stamped before the draft, and one a day and more after their message
+    const then = clock - 30 * minute;
+    read('Bisi Alao', [false, 'any update?', then], [true, 'not yet', then + minute]);
+    offer('any update?', 'not yet');
+    clock += minute;
+    read('Bisi Alao', [false, 'any update?', then], [true, 'not yet', then + minute]);
+    read('Bisi Alao', [false, 'are we still on?', clock]);
+    offer('are we still on?', 'yes we are');
+    const asleep = clock;
+    clock += 26 * 60 * minute;
+    read('Bisi Alao', [false, 'are we still on?', asleep], [true, 'yes we are', clock]);
+    // Something the read could not hand over stood between
+    read('Bisi Alao', [false, 'which bank?']);
+    offer('which bank?', 'the one by the junction');
+    clock += minute;
+    twin.sources.observe({
+      chat: 'Bisi Alao',
+      messages: [
+        { mine: false, text: 'which bank?' },
+        { mine: true, text: 'the one by the junction', gap: true },
+      ],
+    });
+    // A group, and someone put on the never list after the draft was kept
+    twin.sources.observe({
+      chat: 'Area Boys',
+      group: true,
+      messages: [{ mine: false, text: 'who dey come?', sender: 'Sola Ade' }],
+    });
+    offer('who dey come?', 'i dey come', 'Area Boys');
+    twin.sources.observe({
+      chat: 'Area Boys',
+      group: true,
+      messages: [
+        { mine: false, text: 'who dey come?', sender: 'Sola Ade' },
+        { mine: true, text: 'i dey come' },
+      ],
+    });
+    read('Femi Cole', [false, 'send the file']);
+    offer('send the file', 'sending now', 'Femi Cole');
+    twin.people.setNever(twin.people.list({ limit: 10 }).people.find(each => each.name === 'Femi Cole')!.id, true);
+    clock += minute;
+    read('Femi Cole', [false, 'send the file'], [true, 'sending now']);
+    guessed += settled() - before - allowed;
   } finally {
     twin.close();
   }
@@ -659,21 +736,21 @@ export async function seenMetrics(): Promise<Metric[]> {
       value: share(right, cases.length),
       better: 'higher',
       must: { atLeast: 1 },
-      note: 'Drafts settled as what the user did with them (sent as offered, changed, or wrote their own), from the chat alone.',
+      note: "Drafts settled as what the user did with them (sent as offered, changed, or wrote their own), from one read of the chat, with the page's times and without.",
     },
     {
       name: 'learn.seen_guessed',
       value: guessed,
       better: 'lower',
       must: { atMost: 0 },
-      note: 'Drafts settled where the chat does not say: more from them in between, an answer from before the draft, a message never read, a never-twin person.',
+      note: 'Drafts settled where no one read says: more from them in between, an answer from before the draft, a message never read, two reads days apart, a reply long after, something the read left out, a group, a never-twin person.',
     },
     {
       name: 'learn.seen_taught',
       value: share(taught, cases.filter(each => each[3] === 'edited').length),
       better: 'higher',
       must: { atLeast: 1 },
-      note: 'After a correction read off the chat, the next draft for that moment offers the corrected words first.',
+      note: 'After a correction read off the chat, the next draft for that moment starts from the corrected words, though history answered it otherwise three times.',
     },
   ];
 }

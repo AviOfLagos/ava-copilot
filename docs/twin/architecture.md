@@ -149,12 +149,19 @@ Everything the user does with a draft is an event (data-model.md, `feedback`):
 - a quiz answer.
 
 A draft does not need a button to be learned from. One that was offered and never answered for stays open for two
-weeks, and each time its chat is read again (an export, or a live read) the twin looks at what the user wrote next
-to the message the draft answered (`twin/src/learn/seen.ts`): the draft's own words are a draft they stood behind,
-near words are their correction, other words mean they wrote their own. It is never a guess: the message must be
-in the chat, nothing more from the other person may stand between it and the reply, the reply must be from after
-the draft was offered, and only the latest draft of a moment is compared, once. These events carry `how = 'seen'`,
-so what the user pressed and what was read off the chat can be told apart.
+weeks, and each time its chat is read again (an export, or a live read) the twin looks in that read for what the
+user wrote next to the message the draft answered (`twin/src/learn/seen.ts`): the draft's own words are a draft they
+stood behind, near words are their correction, other words mean they wrote their own. These events carry
+`how = 'seen'`, so what the user pressed and what was read off the chat can be told apart.
+
+It is never a guess, and what keeps it so is that a draft is settled inside one read. What the twin has stored of a
+chat can have holes (two live reads days apart; a voice note the page names no sender for), so two stored messages
+standing next to each other prove nothing. In one read: the message the draft answered must be there, the user's
+reply must follow it with nothing from the other person and nothing the read left out in between (the host marks
+such a place with `gap`), and the reply must be from after the draft was offered: by the page's time, within a day
+of their message, or, where the page gave no time, by the twin having first seen those words after it kept the
+draft. Only the latest draft of a moment is compared, once, and not after the user said what became of it. What was
+learned this way is the chat's own words, so it goes when the source it was read from is removed.
 
 An edit or a correction becomes a pair in the reply index with extra weight, so the next similar moment starts from
 the corrected words. For the same message from the same person the correction comes first, however often history

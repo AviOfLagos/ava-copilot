@@ -448,7 +448,8 @@ describe('the twin in Ava Brain', () => {
   });
 
   it('keeps a draft that was only offered, and learns it from what the chat then shows', async () => {
-    const { turnOn } = setup();
+    let clock = new Date(2026, 1, 1).getTime();
+    const { turnOn } = setup({ now: () => clock });
     const call = await turnOn();
     const read = (...messages: { mine: boolean; text: string }[]) =>
       call(TWIN_API_ROUTES.observe, { chat: KEMI, messages });
@@ -466,7 +467,8 @@ describe('the twin in Ava Brain', () => {
     const before = twinVoiceReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.voice)).stats;
     expect(before.reduce((sum, each) => sum + each.drafts, 0)).toBe(1);
     expect(before.reduce((sum, each) => sum + each.seen, 0)).toBe(0);
-    // He changed it in the box and sent it himself: the next read says so
+    // He changed it in the box and sent it himself: the next read, a minute on, says so
+    clock += 60_000;
     await read({ mine: false, text: 'which hall?' }, { mine: true, text: 'the main hall upstairs o' });
     const after = twinVoiceReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.voice)).stats;
     expect(after.reduce((sum, each) => sum + each.edited, 0)).toBe(1);

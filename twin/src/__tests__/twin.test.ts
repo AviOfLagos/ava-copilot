@@ -238,32 +238,43 @@ describe('learning from use', () => {
 
 describe('learning from what was really sent', () => {
   const minute = 60_000;
-  // A live chat with someone new, read before a draft is offered and again after the user answered
-  const read = (...messages: [mine: boolean, text: string][]) =>
-    twin.sources.observe({ chat: 'Kemi Ojo', messages: messages.map(([mine, text]) => ({ mine, text })) });
+  type Said = [mine: boolean, text: string, at?: number];
+  // A live chat with someone new. A read is the end of the chat as the page shows it: the message a draft answered
+  // is in it again, with what the user sent after
+  const read = (...messages: Said[]) =>
+    twin.sources.observe({ chat: 'Kemi Ojo', messages: messages.map(([mine, text, at]) => ({ mine, text, at })) });
   const kemi = () => idOf('Kemi Ojo');
   const offer = (offered: string, incoming = 'which gate?') =>
     twin.learn.offered({ chat: 'Kemi Ojo', incoming, offered }).draftId;
+  const none = { used: 0, edited: 0, own: 0 };
+  const asked: Said = [false, 'which gate?'];
 
   beforeEach(() => {
-    read([false, 'hello'], [true, 'hi kemi'], [false, 'which gate?']);
+    read([false, 'hello'], [true, 'hi kemi'], asked);
     clock += minute;
   });
 
   it('takes a draft sent as it was for one the user stood behind', () => {
     expect(offer('second gate')).not.toBeNull();
     clock += minute;
-    expect(read([true, 'Second gate!'])).toMatchObject({ seen: { used: 1, edited: 0, own: 0 } });
+    expect(read(asked, [true, 'Second gate!'])).toMatchObject({ seen: { used: 1, edited: 0, own: 0 } });
     expect(twin.learn.stats()[0]).toMatchObject({ drafts: 1, used: 1, seen: 1 });
     // Read again: settled once
-    expect(read([true, 'Second gate!']).seen).toEqual({ used: 0, edited: 0, own: 0 });
+    expect(read(asked, [true, 'Second gate!']).seen).toEqual(none);
     expect(twin.learn.stats()[0]).toMatchObject({ used: 1, seen: 1 });
   });
 
   it('takes changed words for a correction, and learns them above history', async () => {
+    // History says otherwise, three times over
+    for (const day of [1, 2, 3]) {
+      const at = clock - day * 24 * 60 * minute;
+      read([false, 'which gate?', at], [true, 'the first one', at + minute]);
+    }
+    const before = await twin.predict.reply({ person: kemi(), incoming: 'which gate?' }, { keep: false });
+    expect(before.candidates[0].text).toBe('the first one');
     offer('The second gate, by the bank.');
     clock += minute;
-    expect(read([true, 'second gate, by the bank o']).seen).toEqual({ used: 0, edited: 1, own: 0 });
+    expect(read(asked, [true, 'second gate, by the bank o']).seen).toEqual({ used: 0, edited: 1, own: 0 });
     expect(twin.learn.stats()[0]).toMatchObject({ edited: 1, seen: 1 });
     const again = await twin.predict.reply({ person: kemi(), incoming: 'which gate?' }, { keep: false });
     expect(again.candidates[0].text).toBe('second gate, by the bank o');
@@ -273,31 +284,90 @@ describe('learning from what was really sent', () => {
     offer('The second gate.');
     const pairs = twin.status().pairs;
     clock += minute;
-    expect(read([true, 'i dey come outside']).seen).toEqual({ used: 0, edited: 0, own: 1 });
+    expect(read(asked, [true, 'i dey come outside']).seen).toEqual({ used: 0, edited: 0, own: 1 });
     expect(twin.learn.stats()[0]).toMatchObject({ rejected: 1, seen: 1 });
     // The chat itself is where that answer is learned from: one pair, not two
     expect(twin.status().pairs).toBe(pairs + 1);
   });
 
-  it('never guesses: more from them in between, a reply from before the draft, or a chat that does not show it', () => {
+  it('never guesses: more from them in between, a reply from before the draft, or a read that does not show it', () => {
     // They wrote again before the user answered: the answer is to that
     offer('second gate');
     clock += minute;
-    expect(read([false, 'or should i wait outside?'], [true, 'second gate']).seen).toEqual({
-      used: 0,
-      edited: 0,
-      own: 0,
-    });
+    expect(read(asked, [false, 'or should i wait outside?'], [true, 'second gate']).seen).toEqual(none);
     // A draft made of a moment already answered
     read([false, 'are you inside?'], [true, 'yes i dey inside']);
     clock += 10 * minute;
     offer('yes i dey inside', 'are you inside?');
-    expect(twin.learn.reconcile()).toEqual({ used: 0, edited: 0, own: 0 });
-    // A message the chat never held
+    expect(read([false, 'are you inside?'], [true, 'yes i dey inside']).seen).toEqual(none);
+    // A message no read ever showed
     offer('at five', 'what time?');
     clock += minute;
-    expect(read([true, 'at five']).seen).toEqual({ used: 0, edited: 0, own: 0 });
+    expect(read([true, 'at five']).seen).toEqual(none);
     expect(twin.learn.stats()[0]).toMatchObject({ drafts: 3, used: 0, edited: 0, rejected: 0, seen: 0 });
+  });
+
+  it('never joins two reads: what was said between them was not seen', () => {
+    // The page gives times here. Two days and many unread messages later, a read starts on the user's words
+    read([false, 'where do i park?', clock]);
+    offer('Ok, thank you', 'where do i park?');
+    clock += 2 * 24 * 60 * minute;
+    expect(read([true, 'ok thank you!', clock - minute], [false, 'see you', clock]).seen).toEqual(none);
+    // The same without times
+    read([false, 'who is driving?']);
+    offer('see you tomorrow then', 'who is driving?');
+    clock += 2 * 24 * 60 * minute;
+    expect(read([true, 'see you tomorrow then']).seen).toEqual(none);
+    expect(twin.learn.stats()[0]).toMatchObject({ used: 0, edited: 0, rejected: 0, seen: 0 });
+  });
+
+  it('never takes words the page showed before the draft, with or without times', () => {
+    // No times: everything in the first read was stored at one moment, the draft seconds later
+    read([false, 'you fit send am today?'], [true, 'yes'], [false, 'hello']);
+    clock += 20_000;
+    offer('hi kemi', 'hello');
+    clock += minute;
+    // The read after shows the old "hello" and its old answer, then the new one and what the user really sent
+    expect(
+      read([false, 'hello'], [true, 'hi kemi'], asked, [false, 'hello'], [true, 'sorry, i was in a meeting']).seen,
+    ).toEqual({ used: 0, edited: 0, own: 1 });
+    // With times: a reply stamped before the draft is not an answer to it
+    const then = clock - 30 * minute;
+    read([false, 'any update?', then], [true, 'not yet', then + minute]);
+    offer('not yet', 'any update?');
+    clock += minute;
+    expect(read([false, 'any update?', then], [true, 'not yet', then + minute]).seen).toEqual(none);
+    // And one that came a day and more after their message is a new start
+    read([false, 'are we still on?', clock]);
+    offer('yes we are', 'are we still on?');
+    const asleep = clock;
+    clock += 26 * 60 * minute;
+    expect(read([false, 'are we still on?', asleep], [true, 'yes we are', clock]).seen).toEqual(none);
+  });
+
+  it('never settles across something the read could not hand over', () => {
+    offer('second gate');
+    clock += minute;
+    // A voice note stood between their question and the answer: whose it was is not known
+    const result = twin.sources.observe({
+      chat: 'Kemi Ojo',
+      messages: [
+        { mine: false, text: 'which gate?' },
+        { mine: true, text: 'second gate', gap: true },
+      ],
+    });
+    expect(result.seen).toEqual(none);
+  });
+
+  it('tells a bare emoji from another, and settles nothing for someone since put on the never list', () => {
+    offer('👍');
+    clock += minute;
+    expect(read(asked, [true, '😂😂']).seen).toEqual({ used: 0, edited: 0, own: 1 });
+    read([false, 'you dey come?']);
+    offer('yes o', 'you dey come?');
+    twin.people.setNever(kemi(), true);
+    clock += minute;
+    expect(read([false, 'you dey come?'], [true, 'yes o']).seen).toEqual(none);
   });
 
   it('keeps one open draft for the same words, and a told answer settles it', () => {
@@ -311,24 +381,35 @@ describe('learning from what was really sent', () => {
     expect(told.draftId).toBe(first);
     clock += minute;
     // The user said what became of that moment: the read settles nothing more for it
-    expect(read([true, 'second gate']).seen).toEqual({ used: 0, edited: 0, own: 0 });
+    expect(read(asked, [true, 'second gate']).seen).toEqual(none);
     expect(twin.learn.stats()[0]).toMatchObject({ drafts: 2, used: 1, seen: 0 });
   });
 
-  it('compares only the latest draft of a moment', () => {
+  it('compares only the latest draft of a moment, and a draft offered again waits from then', () => {
     offer('The second gate.');
     clock += minute;
     offer('second gate o');
     clock += minute;
-    expect(read([true, 'second gate o']).seen).toEqual({ used: 1, edited: 0, own: 0 });
-    expect(twin.learn.reconcile()).toEqual({ used: 0, edited: 0, own: 0 });
+    expect(read(asked, [true, 'second gate o']).seen).toEqual({ used: 1, edited: 0, own: 0 });
     expect(twin.learn.stats()[0]).toMatchObject({ drafts: 2, used: 1, edited: 0, rejected: 0, seen: 1 });
+    // Offered on Monday and not answered; asked and offered again on Thursday, and answered then
+    read([false, 'are you coming?', clock]);
+    const monday = offer('yes, on my way', 'are you coming?');
+    clock += 3 * 24 * 60 * minute;
+    read([false, 'are you coming?', clock]);
+    expect(offer('yes, on my way', 'are you coming?')).toBe(monday);
+    clock += minute;
+    expect(read([false, 'are you coming?', clock - minute], [true, 'yes, on my way', clock]).seen).toEqual({
+      used: 1,
+      edited: 0,
+      own: 0,
+    });
   });
 
   it('settles a draft from an export too, and lets an old draft lapse', async () => {
     offer('second gate');
     clock += 15 * 24 * 60 * minute;
-    expect(read([true, 'second gate']).seen).toEqual({ used: 0, edited: 0, own: 0 });
+    expect(read(asked, [true, 'second gate']).seen).toEqual(none);
     read([false, 'which side?']);
     clock += minute;
     offer('left side', 'which side?');
@@ -348,6 +429,32 @@ describe('learning from what was really sent', () => {
       ),
     );
     expect(twin.learn.stats().reduce((sum, each) => sum + each.used, 0)).toBe(1);
+    expect(twin.learn.stats().reduce((sum, each) => sum + each.seen, 0)).toBe(1);
+  });
+
+  it('forgets what a read taught when the source it was read from is removed', async () => {
+    offer('The second gate, by the bank.');
+    clock += minute;
+    expect(read(asked, [true, 'second gate, by the bank o']).seen.edited).toBe(1);
+    // The same person is also in an export, so they are still known when the live source goes
+    await twin.sources.add(
+      files.write(
+        'WhatsApp Chat with Kemi Ojo.txt',
+        waExport(
+          [
+            ['Kemi Ojo', 'good morning'],
+            [ME, 'morning o'],
+          ],
+          new Date(2026, 0, 5).getTime(),
+        ),
+      ),
+    );
+    const live = twin.sources.list().find(source => source.kind === 'whatsapp_live')!;
+    twin.sources.remove(live.id);
+    const after = await twin.predict.reply({ person: kemi(), incoming: 'which gate?' }, { keep: false });
+    expect(after.candidates.map(candidate => candidate.text)).not.toContain('second gate, by the bank o');
+    // How the draft fared is still counted
+    expect(twin.learn.stats().reduce((sum, each) => sum + each.edited, 0)).toBe(1);
   });
 
   it('keeps nothing for someone on the never list, a group, or a chat with no one behind it', () => {
@@ -367,10 +474,30 @@ describe('learning from what was really sent', () => {
         { mine: true, text: 'i go bring am' },
       ],
     });
-    expect(result).toMatchObject({ added: 2, personId: null });
+    expect(result).toMatchObject({ added: 2, personId: null, seen: none });
     // The person's own chat is still theirs, and the group taught nothing as a reply to them
     expect(twin.status().pairs).toBe(before);
     expect(twin.people.get(kemi()).mine).toBe(1);
+    // And the person's chat is still read as theirs afterwards
+    expect(read(asked, [true, 'second gate']).personId).toBe(kemi());
+  });
+
+  it('keeps a chat a group once it was seen to be one, when a later read shows one speaker', () => {
+    const group = { mine: false, text: 'who is driving?', sender: 'Tobi Ade' };
+    twin.sources.observe({ chat: 'Choir Friends', group: true, messages: [group, { mine: true, text: 'me' }] });
+    const pairs = twin.status().pairs;
+    const later = twin.sources.observe({
+      chat: 'Choir Friends',
+      messages: [
+        { mine: false, text: 'are you close?' },
+        { mine: true, text: 'two minutes' },
+      ],
+    });
+    expect(later.personId).toBeNull();
+    expect(twin.status().pairs).toBe(pairs);
+    expect(
+      twin.learn.offered({ chat: 'Choir Friends', incoming: 'are you close?', offered: 'yes' }).draftId,
+    ).toBeNull();
   });
 });
 

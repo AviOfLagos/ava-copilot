@@ -200,8 +200,8 @@ export function versionLine(
   if (stats?.drafts) {
     const kept = stats.used + stats.edited;
     parts.push(`${kept} of ${count(stats.drafts, 'draft')} used`);
-    // Answers nobody pressed: the twin read them off what he sent
-    if (stats.seen) parts.push(`${stats.seen} learned from what you sent`);
+    // Answers nobody pressed: the twin read what became of the draft off what he sent
+    if (stats.seen) parts.push(`${stats.seen} read from what you sent`);
   }
   return parts.join(' · ');
 }

@@ -47,7 +47,15 @@ interface DraftRow {
 export class Learn {
   constructor(private readonly db: Db) {}
 
-  feedback(draftId: number, input: FeedbackInput, how: FeedbackHow = 'told'): { ok: true; learned: boolean } {
+  /**
+   * `from.sourceId`: for an event read off a chat, the source that read was of. Its words are the chat's, so they
+   * go when that source is removed (`forgetSource`).
+   */
+  feedback(
+    draftId: number,
+    input: FeedbackInput,
+    from: { how: FeedbackHow; sourceId?: number } = { how: 'told' },
+  ): { ok: true; learned: boolean } {
     const draft = this.db.get<DraftRow>(
       'SELECT id, person_id, incoming, candidates, model_version FROM drafts WHERE id = ?',
       draftId,
@@ -69,7 +77,8 @@ export class Learn {
         : (this.db.get<{ never: number }>('SELECT never FROM people WHERE id = ?', draft.person_id)?.never ?? 1);
     return this.db.tx(() => {
       this.db.run(
-        'INSERT INTO feedback (draft_id, person_id, kind, final, note, distance, model_version, at, how) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        `INSERT INTO feedback (draft_id, person_id, kind, final, note, distance, model_version, at, how, source_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         draft.id,
         draft.person_id,
         input.kind,
@@ -78,7 +87,8 @@ export class Learn {
         final && offered ? wordEditDistance(offered, final) : null,
         draft.model_version,
         this.db.now(),
-        how,
+        from.how,
+        from.sourceId ?? null,
       );
       const weight = WEIGHTS[input.kind];
       // Only a moment with someone, and with what they said, can be found again
@@ -98,6 +108,41 @@ export class Learn {
       this.db.touch('pairs');
       return { ok: true as const, learned: true };
     });
+  }
+
+  /**
+   * A source is going: the words read off its chats go with it. The events keep their count (how a draft fared is
+   * not anyone's words); the corrected pair of each moment falls back to what the user told the twin themselves,
+   * or goes.
+   */
+  forgetSource(sourceId: number): void {
+    const events = this.db.all<{ person: number | null; incoming: string }>(
+      `SELECT DISTINCT d.person_id AS person, d.incoming FROM feedback f JOIN drafts d ON d.id = f.draft_id
+        WHERE f.source_id = ? AND f.final IS NOT NULL`,
+      sourceId,
+    );
+    this.db.run('UPDATE feedback SET final = NULL, distance = NULL, source_id = NULL WHERE source_id = ?', sourceId);
+    for (const event of events) {
+      if (event.person === null || !event.incoming) continue;
+      const key = `f|${event.person}|${shortHash(event.incoming)}`;
+      const left = this.db.get<{ kind: FeedbackKind; final: string; at: number }>(
+        `SELECT f.kind, f.final, f.at FROM feedback f JOIN drafts d ON d.id = f.draft_id
+          WHERE d.person_id = ? AND d.incoming = ? AND f.final IS NOT NULL AND f.kind != 'rejected'
+          ORDER BY f.id DESC LIMIT 1`,
+        event.person,
+        event.incoming,
+      );
+      if (left) {
+        this.db.run(
+          'UPDATE pairs SET reply = ?, at = ?, weight = ? WHERE key = ?',
+          left.final,
+          left.at,
+          WEIGHTS[left.kind],
+          key,
+        );
+      } else this.db.run('DELETE FROM pairs WHERE key = ?', key);
+    }
+    if (events.length) this.db.touch('pairs');
   }
 
   /** How drafts fared, per style-model version: the long-run measure that needs nothing extra from the user. */

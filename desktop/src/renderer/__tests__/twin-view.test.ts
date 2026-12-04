@@ -148,7 +148,7 @@ describe('the Twin page’s words', () => {
     ).toBe('21 messages · first read · 3 of 4 drafts used');
     expect(
       versionLine({ messages: 21, note: '' }, { drafts: 4, used: 2, edited: 1, rejected: 1, notMe: 0, seen: 2 }),
-    ).toBe('21 messages · 3 of 4 drafts used · 2 learned from what you sent');
+    ).toBe('21 messages · 3 of 4 drafts used · 2 read from what you sent');
   });
 });
 

@@ -359,6 +359,7 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
           text: message.text,
           at: message.at ?? null,
           sender: message.sender,
+          gap: message.gap,
         })),
       });
       return json({ ok: true, on: true, added });

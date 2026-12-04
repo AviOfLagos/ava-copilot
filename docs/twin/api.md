@@ -102,11 +102,14 @@ people stays. The database runs with
 
 `learn.offered({ chat, platform, incoming, offered })` keeps a draft the host's own model wrote and put before the
 user, when what they do with it is not known yet. It answers `{ draftId }`, or `{ draftId: null }` when there is no
-one person behind the chat, no message it answers, or the person is on the never-twin list. `sources.observe` then
-answers `{ added, personId, seen: { used, edited, own } }`: the open drafts of that person the read settled.
-`learn.reconcile(person?)` does the same on request, and it runs after every import. `learn.stats()` counts, per
-style version, how many answers were `seen` rather than pressed. Over HTTP the extension sends `kind: 'offered'` to
-`/v1/twin/feedback`.
+one person behind the chat, no message it answers, or the person is on the never-twin list. Offered again while
+still open, it is the same draft and waits from then. `sources.observe` then answers
+`{ added, personId, seen: { used, edited, own } }`: the open drafts of that person this read settled; an import
+settles them the same way from what it read. A read settles a draft only when it shows both the message and the
+reply (architecture.md, "Learning from use"), so a host hands over the end of the chat as the page has it, not only
+what is new, and sets `gap: true` on a message that follows something it could not hand over. `learn.stats()`
+counts, per style version, how many answers were `seen` rather than pressed. Over HTTP the extension sends
+`kind: 'offered'` to `/v1/twin/feedback`.
 
 ## Ava Brain's routes
 
@@ -139,10 +142,13 @@ style version, how many answers were `seen` rather than pressed. Over HTTP the e
   it as it is through Ava, `used` follows and answers that same draft. If they change it in the box, or clear it
   and write their own, the next read of the chat shows what they sent and the twin learns that.
 - A sender's emoji are set aside when comparing names only if the chat's own name has none. When in doubt the chat
-  is a group. A live group is kept under a key of its own when a one-person chat already has its name, so a group
-  named like a contact never lands in that contact's chat. Known gap: a group whose name is exactly its only recent
-  speaker's name is read as that person, and lines kept from such a read stay with that person when a later read
-  shows the group.
+  is a group. A live group is kept under a key of its own, so a group named like a contact never lands in that
+  contact's chat; and once a name is kept as a group with no one-person chat beside it, a later read that looks like
+  one person is still taken as that group. Known gap: a group whose name is exactly its only recent speaker's name,
+  read that way the first time, is read as that person, and lines kept from such a read stay with them when a later
+  read shows the group.
+- A bubble that is not handed over (a photo, a voice note) still stood in the chat: the message after it carries
+  `gap`, and the twin settles no draft across it.
 
 Paths the window gives are checked as knowledge sources are (inside the home folder, not hidden, not system
 folders). The words of other people never appear in a log line or an error.

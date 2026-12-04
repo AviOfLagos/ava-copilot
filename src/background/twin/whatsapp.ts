@@ -129,7 +129,21 @@ export const stampTime = (stamp: string, now: number): number | null => stampTim
  */
 export function liveChat(chat: string, messages: readonly ReadMessage[], now = Date.now()): TwinObserveRequest | null {
   const name = chat.trim();
-  const said = messages.filter(message => message.text.trim() && message.sender?.trim()).slice(-300);
+  // A bubble that is not handed over still stood in the chat: the message after it says so (`gap`), so the twin
+  // never takes two messages for neighbours across a voice note or a photo it was not shown
+  const after = new Set<ReadMessage>();
+  let skipped = false;
+  const kept: ReadMessage[] = [];
+  for (const message of messages) {
+    if (!message.text.trim() || !message.sender?.trim()) {
+      skipped = true;
+      continue;
+    }
+    if (skipped) after.add(message);
+    skipped = false;
+    kept.push(message);
+  }
+  const said = kept.slice(-300);
   const theirs = said.filter(message => message.from === 'them');
   if (!name || theirs.length === 0) return null;
   // One person: every message of theirs carries the chat's own name
@@ -147,6 +161,7 @@ export function liveChat(chat: string, messages: readonly ReadMessage[], now = D
       text: message.text,
       at: times[index],
       ...(group && message.from === 'them' ? { sender: message.sender?.trim() } : {}),
+      ...(after.has(message) ? { gap: true } : {}),
     })),
   };
 }

@@ -2,24 +2,28 @@ import type { Candidate } from '../predict/types';
 import type { Db } from '../store/db';
 import { textHash } from '../store/ingest';
 import { dice, sameWords, trigrams } from '../text';
-import { messagesOf, TURN_GAP_MS } from '../voice/turns';
-import type { MessageRow } from '../voice/turns';
+import type { MessageKind } from '../types';
+import { ANSWER_WINDOW_MS, TURN_GAP_MS } from '../voice/turns';
 import type { FeedbackKind, Learn } from './feedback';
 
 /**
  * Learning from a draft without the user pressing anything (docs/twin/architecture.md, "Learning from use"). A draft
  * that was offered and never answered for stays open. When the chat is read again, by an export or a live read, and
- * shows what the user wrote next to that same message, the two are compared: the draft's own words are a draft they
- * stood behind, near words are their correction, and other words mean they did not use it. It is never a guess: the
- * message the draft answered must be in the chat, nothing more from the other person may stand between it and the
- * user's reply, and the reply must have been written after the draft was offered. A moment is answered once: only
- * its latest draft is compared, and not at all once the user has said what became of it.
+ * that read shows what the user wrote next to the message the draft answered, the two are compared: the draft's own
+ * words are a draft they stood behind, near words are their correction, and other words mean they did not use it.
+ *
+ * It is never a guess, and the rule that keeps it so is that a draft is settled inside one read. What the twin has
+ * stored of a chat can have holes (two live reads days apart, with whatever was said between them never seen), so
+ * two stored messages standing next to each other proves nothing. One read is a stretch of the chat as it is: the
+ * message the draft answered must be in it, the user's reply must follow with nothing from the other person and
+ * nothing the read left out in between, and the reply must have been written after the draft was offered. A moment
+ * is answered once: only its latest draft is compared, and not at all once the user has said what became of it.
  */
 
 const DAY = 24 * 60 * 60_000;
 // A draft waits this long for the chat to show what was sent
 export const OPEN_FOR_MS = 14 * DAY;
-// Two clocks (this computer's and the phone that stamped the message) may disagree by this much
+// Two clocks (this computer's, and the phone's that stamped a message to the minute) may disagree by this much
 const SKEW_MS = 2 * 60_000;
 // Below this likeness to every candidate the user wrote their own reply
 const EDIT_LIKENESS = 0.45;
@@ -33,42 +37,74 @@ export interface SeenCounts {
   own: number;
 }
 
+/** One line of a read, in the order the chat has them. */
+export interface ReadLine {
+  mine: boolean;
+  text: string;
+  kind: MessageKind;
+  // null when the read gave no time
+  at: number | null;
+  // Something the read could not hand over (a photo or a voice note whose sender it could not name) stood before
+  // this line
+  gap?: boolean;
+}
+
 interface OpenDraft {
   id: number;
-  person_id: number;
   incoming: string;
   candidates: string;
   at: number;
 }
 
+/** When a message of the user's was stored, for one read without times. */
+type StoredAt = (text: string) => { at: number; timed: number } | null;
+
 const lastLine = (text: string) => text.trim().split('\n').pop()?.trim() ?? '';
 
-/** What the user wrote next to the message a draft answered, in one chat; null when the chat does not show it. */
-export function sentAfter(rows: MessageRow[], draft: { incoming: string; at: number }): string | null {
+/** What the user wrote next to the message a draft answered, in one read; null when the read does not show it. */
+export function sentAfter(
+  lines: readonly ReadLine[],
+  draft: { incoming: string; at: number },
+  storedAt: StoredAt,
+): string | null {
   const asked = new Set([textHash(draft.incoming.trim()), textHash(lastLine(draft.incoming))]);
   // The last time they said it, no later than the draft
   let index = -1;
-  for (let at = rows.length - 1; at >= 0; at -= 1) {
-    const row = rows[at];
-    if (row.mine === 0 && row.kind === 'text' && row.at <= draft.at + SKEW_MS && asked.has(textHash(row.text))) {
-      index = at;
-      break;
-    }
+  for (let at = lines.length - 1; at >= 0; at -= 1) {
+    const line = lines[at];
+    if (line.mine || line.kind !== 'text' || !asked.has(textHash(line.text))) continue;
+    if (line.at !== null && line.at > draft.at + SKEW_MS) continue;
+    index = at;
+    break;
   }
   if (index < 0) return null;
-  const said: MessageRow[] = [];
-  for (let at = index + 1; at < rows.length; at += 1) {
-    const row = rows[at];
-    // Anything more from them, and the user's next words answer that
-    if (row.mine === 0) break;
-    if (row.kind !== 'text' || !row.text) continue;
-    if (said.length && row.at - said[said.length - 1].at > TURN_GAP_MS) break;
-    said.push(row);
+  const said: ReadLine[] = [];
+  for (let at = index + 1; at < lines.length; at += 1) {
+    const line = lines[at];
+    // Anything more from them, or anything the read left out, and the user's next words may answer that
+    if (!line.mine || line.gap) break;
+    if (line.kind !== 'text' || !line.text.trim()) continue;
+    const before = said[said.length - 1];
+    if (before && before.at !== null && line.at !== null && line.at - before.at > TURN_GAP_MS) break;
+    said.push(line);
   }
-  // Written before the draft was offered: the draft was made of a moment already past
-  if (!said.length || said[0].at < draft.at - SKEW_MS) return null;
+  const first = said[0];
+  if (!first) return null;
+  const theirs = lines[index];
+  if (first.at !== null) {
+    // Written before the draft was offered: the draft was made of a moment already past
+    if (first.at < draft.at - SKEW_MS) return null;
+    // Long after their message it is a new start, not an answer
+    if (theirs.at !== null && first.at - theirs.at > ANSWER_WINDOW_MS) return null;
+  } else {
+    // No time on the page: the reply is after the draft only if the twin first saw it after the draft, by the one
+    // clock that stamped both. Words it had already seen from the user prove nothing
+    const stored = storedAt(first.text);
+    if (!stored) return null;
+    if (stored.timed ? stored.at < draft.at - SKEW_MS : stored.at <= draft.at) return null;
+  }
   return said
-    .map(row => row.text)
+    .map(line => line.text.trim())
     .join('\n')
     .slice(0, REPLY_CHARS);
 }
@@ -76,7 +112,11 @@ export function sentAfter(rows: MessageRow[], draft: { incoming: string; at: num
 /** What the user did with the candidates, going by what they sent. */
 export function fate(candidates: string[], sent: string): FeedbackKind {
   const mine = sameWords(sent);
-  if (candidates.some(candidate => sameWords(candidate) === mine)) return 'used';
+  // With no words to compare (an emoji, a "?"), only the very same text is the same
+  const same = (candidate: string) =>
+    mine ? sameWords(candidate) === mine : !sameWords(candidate) && candidate.trim() === sent.trim();
+  if (candidates.some(same)) return 'used';
+  if (!mine) return 'rejected';
   const grams = trigrams(sent);
   const likeness = Math.max(0, ...candidates.map(candidate => dice(trigrams(candidate), grams)));
   return likeness >= EDIT_LIKENESS ? 'edited' : 'rejected';
@@ -88,12 +128,33 @@ export class Seen {
     private readonly learn: Learn,
   ) {}
 
-  /** Settles the open drafts (of one person, or of everyone) that the chats now answer. */
-  run(personId?: number): SeenCounts {
+  /** Whether any draft is waiting for a chat to show what became of it. */
+  waiting(): boolean {
+    return Boolean(
+      this.db.get<{ id: number }>(
+        "SELECT id FROM drafts WHERE person_id IS NOT NULL AND incoming != '' AND candidates != '[]' AND at >= ? LIMIT 1",
+        this.db.now() - OPEN_FOR_MS,
+      ),
+    );
+  }
+
+  /**
+   * Settles, from one read of one chat, the open drafts of the person in it. `sourceId` is where the read came
+   * from: what is learned here goes when that source is removed.
+   */
+  read(conversationId: number, lines: readonly ReadLine[], sourceId: number): SeenCounts {
     const counts: SeenCounts = { used: 0, edited: 0, own: 0 };
+    if (!lines.some(line => line.mine)) return counts;
+    const chat = this.db.get<{ person: number; never: number }>(
+      `SELECT h.person_id AS person, p.never FROM conversations c
+         JOIN handles h ON h.id = c.handle_id JOIN people p ON p.id = h.person_id
+        WHERE c.id = ? AND c.is_group = 0`,
+      conversationId,
+    );
+    if (!chat || chat.never) return counts;
     const open = this.db.all<OpenDraft>(
-      `SELECT d.id, d.person_id, d.incoming, d.candidates, d.at FROM drafts d JOIN people p ON p.id = d.person_id
-        WHERE p.never = 0 AND d.incoming != '' AND d.candidates != '[]' AND d.at >= ?
+      `SELECT d.id, d.incoming, d.candidates, d.at FROM drafts d
+        WHERE d.person_id = ? AND d.incoming != '' AND d.candidates != '[]' AND d.at >= ?
           -- One answer per moment: not a draft that a later one replaced, nor one whose moment the user has
           -- answered for since (on this draft or another for the same message)
           AND NOT EXISTS (
@@ -101,27 +162,18 @@ export class Seen {
           AND NOT EXISTS (
             SELECT 1 FROM feedback f JOIN drafts o ON o.id = f.draft_id
              WHERE o.person_id = d.person_id AND o.incoming = d.incoming AND f.at >= d.at)
-          ${personId === undefined ? '' : 'AND d.person_id = ?'}
         ORDER BY d.id DESC LIMIT ?`,
+      chat.person,
       this.db.now() - OPEN_FOR_MS,
-      ...(personId === undefined ? [] : [personId]),
       OPEN_MAX,
     );
-    const chats = new Map<number, MessageRow[][]>();
-    const chatsOf = (person: number) => {
-      let rows = chats.get(person);
-      if (!rows) {
-        rows = this.db
-          .all<{ id: number }>(
-            `SELECT c.id FROM conversations c JOIN handles h ON h.id = c.handle_id
-              WHERE h.person_id = ? AND c.is_group = 0`,
-            person,
-          )
-          .map(chat => messagesOf(this.db, chat.id));
-        chats.set(person, rows);
-      }
-      return rows;
-    };
+    if (!open.length) return counts;
+    const storedAt: StoredAt = text =>
+      this.db.get<{ at: number; timed: number }>(
+        'SELECT at, timed FROM messages WHERE conversation_id = ? AND mine = 1 AND hash = ? ORDER BY at DESC LIMIT 1',
+        conversationId,
+        textHash(text),
+      ) ?? null;
     for (const draft of open.reverse()) {
       let offered: string[] = [];
       try {
@@ -130,12 +182,10 @@ export class Seen {
         offered = [];
       }
       if (!offered.length) continue;
-      const sent = chatsOf(draft.person_id)
-        .map(rows => sentAfter(rows, draft))
-        .find((found): found is string => found !== null);
+      const sent = sentAfter(lines, draft, storedAt);
       if (!sent) continue;
       const kind = fate(offered, sent);
-      this.learn.feedback(draft.id, { kind, final: sent }, 'seen');
+      this.learn.feedback(draft.id, { kind, final: sent }, { how: 'seen', sourceId });
       if (kind === 'used') counts.used += 1;
       else if (kind === 'edited') counts.edited += 1;
       else counts.own += 1;
