@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { callView, Row, Section } from '../ui';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
-import { voicesFor } from '../../voice/speaker';
+import { voiceFor, voicesFor } from '../../voice/speaker';
 import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
 import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
 import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices';
@@ -109,13 +109,17 @@ type Patience = (typeof PATIENCE)[number]['value'];
  */
 function HandsFreeSection({ lang }: { lang: string }) {
   const meeting = useSettingsRecord('meeting-settings');
+  // The check speaks as the chat does: his Mac voice (or the language's), his rate
+  const voices = useMacVoices();
+  const tts = useSettingsRecord('tts-settings');
+  const rate = tts.loaded.state === 'ok' && tts.loaded.data ? num(tts.loaded.data, 'rate', 1) : 1;
   const [lines, setLines] = useState<CheckLine[] | null>(null);
   const [checking, setChecking] = useState(false);
   const check = async () => {
     setChecking(true);
     setLines(null);
     try {
-      setLines(await checkVoice(voiceCheckDeps(lang)));
+      setLines(await checkVoice(voiceCheckDeps(lang, voiceFor(voices, chosenMacVoice(), lang), rate)));
     } finally {
       setChecking(false);
     }
@@ -158,10 +162,7 @@ function HandsFreeSection({ lang }: { lang: string }) {
 }
 
 /** The real microphone, Mac voice and speech model for "Check voice". */
-function voiceCheckDeps(lang: string) {
-  const voice = voicesFor(window.speechSynthesis?.getVoices() ?? [], lang).find(
-    item => item.voiceURI === chosenMacVoice(),
-  );
+function voiceCheckDeps(lang: string, voice: SpeechSynthesisVoice | null, rate: number) {
   return {
     microphone: async () => {
       const stream = await openMic();
@@ -171,7 +172,7 @@ function voiceCheckDeps(lang: string) {
       return result;
     },
     speak: async (words: string) => {
-      const reply = await window.ava.speak(words, voice?.name ?? null, voice?.lang ?? lang, 1);
+      const reply = await window.ava.speak(words, voice?.name ?? null, lang, rate);
       if (!reply.ok) throw new Error(reply.message);
       // Decoded at the speech model's rate: the context resamples it
       const context = new AudioContext({ sampleRate: 16_000 });

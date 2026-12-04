@@ -81,7 +81,7 @@ export class TalkLoop {
     if (this.phase !== 'off') return;
     this.gate = new SpeechGate({
       sampleRate: TALK_RATE,
-      hangoverMs: END_OF_TURN_MS[patience] ?? END_OF_TURN_MS.normal,
+      hangoverMs: Object.hasOwn(END_OF_TURN_MS, patience) ? END_OF_TURN_MS[patience] : END_OF_TURN_MS.normal,
     });
     this.run++;
     this.echo.reset();

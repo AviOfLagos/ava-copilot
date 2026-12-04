@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CHECK_SENTENCE, checkVoice, wordMatch } from '../voice/check';
 import type { CheckDeps } from '../voice/check';
 
@@ -39,7 +39,7 @@ describe('Check voice', () => {
     const lines = await checkVoice(
       deps({
         microphone: async () => {
-          throw new Error('NotAllowedError');
+          throw Object.assign(new Error('denied'), { name: 'NotAllowedError' });
         },
         transcribe: async () => 'banana',
       }),
@@ -64,5 +64,15 @@ describe('Check voice', () => {
     );
     expect(lines[2].text).toContain('Download it');
     expect(transcribed).toBe(false);
+  });
+
+  it('a step that never answers fails with a line, it does not hang', async () => {
+    vi.useFakeTimers();
+    const pending = checkVoice(deps({ microphone: () => new Promise(() => undefined) }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const lines = await pending;
+    vi.useRealTimers();
+    expect(lines[0].text).toContain('did not answer');
+    expect(lines).toHaveLength(3);
   });
 });

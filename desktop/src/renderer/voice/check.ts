@@ -48,6 +48,24 @@ export function wordMatch(expected: string, heard: string): number {
   return row[b.length] / a.length;
 }
 
+// A step that never answers (a microphone prompt left open, Ava Brain gone) fails, it does not hang the check
+const STEP_MS = { microphone: 20_000, speak: 20_000, listen: 60_000 };
+export function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${what} did not answer in ${Math.round(ms / 1000)} s.`)), ms);
+    work.then(
+      value => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      error => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 const message = (error: unknown, fallback: string) =>
@@ -56,7 +74,7 @@ const message = (error: unknown, fallback: string) =>
 export async function checkVoice(deps: CheckDeps): Promise<CheckLine[]> {
   const lines: CheckLine[] = [];
   try {
-    const mic = await deps.microphone();
+    const mic = await within(deps.microphone(), STEP_MS.microphone, 'The microphone');
     lines.push(
       mic.echoCancellation
         ? { id: 'microphone', ok: true, text: `Microphone: ${mic.label || 'the Mac’s default'}, echo cancelling on.` }
@@ -66,18 +84,24 @@ export async function checkVoice(deps: CheckDeps): Promise<CheckLine[]> {
             text: `Microphone: ${mic.label || 'the Mac’s default'}, but echo cancelling is off. Use headphones, or pick another microphone.`,
           },
     );
-  } catch {
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name;
     lines.push({
       id: 'microphone',
       ok: false,
-      text: 'Microphone: off for Ava. Turn it on in System Settings › Privacy & Security › Microphone.',
+      text:
+        name === 'NotAllowedError'
+          ? 'Microphone: off for Ava. Turn it on in System Settings › Privacy & Security › Microphone.'
+          : name === 'NotFoundError'
+            ? 'Microphone: none found. Plug one in, or pick another one below.'
+            : `Microphone: ${message(error, 'it did not open.')}`,
     });
   }
 
   let sound: { samples16k: Float32Array; seconds: number } | null = null;
   try {
     const started = deps.now();
-    sound = await deps.speak(CHECK_SENTENCE);
+    sound = await within(deps.speak(CHECK_SENTENCE), STEP_MS.speak, 'Ava’s voice');
     const took = deps.now() - started;
     const fast = took < sound.seconds * 1000;
     lines.push({
@@ -91,7 +115,7 @@ export async function checkVoice(deps: CheckDeps): Promise<CheckLine[]> {
     lines.push({ id: 'voice', ok: false, text: `Ava’s voice: ${message(error, 'the Mac voice did not speak.')}` });
   }
 
-  if (!(await deps.listenInstalled().catch(() => false))) {
+  if (!(await within(deps.listenInstalled(), STEP_MS.speak, 'Ava Brain').catch(() => false))) {
     lines.push({
       id: 'listening',
       ok: false,
@@ -109,7 +133,7 @@ export async function checkVoice(deps: CheckDeps): Promise<CheckLine[]> {
   }
   try {
     const started = deps.now();
-    const heard = await deps.transcribe(sound.samples16k);
+    const heard = await within(deps.transcribe(sound.samples16k), STEP_MS.listen, 'Ava Brain');
     const took = deps.now() - started;
     const match = wordMatch(CHECK_SENTENCE, heard);
     const good = match >= 0.7;
