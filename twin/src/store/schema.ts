@@ -207,6 +207,11 @@ const MIGRATIONS: string[] = [
   -- For a 'seen' event, the source whose read showed it: its words go when that source is removed
   ALTER TABLE feedback ADD COLUMN source_id INTEGER;
   `,
+  `
+  -- When a chat was last read (an export, or a live read): how fresh "they are waiting" can be. NULL: not since
+  -- this column came
+  ALTER TABLE conversations ADD COLUMN read_at INTEGER;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

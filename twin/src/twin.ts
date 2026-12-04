@@ -12,6 +12,8 @@ import { People } from './people/people';
 import { learnStated } from './people/stated';
 import { nextActions } from './predict/next';
 import type { NextAction } from './predict/next';
+import { waitingList } from './predict/waiting';
+import type { Waiting } from './predict/waiting';
 import { Predict } from './predict/predict';
 import type { Predictor } from './predict/types';
 import { Db } from './store/db';
@@ -225,8 +227,11 @@ export function openTwin(options: TwinOptions) {
     const sourceId = openSource(batch.importer.kind, batch.name, batch.path, `${batch.stamp}:${batch.name}`);
     try {
       rememberMe(batch.me);
+      // An export shows its chats as they were when it was made: no earlier than its newest message, and that is
+      // all that is known
+      const newest = batch.messages.reduce((latest, message) => Math.max(latest, message.at ?? 0), 0);
       const counts = db.tx(() => {
-        const ingest = new Ingest(db, sourceId, db.settings());
+        const ingest = new Ingest(db, sourceId, db.settings(), Math.min(newest, db.now()));
         for (const contact of batch.contacts) ingest.contact(contact);
         for (const conversation of batch.conversations) ingest.conversation(conversation);
         for (const message of batch.messages) ingest.message(message);
@@ -594,6 +599,11 @@ export function openTwin(options: TwinOptions) {
         if (!person) throw new TwinError('not_found', 'That person is not here any more.');
         return person.never ? [] : nextActions(db, request.person);
       },
+      /**
+       * Who is waiting on the user, across everyone: an unanswered message, or a promise not kept, with the step it
+       * suggests. Best case first. Never-twin people and groups are never in it.
+       */
+      waiting: (options: { limit?: number } = {}): Waiting[] => waitingList(db, options),
       register: (predictor: Predictor) => predict.register(predictor),
     },
 

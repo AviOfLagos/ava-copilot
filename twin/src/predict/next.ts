@@ -1,6 +1,7 @@
 import type { Db } from '../store/db';
 import { median } from '../text';
 import type { MessageRow } from '../voice/turns';
+import { closes } from './closers';
 
 /**
  * The likely next step with a person, from counts alone: whether they are waiting on the user, whether the user
@@ -25,23 +26,33 @@ const PROMISE =
   /\b(i(?:'|’)?ll|i will|i go|will|lemme|let me|make i)\b.{0,40}\b(send|share|check|confirm|call|get back|revert|update|forward|pay|do (?:it|that)|sort)\b|\b(tomorrow|later today|tonight|by (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in a (?:bit|minute|sec)|soon)\b/i;
 const QUESTION = /\?|^\s*(?:who|what|when|where|why|how|can|could|will|would|are|is|do|did|have|has|shey|abi|wetin)\b/i;
 
-interface Thread {
+export interface Thread {
   platform: string;
   rows: MessageRow[];
+  // When the twin last read this chat; null when it was before that was kept
+  readAt: number | null;
 }
 
-function threads(db: Db, personId: number): Thread[] {
-  const chats = db.all<{ id: number; platform: string }>(
-    `SELECT c.id, c.platform FROM conversations c JOIN handles h ON h.id = c.handle_id
+/** A person's own chats, one per app (never a group); with `newest`, only that many of each chat's last messages. */
+export function threadsOf(db: Db, personId: number, newest?: number): Thread[] {
+  const chats = db.all<{ id: number; platform: string; read_at: number | null }>(
+    `SELECT c.id, c.platform, c.read_at FROM conversations c JOIN handles h ON h.id = c.handle_id
       WHERE h.person_id = ? AND c.is_group = 0`,
     personId,
   );
+  const columns = 'id, conversation_id, mine, at, timed, text, kind';
   return chats.map(chat => ({
     platform: chat.platform,
-    rows: db.all<MessageRow>(
-      'SELECT id, conversation_id, mine, at, timed, text, kind FROM messages WHERE conversation_id = ? ORDER BY at, id',
-      chat.id,
-    ),
+    readAt: chat.read_at || null,
+    rows: newest
+      ? db
+          .all<MessageRow>(
+            `SELECT ${columns} FROM messages WHERE conversation_id = ? ORDER BY at DESC, id DESC LIMIT ?`,
+            chat.id,
+            newest,
+          )
+          .reverse()
+      : db.all<MessageRow>(`SELECT ${columns} FROM messages WHERE conversation_id = ? ORDER BY at, id`, chat.id),
   }));
 }
 
@@ -65,20 +76,35 @@ const ago = (ms: number) => {
   return `${Math.round(ms / DAY)} days`;
 };
 
-export function nextActions(db: Db, personId: number, now: number = db.now()): NextAction[] {
-  const all = threads(db, personId).filter(thread => thread.rows.length);
-  if (!all.length) return [];
-  const actions: NextAction[] = [];
-  // The chat that moved last is where things stand
-  const current = all.reduce((latest, thread) =>
+/** The chat that moved last: where things stand with a person. `threads` must each hold a message. */
+export const currentOf = (threads: Thread[]): Thread =>
+  threads.reduce((latest, thread) =>
     thread.rows[thread.rows.length - 1].at > latest.rows[latest.rows.length - 1].at ? thread : latest,
   );
+
+export function nextActions(db: Db, personId: number, now: number = db.now()): NextAction[] {
+  return nextFrom(
+    threadsOf(db, personId).filter(thread => thread.rows.length),
+    now,
+  );
+}
+
+/** The likely next steps, best first, from a person's chats (each holding a message). */
+export function nextFrom(all: Thread[], now: number): NextAction[] {
+  if (!all.length) return [];
+  const actions: NextAction[] = [];
+  const current = currentOf(all);
   const last = current.rows[current.rows.length - 1];
   const waited = Math.max(0, now - last.at);
 
   if (last.mine === 0) {
     const usual = usualDelay(current.rows, 'me') ?? HOUR;
-    const asked = last.kind === 'text' && QUESTION.test(last.text);
+    // A question stands with a line or two after it ("can you send it?", then "thanks")
+    const theirs: MessageRow[] = [];
+    for (let at = current.rows.length - 1; at >= 0 && theirs.length < 3 && current.rows[at].mine === 0; at -= 1) {
+      theirs.push(current.rows[at]);
+    }
+    const asked = theirs.some(row => row.kind === 'text' && QUESTION.test(row.text));
     const overdue = waited / Math.max(usual, 5 * 60_000);
     // Already past the user's usual time to answer, or a question: they are waiting
     const score = Math.min(1, (asked ? 0.55 : 0.3) + 0.4 * Math.min(1, overdue / 2));
@@ -91,7 +117,8 @@ export function nextActions(db: Db, personId: number, now: number = db.now()): N
       }.`,
     });
   } else {
-    const promised = last.kind === 'text' && PROMISE.test(last.text);
+    // "good night, see you soon" is a sign-off, not something the user said they would do
+    const promised = last.kind === 'text' && PROMISE.test(last.text) && !closes(last.text);
     if (promised && waited >= 20 * HOUR) {
       actions.push({
         kind: 'follow_up',

@@ -16,6 +16,7 @@ import {
   seenMetrics,
   styledMetrics,
   voiceMetrics,
+  waitingMetrics,
 } from './metrics';
 import type { Metric } from './metrics';
 
@@ -48,6 +49,7 @@ beforeAll(async () => {
   metrics.push(...(await privacyMetrics(world)));
   metrics.push(...(await lookalikeMetrics()));
   metrics.push(...(await seenMetrics()));
+  metrics.push(...waitingMetrics());
 }, 120_000);
 
 afterAll(() => world?.close());

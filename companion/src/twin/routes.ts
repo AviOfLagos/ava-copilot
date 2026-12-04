@@ -2,6 +2,7 @@ import {
   DESKTOP_TWIN_ROUTES,
   TWIN_API_ROUTES,
   TWIN_PEOPLE_SHOWN,
+  TWIN_WAITING_SHOWN,
   twinActivateRequestSchema,
   twinAddRuleRequestSchema,
   twinAddSourceRequestSchema,
@@ -30,6 +31,7 @@ import type {
   TwinQuizStats,
   TwinSourceView,
   TwinVoiceReply,
+  TwinWaitingReply,
 } from '@protocol';
 import { ruleWords, TwinError } from '@twin';
 import type { PersonView, QuizStats, SourceView } from '@twin';
@@ -294,6 +296,24 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
       return json(voice('all'));
     }),
 
+    desktop(DESKTOP_TWIN_ROUTES.waiting, 'desktop.twinWaiting', async () => {
+      const reply: TwinWaitingReply = {
+        ok: true,
+        waiting: service.on()
+          ? service.twin.predict.waiting({ limit: TWIN_WAITING_SHOWN }).map(each => ({
+              person: each.person,
+              kind: each.action.kind,
+              platform: each.action.platform,
+              to: each.action.to ?? null,
+              incoming: each.incoming,
+              at: each.at,
+              readAt: each.readAt,
+              why: each.action.why,
+            }))
+          : [],
+      };
+      return json(reply);
+    }),
     desktop(DESKTOP_TWIN_ROUTES.draft, 'desktop.twinDraft', async ({ body, signal }) => {
       const { person, incoming, ask } = parse(twinDraftRequestSchema, body);
       needOn();

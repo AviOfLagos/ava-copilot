@@ -31,5 +31,10 @@
   "privacy.lookalikes_crossed": 0,
   "learn.seen_right": 1,
   "learn.seen_guessed": 0,
-  "learn.seen_taught": 1
+  "learn.seen_taught": 1,
+  "next.waiting_precision": 1,
+  "next.waiting_recall": 1,
+  "next.waiting_incoming": 1,
+  "next.waiting_order": 1,
+  "privacy.waiting_never": 0
 }

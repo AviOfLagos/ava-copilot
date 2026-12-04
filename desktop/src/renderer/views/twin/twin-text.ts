@@ -5,6 +5,7 @@ import type {
   TwinQuestionView,
   TwinQuizStats,
   TwinSourceView,
+  TwinWaitingView,
 } from '@protocol';
 
 /** The Twin page's words (docs/twin): plain sentences from what Ava Brain answered, so they can be tested alone. */
@@ -214,3 +215,50 @@ export function heldMark(overview: Pick<TwinOverview, 'counts' | 'model' | 'sour
   const { messages, mine, people, questions } = overview.counts;
   return [messages, mine, people, questions, overview.model?.version ?? 0, overview.sources.length].join(':');
 }
+
+// After "Copy" on a draft: nothing went anywhere, and nothing was learned yet
+/**
+ * What he is told after copying a draft. Only a draft that answers a message of theirs is learned from what he then
+ * sends (the twin finds his reply next to their message); a nudge he starts himself has nothing to be found next to.
+ */
+export const copiedLine = (answers: boolean) =>
+  answers
+    ? 'Copied. Nothing was sent. When Ava next reads that chat, the twin learns from what you really sent.'
+    : 'Copied. Nothing was sent.';
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The heading over the list of people waiting. */
+export const waitingTitle = (count_: number) =>
+  count_ === 1 ? '1 person is waiting on you' : `${count_.toLocaleString('en')} people are waiting on you`;
+
+const APP_NAMES: Record<string, string> = {
+  whatsapp: 'WhatsApp',
+  instagram: 'Instagram',
+  telegram: 'Telegram',
+  messenger: 'Messenger',
+  imessage: 'iMessage',
+};
+/** An app as he knows it. */
+export const appName = (platform: string) =>
+  APP_NAMES[platform] ?? platform.slice(0, 1).toUpperCase() + platform.slice(1).replace(/_/g, ' ');
+
+/** What kind of step a waiting line is, in a word or two. */
+export function waitingKind(item: Pick<TwinWaitingView, 'kind' | 'to'>): string {
+  if (item.kind === 'reply') return 'Waiting for your reply';
+  if (item.kind === 'move_app') return item.to ? `Try ${appName(item.to)}` : 'Try another app';
+  return 'Follow up';
+}
+
+/**
+ * How far to trust a waiting line: the twin knows a chat only as of its last read. An export shows the chat as it
+ * was when it was made, so he may have answered since.
+ */
+export function freshLine(item: Pick<TwinWaitingView, 'readAt'>, now: number): string | null {
+  if (item.readAt === null) return 'Ava cannot say when it last read this chat: you may have answered since.';
+  if (now - item.readAt < DAY_MS / 2) return null;
+  return `Ava last read this chat ${ago(item.readAt, now)}: you may have answered since.`;
+}
+
+/** What to ask the twin for on a waiting line that has nothing of theirs to answer. */
+export const NUDGE_ASK = 'A short, friendly follow-up on my last message to them.';

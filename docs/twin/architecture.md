@@ -137,6 +137,24 @@ it that they have used with several people ("no wahala"): never an address, an a
 **Other people's words are data.** The person's name, their messages and the examples go into the prompt as quoted,
 single-line text, and the prompt says so. A name or a message cannot open a new section or pass for an instruction.
 
+**Who is waiting.** `predict.waiting` puts the next-step predictor over everyone at once: the people whose chat
+stands on a message of theirs with no answer, or on something the user said they would do
+(`twin/src/predict/waiting.ts`). People owed an answer come first, then promises of the user's own. It leans to
+leaving someone out, because a wrong name costs more trust than a missing one:
+
+- A sign-off, a laugh or a bare emoji asks for nothing ("ok 👍", "thanks", "hahaha"; `predict/closers.ts`, English
+  and a little Nigerian English only). A request with a thank-you after it still stands. The user's own "good night,
+  see you soon" is not a promise.
+- A chat quiet for a month has ended; a plain message (no question) waits ten days; a promise two weeks.
+- A message with no time on it is never listed. A live read that cannot date a chat is stored under the time it was
+  read, so an old chat would otherwise look like today's.
+- Each line says when the twin last read that chat, because it knows a chat only as of then: an export shows it as it
+  was when it was made, and a reply sent as a voice note or a photo is not seen by a live read at all.
+
+The Twin page turns a line into a draft the user copies and sends themselves. A draft that answers their message
+stays open, and what the user really sent is learned from the next read ("Learning from use"); a nudge the user
+starts has no message of theirs to be found next to, and is learned from only when the user says so on the page.
+
 **Sensitive.** A message about money, law or health is marked. It can be drafted; it can never be sent without the
 user.
 

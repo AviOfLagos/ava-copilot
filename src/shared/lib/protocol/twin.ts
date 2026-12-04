@@ -22,6 +22,7 @@ export const DESKTOP_TWIN_ROUTES = {
   removeRule: '/desktop/v1/twin/voice/rules/remove',
   rebuild: '/desktop/v1/twin/voice/rebuild',
   activate: '/desktop/v1/twin/voice/activate',
+  waiting: '/desktop/v1/twin/waiting',
   draft: '/desktop/v1/twin/draft',
   feedback: '/desktop/v1/twin/feedback',
   quizNext: '/desktop/v1/twin/quiz/next',
@@ -245,6 +246,30 @@ export const twinAddRuleRequestSchema = z.object({
 });
 export const twinRemoveRuleRequestSchema = z.object({ id: twinId });
 export const twinActivateRequestSchema = z.object({ version: twinId });
+
+// Who is waiting on him: a message of theirs with no answer, or a promise of his not kept, best case first
+export const TWIN_NEXT_KINDS = ['reply', 'follow_up', 'move_app'] as const;
+export const twinWaitingSchema = z.object({
+  person: z.object({ id: twinId, name: z.string(), group: twinGroup }),
+  kind: z.enum(TWIN_NEXT_KINDS),
+  // The app the chat is in, and for move_app the one they answer faster in
+  platform: z.string(),
+  to: z.string().nullable(),
+  // What they said last, for a reply: what a draft would answer. Empty otherwise
+  incoming: z.string(),
+  // When the chat last moved, and when the twin last read it (null: it cannot say)
+  at: z.number(),
+  readAt: z.number().nullable(),
+  // Why, in a sentence: how long ago, and how soon he usually answers
+  why: z.string(),
+});
+export type TwinWaitingView = z.infer<typeof twinWaitingSchema>;
+export const TWIN_WAITING_SHOWN = 12;
+export const twinWaitingReplySchema = z.object({
+  ok: z.literal(true),
+  waiting: z.array(twinWaitingSchema).max(TWIN_WAITING_SHOWN),
+});
+export type TwinWaitingReply = z.infer<typeof twinWaitingReplySchema>;
 
 export const twinDraftRequestSchema = z.object({
   person: twinId.optional(),

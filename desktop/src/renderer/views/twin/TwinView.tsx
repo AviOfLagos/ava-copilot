@@ -8,6 +8,7 @@ import '../knowledge/knowledge.css';
 import './twin.css';
 import { PeopleSection, TeachSection } from './TwinTeach';
 import { QuizSection, TrySection, VoiceSection } from './TwinVoice';
+import { WaitingSection } from './TwinWaiting';
 import { CLOUD_SEES, heldMark, keptLine, learnedLine, writerLine } from './twin-text';
 import { Armed, Oops, useAct, useFresh } from './twin-ui';
 
@@ -67,6 +68,7 @@ export function TwinView({ active }: ViewProps) {
             </Section>
             {data.settings.enabled ? (
               <>
+                <WaitingSection active={active} mark={mark} />
                 <TeachSection overview={data} changed={changed} />
                 <PeopleSection active={active} mark={mark} changed={changed} showStyle={setScope} />
                 <VoiceSection active={active} mark={mark} people={known} scope={scope} setScope={setScope} />

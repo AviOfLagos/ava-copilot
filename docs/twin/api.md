@@ -66,6 +66,7 @@ nothing).
 | `guidance({ person?, chat?, platform?, incoming?, cloud? })` | For a host with its own model: `{ personId, text, examples, version, sensitive }`, a block to put in its prompt. `cloud` (the default) says the host's model is not on this computer: the description of the style is given, the user's past messages only where they allowed it |
 | `register(predictor)` | Adds a predictor |
 | `next({ person })` | Likely next actions: `[{ kind: 'reply' \| 'follow_up' \| 'move_app', why, score }]` |
+| `waiting({ limit? })` | Who is waiting on the user, across everyone, people owed an answer first, then promises of the user's own: `[{ person: { id, name, group }, action, incoming, at, readAt }]`. `action` is that person's best next step; `incoming` is what they said last, for a draft to answer (empty for a follow-up); `readAt` is when the twin last read the chat, which is as fresh as the line can be. A sign-off ("ok thanks"), a chat quiet for a month, a message with no time on it, a group and a never-twin person are never in it (architecture.md, "Who is waiting") |
 | `leaves({ person })` | What a cloud draft for this person would send, as a plain list (nothing is sent by asking) |
 
 ### `twin.learn`

@@ -760,3 +760,123 @@ export async function seenMetrics(): Promise<Metric[]> {
     },
   ];
 }
+
+/**
+ * Who is waiting, in a small world of its own: people whose chat stands on something to answer or on a promise of
+ * the user's, among people whose chat does not (a sign-off, an answered question, an old plain message, a chat that
+ * ended long ago, a sign-off with an emoji, the user's own good night, a promise weeks old, a read with no times),
+ * a group and a never-twin person.
+ */
+export function waitingMetrics(): Metric[] {
+  const clock = new Date(2026, 2, 1, 12, 0).getTime();
+  const hour = 3600_000;
+  const twin = openTwin({ file: ':memory:', now: () => clock });
+  type Said = [mine: boolean, text: string, hoursAgo: number];
+  // Each chat, and whether its person is waiting on the user
+  const chats: [name: string, waiting: boolean, ...said: Said[]][] = [
+    ['Bisi Alao', true, [false, 'are you coming on friday?', 3]],
+    ['Chidi Okoro', true, [true, 'how far', 50], [false, 'i dey. when can we see?', 49]],
+    ['Dupe Ajayi', true, [false, 'i don land', 1]],
+    ['Emeka Nwosu', true, [false, 'send me the account number', 30], [false, 'abeg', 29.9]],
+    ['Funke Bello', true, [false, 'any update?', 60], [true, 'i will send it tomorrow', 55]],
+    ['Gbenga Ojo', true, [false, 'please confirm the venue', 20]],
+    ['Halima Sani', false, [false, 'which gate?', 3], [true, 'second gate', 2.9], [false, 'ok thanks', 2.8]],
+    ['Ife Cole', false, [true, 'happy birthday!', 4], [false, '🙏🙏', 3]],
+    ['Jide Lawal', false, [false, 'are you around?', 6], [true, 'yes i dey', 5]],
+    ['Kunle Ade', false, [false, 'i have dropped it with the gateman', 12 * 24]],
+    ['Lola Eze', false, [false, 'when are you free?', 45 * 24]],
+    ['Musa Bala', false, [true, 'see you there', 5], [false, 'alright, see you', 4.5]],
+    ['Ngozi Obi', false, [false, 'lol', 2], [false, 'good night', 1.9]],
+    ['Ola Davies', false, [false, 'how was it?', 30], [true, 'it went well, thank God', 29]],
+    // A request stands with a thank-you after it
+    ['Rita Okafor', true, [false, 'abeg help me check the price?', 2.2], [false, 'thank you', 2.1]],
+    // Sign-offs with an emoji or a long laugh, the user's own good night, and a promise whose moment passed
+    ['Seun Adio', false, [false, 'which day?', 8], [true, 'thursday', 7.9], [false, 'ok 👍', 7.8]],
+    ['Tari Dokubo', false, [true, 'i don reach', 6], [false, 'hahaha', 5.9], [false, 'thank u', 5.8]],
+    ['Uzo Nnamdi', false, [false, 'we don land', 40], [true, 'ok, good night. see you tomorrow', 39]],
+    ['Vera Bassey', false, [false, 'how far the money?', 25 * 24], [true, 'i will pay by friday', 24 * 24]],
+  ];
+  let listed: string[] = [];
+  let kinds: string[] = [];
+  let hidden = 0;
+  let quoted = 0;
+  try {
+    twin.settings.set({ enabled: true });
+    for (const [name, , ...said] of chats) {
+      twin.sources.observe({
+        chat: name,
+        messages: said.map(([mine, text, ago]) => ({ mine, text, at: clock - ago * hour })),
+      });
+    }
+    // A read with no times on it: an old chat, stored as if said today, must not be listed
+    twin.sources.observe({ chat: 'Wumi Falana', messages: [{ mine: false, text: 'are you still selling it?' }] });
+    twin.sources.observe({
+      chat: 'Area Friends',
+      group: true,
+      messages: [{ mine: false, text: 'who is driving on sunday?', sender: 'Tayo Oni', at: clock - hour }],
+    });
+    twin.sources.observe({
+      chat: 'Peju Hart',
+      messages: [{ mine: false, text: 'can you call me?', at: clock - hour }],
+    });
+    const never = twin.people.list({ limit: 50 }).people.find(each => each.name === 'Peju Hart')!.id;
+    twin.people.setNever(never, true);
+    const list = twin.predict.waiting({ limit: 50 });
+    listed = list.map(each => each.person.name);
+    kinds = list.map(each => each.action.kind);
+    hidden = listed.filter(name => name === 'Peju Hart' || name === 'Area Friends' || name === 'Tayo Oni').length;
+    // What a draft would answer is their own last words, whole
+    const emeka = list.find(each => each.person.name === 'Emeka Nwosu');
+    const bisi = list.find(each => each.person.name === 'Bisi Alao');
+    const rita = list.find(each => each.person.name === 'Rita Okafor');
+    quoted =
+      (emeka?.incoming === 'send me the account number\nabeg' ? 1 : 0) +
+      (bisi?.incoming === 'are you coming on friday?' ? 1 : 0) +
+      (rita?.incoming === 'abeg help me check the price?\nthank you' ? 1 : 0);
+  } finally {
+    twin.close();
+  }
+  const truth = chats.filter(each => each[1]).map(each => each[0]);
+  const hits = listed.filter(name => truth.includes(name)).length;
+  // Someone owed an answer is never below a step the user owes
+  const lastReply = kinds.lastIndexOf('reply');
+  const firstOther = kinds.findIndex(kind => kind !== 'reply');
+  const ordered = kinds.includes('reply') && firstOther >= 0 && lastReply < firstOther ? 1 : 0;
+  return [
+    {
+      name: 'next.waiting_precision',
+      value: share(hits, listed.length),
+      better: 'higher',
+      must: { atLeast: 0.9 },
+      note: 'Of the people listed as waiting, the share whose chat really stands on something to answer or a promise.',
+    },
+    {
+      name: 'next.waiting_recall',
+      value: share(hits, truth.length),
+      better: 'higher',
+      must: { atLeast: 0.8 },
+      note: 'Of the people really waiting, the share listed.',
+    },
+    {
+      name: 'next.waiting_incoming',
+      value: share(quoted, 3),
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'Waiting replies that carry exactly what the person said last, for the draft to answer.',
+    },
+    {
+      name: 'next.waiting_order',
+      value: ordered,
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'People owed an answer are all listed before promises of the user’s own. 1 is yes.',
+    },
+    {
+      name: 'privacy.waiting_never',
+      value: hidden,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'A never-twin person or a group in the waiting list.',
+    },
+  ];
+}

@@ -18,6 +18,7 @@ export type { Similarity } from './voice/index';
 export type { Draft, Guidance } from './predict/predict';
 export type { Candidate, Example, Line, Predictor, ReplyRequest } from './predict/types';
 export type { NextAction } from './predict/next';
+export type { Waiting } from './predict/waiting';
 export type { Sensitive } from './predict/sensitive';
 export type { FeedbackHow, FeedbackInput, FeedbackKind, VersionStats } from './learn/feedback';
 export type { SeenCounts } from './learn/seen';

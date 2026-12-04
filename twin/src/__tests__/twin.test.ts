@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openTwin, TwinError } from '../index';
 import type { TextGenerator, Twin } from '../index';
 import { wilson } from '../learn/quiz';
+import { closes } from '../predict/closers';
 import { scratch, waExport } from './support';
 
 /** The twin through its one door, on a small made-up history. */
@@ -602,6 +603,106 @@ describe('what happens next', () => {
       ),
     );
     expect(twin.predict.next({ person: idOf('Mr Bakare') })[0]).toMatchObject({ kind: 'follow_up' });
+  });
+
+  it('knows last words that ask for nothing', () => {
+    for (const text of [
+      'ok thanks',
+      'Ok 👍',
+      'thanks 🙏',
+      'hahaha',
+      'lolol',
+      'thank u',
+      'Thank you very much!',
+      'ok then',
+      '🙏🙏',
+      'good night, see you soon',
+      'have a great weekend',
+    ]) {
+      expect(closes(text), text).toBe(true);
+    }
+    for (const text of [
+      'ok?',
+      '❓',
+      'ok ？',
+      'ok so when are you coming',
+      'thanks, send me the address',
+      'i don land',
+      'no light here since morning',
+    ]) {
+      expect(closes(text), text).toBe(false);
+    }
+  });
+
+  it('lists who is waiting across everyone, people owed an answer first, with what they said', async () => {
+    const hour = 3600_000;
+    const live = (chat: string, ...messages: [mine: boolean, text: string, ago: number][]) =>
+      twin.sources.observe({
+        chat,
+        messages: messages.map(([mine, text, ago]) => ({ mine, text, at: clock - ago * hour })),
+      });
+    // The chats in the exports ended weeks ago: no one is waiting
+    expect(twin.predict.waiting()).toEqual([]);
+    live('Ada Obi', [false, 'i saw your sister today', 5.1], [false, 'are you coming on friday?', 5]);
+    live('Tobi Ade', [false, 'i don send the money', 2]);
+    await twin.sources.add(
+      files.write(
+        'WhatsApp Chat with Mr Bakare.txt',
+        waExport(
+          [
+            ['Mr Bakare', 'When can I have it?'],
+            [ME, 'I will get back to you tomorrow sir.'],
+          ],
+          clock - 3 * 24 * hour,
+          5,
+        ),
+      ),
+    );
+    // A request still stands with a thank-you after it
+    live('Dupe Ajayi', [false, 'can you send me the account number?', 1.1], [false, 'thanks', 1]);
+    // Not waiting: a goodbye in two messages, a remark with a laugh after it
+    live('Gbenga Ojo', [true, 'safe journey', 4], [false, 'have a great weekend', 3.9], [false, 'bye', 3.8]);
+    live('Halima Sani', [false, 'the man came with a ladder', 3], [false, 'hahaha', 2.9]);
+    // Not waiting: a sign-off, a bare emoji, a chat the user answered, a plain message from long ago
+    live('Kemi Ojo', [false, 'which gate?', 3], [true, 'second gate', 2.9], [false, 'ok thanks 👍', 2.8]);
+    live('Sola Ade', [true, 'happy birthday!', 4], [false, '🙏🙏', 3]);
+    live('Bola Ige', [false, 'are you around?', 6], [true, 'yes i dey', 5]);
+    live('Uche Eze', [false, 'i have dropped it with the gateman', 12 * 24]);
+    // Nor: the user's own sign-off, a promise whose moment passed, and a chat read with no times on it (an old
+    // chat would be stored as said today)
+    live('Wale Okon', [false, 'we don reach house', 30], [true, 'good night, see you soon', 29]);
+    live('Yemi Lawal', [false, 'any update?', 21 * 24], [true, 'i will send it tomorrow', 20 * 24]);
+    twin.sources.observe({ chat: 'Zainab Musa', messages: [{ mine: false, text: 'when are you coming?' }] });
+    // Never in it: a group, and someone the user never writes as themselves to
+    twin.sources.observe({
+      chat: 'Choir Friends',
+      group: true,
+      messages: [{ mine: false, text: 'who is driving on sunday?', sender: 'Tobi Ade', at: clock - hour }],
+    });
+    live('Femi Cole', [false, 'can you call me?', 1]);
+    twin.people.setNever(idOf('Femi Cole'), true);
+
+    const list = twin.predict.waiting();
+    // A fresh question comes before a promise three days old, whatever their scores
+    expect(list.map(each => [each.person.name, each.action.kind])).toEqual([
+      ['Ada Obi', 'reply'],
+      ['Dupe Ajayi', 'reply'],
+      ['Tobi Ade', 'reply'],
+      ['Mr Bakare', 'follow_up'],
+    ]);
+    expect(list[1].incoming).toBe('can you send me the account number?\nthanks');
+    expect(list[0]).toMatchObject({
+      incoming: 'i saw your sister today\nare you coming on friday?',
+      at: clock - 5 * hour,
+      readAt: clock,
+    });
+    // A promise has nothing of theirs to answer; its chat is as fresh as the export that showed it
+    expect(list[3]).toMatchObject({ incoming: '' });
+    expect(list[3].readAt).toBeLessThan(clock - 2 * 24 * hour);
+    expect(twin.predict.waiting({ limit: 1 })).toHaveLength(1);
+    // Answered: gone from the list
+    live('Ada Obi', [true, 'yes o, i go show', 0.1]);
+    expect(twin.predict.waiting().map(each => each.person.name)).toEqual(['Dupe Ajayi', 'Tobi Ade', 'Mr Bakare']);
   });
 });
 
