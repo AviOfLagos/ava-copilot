@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { learnedKey } from '../memory/learn';
 
 /**
  * The window's conversations (docs/desktop-chat-parity.md): their list, names, pins, a model of their own, and the
@@ -206,6 +207,8 @@ export class ChatsStore {
   delete(chatId: string): boolean {
     const removed = Number(this.db.prepare('DELETE FROM messages WHERE conversation = ?').run(chatId).changes);
     const meta = Number(this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId).changes);
+    // How far Ava read it to learn about him: nothing of a deleted chat stays
+    this.db.prepare('DELETE FROM settings WHERE key = ?').run(learnedKey(chatId));
     return removed + meta > 0;
   }
 

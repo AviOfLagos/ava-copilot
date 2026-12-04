@@ -19,6 +19,7 @@ export class DesktopChannel {
   private replies: DesktopReply[] = [];
   private seq = 0;
   private browserSeenAt = 0;
+  private readonly listeners = new Set<(reply: DesktopReply, fromBrowser: boolean) => void>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -43,13 +44,33 @@ export class DesktopChannel {
   }
 
   /** An answer, or a "working", from the extension. */
-  reply(chatId: string, kind: DesktopReplyKind, text: string, fix?: DesktopReply['fix']): DesktopReply {
+  reply(
+    chatId: string,
+    kind: DesktopReplyKind,
+    text: string,
+    fix?: DesktopReply['fix'],
+    // Only the extension's own replies (desktop.reply) say true
+    fromBrowser = false,
+  ): DesktopReply {
     this.browserSeenAt = this.now();
     this.seq += 1;
     const reply: DesktopReply = { seq: this.seq, chatId, kind, text, at: this.now(), ...(fix ? { fix } : {}) };
     this.replies.push(reply);
     if (this.replies.length > DESKTOP_REPLIES_MAX) this.replies.splice(0, this.replies.length - DESKTOP_REPLIES_MAX);
+    for (const listener of this.listeners) {
+      try {
+        listener(reply, fromBrowser);
+      } catch {
+        // A listener's failure is its own: the window still gets the reply
+      }
+    }
     return reply;
+  }
+
+  /** Every reply as it is added (the chats list keeps the browser's answers); returns how to stop listening. */
+  onReply(listener: (reply: DesktopReply, fromBrowser: boolean) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   /** The answers after the window's last one. */

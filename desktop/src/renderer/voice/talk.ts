@@ -12,8 +12,10 @@ import { BLIND_LEVEL, ECHO_TAIL_MS, EchoGuard, isEcho } from './echo';
 export type TalkPhase = 'off' | 'listening' | 'hearing' | 'writing' | 'waiting' | 'speaking';
 
 export const TALK_RATE = 16_000;
-// A pause this long ends what he said
-const END_OF_TURN_MS = 1000;
+// A pause this long ends what he said, by his "How long Ava waits for you to finish" (meeting-settings, shared with
+// Chrome; there it is the live voice's patience, here the hands-free loop's)
+export type TurnPatience = 'quick' | 'normal' | 'patient';
+export const END_OF_TURN_MS: Record<TurnPatience, number> = { quick: 700, normal: 1000, patient: 1800 };
 // Less voice than this (loud audio only, not the pauses around it) is a cough or a knock, not words
 const MIN_SPEECH_MS = 300;
 // Ava Brain writes down a minute at most
@@ -49,7 +51,7 @@ export interface TalkDeps {
 
 export class TalkLoop {
   private phase: TalkPhase = 'off';
-  private readonly gate = new SpeechGate({ sampleRate: TALK_RATE, hangoverMs: END_OF_TURN_MS });
+  private gate = new SpeechGate({ sampleRate: TALK_RATE, hangoverMs: END_OF_TURN_MS.normal });
   private readonly echo = new EchoGuard();
   // The last moments while her voice was audible: which frames were above her echo. Speech dips between syllables,
   // so he counts when enough of a short window was loud, not only an unbroken run
@@ -75,8 +77,12 @@ export class TalkLoop {
     return this.phase;
   }
 
-  start(): void {
+  start(patience: TurnPatience = 'normal'): void {
     if (this.phase !== 'off') return;
+    this.gate = new SpeechGate({
+      sampleRate: TALK_RATE,
+      hangoverMs: Object.hasOwn(END_OF_TURN_MS, patience) ? END_OF_TURN_MS[patience] : END_OF_TURN_MS.normal,
+    });
     this.run++;
     this.echo.reset();
     this.listen();

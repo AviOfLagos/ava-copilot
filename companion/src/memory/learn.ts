@@ -21,7 +21,9 @@ const LEARN_CHARS_MAX = 12_000;
 const LEARN_CHARS_MIN = 40;
 const FACT_CHARS_MAX = 200;
 export const LEARN_SETTING = 'memory-learn';
-const UPTO = (chatId: string) => `memory-learned:${chatId}`;
+/** Where the learner keeps how far it read a chat; it goes when the chat is deleted. */
+export const learnedKey = (chatId: string) => `memory-learned:${chatId}`;
+const UPTO = learnedKey;
 // What the learner proposed before (newest last): one no longer in memory was turned down, and is not proposed again
 const PROPOSED_SETTING = 'memory-learn-proposed';
 const PROPOSED_KEPT = 200;

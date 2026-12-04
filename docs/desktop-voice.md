@@ -121,6 +121,20 @@ voice. Nothing chosen means the Mac's default; a chosen device that is unplugged
 says so. Every microphone in the app asks for the echo canceller. Her voice plays on the chosen speaker
 (`AudioContext.setSinkId`), and "Hear it" now plays the way the chat does (rendered Mac voice, chosen speaker).
 
+## Hands-free settings and Check voice
+
+Settings › Voice › Hands-free:
+
+- **How long Ava waits for you to finish** is the extension's `turnPatience` (meeting-settings, shared with Chrome). In
+  the app it sets the pause that ends his turn in Hands-free: Quick 0.7 s, Normal 1 s, Let me think 1.8 s.
+- **Check voice** is the app's "Check this computer" (`voice/check.ts`). It needs no talking and plays nothing aloud:
+  the microphone is opened once (which one, echo cancelling on), Ava's voice renders a sentence (how fast against its
+  length), and the local speech model writes that sound down (share of the words right, and how long it took). Each
+  line says what to do when something is off.
+
+Not in the app yet: the extension's vocabulary (its words live in the extension's own database, not in Ava Brain) and
+its voice presets (they choose between engines the app does not have).
+
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.

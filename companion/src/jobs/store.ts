@@ -29,6 +29,7 @@ interface JobRow {
   result: string | null;
   created_at: number;
   updated_at: number;
+  task_id: string | null;
   last_run_id: number | null;
   last_run_status: string | null;
 }
@@ -95,6 +96,9 @@ export class JobStore {
       );
       CREATE INDEX IF NOT EXISTS ava_job_runs_job ON ava_job_runs (job_id, id);
     `);
+    // Added after the first release of jobs
+    const columns = db.prepare('PRAGMA table_info(ava_jobs)').all() as unknown as { name: string }[];
+    if (!columns.some(column => column.name === 'task_id')) db.exec('ALTER TABLE ava_jobs ADD COLUMN task_id TEXT');
   }
 
   private view(row: JobRow): Job {
@@ -113,6 +117,7 @@ export class JobStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       conversation: conversationOf(row.id),
+      taskId: row.task_id ?? null,
       lastRun:
         row.last_run_id !== null && row.last_run_status !== null
           ? { id: row.last_run_id, status: row.last_run_status as JobRunStatus }
@@ -132,13 +137,14 @@ export class JobStore {
     schedule: JobSchedule | null;
     nextAt: number | null;
     note?: string | null;
+    taskId?: string | null;
     at: number;
   }): Job {
     const id = `job_${randomBytes(9).toString('base64url')}`;
     this.db
       .prepare(
-        `INSERT INTO ava_jobs (id, title, instructions, origin, status, schedule, next_at, note, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ava_jobs (id, title, instructions, origin, status, schedule, next_at, note, task_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -149,6 +155,7 @@ export class JobStore {
         job.schedule ? JSON.stringify(job.schedule) : null,
         job.nextAt,
         job.note ?? null,
+        job.taskId ?? null,
         job.at,
         job.at,
       );

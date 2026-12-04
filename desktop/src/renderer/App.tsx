@@ -58,7 +58,7 @@ import { Startup } from './Startup';
 import { Updates } from './Updates';
 import { Icon } from './icons';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
-import { listSettingsSections, listViews } from './views/registry';
+import { OPEN_VIEW_EVENT, listSettingsSections, listViews } from './views/registry';
 import './views/register';
 import type { View } from './rail';
 
@@ -310,6 +310,15 @@ export function App() {
     query.addEventListener('change', change);
     return () => query.removeEventListener('change', change);
   }, []);
+  // A Mac notification's click opens its page
+  useEffect(() => {
+    const open = (event: Event) => {
+      const id = (event as CustomEvent<unknown>).detail;
+      if (typeof id === 'string' && listViews().some(view => view.id === id)) setTab(id);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, open);
+  }, [setTab]);
   // Escape closes the drawer
   useEffect(() => {
     if (!drawer) return;

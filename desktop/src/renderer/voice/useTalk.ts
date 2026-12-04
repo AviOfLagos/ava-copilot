@@ -1,8 +1,9 @@
 import { listenModelFor } from '@protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiveMic } from './recorder';
+import { text, useSettingsRecord } from '../views/settings-common/record';
 import { TalkLoop } from './talk';
-import type { TalkPhase } from './talk';
+import type { TalkPhase, TurnPatience } from './talk';
 
 /**
  * Talking with Ava in the chat (V3): one click starts, and it carries on (listen, write down, send, read the answer
@@ -27,6 +28,13 @@ export function useTalk(opts: {
   lastReply: string | undefined;
 }) {
   const [phase, setPhase] = useState<TalkPhase>('off');
+  // How long a pause ends his turn: his "How long Ava waits for you to finish"
+  const meeting = useSettingsRecord('meeting-settings');
+  const patience = useRef<TurnPatience>('normal');
+  patience.current =
+    meeting.loaded.state === 'ok' && meeting.loaded.data
+      ? (text(meeting.loaded.data, 'turnPatience', 'normal') as TurnPatience)
+      : 'normal';
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
@@ -79,7 +87,7 @@ export function useTalk(opts: {
     if (ticket !== opening.current) return live.stop();
     setStarting(false);
     mic.current = live;
-    loop.current?.start();
+    loop.current?.start(patience.current);
   }, []);
 
   // Ava's voice and the chat tell the loop where the turn is

@@ -321,7 +321,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
-  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop }));
+  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, now }));
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
@@ -339,6 +339,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     store: jobStore,
     assistant,
     browserNeeded: conversation => browserHands.needed(conversation),
+    closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
     plainError: plainTurnError,
     needsFix: error => turnErrorFix(error) === 'model',
     // A job he gave on WhatsApp is answered there; the app shows its own notifications
