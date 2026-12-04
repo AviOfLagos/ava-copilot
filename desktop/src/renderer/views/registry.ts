@@ -58,3 +58,6 @@ export function clearRegistry(): void {
   views.clear();
   sections.clear();
 }
+
+// A page asked to open from outside the window's own clicks (a Mac notification): its detail is the view's id
+export const OPEN_VIEW_EVENT = 'ava:open-view';

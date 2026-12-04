@@ -48,7 +48,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Workspaces, Product, Numbers | Workspaces, Product, Numbers | ✅ | — |
 | Skills | Skills | ✅ | Reviewing an installed skill 🌐 |
 | Ava Keys | Keys | ✅ | — |
-| Notifications (Chrome notices for approvals, meetings, briefs) | — | ❌ | `parity`: Mac notifications when Ava waits for a click |
+| Notifications (Chrome notices for approvals, meetings, briefs) | Mac notifications: Inbox approvals and high-priority items, Ava's tasks | ✅ | High priority only while Chrome is closed (Chrome shows it otherwise); meeting and brief notices stay in Chrome 🌐 |
 | Onboarding (name, model) | Get Ava ready + Settings › Ava's model | 🟡 | `parity`: first run walks name → model → ready |
 
 ### Settings pages
@@ -88,7 +88,7 @@ icons (`icons`).
 
 1. ~~WhatsApp settings in the app (number, test, shared folders, guests, groups).~~ Done; quiet hours and what Ava messages him about come with the settings mirror in 2.
 2. ~~Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).~~ Done; an older Ava Brain gets the other settings and these wait until Ava is updated.
-3. Mac notifications when Ava waits for his click.
+3. ~~Mac notifications when Ava waits for his click.~~ Done.
 4. Today on the app's home.
 5. Help › Feedback; first-run walk-through.
 
