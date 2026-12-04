@@ -47,7 +47,9 @@ export function chatsRoutes(deps: {
   const now = deps.now ?? Date.now;
   // Chats with a message gone to the browser, and how many answers are still to come
   const withBrowser = new Map<string, number>();
-  channel.onReply(reply => {
+  channel.onReply((reply, fromBrowser) => {
+    // Only the browser's own answers: a model turn, an approval or a compact keeps (or says) its own
+    if (!fromBrowser) return;
     const waiting = withBrowser.get(reply.chatId) ?? 0;
     if (!waiting || !store || (reply.kind !== 'answer' && reply.kind !== 'error')) return;
     if (waiting > 1) withBrowser.set(reply.chatId, waiting - 1);
@@ -114,6 +116,8 @@ export function chatsRoutes(deps: {
           }
           return json({ ok: true, browserOpen: channel.browserOpen() });
         }
+        // Ava's own model answers now: an answer the browser still owes is not waited for
+        withBrowser.delete(request.chatId);
         channel.reply(request.chatId, 'working', '');
         const text = request.text || 'Have a look at what I attached.';
         assistant
@@ -145,6 +149,8 @@ export function chatsRoutes(deps: {
       'chats.stop',
       async ({ body }) => {
         const { chatId } = parse(chatIdRequestSchema, body);
+        // A message gone to the browser is no longer waited for: a late answer is not kept
+        withBrowser.delete(chatId);
         return json({ ok: true, stopped: assistant.stop(chatId) });
       },
       { dedupe: false },
@@ -155,6 +161,7 @@ export function chatsRoutes(deps: {
       async ({ body }) => {
         const { chatId, messageId } = parse(chatsRewindRequestSchema, body);
         idle(chatId);
+        withBrowser.delete(chatId);
         // The message's attachments go back to the window, so editing it sends them again
         const mine = chats.messages(chatId).some(message => message.id === messageId);
         const attachments = mine ? chats.attachments(messageId) : [];
@@ -188,6 +195,7 @@ export function chatsRoutes(deps: {
       async ({ body }) => {
         const { chatId } = parse(chatsRemoveRequestSchema, body);
         idle(chatId);
+        withBrowser.delete(chatId);
         chats.delete(chatId);
         return json({ ok: true });
       },
