@@ -669,21 +669,27 @@ export async function seenMetrics(): Promise<Metric[]> {
     offer('who is driving?', 'see you tomorrow then');
     clock += 2 * day;
     read('Bisi Alao', [true, 'see you tomorrow then']);
-    // Words the page already showed before the draft, read without times, with the real answer after them
+    // Words the page already showed before the draft, read without times: the old answer is never taken for it
     read('Bisi Alao', [false, 'you fit send am today?'], [true, 'yes'], [false, 'good evening']);
     clock += 20_000;
     offer('good evening', 'yes');
     clock += minute;
-    const real = read(
+    read('Bisi Alao', [false, 'you fit send am today?'], [true, 'yes'], [false, 'good evening']);
+    // A stretch of chat first read, without times, after the draft was made: it may all be older than the draft
+    offer('are you coming on friday?', 'yes o');
+    clock += minute;
+    read('Bisi Alao', [false, 'are you coming on friday?'], [true, 'yes o']);
+    // The same question twice in one read without times
+    read('Bisi Alao', [false, 'are you around?']);
+    offer('are you around?', 'yes i dey');
+    clock += minute;
+    read(
       'Bisi Alao',
-      [false, 'you fit send am today?'],
-      [true, 'yes'],
-      [false, 'good evening'],
-      [true, 'evening o, how far'],
-    ).seen;
-    // That one is settled, and as the user's own words: taking the old "yes" for the answer would be the guess
-    if (real.used || real.edited) guessed += 1;
-    const allowed = real.own;
+      [false, 'are you around?'],
+      [true, 'yes i dey'],
+      [false, 'are you around?'],
+      [true, 'no, travelled'],
+    );
     // A reply stamped before the draft, and one a day and more after their message
     const then = clock - 30 * minute;
     read('Bisi Alao', [false, 'any update?', then], [true, 'not yet', then + minute]);
@@ -726,7 +732,7 @@ export async function seenMetrics(): Promise<Metric[]> {
     twin.people.setNever(twin.people.list({ limit: 10 }).people.find(each => each.name === 'Femi Cole')!.id, true);
     clock += minute;
     read('Femi Cole', [false, 'send the file'], [true, 'sending now']);
-    guessed += settled() - before - allowed;
+    guessed = settled() - before;
   } finally {
     twin.close();
   }
@@ -743,7 +749,7 @@ export async function seenMetrics(): Promise<Metric[]> {
       value: guessed,
       better: 'lower',
       must: { atMost: 0 },
-      note: 'Drafts settled where no one read says: more from them in between, an answer from before the draft, a message never read, two reads days apart, a reply long after, something the read left out, a group, a never-twin person.',
+      note: 'Drafts settled where no one read says: more from them in between, an answer from before the draft or from before the twin read the chat, a message never read, the same words twice with no times, two reads days apart, a reply long after, something the read left out, a group, a never-twin person.',
     },
     {
       name: 'learn.seen_taught',

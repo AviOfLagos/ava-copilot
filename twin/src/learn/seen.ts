@@ -16,8 +16,10 @@ import type { FeedbackKind, Learn } from './feedback';
  * stored of a chat can have holes (two live reads days apart, with whatever was said between them never seen), so
  * two stored messages standing next to each other proves nothing. One read is a stretch of the chat as it is: the
  * message the draft answered must be in it, the user's reply must follow with nothing from the other person and
- * nothing the read left out in between, and the reply must have been written after the draft was offered. A moment
- * is answered once: only its latest draft is compared, and not at all once the user has said what became of it.
+ * nothing the read left out in between, and the reply must have been written after the draft was offered. A read
+ * without times says less, so it is held to more: the twin must have had their message when it kept the draft, must
+ * first have seen the reply after, and settles nothing when their words are in the read twice. A moment is answered
+ * once: only its latest draft is compared, and not at all once the user has said what became of it.
  */
 
 const DAY = 24 * 60 * 60_000;
@@ -56,8 +58,8 @@ interface OpenDraft {
   at: number;
 }
 
-/** When a message of the user's was stored, for one read without times. */
-type StoredAt = (text: string) => { at: number; timed: number } | null;
+/** When a message of one side was stored, for a read without times. */
+type StoredAt = (text: string, mine: boolean) => { at: number; timed: number } | null;
 
 const lastLine = (text: string) => text.trim().split('\n').pop()?.trim() ?? '';
 
@@ -78,6 +80,12 @@ export function sentAfter(
     break;
   }
   if (index < 0) return null;
+  const theirs = lines[index];
+  // Said more than once in a read without times: which of them the draft answered cannot be told
+  if (theirs.at === null) {
+    const times = lines.filter(line => !line.mine && line.kind === 'text' && asked.has(textHash(line.text))).length;
+    if (times > 1) return null;
+  }
   const said: ReadLine[] = [];
   for (let at = index + 1; at < lines.length; at += 1) {
     const line = lines[at];
@@ -90,7 +98,6 @@ export function sentAfter(
   }
   const first = said[0];
   if (!first) return null;
-  const theirs = lines[index];
   if (first.at !== null) {
     // Written before the draft was offered: the draft was made of a moment already past
     if (first.at < draft.at - SKEW_MS) return null;
@@ -99,9 +106,12 @@ export function sentAfter(
   } else {
     // No time on the page: the reply is after the draft only if the twin first saw it after the draft, by the one
     // clock that stamped both. Words it had already seen from the user prove nothing
-    const stored = storedAt(first.text);
+    const stored = storedAt(first.text, true);
     if (!stored) return null;
     if (stored.timed ? stored.at < draft.at - SKEW_MS : stored.at <= draft.at) return null;
+    // And it had their message by then: a stretch of chat first read after the draft may all be older than it
+    const had = storedAt(theirs.text, false);
+    if (!had || (had.timed ? had.at > draft.at + SKEW_MS : had.at > draft.at)) return null;
   }
   return said
     .map(line => line.text.trim())
@@ -158,7 +168,8 @@ export class Seen {
           -- One answer per moment: not a draft that a later one replaced, nor one whose moment the user has
           -- answered for since (on this draft or another for the same message)
           AND NOT EXISTS (
-            SELECT 1 FROM drafts n WHERE n.person_id = d.person_id AND n.incoming = d.incoming AND n.id > d.id)
+            SELECT 1 FROM drafts n WHERE n.person_id = d.person_id AND n.incoming = d.incoming
+               AND (n.at > d.at OR (n.at = d.at AND n.id > d.id)))
           AND NOT EXISTS (
             SELECT 1 FROM feedback f JOIN drafts o ON o.id = f.draft_id
              WHERE o.person_id = d.person_id AND o.incoming = d.incoming AND f.at >= d.at)
@@ -168,10 +179,13 @@ export class Seen {
       OPEN_MAX,
     );
     if (!open.length) return counts;
-    const storedAt: StoredAt = text =>
+    // The user's words: when they were last stored. The other person's: when they were first
+    const storedAt: StoredAt = (text, mine) =>
       this.db.get<{ at: number; timed: number }>(
-        'SELECT at, timed FROM messages WHERE conversation_id = ? AND mine = 1 AND hash = ? ORDER BY at DESC LIMIT 1',
+        `SELECT at, timed FROM messages WHERE conversation_id = ? AND mine = ? AND hash = ?
+          ORDER BY at ${mine ? 'DESC' : 'ASC'} LIMIT 1`,
         conversationId,
+        mine ? 1 : 0,
         textHash(text),
       ) ?? null;
     for (const draft of open.reverse()) {

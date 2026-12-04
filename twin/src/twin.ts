@@ -401,9 +401,14 @@ export function openTwin(options: TwinOptions) {
       /** Reads an export (a file, a zip or a folder). Reading the same one again adds nothing. */
       async add(path: string, options: { kind?: string } = {}): Promise<ImportReport> {
         const { batches, failed } = await importers.read(path, db.settings(), options.kind);
-        const imported = batches.map(writeBatch);
-        const settled = settle(true);
-        return { imported, failed, ...settled };
+        try {
+          const imported = batches.map(writeBatch);
+          const settled = settle(true);
+          return { imported, failed, ...settled };
+        } finally {
+          // What was read of the chats is held for this import only, whether or not it got as far as settling
+          reads.length = 0;
+        }
       },
 
       /**
@@ -441,7 +446,7 @@ export function openTwin(options: TwinOptions) {
           );
         const groupKey = `${chat} (group)`;
         const plain = kept(chat);
-        const group = input.group === true || plain?.is_group === 1 || (!plain && kept(groupKey) !== undefined);
+        const group = input.group === true || plain?.is_group === 1 || (!plain && kept(groupKey)?.is_group === 1);
         const key = group && !plain?.is_group ? groupKey : chat;
         const result = db.tx(() => {
           const ingest = new Ingest(db, sourceId, db.settings());

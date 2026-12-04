@@ -159,8 +159,8 @@ chat can have holes (two live reads days apart; a voice note the page names no s
 standing next to each other prove nothing. In one read: the message the draft answered must be there, the user's
 reply must follow it with nothing from the other person and nothing the read left out in between (the host marks
 such a place with `gap`), and the reply must be from after the draft was offered: by the page's time, within a day
-of their message, or, where the page gave no time, by the twin having first seen those words after it kept the
-draft. Only the latest draft of a moment is compared, once, and not after the user said what became of it. What was
+of their message. A read without times says less, so it is held to more: the twin must have had their message when
+it kept the draft, must first have seen the reply after, and settles nothing when their words are in the read twice. Only the latest draft of a moment is compared, once, and not after the user said what became of it. What was
 learned this way is the chat's own words, so it goes when the source it was read from is removed.
 
 An edit or a correction becomes a pair in the reply index with extra weight, so the next similar moment starts from

@@ -327,10 +327,15 @@ describe('learning from what was really sent', () => {
     clock += 20_000;
     offer('hi kemi', 'hello');
     clock += minute;
-    // The read after shows the old "hello" and its old answer, then the new one and what the user really sent
+    // The read after shows the old "hello" and its old answer, then the new one and what the user really sent:
+    // said twice with no times, which one the draft answered cannot be told, and the old answer is never taken
     expect(
       read([false, 'hello'], [true, 'hi kemi'], asked, [false, 'hello'], [true, 'sorry, i was in a meeting']).seen,
-    ).toEqual({ used: 0, edited: 0, own: 1 });
+    ).toEqual(none);
+    // A stretch of chat first read after the draft was made may all be older than the draft
+    offer('yes o', 'are you coming on friday?');
+    clock += minute;
+    expect(read([false, 'are you coming on friday?'], [true, 'yes o']).seen).toEqual(none);
     // With times: a reply stamped before the draft is not an answer to it
     const then = clock - 30 * minute;
     read([false, 'any update?', then], [true, 'not yet', then + minute]);
@@ -404,6 +409,16 @@ describe('learning from what was really sent', () => {
       edited: 0,
       own: 0,
     });
+    // A first draft offered again after a second is the latest again
+    read([false, 'which bus?']);
+    clock += minute;
+    const first = offer('the blue one', 'which bus?');
+    clock += minute;
+    offer('Take the one by the bank.', 'which bus?');
+    clock += minute;
+    expect(offer('the blue one', 'which bus?')).toBe(first);
+    clock += minute;
+    expect(read([false, 'which bus?'], [true, 'the blue one']).seen).toEqual({ used: 1, edited: 0, own: 0 });
   });
 
   it('settles a draft from an export too, and lets an old draft lapse', async () => {
