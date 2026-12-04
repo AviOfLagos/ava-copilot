@@ -7,12 +7,16 @@ import type { Emit, ImportInput, Importer } from './input';
 /**
  * Telegram Desktop's export in JSON ("Export chat history" on one chat, or "Export Telegram data" for the account):
  * a `result.json` holding one chat, or every chat under `chats.list` with the saved contacts beside them. Telegram
- * gives every account a number of its own, so whose message is whose is read from that and never from a name.
+ * gives every account a number of its own, so whose message is whose is read from that. A name is used only for
+ * a group exported alone, and then only when one account in it carries the user's name; where the numbers or the
+ * names leave a doubt, the chat is not read.
  */
 
 const RESULT = /(?:^|\/)result\.json$/;
 const EXPORT_NAME = /^(?:ChatExport|DataExport)_/i;
 const ONE_TO_ONE = new Set(['personal_chat']);
+// A lone result.json this small is opened to see whether it is Telegram's; a larger one is taken on its name
+const PEEK_BYTES_MAX = 32 * 1024 * 1024;
 const GROUPS = new Set(['private_group', 'private_supergroup', 'public_supergroup']);
 // A photo, a voice note, a sticker, a file: something was sent, but not words
 const MEDIA_FIELDS = [
@@ -41,9 +45,19 @@ export function telegramText(value: unknown): string {
 function timeOf(message: Record<string, unknown>): number | null {
   const unix = Number(message.date_unixtime);
   if (Number.isFinite(unix) && unix > 0) return unix * 1000;
-  // Without it the date is the exporting computer's own local time
-  const local = Date.parse(asText(message.date));
+  // Without it the date is the exporting computer's own clock with no zone. It is read as if it were UTC, so that
+  // the same export read again, on a computer set to another zone, gives the same times and adds nothing
+  const written = asText(message.date);
+  const local = Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(written) ? written : `${written}Z`);
   return Number.isFinite(local) ? local : null;
+}
+
+/** Who sent a message, as "user<number>"; '' when it was not a person's account (a channel, a group posting as itself). */
+function senderOf(message: Record<string, unknown>): string {
+  const from = message.from_id;
+  // Older exports wrote the bare number
+  if (typeof from === 'number' && Number.isFinite(from)) return `user${from}`;
+  return typeof from === 'string' && /^user\d+$/.test(from) ? from : '';
 }
 
 interface Chat {
@@ -56,7 +70,7 @@ interface Chat {
 function chatOf(value: unknown): Chat | null {
   const record = asRecord(value);
   if (!record || !Array.isArray(record.messages)) return null;
-  const id = typeof record.id === 'number' || typeof record.id === 'string' ? String(record.id) : '';
+  const id = typeof record.id === 'number' || typeof record.id === 'string' ? String(record.id).trim() : '';
   if (!id) return null;
   return {
     id,
@@ -64,6 +78,27 @@ function chatOf(value: unknown): Chat | null {
     type: asText(record.type),
     messages: record.messages.map(asRecord).filter((each): each is Record<string, unknown> => each !== null),
   };
+}
+
+/** The people's accounts that wrote in a chat. */
+const writers = (chat: Chat): Set<string> =>
+  new Set(
+    chat.messages
+      .filter(message => asText(message.type) === 'message')
+      .map(senderOf)
+      .filter(Boolean),
+  );
+
+/**
+ * In a chat with one person, the user's account: the chat's own number is the other person's, so the user is the
+ * one other account that wrote. '' when only the other person wrote; null when the numbers do not add up (the
+ * chat's number is not among the writers, or a third account is), which is never guessed at.
+ */
+function mineIn(chat: Chat): string | null {
+  if (!/^\d+$/.test(chat.id)) return null;
+  const wrote = writers(chat);
+  if (!wrote.has(`user${chat.id}`) || wrote.size > 2) return null;
+  return [...wrote].find(each => each !== `user${chat.id}`) ?? '';
 }
 
 const nameHandle = (name: string): SeenHandle => ({ platform: 'telegram', kind: 'name', value: name, display: name });
@@ -75,11 +110,22 @@ export const telegram: Importer = {
   async detect(input) {
     const found = input.files.filter(file => RESULT.test(file));
     if (!found.length) return 0;
-    // The folder Telegram makes is named for what it holds; a bare result.json could be anything until it is read
+    // The folder Telegram makes is named for what it holds
     if (EXPORT_NAME.test(input.name) || found.some(file => file.split('/').some(part => EXPORT_NAME.test(part)))) {
       return 0.9;
     }
-    return input.kind === 'file' || found.includes('result.json') ? 0.55 : 0;
+    // A bare result.json could be anything: it is Telegram's only when it has a chat's shape
+    if (!found.includes('result.json') && input.kind !== 'file') return 0;
+    const file = input.kind === 'file' ? found[0] : 'result.json';
+    const size = input.kind === 'file' ? Number(input.stamp.split(':')[0]) : 0;
+    if (input.kind !== 'file' || size > PEEK_BYTES_MAX) return 0.55;
+    let json: Record<string, unknown> | null = null;
+    try {
+      json = asRecord(JSON.parse(decodeText(await input.read(file))));
+    } catch {
+      return 0;
+    }
+    return json && (asRecord(json.chats) ? Array.isArray(asRecord(json.chats)?.list) : chatOf(json)?.type) ? 0.9 : 0;
   },
 
   async read(input: ImportInput, emit: Emit, settings: Settings) {
@@ -88,51 +134,76 @@ export const telegram: Importer = {
     let unnamed = 0;
     let known = false;
     for (const file of input.files.filter(name => RESULT.test(name)).sort()) {
+      // A file too large to read says so itself; only what is not JSON is "not an export"
+      const bytes = await input.read(file);
       let json: Record<string, unknown> | null;
       try {
-        json = asRecord(JSON.parse(decodeText(await input.read(file))));
+        json = asRecord(JSON.parse(decodeText(bytes)));
       } catch {
         json = null;
       }
       if (!json) continue;
       const whole = asRecord(json.chats);
-      const list = whole ? asArray(whole.list).map(chatOf) : [chatOf(json)];
-      const profile = asRecord(json.personal_information);
-      if (!whole && !list[0]) continue;
+      const list = (whole ? asArray(whole.list).map(chatOf) : [chatOf(json)]).filter(
+        (chat): chat is Chat => chat !== null,
+      );
+      if (!whole && !list.length) continue;
       known = true;
-      // The account's own number, when the export is of the whole account
-      const myId =
-        profile && (typeof profile.user_id === 'number' || typeof profile.user_id === 'string')
-          ? `user${profile.user_id}`
-          : null;
+      const people = list.filter(chat => ONE_TO_ONE.has(chat.type) && chat.name);
+
+      // The user's own account: the export of a whole account says; else it is the one account that wrote, besides
+      // the other person, in every chat with one person. Chats whose numbers do not add up say nothing
+      const profile = asRecord(json.personal_information);
+      const stated = profile?.user_id;
+      let myId =
+        (typeof stated === 'number' && Number.isFinite(stated)) || (typeof stated === 'string' && /^\d+$/.test(stated))
+          ? `user${stated}`
+          : '';
       const myName = profile ? [asText(profile.first_name), asText(profile.last_name)].join(' ').trim() : '';
+      if (!myId) {
+        const found = new Set(people.map(mineIn).filter((id): id is string => Boolean(id)));
+        if (found.size === 1) myId = [...found][0];
+      }
       if (myId && myName) emit.me(myName);
 
       for (const chat of list) {
-        if (!chat) continue;
         const group = GROUPS.has(chat.type);
         // Channels, bots and Saved Messages are not conversations with a person
         if (!group && !ONE_TO_ONE.has(chat.type)) continue;
         // An account that was deleted has no name left: no one to link it to
         if (!chat.name) continue;
-        const their = `user${chat.id}`;
-        const isMine = (message: Record<string, unknown>): boolean | null => {
-          const from = asText(message.from_id);
-          if (myId) return from === myId;
-          // One chat exported on its own: the chat's number is the other person's
-          if (!group) return from ? from !== their : null;
-          const name = asText(message.from).trim();
-          return name ? myKeys.has(nameKey(name)) : null;
-        };
-        const written = chat.messages.filter(message => asText(message.type) === 'message');
-        if (group && !myId && !written.some(message => isMine(message))) {
-          // A group on its own names no one as the user
-          unnamed += 1;
-          continue;
+        const wrote = writers(chat);
+        // Whose side each account is on. By number wherever the numbers settle it; by the user's name only in a
+        // group read with no number for them, and only when one account alone carries that name
+        let mine = myId;
+        if (!group) {
+          const here = mineIn(chat);
+          // The numbers of this chat must agree with the account's own
+          if (here === null || (myId && here && here !== myId)) {
+            unnamed += 1;
+            continue;
+          }
+          mine = myId || here;
+        } else if (!myId) {
+          const named = new Set(
+            chat.messages
+              .filter(message => asText(message.type) === 'message' && myKeys.has(nameKey(asText(message.from))))
+              .map(senderOf)
+              .filter(Boolean),
+          );
+          if (named.size !== 1) {
+            // No one here is named as the user, or two accounts are
+            unnamed += 1;
+            continue;
+          }
+          mine = [...named][0];
         }
+        if (group && wrote.size - (wrote.has(mine) ? 1 : 0) < 1) continue;
+        // A person's chat and a group have numbers of their own kinds, which can be the same number
+        const key = `${group ? 'group' : 'user'}${chat.id}`;
         emit.conversation({
           platform: 'telegram',
-          key: chat.id,
+          key,
           title: chat.name,
           group,
           with: group ? undefined : nameHandle(chat.name),
@@ -141,11 +212,13 @@ export const telegram: Importer = {
         let saidMe = false;
         for (const message of chat.messages) {
           const service = asText(message.type) !== 'message';
-          const mine = service ? false : isMine(message);
-          if (mine === null) continue;
-          const from = asText(message.from).trim();
-          if (mine && !myId && !saidMe && from) {
-            emit.me(from);
+          const from = service ? '' : senderOf(message);
+          // A channel's post or a group posting as itself is no one's words
+          if (!service && !from) continue;
+          const isMine = !service && from === mine;
+          const name = asText(message.from).trim();
+          if (isMine && !saidMe && name && !(myId && myName)) {
+            emit.me(name);
             saidMe = true;
           }
           const text = telegramText(message.text).trim();
@@ -156,9 +229,9 @@ export const telegram: Importer = {
           else if ('forwarded_from' in message) kind = 'media';
           emit.message({
             platform: 'telegram',
-            conversation: chat.id,
-            mine,
-            sender: mine || !group || !from ? undefined : nameHandle(from),
+            conversation: key,
+            mine: isMine,
+            sender: isMine || !group || !name ? undefined : nameHandle(name),
             at: timeOf(message),
             text: kind === 'system' ? '' : text,
             kind,
@@ -180,7 +253,7 @@ export const telegram: Importer = {
     if (!chats && unnamed) {
       throw new TwinError(
         'needs_name',
-        'Ava could not tell which side of this group is you. Add your name as Telegram shows it, then import again.',
+        'Ava could not tell which side of this chat is you. Add your name as Telegram shows it, then import again. If it still cannot tell, export a chat with one person and add both together.',
       );
     }
     if (!chats) throw new TwinError('unreadable', 'No Telegram chats with a person were found in that export.');

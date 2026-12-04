@@ -885,7 +885,8 @@ export function waitingMetrics(): Metric[] {
  * Telegram and Messenger exports, in a small world of their own: a whole-account Telegram export (chats with people,
  * a group, and a channel, a bot and Saved Messages that are not conversations), Facebook's Messenger folder (with
  * Meta's spelled-out bytes, a reaction line and a call line) and Messenger's own download of encrypted chats. Every
- * message a person wrote must be stored once, on the right side, and nothing else.
+ * message a person sent must be stored once, on the right side, and nothing else: not a channel's post, a call or
+ * a reaction, and a group is not folded into the person who has its number.
  */
 export async function appsMetrics(): Promise<Metric[]> {
   const dir = mkdtempSync(join(tmpdir(), 'twin-eval-apps-'));
@@ -930,9 +931,18 @@ export async function appsMetrics(): Promise<Metric[]> {
           tgMessage(at + 1, mine ? myId : their, mine ? me : name, at === 2 ? [text] : text, start + at * 60_000),
         ),
         { id: 99, type: 'service', date_unixtime: String(Math.round(start / 1000) + 9000), action: 'phone_call' },
+        // A channel's post in a person's chat is no one's words
+        tgMessage(98, 3330001, 'Daily News', 'made-up post', start + 9_500_000, { from_id: 'channel3330001' }),
       ],
     };
   });
+  // Sent, but not words of the user's: a photo and a forwarded line. Stored, on the right side
+  tgChats[0].messages.push(
+    tgMessage(90, myId, me, '', start + 8_000_000, { photo: 'photos/made-up.jpg' }),
+    tgMessage(91, 5550001, people[0], 'made-up forwarded line', start + 8_100_000, { forwarded_from: 'Someone' }),
+  );
+  written.telegram.messages += 2;
+  written.telegram.mine += 1;
   const groupLines: [boolean, string][] = [
     [false, 'made-up group line one'],
     [true, 'made-up group line two'],
@@ -949,7 +959,8 @@ export async function appsMetrics(): Promise<Metric[]> {
           {
             name: 'House Plans',
             type: 'private_group',
-            id: 4440001,
+            // The same number as the first person's chat: groups and people are numbered apart
+            id: 5550001,
             messages: groupLines.map(([mine, text], at) =>
               tgMessage(at + 1, mine ? myId : 5550001 + at, mine ? me : people[at], text, start + at * 60_000),
             ),
@@ -1027,10 +1038,13 @@ export async function appsMetrics(): Promise<Metric[]> {
   const read = { telegram: { messages: 0, mine: 0 }, messenger: { messages: 0, mine: 0 } };
   let again = 0;
   let strangers = 0;
+  let chatsRead = 0;
   try {
     twin.settings.set({ enabled: true });
     const paths = [dirname(telegramFile), join(dir, 'facebook-dayobello'), join(dir, 'secure')];
-    for (const path of paths) await twin.sources.add(path);
+    for (const path of paths) {
+      for (const each of (await twin.sources.add(path)).imported) chatsRead += each.conversations;
+    }
     for (const source of twin.sources.list()) {
       const app = source.kind === 'telegram' ? read.telegram : source.kind === 'messenger' ? read.messenger : null;
       if (!app) continue;
@@ -1068,6 +1082,14 @@ export async function appsMetrics(): Promise<Metric[]> {
       better: 'higher',
       must: { atLeast: 1, atMost: 1 },
       note: 'Messenger, both of its exports: the same measure.',
+    },
+    {
+      name: 'import.apps_chats',
+      // Four people and a group on Telegram, four chats in Facebook's folder, two in secure storage
+      value: share(Math.min(chatsRead, 11), Math.max(chatsRead, 11)),
+      better: 'higher',
+      must: { atLeast: 1, atMost: 1 },
+      note: 'Chats made of those exports over the chats they hold: a person and a group with one number stay two.',
     },
     {
       name: 'import.apps_duplicates',

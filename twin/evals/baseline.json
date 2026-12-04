@@ -39,6 +39,7 @@
   "privacy.waiting_never": 0,
   "import.telegram": 1,
   "import.messenger": 1,
+  "import.apps_chats": 1,
   "import.apps_duplicates": 0,
   "import.apps_strangers": 0
 }

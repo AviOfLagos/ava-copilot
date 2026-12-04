@@ -96,12 +96,13 @@ export function TeachSection({ overview, changed }: { overview: TwinOverview; ch
           </li>
           <li>
             <strong>Messenger:</strong> the same place on Facebook: Download your information, Messages, JSON. Chats
-            that are end-to-end encrypted are not in it: get those from Messenger › Privacy and safety › End-to-end
-            encrypted chats › Message storage › Download secure storage data.
+            that are end-to-end encrypted are not in it. Get those from Messenger’s settings on the web: Privacy and
+            safety › End-to-end encrypted chats › Message storage › Download secure storage data.
           </li>
           <li>
-            <strong>Telegram:</strong> in Telegram Desktop on this Mac, open a chat, then ⋯ › Export chat history.
-            Untick the media and choose “Machine-readable JSON”. Add the folder it makes.
+            <strong>Telegram:</strong> use Telegram Desktop (from telegram.org; the App Store app cannot export). Open a
+            chat, then ⋯ › Export chat history. Untick the media and choose “Machine-readable JSON”. Add the folder it
+            makes.
           </li>
           <li>
             <strong>Contacts:</strong> in the Contacts app, select everyone, then File › Export › Export vCard.

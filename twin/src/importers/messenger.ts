@@ -1,9 +1,9 @@
-import { nameKey } from '../text';
 import type { MessageKind, SeenHandle, Settings } from '../types';
 import { TwinError } from '../types';
 import { decodeText } from './input';
 import type { Emit, ImportInput, Importer } from './input';
-import { isFacebookExport, repairText } from './instagram';
+import { facebookFile, repairText } from './instagram';
+import { exportOwner, splits } from './owner';
 
 /**
  * Messenger, in the two shapes Facebook hands it over. "Download your information" (JSON) keeps each chat as
@@ -14,12 +14,27 @@ import { isFacebookExport, repairText } from './instagram';
  */
 
 const THREAD =
-  /(?:^|\/)messages\/(?:inbox|archived_threads|filtered_threads|message_requests|e2ee_cutover)\/([^/]+)\/message_(\d+)\.json$/;
+  /(?:^|\/)messages\/(?:inbox|archived_threads|filtered_threads|message_requests|e2ee_cutover)\/([^/]+)\/message_\d+\.json$/;
 const PROFILE = /(?:^|\/)profile_information\/profile_information\.json$/;
 // Secure storage: "<chat name>_<number>.json", at the top or under messages/
 const SECURE = /^(?:messages\/)?[^/]+_\d+\.json$/;
-const AUTO =
-  /^(?:.{1,60} (?:liked|reacted .{1,12} to) (?:a|your) message ?|you sent an attachment\.|.{1,60} sent an attachment\.|.{1,60} (?:started|missed|joined) (?:a|an|the|your) (?:video |audio )?(?:chat|call)\.?|you (?:started|missed|joined) (?:a|an|the) (?:video |audio )?(?:chat|call)\.?|.{1,60} (?:named|left|created) the group.*|.{1,60} added .{1,60} to the group\.|.{1,60} set (?:the|your|his|her|their) (?:nickname|emoji|quick reaction).*|.{1,60} changed the (?:chat theme|group photo).*|.{1,60} unsent a message|you missed a (?:video |audio )?call from .{1,60}|.{1,60} missed your (?:video |audio )?call\.?|the (?:video |audio )?(?:chat|call) ended\.?)$/i;
+// Lines Facebook writes itself in a person's name. They start with that person (or "You") and are nothing but the
+// line: "sorry i missed your call" and "I left the group because…" are people talking
+const ACT =
+  /^(?:liked a message|reacted .{1,12} to (?:a|your) message|sent an attachment\.|sent a (?:link|photo|video|gif|sticker|voice message)\.?|(?:started|missed|joined) (?:a|an|the|your) (?:video |audio )?(?:chat|call)\.?|missed (?:a|your) (?:video |audio )?call(?: from .{1,60})?\.?|called(?: you)?\.?|named the group .{1,200}|left the group\.|created the group\.|added .{1,60} to the group\.|removed .{1,60} from the group\.|set (?:the|your|his|her|their|[^ ]{1,40}) (?:nickname|emoji|quick reaction).{0,200}|changed the (?:chat theme|group photo).{0,200}|unsent a message\.?)$/i;
+const ALONE =
+  /^(?:you are now connected on messenger\.?|liked a message|the (?:video |audio )?(?:chat|call) ended\.?)$/i;
+
+/** Whether a line is one Facebook wrote: "<a participant> left the group.", "You sent an attachment." */
+export function automatic(text: string, subjects: readonly string[]): boolean {
+  const line = text.trim();
+  if (ALONE.test(line)) return true;
+  const lower = line.toLowerCase();
+  return ['You', ...subjects].some(subject => {
+    const start = `${subject.toLowerCase()} `;
+    return Boolean(subject) && lower.startsWith(start) && ACT.test(line.slice(start.length));
+  });
+}
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -47,8 +62,10 @@ interface Thread {
   lines: Line[];
 }
 
-const kindOf = (text: string, media: boolean): MessageKind =>
-  !text ? (media ? 'media' : 'system') : AUTO.test(text) ? 'system' : 'text';
+const kindOf = (text: string, media: boolean, subjects: readonly string[]): MessageKind =>
+  !text ? (media ? 'media' : 'system') : automatic(text, subjects) ? 'system' : 'text';
+// A stamp in seconds where milliseconds are meant would put a chat in 1970
+const millis = (stamp: number) => (stamp > 0 && stamp < 1e11 ? stamp * 1000 : stamp);
 
 /** One chat file of "Download your information": Meta spells non-ASCII text as bytes, which is undone. */
 export function facebookThread(key: string, json: unknown): Thread | null {
@@ -60,7 +77,7 @@ export function facebookThread(key: string, json: unknown): Thread | null {
   for (const raw of record.messages) {
     const message = asRecord(raw);
     const sender = fixed(message?.sender_name).trim();
-    const at = Number(message?.timestamp_ms);
+    const at = millis(Number(message?.timestamp_ms));
     if (!message || !sender || !Number.isFinite(at)) continue;
     const text = fixed(message.content).trim();
     const media = ['photos', 'videos', 'audio_files', 'files', 'gifs', 'sticker', 'share'].some(
@@ -70,7 +87,11 @@ export function facebookThread(key: string, json: unknown): Thread | null {
     const shared = media && 'share' in message && /^https?:\/\/\S+$/.test(text);
     // A call is a line Facebook wrote, whatever its words
     const kind =
-      'call_duration' in message ? 'system' : shared || message.is_unsent === true ? 'media' : kindOf(text, media);
+      'call_duration' in message
+        ? 'system'
+        : shared || message.is_unsent === true
+          ? 'media'
+          : kindOf(text, media, [sender, ...participants]);
     lines.push({ sender, at, text, kind });
   }
   return { key, title: fixed(record.title).trim() || participants[0] || key, participants, lines };
@@ -88,7 +109,7 @@ export function secureThread(key: string, json: unknown): Thread | null {
     if (!message || !('senderName' in message)) continue;
     shaped = true;
     const sender = asText(message.senderName).trim();
-    const at = Number(message.timestamp);
+    const at = millis(Number(message.timestamp));
     if (!sender || !Number.isFinite(at)) continue;
     const text = asText(message.text).trim();
     const media = asArray(message.media).length > 0;
@@ -98,7 +119,14 @@ export function secureThread(key: string, json: unknown): Thread | null {
       sender,
       at,
       text: message.isUnsent === true ? '' : text,
-      kind: message.isUnsent === true ? 'system' : said ? kindOf(text, media) : text ? 'media' : 'system',
+      kind:
+        message.isUnsent === true
+          ? 'system'
+          : said
+            ? kindOf(text, media, [sender, ...participants])
+            : text
+              ? 'media'
+              : 'system',
     });
   }
   if (!shaped && record.messages.length) return null;
@@ -112,13 +140,14 @@ export const messenger: Importer = {
   label: 'Messenger export',
 
   async detect(input) {
-    const threads = input.files.some(file => THREAD.test(file));
-    if (threads) return isFacebookExport(input) ? 0.97 : 0;
+    const mine = facebookFile(input);
+    if (input.files.some(file => THREAD.test(file) && mine(file))) return 0.97;
+    if (input.files.some(file => THREAD.test(file))) return 0;
     const secure = input.files.filter(file => SECURE.test(file)).sort();
     if (!secure.length) return 0;
-    // One read settles it: a secure-storage chat names its messages' senders its own way
-    const first = asRecord(parseJson(await input.read(secure[0]).catch(() => Buffer.alloc(0))));
-    return first && secureThread('', first) ? 0.85 : 0;
+    // One read settles it: a secure-storage chat names its people and its messages' senders its own way
+    const first = secureThread('', parseJson(await input.read(secure[0]).catch(() => Buffer.alloc(0))));
+    return first && first.participants.length >= 2 && first.lines.length ? 0.85 : 0;
   },
 
   async read(input: ImportInput, emit: Emit, settings: Settings) {
@@ -129,52 +158,44 @@ export const messenger: Importer = {
       if (known) known.lines.push(...thread.lines);
       else threads.set(thread.key, thread);
     };
-    for (const file of input.files.filter(name => THREAD.test(name)).sort()) {
+    const facebook = facebookFile(input);
+    for (const file of input.files.filter(name => THREAD.test(name) && facebook(name)).sort()) {
+      // A chat's own folder name (it ends in the chat's number) is its key wherever it is filed: archiving a chat
+      // between two exports must not make a second chat of it
       add(facebookThread(THREAD.exec(file)![1], parseJson(await input.read(file))));
     }
-    if (!threads.size) {
+    if (!threads.size && !input.files.some(name => THREAD.test(name))) {
       for (const file of input.files.filter(name => SECURE.test(name)).sort()) {
         add(secureThread(file.replace(/^messages\//, '').replace(/\.json$/, ''), parseJson(await input.read(file))));
       }
     }
-    const all = [...threads.values()];
+    const all = [...threads.values()].map(thread => ({
+      ...thread,
+      senders: [...new Set(thread.lines.map(line => line.sender))],
+    }));
     if (!all.length) throw new TwinError('unreadable', 'No Messenger chats were found in that export.');
 
-    // Who the export belongs to: its profile file says, else the one name that is in every chat
-    let owner = '';
+    let stated = '';
     const profileFile = input.files.find(file => PROFILE.test(file));
     if (profileFile) {
       const profile = asRecord(asRecord(parseJson(await input.read(profileFile)))?.profile_v2);
-      owner = repairText(asText(asRecord(profile?.name)?.full_name)).trim();
+      stated = repairText(asText(asRecord(profile?.name)?.full_name)).trim();
     }
-    const myKeys = new Set(settings.myNames.map(nameKey));
-    if (owner) myKeys.add(nameKey(owner));
-    const present = () => all.some(thread => thread.participants.some(name => myKeys.has(nameKey(name))));
-    if (all.length >= 2 && !present()) {
-      const seenIn = new Map<string, number>();
-      for (const thread of all) {
-        for (const name of new Set(thread.participants)) seenIn.set(name, (seenIn.get(name) ?? 0) + 1);
-      }
-      const everywhere = [...seenIn].filter(([, count]) => count === all.length).map(([name]) => name);
-      if (everywhere.length === 1) {
-        owner = everywhere[0];
-        myKeys.add(nameKey(owner));
-      }
-    }
-    if (!present()) {
+    const owner = exportOwner(all, settings.myNames, stated);
+    if (!owner) {
       throw new TwinError(
         'needs_name',
         'Ava could not tell which side of these chats is you. Add your name as Messenger shows it, then import again.',
       );
     }
-    if (owner) emit.me(owner);
-    const isMe = (name: string) => myKeys.has(nameKey(name));
+    if (owner.learned) emit.me(owner.name);
 
     let kept = 0;
     for (const thread of all) {
-      // A chat the user is not named in cannot be split into sides
-      if (!thread.participants.some(isMe)) continue;
-      const others = thread.participants.filter(name => !isMe(name));
+      // A chat the user is not in, or one where someone else carries their name, cannot be split into sides
+      if (!splits(thread, owner)) continue;
+      // Everyone who is in the chat or wrote in it: someone who left a group is still not the one person left
+      const others = [...new Set([...thread.participants, ...thread.senders])].filter(name => !owner.isMe(name));
       // A closed account shows as "Facebook user": no one to link, nothing to learn a relationship from
       if (!others.length || others.every(name => /^(?:facebook|messenger) user$/i.test(name))) continue;
       const group = others.length > 1;
@@ -187,7 +208,7 @@ export const messenger: Importer = {
       });
       kept += 1;
       for (const line of thread.lines.sort((a, b) => a.at - b.at)) {
-        const mine = isMe(line.sender);
+        const mine = owner.isMe(line.sender);
         emit.message({
           platform: 'messenger',
           conversation: thread.key,

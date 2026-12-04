@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeZip, scratch } from '../../__tests__/support';
 import { openTwin } from '../../index';
 import type { Twin } from '../../index';
+import { automatic } from '../messenger';
 import { telegramText } from '../telegram';
 
 /** Telegram and Messenger exports. Every name, number and message is made up. */
@@ -62,7 +63,7 @@ describe('Telegram export', () => {
     expect(telegramText(undefined)).toBe('');
   });
 
-  it('reads one exported chat, telling the sides apart by account number and not by name', async () => {
+  it('reads one exported chat: words only, with the user’s name learned from it', async () => {
     const chat = {
       ...adaChat,
       messages: [
@@ -139,11 +140,124 @@ describe('Telegram export', () => {
     expect((await twin.sources.add(path)).imported[0]).toMatchObject({ conversations: 1, mine: 1 });
   });
 
-  it('does not take any result.json for a Telegram export', async () => {
-    const path = files.write('result.json', JSON.stringify({ ok: true, items: [1, 2, 3] }));
-    await expect(twin.sources.add(path)).rejects.toMatchObject({ code: 'unreadable' });
+  it('tells the sides apart by account number when both people show the same name', async () => {
+    const chat = tgChat(5550001, 'Dayo Bello', 'personal_chat', [
+      [5550001, 'Dayo Bello', 'namesake! how far'],
+      ['me', 'Dayo Bello', 'i dey o'],
+      [5550001, 'Dayo Bello', 'we should meet'],
+    ]);
+    const report = await twin.sources.add(files.write('ChatExport_2026-01-06/result.json', JSON.stringify(chat)));
+    expect(report.imported[0]).toMatchObject({ conversations: 1, messages: 3, mine: 1 });
+  });
+
+  it('reads nothing as the user’s when the numbers of a chat do not add up', async () => {
+    // The chat's number is not the other person's (an old export, an offset id): who is who cannot be told
+    const off = { ...adaChat, id: 4295517297 };
+    const path = files.write('ChatExport_2026-01-07/result.json', JSON.stringify(off));
+    await expect(twin.sources.add(path)).rejects.toMatchObject({ code: 'needs_name' });
+    expect(twin.status().messages).toBe(0);
+    expect(twin.settings.get().myNames).toEqual([]);
+    // A third account in a chat with one person is as bad
+    const third = { ...adaChat, messages: [...adaChat.messages, ...tgMessages([[5550009, 'Kemi Ojo', 'hello']])] };
+    await expect(
+      twin.sources.add(files.write('ChatExport_2026-01-08/result.json', JSON.stringify(third))),
+    ).rejects.toMatchObject({ code: 'needs_name' });
+    expect(twin.status().messages).toBe(0);
+  });
+
+  it('reads the older bare account numbers, and no one’s words from a message with no sender or a channel’s', async () => {
+    const lines = tgMessages([
+      [5550001, 'Ada Obi', 'are you coming today?'],
+      ['me', 'Dayo Bello', 'yes i dey come'],
+    ]).map(message => ({ ...message, from_id: Number(message.from_id.slice(4)) }));
+    const chat = {
+      ...adaChat,
+      messages: [
+        ...lines,
+        { id: 50, type: 'message', date_unixtime: String(START + 500), from: 'Ada Obi', text: 'no sender on this one' },
+        {
+          id: 51,
+          type: 'message',
+          date_unixtime: String(START + 560),
+          from: 'Daily News',
+          from_id: 'channel3330001',
+          text: 'a channel post',
+        },
+      ],
+    };
+    const account = {
+      personal_information: { user_id: ME, first_name: 'Dayo', last_name: 'Bello' },
+      chats: { list: [chat] },
+    };
+    const report = await twin.sources.add(files.write('DataExport_2026-01-09/result.json', JSON.stringify(account)));
+    expect(report.imported[0]).toMatchObject({ conversations: 1, messages: 2, mine: 1 });
+    expect(twin.people.list().people.map(person => person.name)).toEqual(['Ada Obi']);
+  });
+
+  it('keeps a person’s chat and a group apart when they carry the same number, and finds the user with no profile', async () => {
+    const account = {
+      chats: {
+        list: [
+          tgChat(4440001, 'House Plans', 'private_group', [
+            [5550001, 'Ada Obi', 'who is bringing drinks?'],
+            ['me', 'Dayo Bello', 'ok noted'],
+            [3330001, 'House Plans', 'posted as the group', { from_id: 'channel4440001' }],
+          ]),
+          tgChat(4440001, 'Tolu Bankole', 'personal_chat', [
+            [4440001, 'Tolu Bankole', 'did you get it?'],
+            ['me', 'Dayo Bello', 'yes, thank you'],
+          ]),
+          adaChat,
+        ],
+      },
+    };
+    const report = await twin.sources.add(files.write('DataExport_2026-01-10/result.json', JSON.stringify(account)));
+    // The user's account is the one that wrote in both chats with one person; the group is read the first time
+    expect(report.imported[0]).toMatchObject({ conversations: 3, mine: 5 });
+    const names = twin.people.list().people.map(person => person.name);
+    expect(names).toEqual(expect.arrayContaining(['Tolu Bankole', 'Ada Obi']));
+    expect(names).not.toEqual(expect.arrayContaining(['House Plans']));
+  });
+
+  it('does not pick between two accounts in a group that both carry the user’s name', async () => {
+    const group = tgChat(4440002, 'Old Boys', 'private_supergroup', [
+      [5550001, 'Ada Obi', 'who is around?'],
+      ['me', 'Dayo Bello', 'me'],
+      [5550077, 'Dayo Bello', 'me too'],
+    ]);
+    twin.settings.set({ myNames: ['Dayo Bello'] });
+    await expect(
+      twin.sources.add(files.write('ChatExport_2026-01-11/result.json', JSON.stringify(group))),
+    ).rejects.toMatchObject({ code: 'needs_name' });
+    expect(twin.status().messages).toBe(0);
+  });
+
+  it('gives a message with no unix time the same time on every read', async () => {
+    const chat = {
+      ...adaChat,
+      messages: adaChat.messages.slice(0, 2).map(message => ({ ...message, date_unixtime: undefined })),
+    };
+    const path = files.write('ChatExport_2026-01-12/result.json', JSON.stringify(chat));
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = 'Africa/Lagos';
+      expect((await twin.sources.add(path)).imported[0].messages).toBe(2);
+      process.env.TZ = 'America/New_York';
+      expect((await twin.sources.add(path)).imported[0].messages).toBe(0);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it('takes a lone result.json only when it has a chat’s shape', async () => {
+    const other = files.write('other/result.json', JSON.stringify({ ok: true, items: [1, 2, 3] }));
+    expect(await twin.sources.detect(other)).toBeNull();
+    await expect(twin.sources.add(other)).rejects.toMatchObject({ code: 'unreadable' });
     files.write('build/out/result.json', JSON.stringify({ name: 'x', type: 'personal_chat', id: 1, messages: [] }));
     expect(await twin.sources.detect(`${files.dir}/build`)).toBeNull();
+    const bare = files.write('bare/result.json', JSON.stringify(adaChat));
+    expect(await twin.sources.detect(bare)).toMatchObject({ kind: 'telegram' });
   });
 });
 
@@ -295,12 +409,15 @@ describe('Messenger export', () => {
           ['Sam Ade', 'hey'],
           ['Dayo Bello', 'hi'],
         ]),
+        'Kemi Ojo_56.json': secure('Kemi Ojo', [['Kemi Ojo', 'see you on sunday']]),
         'media/1.jpg': Buffer.from([1, 2, 3]),
       }),
     );
     expect(await twin.sources.detect(zip)).toMatchObject({ kind: 'messenger' });
     const report = await twin.sources.add(zip);
-    expect(report.imported[0]).toMatchObject({ conversations: 2, mine: 2 });
+    // Three chats: the one name in all of them is the user
+    expect(report.imported[0]).toMatchObject({ conversations: 3, mine: 2 });
+    expect(twin.settings.get().myNames).toEqual(['Dayo Bello']);
     expect(twin.status().mine).toBe(2);
     expect(twin.people.list().people.map(person => person.name)).toEqual(
       expect.arrayContaining(['Tolu Bankole', 'Sam Ade']),
@@ -310,5 +427,123 @@ describe('Messenger export', () => {
   it('does not take a JSON file that only looks like one by its name', async () => {
     const path = files.write('report_2026.json', JSON.stringify({ participants: ['a'], messages: [{ id: 1 }] }));
     expect(await twin.sources.detect(path)).toBeNull();
+    const empty = files.write('x_1.json', JSON.stringify({ participants: [], messages: [] }));
+    expect(await twin.sources.detect(empty)).toBeNull();
+  });
+
+  const pair = (them: string, me = 'Dayo Bello') =>
+    fbThread(
+      [them, me],
+      [
+        [me, 'i dey'],
+        [them, 'how far'],
+        [them, 'you there?'],
+      ],
+    );
+  const inbox = (folder: string, content: string) =>
+    files.write(`fb/your_facebook_activity/messages/inbox/${folder}/message_1.json`, content);
+
+  it('does not take the user to be someone whose name it knows from one chat when another name is in every chat', async () => {
+    // "Sam Ade" is a name the twin has for the user (from another app), and also a friend here
+    twin.settings.set({ myNames: ['Sam Ade'] });
+    inbox('sam_1', pair('Sam Ade'));
+    inbox('kemi_2', pair('Kemi Ojo'));
+    inbox('tolu_3', pair('Tolu Bankole'));
+    const report = await twin.sources.add(`${files.dir}/fb`);
+    // All three chats, each with one message of the user's: Sam's words are Sam's
+    expect(report.imported[0]).toMatchObject({ conversations: 3, messages: 9, mine: 3 });
+    expect(twin.people.list().people.map(person => person.name)).toEqual(
+      expect.arrayContaining(['Sam Ade', 'Kemi Ojo', 'Tolu Bankole']),
+    );
+  });
+
+  it('asks rather than take the one name two chats share', async () => {
+    inbox('sam_1', pair('Sam Ade'));
+    // A group the user left: they are not listed in it, and Sam is in both chats
+    inbox('plans_2', fbThread(['Sam Ade', 'Kemi Ojo'], [['Kemi Ojo', 'who is in?']]));
+    await expect(twin.sources.add(`${files.dir}/fb`)).rejects.toMatchObject({ code: 'needs_name' });
+    expect(twin.status().messages).toBe(0);
+    expect(twin.settings.get().myNames).toEqual([]);
+  });
+
+  it('never reads a group as one person, nor a namesake’s words as the user’s', async () => {
+    twin.settings.set({ myNames: ['Dayo Bello'] });
+    // Someone who left still wrote in it: two other people, so a group
+    inbox(
+      'kemi_1',
+      fbThread(
+        ['Kemi Ojo', 'Dayo Bello'],
+        [
+          ['Sam Ade', 'i am leaving this group'],
+          ['Kemi Ojo', 'ok'],
+          ['Dayo Bello', 'bye sam'],
+        ],
+      ),
+    );
+    // Two people called Dayo Bello: which wrote what cannot be told
+    inbox('twins_2', fbThread(['Dayo Bello', 'Dayo Bello', 'Tolu Bankole'], [['Dayo Bello', 'which of us is this']]));
+    const report = await twin.sources.add(`${files.dir}/fb`);
+    expect(report.imported[0]).toMatchObject({ conversations: 1, messages: 3, mine: 1 });
+    // No one-to-one chat was made of the group: nobody is waiting, nobody has a chat of their own
+    expect(twin.people.list().people.every(person => !/Tolu/.test(person.name))).toBe(true);
+    expect(twin.status().mine).toBe(1);
+  });
+
+  it('reads Facebook’s and Instagram’s chats each once when one folder holds both exports', async () => {
+    twin.settings.set({ myNames: ['Dayo Bello'] });
+    files.write('both/instagram-dayo/your_instagram_activity/messages/inbox/sam_1/message_1.json', pair('Sam Ade'));
+    files.write('both/facebook-dayo/your_facebook_activity/messages/inbox/kemi_2/message_1.json', pair('Kemi Ojo'));
+    const report = await twin.sources.add(`${files.dir}/both`);
+    expect(report.failed).toEqual([]);
+    expect(report.imported.map(each => [each.source.kind, each.messages]).sort()).toEqual([
+      ['instagram', 3],
+      ['messenger', 3],
+    ]);
+    // Adding the Facebook folder on its own later finds nothing new
+    expect((await twin.sources.add(`${files.dir}/both/facebook-dayo`)).imported[0].messages).toBe(0);
+    expect(twin.status().messages).toBe(6);
+  });
+
+  it('knows the lines Facebook writes from the ones people do', () => {
+    const people = ['Zoë Ade', 'Dayo Bello'];
+    for (const line of [
+      'Zoë Ade left the group.',
+      'You sent an attachment.',
+      'Zoë Ade reacted 😂 to your message',
+      'Dayo Bello missed your call.',
+      'You missed a call from Zoë Ade.',
+      'You are now connected on Messenger.',
+      'Zoë Ade removed Sam Ade from the group.',
+    ]) {
+      expect(automatic(line, people), line).toBe(true);
+    }
+    for (const line of [
+      'sorry i missed your call',
+      'I left the group because of the noise',
+      'you sent it already?',
+      'liked it',
+    ]) {
+      expect(automatic(line, people), line).toBe(false);
+    }
+  });
+
+  it('reads a time written in seconds as that time, not as 1970', async () => {
+    twin.settings.set({ myNames: ['Dayo Bello'] });
+    const zip = files.write(
+      'messages.zip',
+      makeZip({
+        'Tolu Bankole_12.json': JSON.stringify({
+          participants: ['Tolu Bankole', 'Dayo Bello'],
+          threadName: 'Tolu Bankole_12',
+          messages: [
+            { senderName: 'Tolu Bankole', text: 'did you get it?', timestamp: START, type: 'text', media: [] },
+            { senderName: 'Dayo Bello', text: 'yes, thank you', timestamp: START + 60, type: 'text', media: [] },
+          ],
+        }),
+      }),
+    );
+    await twin.sources.add(zip);
+    const [tolu] = twin.people.list().people;
+    expect(tolu.lastAt).toBeGreaterThan(START * 1000 - 1);
   });
 });

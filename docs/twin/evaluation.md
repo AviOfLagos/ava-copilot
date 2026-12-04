@@ -37,7 +37,8 @@ on.
 |---|---|---|
 | `import.messages`, `import.mine` | Was every message read once, with the right side as the user's? | exactly 1 |
 | `import.duplicates` | Does reading the same export again add anything? | 0 |
-| `import.telegram`, `import.messenger` | A small world of its own: a whole-account Telegram export (chats with people, a group, and a channel, a bot and Saved Messages that are not conversations) and both Messenger exports (Facebook's folder with spelled-out bytes, a reaction line and a call line; the secure-storage files with an unsent message). Is every message a person wrote stored once, on the right side, and nothing else? | exactly 1 |
+| `import.telegram`, `import.messenger` | A small world of its own: a whole-account Telegram export (chats with people, a group, a photo, a forwarded line, a channel's post in a person's chat, and a channel, a bot and Saved Messages that are not conversations) and both Messenger exports (Facebook's folder with spelled-out bytes, a reaction line and a call line; the secure-storage files with an unsent message). Is every message a person wrote stored once, on the right side, and nothing else? | exactly 1 |
+| `import.apps_chats` | The same world: is every chat made once (a person's chat and a group that carry the same Telegram number stay two)? | exactly 1 |
 | `import.apps_duplicates`, `import.apps_strangers` | Does reading those exports again add anything, and is a channel, a bot or the user themself kept as a person? | 0, 0 |
 | `people.found` | Did every account in the exports become a handle? | 1 |
 | `people.precision` | Of the accounts joined without asking, how many really are one person? | 1: a wrong join mixes two people |

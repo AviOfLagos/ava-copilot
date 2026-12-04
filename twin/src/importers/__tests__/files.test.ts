@@ -96,6 +96,11 @@ describe('reading exports from disk', () => {
         ['Dayo Bello', 'hi'],
       ]),
     );
+    // Three chats: the one name in all of them is the user (two would not be enough to say)
+    files.write(
+      'ig/your_instagram_activity/messages/inbox/kemi_3/message_1.json',
+      thread('Kemi Ojo', [['Kemi Ojo', 'see you on sunday']]),
+    );
     files.write(
       'ig/connections/followers_and_following/followers_1.json',
       JSON.stringify([
@@ -103,10 +108,10 @@ describe('reading exports from disk', () => {
       ]),
     );
     const report = await twin.sources.add(`${files.dir}/ig`);
-    expect(report.imported[0]).toMatchObject({ messages: 4, mine: 2, conversations: 2 });
+    expect(report.imported[0]).toMatchObject({ messages: 5, mine: 2, conversations: 3 });
     expect(twin.settings.get().myNames).toEqual(['Dayo Bello']);
     expect(twin.people.list().people.map(person => person.name)).toEqual(
-      expect.arrayContaining(['Zoë ✨', 'Sam Ade', '@sam.ade']),
+      expect.arrayContaining(['Zoë ✨', 'Sam Ade', 'Kemi Ojo', '@sam.ade']),
     );
     // A username made from a name is a question, never a silent join
     expect(twin.people.questions().map(question => question.signals)).toEqual([['username_from_name']]);
