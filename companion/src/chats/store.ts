@@ -218,6 +218,18 @@ export class ChatsStore {
    * reads its copied messages and is summarised again when it grows long. Returns how many messages were copied.
    */
   branch(chatId: string, messageId: number, newId: string): number {
+    this.db.exec('BEGIN');
+    try {
+      const copied = this.copyBranch(chatId, messageId, newId);
+      this.db.exec('COMMIT');
+      return copied;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  private copyBranch(chatId: string, messageId: number, newId: string): number {
     const copied = Number(
       this.db
         .prepare(
@@ -235,6 +247,26 @@ export class ChatsStore {
     this.ensure(newId);
     this.rename(newId, `${meta.title ?? defaultTitle(first?.text ?? '')} (branch)`);
     if (meta.model) this.setModel(newId, meta.model);
+    // How far Ava read it to learn about him carries over, so the copied words are not learned from twice
+    const learned = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(learnedKey(chatId)) as
+      { value: string } | undefined;
+    const upto = Math.min(Number(learned?.value ?? 0), messageId);
+    const read = (
+      this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation = ? AND id <= ?').get(chatId, upto) as {
+        n: number;
+      }
+    ).n;
+    if (read > 0) {
+      const mark = this.db
+        .prepare('SELECT id FROM messages WHERE conversation = ? ORDER BY id LIMIT 1 OFFSET ?')
+        .get(newId, read - 1) as { id: number } | undefined;
+      if (mark)
+        this.db
+          .prepare(
+            'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+          )
+          .run(learnedKey(newId), String(mark.id));
+    }
     return copied;
   }
 

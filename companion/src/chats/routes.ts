@@ -175,6 +175,7 @@ export function chatsRoutes(deps: {
       'chats.branch',
       async ({ body }) => {
         const { chatId, messageId } = parse(chatsBranchRequestSchema, body);
+        if (assistant.busyWith(chatId)) fail('unavailable', 'Ava is still answering in this chat. Stop her first.');
         const branchId = `dc_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
         const copied = chats.branch(chatId, messageId, branchId);
         if (!copied) fail('not_found', 'That message is not in this chat any more.');

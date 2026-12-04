@@ -5,6 +5,7 @@ import type { Assistant } from '../assistant/loop';
 import { chatsRoutes } from '../chats/routes';
 import { ChatsStore } from '../chats/store';
 import { DesktopChannel } from '../desktop/channel';
+import { learnedKey } from '../memory/learn';
 
 const CHAT = 'dc_branchsource01';
 
@@ -20,7 +21,9 @@ describe('Branching a chat', () => {
       tools: [{ id: 't', name: 'recall', input: '{}', output: 'ok', ok: true }],
     });
     chats.setModel(CHAT, 'fake-large');
-    const [, answer] = chats.messages(CHAT);
+    const [first, answer] = chats.messages(CHAT);
+    // Ava already learned from his first message
+    store.setSetting(learnedKey(CHAT), String(first.id));
     const assistant = { busyWith: () => false } as unknown as Assistant;
     const routes = chatsRoutes({ chats, assistant, channel: new DesktopChannel() });
     const branch = routes.find(route => route.path === DESKTOP_CHATS_ROUTES.branch)!;
@@ -35,8 +38,17 @@ describe('Branching a chat', () => {
     expect(store.history(copy, 10).at(-1)?.tainted).toBe(true);
     expect(chats.meta(copy)).toMatchObject({ title: 'Plan my week (branch)', model: 'fake-large' });
     expect(chats.messages(CHAT)).toHaveLength(4);
+    expect(store.setting(learnedKey(copy))).toBe(String(chats.messages(copy)[0].id));
     await expect(
       branch.handler({ body: { requestId: 'req-branch2', chatId: 'dc_nosuchchat0001', messageId: 1 } } as never),
     ).rejects.toThrow(/not in this chat/);
+    const busy = chatsRoutes({
+      chats,
+      assistant: { busyWith: () => true } as unknown as Assistant,
+      channel: new DesktopChannel(),
+    }).find(route => route.path === DESKTOP_CHATS_ROUTES.branch)!;
+    await expect(
+      busy.handler({ body: { requestId: 'req-branch3', chatId: CHAT, messageId: answer.id } } as never),
+    ).rejects.toThrow(/still answering/);
   });
 });
