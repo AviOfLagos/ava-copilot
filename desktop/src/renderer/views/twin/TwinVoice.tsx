@@ -19,6 +19,7 @@ import type {
 import { useState } from 'react';
 import { Status, callView, useView } from '../ui';
 import {
+  COPIED_LINE,
   ago,
   basisLine,
   candidateLine,
@@ -219,14 +220,10 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
   const [person, setPerson] = useState('');
   const [incoming, setIncoming] = useState('');
   const [draft, setDraft] = useState<TwinDraftReply | null>(null);
-  const [told, setTold] = useState<string | null>(null);
-  const [own, setOwn] = useState('');
   const { busy, error, act } = useAct(() => undefined);
   const known = people.filter(each => !each.never);
 
   const write = async () => {
-    setTold(null);
-    setOwn('');
     const reply = await act(() =>
       callView(
         DESKTOP_TWIN_ROUTES.draft,
@@ -236,27 +233,6 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
     );
     setDraft(reply);
   };
-  const tell = async (kind: 'used' | 'not_me', final?: string) => {
-    if (!draft || draft.id === null) return;
-    const reply = await act(() =>
-      callView(
-        DESKTOP_TWIN_ROUTES.feedback,
-        { draftId: draft.id, kind, ...(final ? { final } : {}) },
-        twinFeedbackReplySchema,
-      ),
-    );
-    if (!reply) return;
-    setTold(
-      kind === 'used'
-        ? 'Noted. It will lean that way again.'
-        : reply.learned
-          ? 'Learned. Next time it starts from your words.'
-          : 'Noted.',
-    );
-    if (kind === 'not_me') setDraft(null);
-    setOwn('');
-  };
-  const sensitive = draft ? sensitiveLine(draft.sensitive) : null;
 
   return (
     <section className="ks" aria-label="Try it">
@@ -290,8 +266,56 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
         </button>
       </form>
       <Oops>{error}</Oops>
+      {draft ? <DraftCard key={draft.id ?? 'none'} draft={draft} /> : null}
+    </section>
+  );
+}
+
+/**
+ * The drafts for one moment, and what he can do with them: copy one to send himself, say "that's me", or type what
+ * he would say instead. Nothing here sends anything. A copied draft stays open: when the chat is read again, the
+ * twin learns from what he really sent.
+ */
+export function DraftCard({ draft, copy = false }: { draft: TwinDraftReply; copy?: boolean }) {
+  const [told, setTold] = useState<string | null>(null);
+  const [own, setOwn] = useState('');
+  const [gone, setGone] = useState(false);
+  const { busy, error, act } = useAct(() => undefined);
+  const tell = async (kind: 'used' | 'not_me', final?: string) => {
+    if (draft.id === null) return;
+    const reply = await act(() =>
+      callView(
+        DESKTOP_TWIN_ROUTES.feedback,
+        { draftId: draft.id, kind, ...(final ? { final } : {}) },
+        twinFeedbackReplySchema,
+      ),
+    );
+    if (!reply) return;
+    setTold(
+      kind === 'used'
+        ? 'Noted. It will lean that way again.'
+        : reply.learned
+          ? 'Learned. Next time it starts from your words.'
+          : 'Noted.',
+    );
+    if (kind === 'not_me') setGone(true);
+    setOwn('');
+  };
+  const take = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setTold(COPIED_LINE);
+    } catch {
+      setTold('It could not be copied. Select the words and copy them yourself.');
+    }
+  };
+  const sensitive = sensitiveLine(draft.sensitive);
+
+  return (
+    <>
+      <Oops>{error}</Oops>
       {told ? <div className="note note-ok note-wide">{told}</div> : null}
-      {draft ? (
+      {gone ? null : (
         <>
           {sensitive ? <div className="note note-hold note-wide">{sensitive}</div> : null}
           {draft.candidates.length ? (
@@ -303,6 +327,11 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
                     <span className="work-meta muted">{candidateLine(candidate, draft.generator)}</span>
                   </span>
                   <span className="actions">
+                    {copy ? (
+                      <button type="button" disabled={busy} onClick={() => void take(candidate.text)}>
+                        Copy
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="ghost"
@@ -353,8 +382,8 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
             </details>
           ) : null}
         </>
-      ) : null}
-    </section>
+      )}
+    </>
   );
 }
 

@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLOUD_SEES,
   addedLine,
   ago,
+  appName,
   basisLine,
   candidateLine,
+  CLOUD_SEES,
+  freshLine,
   heldMark,
   keptLine,
-  neverLine,
   learnedLine,
+  neverLine,
   noDraftLine,
   personLine,
   questionLine,
@@ -17,6 +19,8 @@ import {
   sensitiveLine,
   sourceLine,
   versionLine,
+  waitingKind,
+  waitingTitle,
   whyLine,
   writerLine,
 } from '../views/twin/twin-text';
@@ -169,5 +173,28 @@ describe('when the Twin page reads its lists again', () => {
     expect(held({ model: { version: 3, builtAt: 0, messages: 21 } })).not.toBe(held());
     expect(held({ model: null })).not.toBe(held());
     expect(held({ sources: [] })).not.toBe(held());
+  });
+});
+
+describe('who is waiting, in words', () => {
+  const now = new Date(2026, 11, 4, 12, 0).getTime();
+  const hour = 3600_000;
+
+  it('counts them, and names the step', () => {
+    expect(waitingTitle(1)).toBe('1 person is waiting on you');
+    expect(waitingTitle(3)).toBe('3 people are waiting on you');
+    expect(waitingKind({ kind: 'reply', to: null })).toBe('Waiting for your reply');
+    expect(waitingKind({ kind: 'follow_up', to: null })).toBe('Follow up');
+    expect(waitingKind({ kind: 'move_app', to: 'instagram' })).toBe('Try Instagram');
+    expect(appName('whatsapp')).toBe('WhatsApp');
+    expect(appName('signal')).toBe('Signal');
+  });
+
+  it('says so when the chat was last read long enough ago that he may have answered', () => {
+    expect(freshLine({ readAt: now - hour }, now)).toBeNull();
+    expect(freshLine({ readAt: now - 3 * 24 * hour }, now)).toBe(
+      'Ava last read this chat 3 days ago: you may have answered since.',
+    );
+    expect(freshLine({ readAt: null }, now)).toMatch(/cannot say/);
   });
 });

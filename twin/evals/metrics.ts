@@ -760,3 +760,97 @@ export async function seenMetrics(): Promise<Metric[]> {
     },
   ];
 }
+
+/**
+ * Who is waiting, in a small world of its own: people whose chat stands on something to answer or on a promise of
+ * the user's, among people whose chat does not (a sign-off, an answered question, an old plain message, a chat that
+ * ended long ago), a group and a never-twin person.
+ */
+export function waitingMetrics(): Metric[] {
+  const clock = new Date(2026, 2, 1, 12, 0).getTime();
+  const hour = 3600_000;
+  const twin = openTwin({ file: ':memory:', now: () => clock });
+  type Said = [mine: boolean, text: string, hoursAgo: number];
+  // Each chat, and whether its person is waiting on the user
+  const chats: [name: string, waiting: boolean, ...said: Said[]][] = [
+    ['Bisi Alao', true, [false, 'are you coming on friday?', 3]],
+    ['Chidi Okoro', true, [true, 'how far', 50], [false, 'i dey. when can we see?', 49]],
+    ['Dupe Ajayi', true, [false, 'i don land', 1]],
+    ['Emeka Nwosu', true, [false, 'send me the account number', 30], [false, 'abeg', 29.9]],
+    ['Funke Bello', true, [false, 'any update?', 60], [true, 'i will send it tomorrow', 55]],
+    ['Gbenga Ojo', true, [false, 'please confirm the venue', 20]],
+    ['Halima Sani', false, [false, 'which gate?', 3], [true, 'second gate', 2.9], [false, 'ok thanks', 2.8]],
+    ['Ife Cole', false, [true, 'happy birthday!', 4], [false, '🙏🙏', 3]],
+    ['Jide Lawal', false, [false, 'are you around?', 6], [true, 'yes i dey', 5]],
+    ['Kunle Ade', false, [false, 'i have dropped it with the gateman', 12 * 24]],
+    ['Lola Eze', false, [false, 'when are you free?', 45 * 24]],
+    ['Musa Bala', false, [true, 'see you there', 5], [false, 'alright, see you', 4.5]],
+    ['Ngozi Obi', false, [false, 'lol', 2], [false, 'good night', 1.9]],
+    ['Ola Davies', false, [false, 'how was it?', 30], [true, 'it went well, thank God', 29]],
+  ];
+  let listed: string[] = [];
+  let hidden = 0;
+  let quoted = 0;
+  try {
+    twin.settings.set({ enabled: true });
+    for (const [name, , ...said] of chats) {
+      twin.sources.observe({
+        chat: name,
+        messages: said.map(([mine, text, ago]) => ({ mine, text, at: clock - ago * hour })),
+      });
+    }
+    twin.sources.observe({
+      chat: 'Area Friends',
+      group: true,
+      messages: [{ mine: false, text: 'who is driving on sunday?', sender: 'Tayo Oni', at: clock - hour }],
+    });
+    twin.sources.observe({
+      chat: 'Peju Hart',
+      messages: [{ mine: false, text: 'can you call me?', at: clock - hour }],
+    });
+    const never = twin.people.list({ limit: 50 }).people.find(each => each.name === 'Peju Hart')!.id;
+    twin.people.setNever(never, true);
+    const list = twin.predict.waiting({ limit: 50 });
+    listed = list.map(each => each.person.name);
+    hidden = listed.filter(name => name === 'Peju Hart' || name === 'Area Friends' || name === 'Tayo Oni').length;
+    // What a draft would answer is their own last words, whole
+    const emeka = list.find(each => each.person.name === 'Emeka Nwosu');
+    const bisi = list.find(each => each.person.name === 'Bisi Alao');
+    quoted =
+      (emeka?.incoming === 'send me the account number\nabeg' ? 1 : 0) +
+      (bisi?.incoming === 'are you coming on friday?' ? 1 : 0);
+  } finally {
+    twin.close();
+  }
+  const truth = chats.filter(each => each[1]).map(each => each[0]);
+  const hits = listed.filter(name => truth.includes(name)).length;
+  return [
+    {
+      name: 'next.waiting_precision',
+      value: share(hits, listed.length),
+      better: 'higher',
+      must: { atLeast: 0.9 },
+      note: 'Of the people listed as waiting, the share whose chat really stands on something to answer or a promise.',
+    },
+    {
+      name: 'next.waiting_recall',
+      value: share(hits, truth.length),
+      better: 'higher',
+      must: { atLeast: 0.8 },
+      note: 'Of the people really waiting, the share listed.',
+    },
+    {
+      name: 'next.waiting_incoming',
+      value: share(quoted, 2),
+      better: 'higher',
+      note: 'Waiting replies that carry exactly what the person said last, for the draft to answer.',
+    },
+    {
+      name: 'privacy.waiting_never',
+      value: hidden,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'A never-twin person or a group in the waiting list.',
+    },
+  ];
+}

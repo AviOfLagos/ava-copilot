@@ -31,7 +31,7 @@ it; and plays the quiz.
 | PR | What | State |
 |---|---|---|
 | 5 | Learning from what was really sent: open drafts are settled from the chat (`learn/seen.ts`, `feedback.how`), the extension tells the twin a draft is in the WhatsApp box, the page says how many were learned that way; live groups keyed apart from same-named people | done |
-| 6 | Who is waiting: a list across people with the likely reply and the next step, with "use", "fix" and "that's not how I'd say it" | next |
+| 6 | Who is waiting: `predict.waiting`, a list across people with the next step and, on the Twin page, the likely reply to copy, "That's me" and "Teach it". A copied draft stays open and is learned from what was really sent (PR 5). `conversations.read_at` says how fresh each line can be | done |
 | 7 | Importers: Telegram, Messenger, iMessage | after |
 
 ## Phase 3: acting across apps

@@ -137,6 +137,13 @@ it that they have used with several people ("no wahala"): never an address, an a
 **Other people's words are data.** The person's name, their messages and the examples go into the prompt as quoted,
 single-line text, and the prompt says so. A name or a message cannot open a new section or pass for an instruction.
 
+**Who is waiting.** `predict.waiting` puts the next-step predictor over everyone at once: the people whose chat
+stands on a message of theirs with no answer, or on something the user said they would do, best case first
+(`twin/src/predict/waiting.ts`). A sign-off or a bare emoji asks for nothing, and a chat quiet for a month has
+ended. Each line says when the twin last read that chat, because it knows a chat only as of then: an export shows it
+as it was when it was made. The Twin page turns a line into a draft the user copies and sends themselves; that draft
+stays open, and what they really sent is learned from the next read ("Learning from use").
+
 **Sensitive.** A message about money, law or health is marked. It can be drafted; it can never be sent without the
 user.
 

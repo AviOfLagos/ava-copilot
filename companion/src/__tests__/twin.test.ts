@@ -14,6 +14,7 @@ import {
   twinQuizNextReplySchema,
   twinRecordReplySchema,
   twinVoiceReplySchema,
+  twinWaitingReplySchema,
 } from '@protocol';
 import type { RouteContext } from '../http/server';
 import { twinRoutes } from '../twin/routes';
@@ -478,6 +479,31 @@ describe('the twin in Ava Brain', () => {
       await call(DESKTOP_TWIN_ROUTES.draft, { person: kemi.id, incoming: 'which hall?' }),
     );
     expect(draft.candidates[0].text).toBe('the main hall upstairs o');
+  });
+
+  it('lists who is waiting on him, and nothing while the twin is off', async () => {
+    const clock = new Date(2026, 1, 1, 12, 0).getTime();
+    const { turnOn, call: raw } = setup({ now: () => clock });
+    expect(twinWaitingReplySchema.parse(await raw(DESKTOP_TWIN_ROUTES.waiting)).waiting).toEqual([]);
+    const call = await turnOn();
+    await call(TWIN_API_ROUTES.observe, {
+      chat: KEMI,
+      messages: [
+        { mine: true, text: 'how far', at: clock - 4 * 3600_000 },
+        { mine: false, text: 'are we meeting on sunday?', at: clock - 3 * 3600_000 },
+      ],
+    });
+    const { waiting } = twinWaitingReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.waiting));
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toMatchObject({
+      person: { name: KEMI },
+      kind: 'reply',
+      platform: 'whatsapp',
+      incoming: 'are we meeting on sunday?',
+      at: clock - 3 * 3600_000,
+      readAt: clock,
+    });
+    expect(waiting[0].why).toMatch(/asked something 3 h ago/);
   });
 
   it('forgets everything on his word, and is off again', async () => {

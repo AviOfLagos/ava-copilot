@@ -603,6 +603,64 @@ describe('what happens next', () => {
     );
     expect(twin.predict.next({ person: idOf('Mr Bakare') })[0]).toMatchObject({ kind: 'follow_up' });
   });
+
+  it('lists who is waiting across everyone, best case first, with what they said', async () => {
+    const hour = 3600_000;
+    const live = (chat: string, ...messages: [mine: boolean, text: string, ago: number][]) =>
+      twin.sources.observe({
+        chat,
+        messages: messages.map(([mine, text, ago]) => ({ mine, text, at: clock - ago * hour })),
+      });
+    // The chats in the exports ended weeks ago: no one is waiting
+    expect(twin.predict.waiting()).toEqual([]);
+    live('Ada Obi', [false, 'i saw your sister today', 5.1], [false, 'are you coming on friday?', 5]);
+    live('Tobi Ade', [false, 'i don send the money', 2]);
+    await twin.sources.add(
+      files.write(
+        'WhatsApp Chat with Mr Bakare.txt',
+        waExport(
+          [
+            ['Mr Bakare', 'When can I have it?'],
+            [ME, 'I will get back to you tomorrow sir.'],
+          ],
+          clock - 3 * 24 * hour,
+          5,
+        ),
+      ),
+    );
+    // Not waiting: a sign-off, a bare emoji, a chat the user answered, a plain message from long ago
+    live('Kemi Ojo', [false, 'which gate?', 3], [true, 'second gate', 2.9], [false, 'ok thanks', 2.8]);
+    live('Sola Ade', [true, 'happy birthday!', 4], [false, '🙏🙏', 3]);
+    live('Bola Ige', [false, 'are you around?', 6], [true, 'yes i dey', 5]);
+    live('Uche Eze', [false, 'i have dropped it with the gateman', 12 * 24]);
+    // Never in it: a group, and someone the user never writes as themselves to
+    twin.sources.observe({
+      chat: 'Choir Friends',
+      group: true,
+      messages: [{ mine: false, text: 'who is driving on sunday?', sender: 'Tobi Ade', at: clock - hour }],
+    });
+    live('Femi Cole', [false, 'can you call me?', 1]);
+    twin.people.setNever(idOf('Femi Cole'), true);
+
+    const list = twin.predict.waiting();
+    expect(list.map(each => [each.person.name, each.action.kind])).toEqual([
+      ['Ada Obi', 'reply'],
+      ['Mr Bakare', 'follow_up'],
+      ['Tobi Ade', 'reply'],
+    ]);
+    expect(list[0]).toMatchObject({
+      incoming: 'i saw your sister today\nare you coming on friday?',
+      at: clock - 5 * hour,
+      readAt: clock,
+    });
+    // A promise has nothing of theirs to answer; its chat is as fresh as the export that showed it
+    expect(list[1]).toMatchObject({ incoming: '' });
+    expect(list[1].readAt).toBeLessThan(clock - 2 * 24 * hour);
+    expect(twin.predict.waiting({ limit: 1 })).toHaveLength(1);
+    // Answered: gone from the list
+    live('Ada Obi', [true, 'yes o, i go show', 0.1]);
+    expect(twin.predict.waiting().map(each => each.person.name)).toEqual(['Mr Bakare', 'Tobi Ade']);
+  });
 });
 
 describe('forgetting', () => {

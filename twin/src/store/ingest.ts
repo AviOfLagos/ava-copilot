@@ -36,6 +36,8 @@ export class Ingest {
     private readonly db: Db,
     private readonly sourceId: number,
     private readonly settings: Settings,
+    // How fresh what is being written is: now for a live read; for an export, no later than its newest message
+    private readonly asOf: number = db.now(),
   ) {
     this.records = new Records(db);
   }
@@ -200,18 +202,21 @@ export class Ingest {
     let id: number;
     if (row) {
       id = row.id;
+      this.db.run('UPDATE conversations SET read_at = MAX(COALESCE(read_at, 0), ?) WHERE id = ?', this.asOf, id);
       if (row.handle_id === null && handleId !== null) {
         this.db.run('UPDATE conversations SET handle_id = ? WHERE id = ?', handleId, id);
       } else handleId = row.handle_id;
     } else {
       id = this.db.run(
-        'INSERT INTO conversations (source_id, platform, key, title, is_group, handle_id) VALUES (?, ?, ?, ?, ?, ?)',
+        `INSERT INTO conversations (source_id, platform, key, title, is_group, handle_id, read_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
         this.sourceId,
         platform,
         key,
         seen.title.slice(0, 200),
         seen.group ? 1 : 0,
         handleId,
+        this.asOf,
       ).id;
       this.counts.conversations += 1;
     }
