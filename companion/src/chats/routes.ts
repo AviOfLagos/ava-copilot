@@ -20,6 +20,7 @@ import type { Route } from '../http/server';
 import type { Assistant } from '../assistant/loop';
 import { plainTurnError, turnErrorFix } from '../assistant/loop';
 import type { DesktopChannel } from '../desktop/channel';
+import type { AvaStore } from '../assistant/store';
 import { defaultTitle } from './store';
 import type { ChatsStore } from './store';
 
@@ -38,8 +39,25 @@ export function chatsRoutes(deps: {
   chats: ChatsStore;
   assistant: Pick<Assistant, 'ready' | 'approve' | 'answer' | 'stop' | 'busyWith' | 'compact' | 'live' | 'pendingAsks'>;
   channel: DesktopChannel;
+  // Where a chat the browser answers is kept, so it is in the list like the others
+  store?: Pick<AvaStore, 'add'>;
+  now?: () => number;
 }): Route[] {
-  const { chats, assistant, channel } = deps;
+  const { chats, assistant, channel, store } = deps;
+  const now = deps.now ?? Date.now;
+  // Chats with a message gone to the browser, and how many answers are still to come
+  const withBrowser = new Map<string, number>();
+  channel.onReply((reply, fromBrowser) => {
+    // Only the browser's own answers: a model turn, an approval or a compact keeps (or says) its own
+    if (!fromBrowser) return;
+    const waiting = withBrowser.get(reply.chatId) ?? 0;
+    if (!waiting || !store || (reply.kind !== 'answer' && reply.kind !== 'error')) return;
+    if (waiting > 1) withBrowser.set(reply.chatId, waiting - 1);
+    else withBrowser.delete(reply.chatId);
+    // The browser read pages to answer: its words are outside content for any later turn that reads them
+    if (reply.kind === 'answer')
+      store.add(reply.chatId, { role: 'assistant', text: reply.text, at: reply.at, tainted: true });
+  });
   const route = (path: string, name: string, handler: Route['handler'], extra: Partial<Route> = {}): Route => ({
     method: 'POST',
     path,
@@ -92,8 +110,14 @@ export function chatsRoutes(deps: {
             fail('unavailable', 'Attachments need Ava’s own model on this Mac. Choose one in Settings › Model.');
           }
           channel.send(request.chatId, request.text);
+          if (store) {
+            store.add(request.chatId, { role: 'user', text: request.text, at: now(), tainted: false });
+            withBrowser.set(request.chatId, (withBrowser.get(request.chatId) ?? 0) + 1);
+          }
           return json({ ok: true, browserOpen: channel.browserOpen() });
         }
+        // Ava's own model answers now: an answer the browser still owes is not waited for
+        withBrowser.delete(request.chatId);
         channel.reply(request.chatId, 'working', '');
         const text = request.text || 'Have a look at what I attached.';
         assistant
@@ -125,6 +149,8 @@ export function chatsRoutes(deps: {
       'chats.stop',
       async ({ body }) => {
         const { chatId } = parse(chatIdRequestSchema, body);
+        // A message gone to the browser is no longer waited for: a late answer is not kept
+        withBrowser.delete(chatId);
         return json({ ok: true, stopped: assistant.stop(chatId) });
       },
       { dedupe: false },
@@ -135,6 +161,7 @@ export function chatsRoutes(deps: {
       async ({ body }) => {
         const { chatId, messageId } = parse(chatsRewindRequestSchema, body);
         idle(chatId);
+        withBrowser.delete(chatId);
         // The message's attachments go back to the window, so editing it sends them again
         const mine = chats.messages(chatId).some(message => message.id === messageId);
         const attachments = mine ? chats.attachments(messageId) : [];
@@ -168,6 +195,7 @@ export function chatsRoutes(deps: {
       async ({ body }) => {
         const { chatId } = parse(chatsRemoveRequestSchema, body);
         idle(chatId);
+        withBrowser.delete(chatId);
         chats.delete(chatId);
         return json({ ok: true });
       },
