@@ -31,6 +31,8 @@ export interface JobRunnerDeps {
   needsFix: (error: unknown) => boolean;
   // Said where the job came from (WhatsApp tells him there); the app shows its own notifications
   tell?: (job: Job, event: JobEvent, text: string) => void;
+  // Ticks the board task a one-off job was given from, the way his own checkbox does
+  closeTask?: (taskId: string, at: number) => void;
   log: Logger;
   now?: () => number;
   timeZone?: string;
@@ -106,6 +108,7 @@ export class JobRunner {
     schedule: JobSchedule | null;
     origin: JobOrigin;
     proposed: boolean;
+    taskId?: string | null;
   }): Job {
     if (this.deps.store.count() >= JOBS_MAX) fail('invalid', 'Ava has too many tasks; delete some done ones first.');
     const now = this.now();
@@ -118,6 +121,7 @@ export class JobRunner {
       status: input.proposed ? 'proposed' : 'queued',
       schedule: input.schedule,
       nextAt: input.proposed ? null : nextAt,
+      taskId: input.taskId ?? null,
       note: input.proposed ? 'Proposed from something Ava read: it starts only when you press Start.' : null,
       at: now,
     });
@@ -231,6 +235,7 @@ export class JobRunner {
         this.now(),
       );
       if (done) this.deps.tell?.(done, 'done', `Ava finished "${job.title}": ${answer}`);
+      if (done?.status === 'done' && done.taskId) this.closeTask(done);
     } catch (error) {
       if (entry.byHim) {
         store.endRun(runId, { status: 'stopped', error: 'You stopped it.', at: this.now() });
@@ -249,6 +254,15 @@ export class JobRunner {
       this.failed(job, runId, this.deps.plainError(error), !this.deps.needsFix(error));
     } finally {
       this.running.delete(job.id);
+    }
+  }
+
+  private closeTask(job: Job): void {
+    try {
+      this.deps.closeTask?.(job.taskId!, this.now());
+    } catch (error) {
+      // A task he deleted or already ticked: the job's result still stands
+      this.deps.log.warn(`job ${job.id}: its board task was not ticked (${(error as Error).message})`);
     }
   }
 

@@ -32,7 +32,7 @@ export function TasksView({ active }: ViewProps) {
   const [tab, setTab] = useState<TaskTab>('open');
   const [error, setError] = useState<string | null>(null);
   // A task from his board he handed to Ava
-  const [draft, setDraft] = useState<{ title: string; notes: string } | null>(null);
+  const [draft, setDraft] = useState<{ title: string; notes: string; taskId: string } | null>(null);
 
   useEffect(() => {
     if (loaded.state === 'ok') keepTasksCount(loaded.data.tasks);
@@ -84,7 +84,7 @@ export function TasksView({ active }: ViewProps) {
                       key={task.id}
                       task={task}
                       onSet={status => void set(task, status)}
-                      onGive={() => setDraft({ title: task.title, notes: task.notes })}
+                      onGive={() => setDraft({ title: task.title, notes: task.notes, taskId: task.id })}
                     />
                   ))}
                 </ul>

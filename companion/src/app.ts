@@ -339,6 +339,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     store: jobStore,
     assistant,
     browserNeeded: conversation => browserHands.needed(conversation),
+    closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
     plainError: plainTurnError,
     needsFix: error => turnErrorFix(error) === 'model',
     // A job he gave on WhatsApp is answered there; the app shows its own notifications

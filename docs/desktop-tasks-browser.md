@@ -79,5 +79,9 @@ his Brave; a job run from the Tasks page; and his click-by-click. Anything not t
 - Part 2: `companion/src/jobs` (store, schedule, runner, routes), `give_ava_task` and `list_ava_tasks` in Ava's loop,
   and "Ava is doing" on the app's Tasks page (`desktop/src/renderer/views/tasks/AvaJobs.tsx`) with Mac notifications
   from `views/tasks/register.ts`.
-- Later: a job from his board marks that task done when it finishes (today the result shows and he ticks it), and the
-  browser-control rebuild (#267) under the same live card.
+- Part 2 fixes from its review: a repeating job's end is told by its newest run (`job.lastRun`), a run that ends
+  between two reads is still told, clock-change times, no Run now while a schedule is paused.
+- A job given from his task list ("Ava, do this") keeps that task's id (`job.taskId`). When a one-off job finishes
+  Done, Ava Brain ticks the task through the same edit his checkbox makes (`DataStore.requestEdit`), so a board task
+  changes in the extension on its next tick. A repeating job, a failed run or a stopped one never ticks it.
+- Later: the browser-control rebuild (#267) under the same live card.
