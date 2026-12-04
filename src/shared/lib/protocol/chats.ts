@@ -19,6 +19,7 @@ export const DESKTOP_CHATS_ROUTES = {
   remove: '/desktop/v1/chats/delete',
   compact: '/desktop/v1/chats/compact',
   model: '/desktop/v1/chats/model',
+  branch: '/desktop/v1/chats/branch',
 } as const;
 
 const chatId = z.string().regex(/^dc_[a-z0-9]{8,40}$/);
@@ -69,6 +70,9 @@ export const chatsSendRequestSchema = z
 export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
 export const chatIdRequestSchema = z.object({ chatId });
 export const chatsLiveRequestSchema = z.object({ chatId, version: z.number().int().nonnegative().default(0) });
+// A new chat with this one's messages up to this one (Claude Code's fork)
+export const chatsBranchRequestSchema = z.object({ requestId, chatId, messageId: z.number().int().positive() });
+export const chatsBranchReplySchema = z.object({ ok: z.literal(true), chatId: z.string(), copied: z.number() });
 export const chatsRewindRequestSchema = z.object({ requestId, chatId, messageId: z.number().int().positive() });
 export const chatsRenameRequestSchema = z.object({ requestId, chatId, title: z.string().max(200) });
 export const chatsPinRequestSchema = z.object({ requestId, chatId, pinned: z.boolean() });
