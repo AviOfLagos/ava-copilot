@@ -534,6 +534,8 @@ app.whenReady().then(() => {
   registerIpc();
   startHost();
   createWindow();
+  // The Mac voice's first render after start-up is slow (the speech engine loads): done now, not on her first answer
+  setTimeout(() => void macSpeech.warm(), 3000);
   app.on('activate', () => {
     if (!window) createWindow();
   });
