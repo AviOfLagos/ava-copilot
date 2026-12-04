@@ -49,7 +49,7 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 
 | Gap | Closed by |
 |---|---|
-| A chat the browser answers was not kept in the list | PR 3 (#TBD): his message and the browser's answer are kept in `ava.db` |
+| A chat the browser answers was not kept in the list | PR 3 (#301): his message and the browser's answer are kept in `ava.db` |
 
 ## Rules kept
 
