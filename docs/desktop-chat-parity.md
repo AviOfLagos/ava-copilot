@@ -50,6 +50,7 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 | Gap | Closed by |
 |---|---|
 | A chat the browser answers was not kept in the list | PR 3 (#301): his message and the browser's answer are kept in `ava.db` |
+| Branching a chat (Claude Code's fork) | PR 4: **Branch** on an answer opens a new chat with everything up to it (words, tool steps, attachments, taint, its model); the first chat stays as it was |
 
 ## Rules kept
 
@@ -67,4 +68,3 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 
 - Claude Code's file-edit diffs and shell tools: Ava has no file-writing or shell tool, so "accept edits" means her own
   notes, tasks and memory.
-- Branching a chat into two (Claude Code's fork): edit-and-resend replaces the turns after the edited message instead.
