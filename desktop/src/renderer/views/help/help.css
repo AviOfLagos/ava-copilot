@@ -49,3 +49,9 @@
   border-radius: 6px;
   background: var(--color-secondary);
 }
+
+.help-feedback {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}

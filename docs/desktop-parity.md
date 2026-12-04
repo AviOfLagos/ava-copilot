@@ -10,7 +10,7 @@ memory) · `parity` (everything else, and QA).
 **Marks:** ✅ in the app and checked · 🟡 in the app, part missing · ❌ not in the app · 🌐 browser-only by design
 (`docs/desktop-port.md` §1), the app shows status or points to the browser.
 
-Last checked: 2026-12-03 against `feat/restyle` 55b84d19.
+Last checked: 2026-12-04 against `feat/restyle` 7c94ca4e.
 
 ## 1. Extension changes since the desktop port began (2026-11-25)
 
@@ -49,7 +49,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Skills | Skills | ✅ | Reviewing an installed skill 🌐 |
 | Ava Keys | Keys | ✅ | — |
 | Notifications (Chrome notices for approvals, meetings, briefs) | Mac notifications: Inbox approvals and high-priority items, Ava's tasks | ✅ | High priority only while Chrome is closed (Chrome shows it otherwise); meeting and brief notices stay in Chrome 🌐 |
-| Onboarding (name, model) | Get Ava ready + Settings › Ava's model | 🟡 | `parity`: first run walks name → model → ready |
+| Onboarding (name, model) | Get Ava ready (first run opens on it: Ava Brain, microphone, calendar, model, Chrome, folders) + Settings › General › Names | ✅ | Ava's name is the mirrored General record, so it is set in the app once Chrome is paired (until then she is "Ava"); the wake word 🌐 |
 
 ### Settings pages
 
@@ -77,7 +77,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Privacy › Installed skills review | Skills | 🟡 | 🌐 by design |
 | Help › How do I…, Install | Help | ✅ | — |
 | Help › Updates | Settings › Updates | ✅ | — |
-| Help › Feedback | — | ❌ | `parity` |
+| Help › Feedback | Help › Report a problem | ✅ | Opens GitHub's forms in his browser with the app's version filled in; nothing sent from the app |
 
 ### App-only (no extension equivalent needed)
 
@@ -90,13 +90,17 @@ icons (`icons`).
 2. ~~Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).~~ Done; an older Ava Brain gets the other settings and these wait until Ava is updated.
 3. ~~Mac notifications when Ava waits for his click.~~ Done.
 4. ~~Today on the app's home.~~ Done.
-5. Help › Feedback; first-run walk-through.
+5. ~~Help › Feedback; first-run walk-through.~~ Done (see Onboarding above for what the first run covers).
 
 ## 4. QA log
 
 Daily end-to-end on the installed Ava.app: every page opens, chat answers, Back works, no console errors, pairing
 with the extension, WhatsApp answering. Newest first.
 
+- 2026-12-04: installed Ava.app from 7c94ca4e (#299 Mac notifications, #306 Today), signature verifies. Its pages
+  against a scratch Ava Brain run from the app: all 20 rail pages open, no console errors, none says it failed.
+  Not checked: a real Mac notification banner (needs the running app; Avi's is the Dec 2 build until he reopens it),
+  chat answering, pairing with the real extension, WhatsApp answering.
 - 2026-12-03: installed Ava.app from 55b84d19 (#289), signature verifies. Its pages against a scratch Ava Brain run
   from the app, paired as a stand-in extension: all 18 rail pages open, no console errors, none says it failed.
   Settings › Meetings, Rounds and WhatsApp notices show the synced values (brief 08:30, quiet from 22:00); turning
