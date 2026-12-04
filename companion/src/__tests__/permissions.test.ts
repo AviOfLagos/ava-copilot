@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Approvals } from '../assistant/approvals';
 import { AvaStore } from '../assistant/store';
-import { gateTools, logSummary } from '../permissions/gate';
+import { gateTools, logSummary, refusesAnyway } from '../permissions/gate';
 import { PermissionsStore } from '../permissions/store';
 
 const MODEL = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' };
@@ -123,6 +123,36 @@ describe('Permissions', () => {
     await run('remember', { note: 'likes coffee' });
     expect(ran).toEqual(['remember', 'remember']);
     expect(permissions.recent().map(entry => entry.outcome)).toEqual(['ran', 'allowed-always', 'denied']);
+  });
+
+  it('does not ask about a step the tool will refuse anyway, so no card waits on a no', async () => {
+    const { permissions, approvals, tools } = setup();
+    permissions.setPolicy('remember', 'ask');
+    expect(refusesAnyway('forget', 'change', { tainted: true })).toBe(true);
+    expect(refusesAnyway('forget', 'change', {})).toBe(false);
+    expect(refusesAnyway('use_browser', 'act', { readWeb: true })).toBe(true);
+    expect(refusesAnyway('remember', 'change', { tainted: true, readWeb: true })).toBe(false);
+    const turn = { conversation: CHAT, signal: new AbortController().signal, deadline: Date.now() + 5 * 60_000 };
+    const refusing: ToolSet = {
+      forget: tool({
+        description: 'forget',
+        inputSchema: z.object({ note: z.string().optional() }),
+        execute: async () => ({ ok: false, error: 'Not after reading outside content.' }),
+      }),
+      remember: tools.remember,
+    };
+    permissions.setPolicy('forget', 'ask');
+    const gated = gateTools(refusing, { permissions, approvals, turn: { ...turn, tainted: true } });
+    const done = (await gated.forget.execute!(
+      { note: 'tea' } as never,
+      {
+        toolCallId: 'c1',
+        messages: [],
+      } as never,
+    )) as Record<string, unknown>;
+    expect(done.ok).toBe(false);
+    expect(approvals.pending(CHAT)).toHaveLength(0);
+    expect(permissions.recent()[0]).toMatchObject({ tool: 'forget', outcome: 'not-done' });
   });
 
   it('lets a change go ahead in Auto-accept mode, and a run that cannot ask does nothing', async () => {

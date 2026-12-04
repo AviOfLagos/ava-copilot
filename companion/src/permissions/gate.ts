@@ -16,6 +16,19 @@ export interface GateTurn {
   conversation: string;
   signal: AbortSignal;
   deadline: number;
+  // The turn's outside-content flags (TurnState): a tool that refuses on them is not asked about first
+  tainted?: boolean;
+  readWeb?: boolean;
+}
+
+/**
+ * Whether the tool will refuse on its own, whatever he answers (the outside-content rules in assistant/tools.ts):
+ * then he is not asked to allow something that will not happen.
+ */
+export function refusesAnyway(tool: string, kind: string, turn: Pick<GateTurn, 'tainted' | 'readWeb'>): boolean {
+  if (tool === 'forget') return Boolean(turn.tainted);
+  if (tool === 'use_connector' || tool === 'use_browser' || kind === 'act') return Boolean(turn.readWeb);
+  return false;
 }
 
 // Long digit runs (phone numbers, codes) never reach the log
@@ -76,7 +89,9 @@ export function gateTools(
           };
         }
         // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead
-        const asks = policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change');
+        const refused = refusesAnyway(name, info.kind, turn);
+        const asks =
+          policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change') && !refused;
         let outcome: Outcome = 'ran';
         if (asks) {
           if (!deps.approvals || deps.unattended) {
@@ -131,7 +146,7 @@ export function gateTools(
         if (info.kind === 'send' || name === 'use_connector') {
           const done = result as { sent?: boolean; ok?: boolean } | undefined;
           log(done?.sent === true || done?.ok === true ? 'ran' : 'not-done');
-        } else log(outcome);
+        } else log(refused ? 'not-done' : outcome);
         return result;
       },
     } as typeof original;
