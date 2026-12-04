@@ -69,3 +69,18 @@ the browser can answer from them too, and keeps them when Brain is gone.
 ## Not in scope here
 
 Brain-side embeddings, sharing memory between people, the extension's own Memory settings page (unchanged).
+
+## Status (4 December 2026)
+
+All three pieces are merged (#286, #288, #293, #302) and checked in the installed app against a scratch Ava Brain:
+
+- Memory page: add, keep or "Not right", the "Learn from my chats" switch.
+- Knowledge › Files and links: Documents › Ava read on its own, a folder added from the page, found by search with its
+  path, removed again.
+- Live sync with a paired test extension (Chrome for Testing): a file added in the app reached the extension's
+  knowledge base; after his import Ava Brain held only its own copy (nothing echoed); removing the folder in the app
+  removed it from the extension.
+- Learning: with a stand-in model, a quiet app chat gave two proposed facts about 14 minutes later, waiting for his OK.
+
+Still open: a total size budget or a full-text index for Brain's knowledge search (it loads every item per query), the
+list counts past 10,000 items, and learning only from the 200 chats the list returns.
