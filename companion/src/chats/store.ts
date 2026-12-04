@@ -210,6 +210,32 @@ export class ChatsStore {
   }
 
   /**
+   * A new chat with this chat's messages up to and including `messageId` (Claude Code's fork): the same words, tool
+   * steps, attachments and taint, its model, and the title marked as a branch. The summary is not carried: the branch
+   * reads its copied messages and is summarised again when it grows long. Returns how many messages were copied.
+   */
+  branch(chatId: string, messageId: number, newId: string): number {
+    const copied = Number(
+      this.db
+        .prepare(
+          `INSERT INTO messages (conversation, role, text, at, tainted, tools, attachments)
+           SELECT ?, role, text, at, tainted, tools, attachments FROM messages
+           WHERE conversation = ? AND id <= ? ORDER BY id`,
+        )
+        .run(newId, chatId, messageId).changes,
+    );
+    if (!copied) return 0;
+    const meta = this.meta(chatId);
+    const first = this.db
+      .prepare("SELECT text FROM messages WHERE conversation = ? AND role = 'user' ORDER BY id LIMIT 1")
+      .get(chatId) as { text: string } | undefined;
+    this.ensure(newId);
+    this.rename(newId, `${meta.title ?? defaultTitle(first?.text ?? '')} (branch)`);
+    if (meta.model) this.setModel(newId, meta.model);
+    return copied;
+  }
+
+  /**
    * The message and every one after it, gone (edit and resend, or ask again). A summary that covered any of them
    * goes too, so nothing removed lives on in it.
    */
