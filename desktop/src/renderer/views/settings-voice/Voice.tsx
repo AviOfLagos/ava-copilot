@@ -1,13 +1,17 @@
 import { useState } from 'react';
-import { Row, Section } from '../ui';
+import { callView, Row, Section } from '../ui';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
-import { voicesFor } from '../../voice/speaker';
+import { voiceFor, voicesFor } from '../../voice/speaker';
 import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
 import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
 import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices';
 import type { AudioDevice, DeviceKind } from '../../voice/devices';
 import { WebAudioOut } from '../../voice/player';
+import { checkVoice } from '../../voice/check';
+import type { CheckLine } from '../../voice/check';
+import { openMic } from '../../voice/devices';
+import { DESKTOP_VOICE_ROUTES, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -18,7 +22,7 @@ type ReadAloud = (typeof READ_ALOUD)[number]['value'];
 
 /**
  * Settings › Voice, the parts that are settings: Voice and language, then Voice output. The engines, their models,
- * devices, the wake word and the health check are about the browser's computer and stay in the extension.
+ * the wake word, the voice presets and the vocabulary are about the browser's computer and stay in the extension.
  */
 export function VoiceSettings() {
   const general = useSettingsRecord('general-settings');
@@ -54,6 +58,13 @@ export function VoiceSettings() {
           </Section>
         )}
       </RecordStatus>
+      <HandsFreeSection
+        lang={
+          identity.loaded.state === 'ok' && identity.loaded.data
+            ? text(identity.loaded.data, 'language', DEFAULT_VOICE_LANGUAGE)
+            : DEFAULT_VOICE_LANGUAGE
+        }
+      />
       <ListeningSection />
       <RecordStatus loaded={tts.loaded} note={tts.note}>
         {value => {
@@ -83,6 +94,106 @@ export function VoiceSettings() {
       </RecordStatus>
     </div>
   );
+}
+
+const PATIENCE = [
+  { value: 'quick', label: 'Quick' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'patient', label: 'Let me think' },
+] as const;
+type Patience = (typeof PATIENCE)[number]['value'];
+
+/**
+ * Talking with Ava hands-free (docs/desktop-voice.md, V3): how long a pause ends his turn (the same setting as the
+ * extension's live voice), and "Check voice", which tests the whole loop on this Mac without his voice.
+ */
+function HandsFreeSection({ lang }: { lang: string }) {
+  const meeting = useSettingsRecord('meeting-settings');
+  // The check speaks as the chat does: his Mac voice (or the language's), his rate
+  const voices = useMacVoices();
+  const tts = useSettingsRecord('tts-settings');
+  const rate = tts.loaded.state === 'ok' && tts.loaded.data ? num(tts.loaded.data, 'rate', 1) : 1;
+  const [lines, setLines] = useState<CheckLine[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    setLines(null);
+    try {
+      setLines(await checkVoice(voiceCheckDeps(lang, voiceFor(voices, chosenMacVoice(), lang), rate)));
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <Section title="Hands-free" hint="Talking with Ava: she answers aloud and listens again.">
+      <RecordStatus loaded={meeting.loaded} note={meeting.note}>
+        {value => (
+          <Row
+            label="How long Ava waits for you to finish"
+            hint="How long a pause may be before Ava takes it as the end of what you said. “Let me think” suits slow, thoughtful speech. The extension’s live voice uses the same setting.">
+            <Choice<Patience>
+              label="How long Ava waits for you to finish"
+              value={text(value, 'turnPatience', 'normal') as Patience}
+              options={PATIENCE}
+              onChange={turnPatience => void meeting.save({ turnPatience })}
+            />
+          </Row>
+        )}
+      </RecordStatus>
+      <Row
+        label="Check voice"
+        hint="Tests the microphone, Ava’s voice and writing down on this Mac. You don’t need to talk, and nothing is played aloud.">
+        <button type="button" className="ghost" disabled={checking} onClick={() => void check()}>
+          {checking ? 'Checking…' : 'Check voice'}
+        </button>
+      </Row>
+      {lines ? (
+        <ul className="voice-check" aria-label="Voice check">
+          {lines.map(line => (
+            <li key={line.id} className={line.ok ? 'note' : 'note note-error'}>
+              {line.ok ? '✓ ' : '! '}
+              {line.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Section>
+  );
+}
+
+/** The real microphone, Mac voice and speech model for "Check voice". */
+function voiceCheckDeps(lang: string, voice: SpeechSynthesisVoice | null, rate: number) {
+  return {
+    microphone: async () => {
+      const stream = await openMic();
+      const track = stream.getAudioTracks()[0];
+      const result = { label: track?.label ?? '', echoCancellation: track?.getSettings().echoCancellation === true };
+      stream.getTracks().forEach(item => item.stop());
+      return result;
+    },
+    speak: async (words: string) => {
+      const reply = await window.ava.speak(words, voice?.name ?? null, lang, rate);
+      if (!reply.ok) throw new Error(reply.message);
+      // Decoded at the speech model's rate: the context resamples it
+      const context = new AudioContext({ sampleRate: 16_000 });
+      try {
+        const buffer = await context.decodeAudioData(reply.audio.slice().buffer);
+        return { samples16k: new Float32Array(buffer.getChannelData(0)), seconds: buffer.duration };
+      } finally {
+        void context.close();
+      }
+    },
+    listenInstalled: async () => {
+      const reply = await callView(DESKTOP_VOICE_ROUTES.models, {}, desktopVoiceModelsReplySchema);
+      return reply.models.some(model => model.id === listenModelFor(lang) && model.installed);
+    },
+    transcribe: async (samples: Float32Array) => {
+      const reply = await window.ava.transcribe(listenModelFor(lang), lang, samples);
+      if (!reply.ok) throw new Error(reply.message);
+      return reply.text;
+    },
+    now: () => performance.now(),
+  };
 }
 
 /**
