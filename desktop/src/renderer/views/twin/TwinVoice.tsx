@@ -19,10 +19,10 @@ import type {
 import { useState } from 'react';
 import { Status, callView, useView } from '../ui';
 import {
-  COPIED_LINE,
   ago,
   basisLine,
   candidateLine,
+  copiedLine,
   groupName,
   noDraftLine,
   quizLine,
@@ -273,10 +273,21 @@ export function TrySection({ people }: { people: readonly TwinPersonView[] }) {
 
 /**
  * The drafts for one moment, and what he can do with them: copy one to send himself, say "that's me", or type what
- * he would say instead. Nothing here sends anything. A copied draft stays open: when the chat is read again, the
- * twin learns from what he really sent.
+ * he would say instead. Nothing here sends anything. A copied draft that answers a message of theirs (`answers`)
+ * stays open: when the chat is read again, the twin learns from what he really sent. `who` names the person in the
+ * Copy buttons, where a page shows several cards.
  */
-export function DraftCard({ draft, copy = false }: { draft: TwinDraftReply; copy?: boolean }) {
+export function DraftCard({
+  draft,
+  copy = false,
+  answers = false,
+  who,
+}: {
+  draft: TwinDraftReply;
+  copy?: boolean;
+  answers?: boolean;
+  who?: string;
+}) {
   const [told, setTold] = useState<string | null>(null);
   const [own, setOwn] = useState('');
   const [gone, setGone] = useState(false);
@@ -304,7 +315,7 @@ export function DraftCard({ draft, copy = false }: { draft: TwinDraftReply; copy
   const take = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setTold(COPIED_LINE);
+      setTold(copiedLine(answers));
     } catch {
       setTold('It could not be copied. Select the words and copy them yourself.');
     }
@@ -314,7 +325,11 @@ export function DraftCard({ draft, copy = false }: { draft: TwinDraftReply; copy
   return (
     <>
       <Oops>{error}</Oops>
-      {told ? <div className="note note-ok note-wide">{told}</div> : null}
+      {told ? (
+        <div className="note note-ok note-wide" role="status">
+          {told}
+        </div>
+      ) : null}
       {gone ? null : (
         <>
           {sensitive ? <div className="note note-hold note-wide">{sensitive}</div> : null}
@@ -328,7 +343,11 @@ export function DraftCard({ draft, copy = false }: { draft: TwinDraftReply; copy
                   </span>
                   <span className="actions">
                     {copy ? (
-                      <button type="button" disabled={busy} onClick={() => void take(candidate.text)}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={who ? `Copy this draft for ${who}` : undefined}
+                        onClick={() => void take(candidate.text)}>
                         Copy
                       </button>
                     ) : null}

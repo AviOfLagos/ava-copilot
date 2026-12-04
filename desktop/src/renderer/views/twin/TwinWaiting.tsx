@@ -49,7 +49,8 @@ function WaitingRow({ item, now }: { item: TwinWaitingView; now: number }) {
         twinDraftReplySchema,
       ),
     );
-    setDraft(reply);
+    // A draft that could not be written leaves the one already shown
+    if (reply) setDraft(reply);
   };
   return (
     <li className="work-item twin-waiting">
@@ -64,13 +65,20 @@ function WaitingRow({ item, now }: { item: TwinWaitingView; now: number }) {
           {fresh ? <span className="work-meta muted">{fresh}</span> : null}
         </span>
         <span className="actions">
-          <button type="button" className={draft ? 'ghost' : 'primary'} disabled={busy} onClick={() => void write()}>
+          <button
+            type="button"
+            className={draft ? 'ghost' : 'primary'}
+            disabled={busy}
+            aria-label={`${draft ? 'Write again' : 'What would I say'} to ${item.person.name}`}
+            onClick={() => void write()}>
             {busy ? 'Writing…' : draft ? 'Write again' : 'What would I say?'}
           </button>
         </span>
       </span>
       <Oops>{error}</Oops>
-      {draft ? <DraftCard key={draft.id ?? 'none'} draft={draft} copy /> : null}
+      {draft ? (
+        <DraftCard key={draft.id ?? 'none'} draft={draft} copy answers={item.kind === 'reply'} who={item.person.name} />
+      ) : null}
     </li>
   );
 }

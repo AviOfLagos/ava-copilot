@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLOUD_SEES,
   addedLine,
   ago,
   appName,
   basisLine,
   candidateLine,
-  CLOUD_SEES,
+  copiedLine,
   freshLine,
   heldMark,
   keptLine,
-  learnedLine,
   neverLine,
+  learnedLine,
   noDraftLine,
   personLine,
   questionLine,
@@ -188,6 +189,11 @@ describe('who is waiting, in words', () => {
     expect(waitingKind({ kind: 'move_app', to: 'instagram' })).toBe('Try Instagram');
     expect(appName('whatsapp')).toBe('WhatsApp');
     expect(appName('signal')).toBe('Signal');
+  });
+
+  it('promises to learn from what he sends only for a draft that answers someone', () => {
+    expect(copiedLine(true)).toMatch(/Nothing was sent.*learns from what you really sent/);
+    expect(copiedLine(false)).toBe('Copied. Nothing was sent.');
   });
 
   it('says so when the chat was last read long enough ago that he may have answered', () => {

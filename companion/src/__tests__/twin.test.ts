@@ -504,6 +504,9 @@ describe('the twin in Ava Brain', () => {
       readAt: clock,
     });
     expect(waiting[0].why).toMatch(/asked something 3 h ago/);
+    // Off: the same chat, still unanswered, is not listed
+    await call(DESKTOP_TWIN_ROUTES.settings, { enabled: false });
+    expect(twinWaitingReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.waiting)).waiting).toEqual([]);
   });
 
   it('forgets everything on his word, and is off again', async () => {

@@ -217,8 +217,14 @@ export function heldMark(overview: Pick<TwinOverview, 'counts' | 'model' | 'sour
 }
 
 // After "Copy" on a draft: nothing went anywhere, and nothing was learned yet
-export const COPIED_LINE =
-  'Copied. Nothing was sent. When Ava next reads that chat, the twin learns from what you really sent.';
+/**
+ * What he is told after copying a draft. Only a draft that answers a message of theirs is learned from what he then
+ * sends (the twin finds his reply next to their message); a nudge he starts himself has nothing to be found next to.
+ */
+export const copiedLine = (answers: boolean) =>
+  answers
+    ? 'Copied. Nothing was sent. When Ava next reads that chat, the twin learns from what you really sent.'
+    : 'Copied. Nothing was sent.';
 
 const DAY_MS = 24 * 60 * 60_000;
 
