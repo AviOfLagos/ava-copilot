@@ -53,7 +53,8 @@ Phase 2 importers (`importers/telegram.ts`, `importers/messenger.ts`):
   export states the user's; otherwise it is the one account that wrote, besides the other person, in the chats with
   one person (whose own number is the other person's). While the exports added together agree on it, it holds for
   all of them, so a group exported beside such a chat, or beside a whole-account export, is read by account too.
-  When they name more than one account (one of them was made by someone else), none is taken on the numbers alone:
+  An export that states its account is always read by it. When the exports together name more than one account
+  (one of them was made by someone else), an export that does not state its own is not read on the numbers alone:
   the user's name must say the same. The name also decides where the numbers of a chat say nothing (its number is
   not among its two writers, or it is a lone group), and only when one account alone carries it. A chat with one
   person in which a third account wrote is not read. Nor is a chat with one person named as the user is, unless the

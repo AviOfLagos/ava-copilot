@@ -297,7 +297,7 @@ export const telegram: Importer = {
     if (!chats && unnamed) {
       throw new TwinError(
         'needs_name',
-        'Ava could not tell which side of this chat is you. Add your name as Telegram shows it, then import again.',
+        'Ava could not tell which side of this chat is you. Add your name as Telegram shows it, then import again. If it is already there, export your whole Telegram account instead (Settings, Advanced, Export Telegram data): it says which account is yours.',
       );
     }
     if (!chats && namesakes) {
