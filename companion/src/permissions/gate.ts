@@ -27,7 +27,8 @@ export interface GateTurn {
  */
 export function refusesAnyway(tool: string, kind: string, turn: Pick<GateTurn, 'tainted' | 'readWeb'>): boolean {
   if (tool === 'forget') return Boolean(turn.tainted);
-  if (tool === 'use_connector' || tool === 'use_browser' || kind === 'act') return Boolean(turn.readWeb);
+  // Named, not by kind: a new acting tool that does not refuse on its own keeps its ask
+  if (kind === 'act' && (tool === 'use_connector' || tool === 'use_browser')) return Boolean(turn.readWeb);
   return false;
 }
 

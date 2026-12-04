@@ -131,6 +131,8 @@ describe('Permissions', () => {
     expect(refusesAnyway('forget', 'change', { tainted: true })).toBe(true);
     expect(refusesAnyway('forget', 'change', {})).toBe(false);
     expect(refusesAnyway('use_browser', 'act', { readWeb: true })).toBe(true);
+    expect(refusesAnyway('use_connector', 'act', { readWeb: true })).toBe(true);
+    expect(refusesAnyway('some_new_tool', 'act', { readWeb: true })).toBe(false);
     expect(refusesAnyway('remember', 'change', { tainted: true, readWeb: true })).toBe(false);
     const turn = { conversation: CHAT, signal: new AbortController().signal, deadline: Date.now() + 5 * 60_000 };
     const refusing: ToolSet = {
@@ -142,7 +144,10 @@ describe('Permissions', () => {
       remember: tools.remember,
     };
     permissions.setPolicy('forget', 'ask');
-    const gated = gateTools(refusing, { permissions, approvals, turn: { ...turn, tainted: true } });
+    // The flag is read when the tool is called, not when the gate is built
+    const live: typeof turn & { tainted?: boolean } = { ...turn };
+    const gated = gateTools(refusing, { permissions, approvals, turn: live });
+    live.tainted = true;
     const done = (await gated.forget.execute!(
       { note: 'tea' } as never,
       {
