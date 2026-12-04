@@ -447,6 +447,39 @@ describe('the twin in Ava Brain', () => {
     expect(draft.candidates[0].text).toBe('yes o sunday');
   });
 
+  it('keeps a draft that was only offered, and learns it from what the chat then shows', async () => {
+    let clock = new Date(2026, 1, 1).getTime();
+    const { turnOn } = setup({ now: () => clock });
+    const call = await turnOn();
+    const read = (...messages: { mine: boolean; text: string }[]) =>
+      call(TWIN_API_ROUTES.observe, { chat: KEMI, messages });
+    await read({ mine: false, text: 'hello' }, { mine: true, text: 'hi kemi' }, { mine: false, text: 'which hall?' });
+    const offered = twinRecordReplySchema.parse(
+      await call(TWIN_API_ROUTES.feedback, {
+        chat: KEMI,
+        incoming: 'which hall?',
+        offered: 'The main hall, upstairs.',
+        kind: 'offered',
+      }),
+    );
+    // Kept, and nothing learned from it yet
+    expect(offered).toEqual({ ok: true, on: true, learned: false });
+    const before = twinVoiceReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.voice)).stats;
+    expect(before.reduce((sum, each) => sum + each.drafts, 0)).toBe(1);
+    expect(before.reduce((sum, each) => sum + each.seen, 0)).toBe(0);
+    // He changed it in the box and sent it himself: the next read, a minute on, says so
+    clock += 60_000;
+    await read({ mine: false, text: 'which hall?' }, { mine: true, text: 'the main hall upstairs o' });
+    const after = twinVoiceReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.voice)).stats;
+    expect(after.reduce((sum, each) => sum + each.edited, 0)).toBe(1);
+    expect(after.reduce((sum, each) => sum + each.seen, 0)).toBe(1);
+    const kemi = twinPeopleReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.people)).people[0];
+    const draft = twinDraftReplySchema.parse(
+      await call(DESKTOP_TWIN_ROUTES.draft, { person: kemi.id, incoming: 'which hall?' }),
+    );
+    expect(draft.candidates[0].text).toBe('the main hall upstairs o');
+  });
+
   it('forgets everything on his word, and is off again', async () => {
     const { turnOn, file, call: raw } = setup();
     const call = await turnOn();

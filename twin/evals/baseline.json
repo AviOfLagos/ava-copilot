@@ -28,5 +28,8 @@
   "privacy.words_in_cards": 0,
   "people.lookalikes_merged": 0,
   "people.lookalikes_unasked": 0,
-  "privacy.lookalikes_crossed": 0
+  "privacy.lookalikes_crossed": 0,
+  "learn.seen_right": 1,
+  "learn.seen_guessed": 0,
+  "learn.seen_taught": 1
 }

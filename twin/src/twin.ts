@@ -4,6 +4,8 @@ import type { Importer } from './importers/input';
 import { Learn } from './learn/feedback';
 import type { FeedbackInput, VersionStats } from './learn/feedback';
 import { Quiz } from './learn/quiz';
+import { OPEN_FOR_MS, Seen } from './learn/seen';
+import type { ReadLine, SeenCounts } from './learn/seen';
 import { Linker } from './people/linker';
 import type { LinkSignal } from './people/linker';
 import { People } from './people/people';
@@ -13,7 +15,7 @@ import type { NextAction } from './predict/next';
 import { Predict } from './predict/predict';
 import type { Predictor } from './predict/types';
 import { Db } from './store/db';
-import { Ingest } from './store/ingest';
+import { conversationKey, Ingest } from './store/ingest';
 import type { IngestCounts } from './store/ingest';
 import { Records } from './store/records';
 import { nameKey } from './text';
@@ -27,7 +29,7 @@ import { LANGUAGES } from './voice/lexicons';
 import type { LanguageLexicon } from './voice/lexicons';
 import { StyleModels } from './voice/models';
 import type { ModelInfo } from './voice/models';
-import { syncPairs } from './voice/turns';
+import { ANSWER_WINDOW_MS, syncPairs } from './voice/turns';
 
 /**
  * The twin's one door (docs/twin/api.md). A host opens it on a file and calls what is returned; nothing else of the
@@ -76,6 +78,9 @@ export interface LiveMessage {
   at?: number | null;
   // In a group: who wrote it, as the app shows them
   sender?: string;
+  // Something the host could not hand over (a photo or a voice note it could not name the sender of) stood in the
+  // chat before this message
+  gap?: boolean;
 }
 
 export interface TwinStatus {
@@ -114,6 +119,7 @@ export function openTwin(options: TwinOptions) {
   const index = new ReplyIndex(db, options.similarity);
   const predict = new Predict(db, models, index, () => options.generator?.() ?? null);
   const learn = new Learn(db);
+  const seen = new Seen(db, learn);
   const quiz = new Quiz(db, predict, options.random ?? Math.random);
   // After people change (a merge, a group, never twin) the pairs and the cards must follow. Measuring everything
   // again takes seconds on a large history, so a click only marks it; whatever next reads a card, a draft or the
@@ -184,6 +190,37 @@ export function openTwin(options: TwinOptions) {
     if (added.length) db.setSettings({ myNames: [...settings.myNames, ...added].slice(0, 20) });
   };
 
+  // What an import read of the chats with one person, kept until the import has settled: open drafts are compared
+  // with it then. Only the stretch a draft could be answered in, and only while a draft is waiting
+  const reads: { conversationId: number; lines: ReadLine[]; sourceId: number }[] = [];
+  const READ_BEFORE = 6;
+  const keepReads = (batch: Batch, sourceId: number): void => {
+    if (!seen.waiting()) return;
+    const since = db.now() - OPEN_FOR_MS - ANSWER_WINDOW_MS;
+    const chats = new Map<string, ReadLine[]>();
+    for (const conversation of batch.conversations) {
+      if (!conversation.group) chats.set(`${conversation.platform.toLowerCase()}\n${conversation.key}`, []);
+    }
+    for (const message of batch.messages) {
+      const kind = message.kind ?? 'text';
+      if (kind === 'system') continue;
+      chats
+        .get(`${message.platform.toLowerCase()}\n${message.conversation}`)
+        ?.push({ mine: message.mine, text: kind === 'media' ? '' : message.text, kind, at: message.at });
+    }
+    for (const [name, lines] of chats) {
+      const from = lines.findIndex(line => line.at !== null && line.at >= since);
+      if (from < 0) continue;
+      const [platform, key] = name.split('\n');
+      const chat = db.get<{ id: number }>(
+        'SELECT id FROM conversations WHERE platform = ? AND key = ? AND is_group = 0',
+        platform,
+        conversationKey(key),
+      );
+      if (chat) reads.push({ conversationId: chat.id, lines: lines.slice(Math.max(0, from - READ_BEFORE)), sourceId });
+    }
+  };
+
   const writeBatch = (batch: Batch): IngestCounts & { source: SourceView } => {
     const sourceId = openSource(batch.importer.kind, batch.name, batch.path, `${batch.stamp}:${batch.name}`);
     try {
@@ -196,6 +233,7 @@ export function openTwin(options: TwinOptions) {
         return ingest.counts;
       });
       db.run("UPDATE sources SET status = 'ok', read_at = ? WHERE id = ?", db.now(), sourceId);
+      keepReads(batch, sourceId);
       return { ...counts, source: sourceView(sourceRow(sourceId)!) };
     } catch (error) {
       db.run("UPDATE sources SET status = 'failed', error = ? WHERE id = ?", 'It could not be saved.', sourceId);
@@ -209,6 +247,8 @@ export function openTwin(options: TwinOptions) {
     const { linked } = linker.run();
     records.uncover();
     syncPairs(db);
+    // What an export shows the user sent after a draft is learned like a live read's
+    for (const read of reads.splice(0)) seen.read(read.conversationId, read.lines, read.sourceId);
     // A full measure below covers whatever a click left behind; cards alone leave it for the next read
     if (rebuild) behind = false;
     if (rebuild) models.refresh('import');
@@ -257,6 +297,8 @@ export function openTwin(options: TwinOptions) {
     if (!sourceRow(id)) throw new TwinError('not_found', 'That source is not here any more.');
     const had = chatPeople();
     db.tx(() => {
+      // What was learned by reading this source's chats (the words the user sent after a draft) goes with it
+      learn.forgetSource(id);
       db.run('DELETE FROM messages WHERE source_id = ?', id);
       db.run(
         'DELETE FROM pairs WHERE conversation_id IN (SELECT id FROM conversations WHERE id NOT IN (SELECT DISTINCT conversation_id FROM messages))',
@@ -289,6 +331,46 @@ export function openTwin(options: TwinOptions) {
     db.scrub();
   };
 
+  /** A draft the host's model wrote, kept as a moment. One still open for the same words is the same moment. */
+  const hostDraft = (personId: number | null, incoming: string, offered: string): number => {
+    const said = incoming.trim().slice(0, 4000);
+    const text = offered.trim().slice(0, 4000);
+    const candidates = JSON.stringify(text ? [{ text, predictor: 'host', score: 0 }] : []);
+    if (personId !== null) {
+      const open = db.get<{ id: number }>(
+        `SELECT d.id FROM drafts d
+          WHERE d.person_id = ? AND d.incoming = ? AND d.candidates = ? AND d.generator = 'host' AND d.at >= ?
+            AND NOT EXISTS (SELECT 1 FROM feedback f WHERE f.draft_id = d.id)
+          ORDER BY d.id DESC LIMIT 1`,
+        personId,
+        said,
+        candidates,
+        db.now() - OPEN_FOR_MS,
+      );
+      if (open) {
+        // Offered again: it waits from now, for what the user sends from now
+        db.run(
+          'UPDATE drafts SET at = ?, model_version = ? WHERE id = ?',
+          db.now(),
+          models.active()?.version ?? null,
+          open.id,
+        );
+        return open.id;
+      }
+    }
+    return db.run(
+      'INSERT INTO drafts (person_id, incoming, ask, candidates, model_version, generator, sensitive, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      personId,
+      said,
+      '',
+      candidates,
+      models.active()?.version ?? null,
+      'host',
+      null,
+      db.now(),
+    ).id;
+  };
+
   return {
     status(): TwinStatus {
       const count = (sql: string) => db.get<{ n: number }>(sql)?.n ?? 0;
@@ -319,9 +401,14 @@ export function openTwin(options: TwinOptions) {
       /** Reads an export (a file, a zip or a folder). Reading the same one again adds nothing. */
       async add(path: string, options: { kind?: string } = {}): Promise<ImportReport> {
         const { batches, failed } = await importers.read(path, db.settings(), options.kind);
-        const imported = batches.map(writeBatch);
-        const settled = settle(true);
-        return { imported, failed, ...settled };
+        try {
+          const imported = batches.map(writeBatch);
+          const settled = settle(true);
+          return { imported, failed, ...settled };
+        } finally {
+          // What was read of the chats is held for this import only, whether or not it got as far as settling
+          reads.length = 0;
+        }
       },
 
       /**
@@ -331,6 +418,8 @@ export function openTwin(options: TwinOptions) {
       observe(input: { platform?: string; chat: string; group?: boolean; messages: LiveMessage[] }): {
         added: number;
         personId: number | null;
+        // Drafts offered for this chat that its messages now answer
+        seen: SeenCounts;
       } {
         if (!db.settings().enabled) throw new TwinError('off', 'The twin is off.');
         const platform = (input.platform ?? 'whatsapp').toLowerCase();
@@ -342,11 +431,23 @@ export function openTwin(options: TwinOptions) {
           'live',
           'live',
         );
-        const group = input.group === true;
         const nameHandle = (name: string): SeenHandle => ({ platform, kind: 'name', value: name, display: name });
         // The chat is known by the name the page shows. An export that knows it by another key (Instagram's
         // folder) is not matched on the name: two accounts can show one name, so the user is asked instead
-        const key = chat;
+        // A group has a key of its own: a group and a person can show one name, and a group's lines must never
+        // land in that person's chat. (A group first stored under the plain name keeps it.) And a read that looks
+        // like one person, under a name a group is already kept by, is taken as that group: when in doubt a chat
+        // is a group, and a group is never learned as one person
+        const kept = (key: string) =>
+          db.get<{ is_group: number }>(
+            'SELECT is_group FROM conversations WHERE platform = ? AND key = ?',
+            platform,
+            conversationKey(key),
+          );
+        const groupKey = `${chat} (group)`;
+        const plain = kept(chat);
+        const group = input.group === true || plain?.is_group === 1 || (!plain && kept(groupKey)?.is_group === 1);
+        const key = group && !plain?.is_group ? groupKey : chat;
         const result = db.tx(() => {
           const ingest = new Ingest(db, sourceId, db.settings());
           const conversationId = ingest.conversation({
@@ -375,12 +476,27 @@ export function openTwin(options: TwinOptions) {
           if (records.uncover()) relearn();
         }
         if (result.counts.messages) syncPairs(db, result.conversationId);
+        const personId = group ? null : predict.personOf({ chat, platform });
+        // What this read shows the user sent since a draft was offered for the chat, compared with the draft
+        const settled = group
+          ? { used: 0, edited: 0, own: 0 }
+          : seen.read(
+              result.conversationId,
+              input.messages.map(message => ({
+                mine: message.mine,
+                text: message.text,
+                kind: 'text' as const,
+                at: message.at ?? null,
+                gap: message.gap === true,
+              })),
+              sourceId,
+            );
         if (result.counts.mine && models.stale(LIVE_REBUILD_AFTER)) {
           behind = false;
           syncPairs(db);
           models.refresh('live read');
         }
-        return { added: result.counts.messages, personId: predict.personOf({ chat, platform }) };
+        return { added: result.counts.messages, personId, seen: settled };
       },
 
       /** People the host already has (Ava's People): each is one card. They come in as one source. */
@@ -496,19 +612,22 @@ export function openTwin(options: TwinOptions) {
         if (personId !== null && records.person(personId)?.never) {
           return { draftId: null, ok: true as const, learned: false };
         }
-        const offered = moment.offered.trim().slice(0, 4000);
-        const draftId = db.run(
-          'INSERT INTO drafts (person_id, incoming, ask, candidates, model_version, generator, sensitive, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          personId,
-          moment.incoming.trim().slice(0, 4000),
-          '',
-          JSON.stringify(offered ? [{ text: offered, predictor: 'host', score: 0 }] : []),
-          models.active()?.version ?? null,
-          'host',
-          null,
-          db.now(),
-        ).id;
+        const draftId = hostDraft(personId, moment.incoming, moment.offered);
         return { draftId: draftId as number | null, ...learn.feedback(draftId, input) };
+      },
+      /**
+       * A draft the host's own model wrote was put before the user, and what they do with it is not known yet (it
+       * sits in a chat box for them to send, change or clear). Kept open: the next read of that chat shows what
+       * they sent, and that is learned (`seen` in the answer of `sources.observe`). Nothing is kept for a chat
+       * with no one person behind it, without the message it answers, or for someone on the never-twin list.
+       */
+      offered(moment: { person?: number; chat?: string; platform?: string; incoming: string; offered: string }): {
+        draftId: number | null;
+      } {
+        const personId = predict.personOf(moment);
+        if (personId === null || records.person(personId)?.never) return { draftId: null };
+        if (!moment.incoming.trim() || !moment.offered.trim()) return { draftId: null };
+        return { draftId: hostDraft(personId, moment.incoming, moment.offered) };
       },
       stats: (): VersionStats[] => learn.stats(),
     },

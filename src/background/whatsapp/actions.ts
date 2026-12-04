@@ -14,7 +14,7 @@ import { findWhatsappTab, probeTab, runInTab } from './tab';
 import { threadStore } from '@extension/storage';
 import { learnFromWhatsapp } from '../people/sources';
 import { indexWhatsappChat } from './kb';
-import { recordWhatsappSend, twinStyleFor } from '../twin/whatsapp';
+import { offerWhatsappDraft, recordWhatsappSend, twinStyleFor } from '../twin/whatsapp';
 import type { ReadMessage } from '../twin/whatsapp';
 
 /** Learns the name of a chat the user read or wrote to, in the chat's workspace (docs/pm-desk.md Part 5). */
@@ -276,6 +276,9 @@ export function registerWhatsappActions(): void {
         }
 
         void learnChat(context, recipient, 'draft');
+        // The twin keeps the draft as offered: if the user changes it in the box or writes their own, the next read
+        // of this chat shows what they sent instead
+        const offering = offerWhatsappDraft(recipient, input.message);
         // Enter in the chat box is a send: the gate shows what is in the box and waits for the user's click
         const review = await reviewAction(context, page, {
           action: 'send_keys',
@@ -303,7 +306,8 @@ export function registerWhatsappActions(): void {
         if (boxed && boxed === typed.text) {
           const after = await probeTab(found.tabId, found.sel);
           if (after.state === 'chat_open' && sameChat(after.header.trim()) && !after.composerText) {
-            void recordWhatsappSend(recipient, input.message);
+            // After the offer, so the twin answers the draft it kept instead of keeping a second one
+            void offering.then(() => recordWhatsappSend(recipient, input.message));
           }
         }
         const message = `Sent to ${recipient} on WhatsApp${verification ? ` - ${verification}` : ''}`;

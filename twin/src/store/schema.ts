@@ -199,6 +199,14 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX quiz_pair ON quiz_rounds (pair_id);
   `,
+  `
+  -- How an event was learned: the user said so ('told'), or the chat showed what they sent ('seen')
+  ALTER TABLE feedback ADD COLUMN how TEXT NOT NULL DEFAULT 'told';
+  `,
+  `
+  -- For a 'seen' event, the source whose read showed it: its words go when that source is removed
+  ALTER TABLE feedback ADD COLUMN source_id INTEGER;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -19,5 +19,6 @@ export type { Draft, Guidance } from './predict/predict';
 export type { Candidate, Example, Line, Predictor, ReplyRequest } from './predict/types';
 export type { NextAction } from './predict/next';
 export type { Sensitive } from './predict/sensitive';
-export type { FeedbackInput, FeedbackKind, VersionStats } from './learn/feedback';
+export type { FeedbackHow, FeedbackInput, FeedbackKind, VersionStats } from './learn/feedback';
+export type { SeenCounts } from './learn/seen';
 export type { QuizRound, QuizStats } from './learn/quiz';

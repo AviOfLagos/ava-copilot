@@ -193,13 +193,15 @@ export function candidateLine(candidate: { predictor: string }, generator: TwinD
 /** One style version: what it was learned from and how its drafts fared. */
 export function versionLine(
   version: { messages: number; note: string },
-  stats?: { drafts: number; used: number; edited: number; rejected: number; notMe: number },
+  stats?: { drafts: number; used: number; edited: number; rejected: number; notMe: number; seen?: number },
 ): string {
   const parts = [`${count(version.messages, 'message')}`];
   if (version.note) parts.push(version.note);
   if (stats?.drafts) {
     const kept = stats.used + stats.edited;
     parts.push(`${kept} of ${count(stats.drafts, 'draft')} used`);
+    // Answers nobody pressed: the twin read what became of the draft off what he sent
+    if (stats.seen) parts.push(`${stats.seen} read from what you sent`);
   }
   return parts.join(' · ');
 }

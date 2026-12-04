@@ -42,7 +42,7 @@ when the file is opened. A migration only adds; a breaking change copies into a 
 | Table | Holds | Notes |
 |---|---|---|
 | `drafts` | `person_id`, `incoming`, `candidates` (JSON: words, predictor, score), `model_version`, `generator` (`none`, `local`, `cloud`, or `host` when Ava's own model wrote it), `sensitive`, `at` | what was offered. A moment with no draft is kept too, so the user's own words for it can be learned |
-| `feedback` | `draft_id`, `person_id`, `kind` (`used`, `edited`, `rejected`, `not_me`), `final` (the words the user went with), `note`, `model_version`, `at` | append-only; the raw material for every later improvement |
+| `feedback` | `draft_id`, `person_id`, `kind` (`used`, `edited`, `rejected`, `not_me`), `final` (the words the user went with), `note`, `model_version`, `at`, `how` (`told`: the user pressed it; `seen`: read off what they sent in the chat), `source_id` (for `seen`: the source that read was of; removing it removes the words) | append-only; the raw material for every later improvement |
 | `quiz_rounds` | `pair_id`, `person_id`, `incoming`, `real`, `draft`, `real_first`, `predictor`, `model_version`, `answer`, `correct`, times | one row per question; unanswered rows can be asked again, `answer = 'skipped'` ones are neither counted nor asked again |
 | `settings` | key and JSON value: `enabled`, `my_names`, `dial_code`, `auto_import`, `cloud_drafts`, … | |
 

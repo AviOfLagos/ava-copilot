@@ -148,6 +148,21 @@ Everything the user does with a draft is an event (data-model.md, `feedback`):
 - "that's not how I'd say it", with the words they would use;
 - a quiz answer.
 
+A draft does not need a button to be learned from. One that was offered and never answered for stays open for two
+weeks, and each time its chat is read again (an export, or a live read) the twin looks in that read for what the
+user wrote next to the message the draft answered (`twin/src/learn/seen.ts`): the draft's own words are a draft they
+stood behind, near words are their correction, other words mean they wrote their own. These events carry
+`how = 'seen'`, so what the user pressed and what was read off the chat can be told apart.
+
+It is never a guess, and what keeps it so is that a draft is settled inside one read. What the twin has stored of a
+chat can have holes (two live reads days apart; a voice note the page names no sender for), so two stored messages
+standing next to each other prove nothing. In one read: the message the draft answered must be there, the user's
+reply must follow it with nothing from the other person and nothing the read left out in between (the host marks
+such a place with `gap`), and the reply must be from after the draft was offered: by the page's time, within a day
+of their message. A read without times says less, so it is held to more: the twin must have had their message when
+it kept the draft, must first have seen the reply after, and settles nothing when their words are in the read twice. Only the latest draft of a moment is compared, once, and not after the user said what became of it. What was
+learned this way is the chat's own words, so it goes when the source it was read from is removed.
+
 An edit or a correction becomes a pair in the reply index with extra weight, so the next similar moment starts from
 the corrected words. For the same message from the same person the correction comes first, however often history
 said otherwise. Nothing is learned from a chat with a person marked "never twin". Rules typed on the card are applied at once. Acceptance, edit distance and quiz results are

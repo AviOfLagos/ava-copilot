@@ -232,6 +232,8 @@ export const twinVoiceReplySchema = z.object({
       edited: z.number().int(),
       rejected: z.number().int(),
       notMe: z.number().int(),
+      // Of those answers, the ones read off the chat (what he really sent) instead of pressed
+      seen: z.number().int().default(0),
     }),
   ),
 });
@@ -315,6 +317,8 @@ export const twinObserveRequestSchema = z.object({
         text: z.string().max(20_000),
         at: z.number().nullable().optional(),
         sender: z.string().max(200).optional(),
+        // Something that is not handed over (a photo, a voice note) stood in the chat before this message
+        gap: z.boolean().optional(),
       }),
     )
     .max(TWIN_OBSERVE_MAX),
@@ -341,13 +345,15 @@ export const twinGuidanceReplySchema = z.object({
 });
 export type TwinGuidanceReply = z.infer<typeof twinGuidanceReplySchema>;
 
-// What became of a draft the caller's model wrote with that guidance
+// What became of a draft the caller's model wrote with that guidance. 'offered': the draft was put before him and
+// nothing is known yet; the twin keeps it and learns from what the chat later shows he sent.
+export const TWIN_RECORD_KINDS = [...TWIN_FEEDBACK_KINDS, 'offered'] as const;
 export const twinRecordRequestSchema = z.object({
   platform,
   chat: chatName,
   incoming: text.default(''),
   offered: text,
-  kind: z.enum(TWIN_FEEDBACK_KINDS),
+  kind: z.enum(TWIN_RECORD_KINDS),
   final: text.optional(),
 });
 export type TwinRecordRequest = z.input<typeof twinRecordRequestSchema>;

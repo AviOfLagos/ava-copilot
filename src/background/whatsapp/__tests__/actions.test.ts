@@ -46,11 +46,20 @@ vi.mock('../../gate/review', () => ({
   },
   verifyCommit: async () => '',
 }));
-const twin = vi.hoisted(() => ({ sent: [] as string[][] }));
+const twin = vi.hoisted(() => ({ sent: [] as string[][], offered: [] as string[][], order: [] as string[] }));
 vi.mock('../../twin/whatsapp', () => ({
   twinStyleFor: async () => null,
+  offerWhatsappDraft: async (chat: string, offered: string) => {
+    // The lists of the test that made the call: an earlier test's draft may still be on its way
+    const { offered: drafts, order } = twin;
+    // Slower than the send, as a call to Ava Brain can be
+    await new Promise(resolve => setTimeout(resolve, 5));
+    drafts.push([chat, offered]);
+    order.push('offered');
+  },
   recordWhatsappSend: async (chat: string, offered: string) => {
     twin.sent.push([chat, offered]);
+    twin.order.push('sent');
   },
 }));
 const registered = vi.hoisted(() => [] as { create: (context: AgentContext) => unknown }[]);
@@ -89,6 +98,8 @@ beforeEach(() => {
   review.proceed = false;
   review.onClick = () => {};
   twin.sent = [];
+  twin.offered = [];
+  twin.order = [];
 });
 
 describe('reading back through a WhatsApp chat', () => {
@@ -155,7 +166,7 @@ describe('a WhatsApp reply', () => {
 });
 
 describe('what the twin is told about a WhatsApp reply', () => {
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = () => new Promise(resolve => setTimeout(resolve, 20));
 
   it('is told a draft that went as typed, to the chat it went to', async () => {
     review.proceed = true;
@@ -163,11 +174,14 @@ describe('what the twin is told about a WhatsApp reply', () => {
     await settled();
     expect(result.extractedContent).toContain('Sent to Test Person');
     expect(twin.sent).toEqual([['Test Person', 'on my way']]);
+    // The draft it kept first, then that it went: one draft, answered
+    expect(twin.order).toEqual(['offered', 'sent']);
   });
 
-  it('is told nothing while the draft waits for the user', async () => {
+  it('is told the draft is in the box, and no more, while it waits for the user', async () => {
     await draftReply.call({ intent: '', message: 'on my way' });
     await settled();
+    expect(twin.offered).toEqual([['Test Person', 'on my way']]);
     expect(twin.sent).toEqual([]);
   });
 
