@@ -3,7 +3,7 @@ import { TwinError } from '../types';
 import { decodeText } from './input';
 import type { Emit, ImportInput, Importer } from './input';
 import { facebookFile, repairText } from './instagram';
-import { exportOwner, splits } from './owner';
+import { exportOwner, ownerOrThrow, splits } from './owner';
 
 /**
  * Messenger, in the two shapes Facebook hands it over. "Download your information" (JSON) keeps each chat as
@@ -30,7 +30,9 @@ export function automatic(text: string, subjects: readonly string[]): boolean {
   const line = text.trim();
   if (ALONE.test(line)) return true;
   const lower = line.toLowerCase();
-  return ['You', ...subjects].some(subject => {
+  // Facebook may write the line with the first name alone
+  const firsts = subjects.map(subject => subject.trim().split(/\s+/)[0] ?? '');
+  return ['You', ...subjects, ...firsts].some(subject => {
     const start = `${subject.toLowerCase()} `;
     return Boolean(subject) && lower.startsWith(start) && ACT.test(line.slice(start.length));
   });
@@ -181,13 +183,7 @@ export const messenger: Importer = {
       const profile = asRecord(asRecord(parseJson(await input.read(profileFile)))?.profile_v2);
       stated = repairText(asText(asRecord(profile?.name)?.full_name)).trim();
     }
-    const owner = exportOwner(all, settings.myNames, stated);
-    if (!owner) {
-      throw new TwinError(
-        'needs_name',
-        'Ava could not tell which side of these chats is you. Add your name as Messenger shows it, then import again.',
-      );
-    }
+    const owner = ownerOrThrow(exportOwner(all, settings.myNames, stated), 'Messenger', 'your profile information');
     if (owner.learned) emit.me(owner.name);
 
     let kept = 0;

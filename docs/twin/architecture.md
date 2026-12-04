@@ -49,31 +49,38 @@ from Ava's own WhatsApp Web reads.
 Phase 2 importers (`importers/telegram.ts`, `importers/messenger.ts`):
 
 - **Telegram**: Telegram Desktop's JSON (`result.json`), one exported chat or the whole account (`chats.list`, with
-  its saved contacts). Telegram gives every account a number, so sides are told apart by that: the whole-account
-  export names its owner; in a chat with one person the chat's own number is theirs and the user is the one other
-  account that wrote. When the numbers do not add up (the chat's number is not among the writers, a third account
-  wrote, or it disagrees with the account's own) the chat is not read. A name is used only for a group exported
-  alone, and only when one account in it carries the user's name. Channels, bots and Saved Messages are not
-  conversations with a person; a channel's post or a group posting as itself is no one's words; a forwarded message
-  is not the user's own. A person's chat and a group are keyed apart, since they can carry the same number. A
-  message with no unix time is read as UTC, so a second read on a computer set to another zone adds nothing.
+  its saved contacts). Telegram gives every account a number, so sides are told apart by that. The whole-account
+  export states the user's; otherwise it is the one account that wrote, besides the other person, in the chats with
+  one person (whose own number is the other person's), and it holds for every export added together, so a group
+  exported beside such a chat is read by account too. When the numbers of a chat do not add up (its number is not
+  among the writers, or a third account wrote) the user's name decides, and only when one account alone carries it;
+  otherwise the chat is not read. Channels, bots and Saved Messages are not conversations with a person; a channel's
+  post or a group posting as itself is no one's words; a forwarded message is not the user's own. People, groups
+  and supergroups are keyed apart, since they can carry the same number. A message with no unix time is read as UTC,
+  so a second read on a computer set to another zone adds nothing (its time is then off by the exporter's zone).
 - **Messenger**: Facebook's "Download your information" in JSON (the same `messages/inbox/<chat>/message_N.json` as
   Instagram's, with the same mis-encoded text), and Messenger's own "Download secure storage data" for end-to-end
   encrypted chats (one JSON file a chat, other field names). Neither says which participant is the user.
 
 **Whose export it is** (`importers/owner.ts`, for Messenger and Instagram). A wrong answer stores someone else's
-words as the user's, so it answers only when the export settles it: its profile file names the owner; else, with
-three chats or more, the one name in every one of them (two are not enough: the same friend can be in both); else
-the one name the twin already has for the user that is in these chats, or, of several, the one in more chats than
-any other. Otherwise it asks for the name. A chat the user is not in, or one where someone else carries their name,
-is left out, and anyone who wrote in a chat counts as in it, so a group someone left is still a group.
+words as the user's, so it answers only when the export settles it:
 
-**Facebook's files and Instagram's** keep chats under the same `messages/inbox`. A chat file is Facebook's when its
-own path says so (`your_facebook_activity/`, a `facebook-…` folder), or when it sits in an export that is Facebook's
-(named `facebook-…`, or holding Facebook's profile file) and nothing in its path says Instagram. Each reader takes
-only its own files, so one folder holding both exports is read once each. A Facebook export unzipped into a folder
-of another name, in the old layout and with nothing but messages, cannot be told from Instagram's by its file names
-and is read as Instagram.
+1. its profile file names the owner;
+2. else a name the twin already has for the user that is in these chats, unless the chats speak against it (another
+   name is in more of them): a name of the user's on another app can be a friend's name here. Then it refuses and
+   says to get the export again with the profile included;
+3. else, with three chats or more, the one name in every chat, when no other name is in all but one. Two chats are
+   not enough (the same friend can be in both), and a friend in every chat while the user left one is not the owner.
+
+Otherwise it asks for the name. A chat the user is not in, or one where someone else carries their name, is left
+out, and anyone who wrote in a chat counts as in it, so a group someone left is still a group.
+
+**Facebook's files and Instagram's** keep chats under the same `messages/inbox`. A chat file is Facebook's when the
+folders above its `messages/` say so (`your_facebook_activity/`, a `facebook-…` folder), or when it sits in an
+export that is Facebook's (named `facebook-…`, or holding Facebook's profile file) and nothing above it says
+Instagram. A chat's own folder says nothing: it is named after a person. Each reader takes only its own files, so one
+folder holding both exports is read once each. A Facebook export unzipped into a folder of another name, in the old
+layout and with nothing but messages, cannot be told from Instagram's by its file names and is read as Instagram.
 
 Both were written from the documented shape of these exports and made-up files in that shape. No real export was
 read while building them (the repository is public and the data is private), so a field these apps have since

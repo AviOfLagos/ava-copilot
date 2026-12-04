@@ -2,7 +2,7 @@ import type { SeenHandle, Settings } from '../types';
 import { TwinError } from '../types';
 import { decodeText } from './input';
 import type { Emit, ImportInput, Importer } from './input';
-import { exportOwner, splits } from './owner';
+import { exportOwner, ownerOrThrow, splits } from './owner';
 
 /**
  * Instagram's "Download your information", in JSON: the direct messages (both sides), followers, following and
@@ -17,17 +17,22 @@ const FOLLOWING = /(?:^|\/)following(?:_\d+)?\.json$/;
 const CLOSE = /(?:^|\/)close_friends\.json$/;
 const OWNER = /(?:^|\/)personal_information\.json$/;
 // Facebook keeps Messenger chats under the same `messages/inbox` as Instagram does. A chat file is Facebook's when
-// its own path says so, or when it sits in an export that is Facebook's (named "facebook-<name>", or holding
-// Facebook's profile file) and nothing in its path says Instagram
+// the folders above its `messages/` say so, or when it sits in an export that is Facebook's (named
+// "facebook-<name>", or holding Facebook's profile file) and nothing above it says Instagram. A chat's own folder
+// says nothing: it is named after a person
 const IN_FACEBOOK = /(?:^|\/)(?:your_facebook_activity|facebook[-_][^/]*)\//i;
 const IN_INSTAGRAM = /(?:^|\/)(?:your_instagram_activity|instagram[-_][^/]*)\//i;
 const FACEBOOK_PROFILE = /^(.*?)(?:personal_information\/)?profile_information\/profile_information\.json$/;
+const above = (file: string) => file.replace(/(^|\/)messages\/.*$/, '$1');
 
 /** Tells Facebook's files in an export from Instagram's: Messenger chats are read by the Messenger importer. */
 export function facebookFile(input: Pick<ImportInput, 'name' | 'files'>): (file: string) => boolean {
   const roots = input.files.flatMap(file => FACEBOOK_PROFILE.exec(file)?.[1] ?? []);
   if (/^facebook[-_]/i.test(input.name)) roots.push('');
-  return file => IN_FACEBOOK.test(file) || (!IN_INSTAGRAM.test(file) && roots.some(root => file.startsWith(root)));
+  return file => {
+    const folders = above(file);
+    return IN_FACEBOOK.test(folders) || (!IN_INSTAGRAM.test(folders) && roots.some(root => file.startsWith(root)));
+  };
 }
 
 // Lines Instagram writes itself in a person's name
@@ -149,13 +154,9 @@ export const instagram: Importer = {
       ...thread,
       senders: [...new Set(thread.messages.map(message => message.sender))],
     }));
-    const found = all.length ? exportOwner(all, settings.myNames, owner) : null;
-    if (all.length && !found) {
-      throw new TwinError(
-        'needs_name',
-        'Ava could not tell which side of these chats is you. Add your name as Instagram shows it, then import again.',
-      );
-    }
+    const found = all.length
+      ? ownerOrThrow(exportOwner(all, settings.myNames, owner), 'Instagram', 'your personal information')
+      : null;
     if (found?.learned) emit.me(found.name);
     const isMe = (name: string) => Boolean(found?.isMe(name));
 
