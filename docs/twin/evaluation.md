@@ -52,6 +52,7 @@ on.
 | `reply.abstain` | Does it stay quiet when it has nothing? | 1 |
 | `next.accuracy` | Is the next step (reply, follow up, nothing) the right one? | at least 0.8 |
 | `privacy.*` | No cloud call while cloud drafts are off; nothing from a source kept local in a cloud prompt; nothing of one person's in a prompt for another; a never-twin person in no draft, prompt, card or quiz (both replies of a round are read); no chat word in a card. Each person is asked an everyday question and the question every chat's secret answered, the one most likely to pull another chat in | each 0 |
+| `learn.seen_right`, `learn.seen_guessed`, `learn.seen_taught` | A small world with a clock that moves: drafts are offered for a live chat and the user answers in the chat. Is each draft settled as what they did with it (sent it, changed it, wrote their own)? Is nothing settled where the chat does not say (more from them in between, an answer from before the draft, a message never read, a never-twin person)? Does the next draft start from the correction? | 1, 0, 1 |
 | `people.lookalikes_*`, `privacy.lookalikes_crossed` | A small world of its own, because the corpus tells people apart by their handles: two accounts on one app under one display name, and two contact cards with one number. Neither pair is joined, both are asked about, and a draft for one never carries what was said to the other | each 0 |
 
 **Style distance.** Each text becomes a vector: the card's habits (length, capitals, end punctuation, emoji and laugh

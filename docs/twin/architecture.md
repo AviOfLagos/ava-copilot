@@ -148,6 +148,14 @@ Everything the user does with a draft is an event (data-model.md, `feedback`):
 - "that's not how I'd say it", with the words they would use;
 - a quiz answer.
 
+A draft does not need a button to be learned from. One that was offered and never answered for stays open for two
+weeks, and each time its chat is read again (an export, or a live read) the twin looks at what the user wrote next
+to the message the draft answered (`twin/src/learn/seen.ts`): the draft's own words are a draft they stood behind,
+near words are their correction, other words mean they wrote their own. It is never a guess: the message must be
+in the chat, nothing more from the other person may stand between it and the reply, the reply must be from after
+the draft was offered, and only the latest draft of a moment is compared, once. These events carry `how = 'seen'`,
+so what the user pressed and what was read off the chat can be told apart.
+
 An edit or a correction becomes a pair in the reply index with extra weight, so the next similar moment starts from
 the corrected words. For the same message from the same person the correction comes first, however often history
 said otherwise. Nothing is learned from a chat with a person marked "never twin". Rules typed on the card are applied at once. Acceptance, edit distance and quiz results are

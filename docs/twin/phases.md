@@ -28,6 +28,12 @@ it; and plays the quiz.
 - Relationship memory: promises ("I'll send it tomorrow"), last contact, who is waiting.
 - A weekly quiz nudge in the Inbox; the quiz result on the page per version.
 
+| PR | What | State |
+|---|---|---|
+| 5 | Learning from what was really sent: open drafts are settled from the chat (`learn/seen.ts`, `feedback.how`), the extension tells the twin a draft is in the WhatsApp box, the page says how many were learned that way; live groups keyed apart from same-named people | done |
+| 6 | Who is waiting: a list across people with the likely reply and the next step, with "use", "fix" and "that's not how I'd say it" | next |
+| 7 | Importers: Telegram, Messenger, iMessage | after |
+
 ## Phase 3: acting across apps
 
 - "Tag Tunde on IG", "message Ada where she answers": `people.resolve` and the next-action predictor, carried out by

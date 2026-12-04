@@ -586,3 +586,94 @@ export async function lookalikeMetrics(): Promise<Metric[]> {
     },
   ];
 }
+
+/**
+ * Learning from what was really sent, in a small world of its own (it needs a clock that moves): drafts are offered
+ * for a live chat, the user answers in the chat, and the next read must settle each draft as what it was, and must
+ * settle nothing it would have to guess.
+ */
+export async function seenMetrics(): Promise<Metric[]> {
+  let clock = new Date(2026, 2, 1, 12, 0).getTime();
+  const minute = 60_000;
+  const twin = openTwin({ file: ':memory:', now: () => clock });
+  // What they said, what was offered, what the user then sent, and what that makes the draft
+  const cases: [incoming: string, offered: string, sent: string, expected: 'used' | 'edited' | 'rejected'][] = [
+    ['which gate?', 'second gate', 'Second gate!', 'used'],
+    ['what time tomorrow?', 'Around four in the afternoon.', 'around four in the afternoon o', 'edited'],
+    ['did you see the invoice?', 'Yes, I have seen it.', 'yes i have seen it, paying friday', 'edited'],
+    ['are you bringing the speaker?', 'Yes, I will bring it.', 'ask tunde abeg', 'rejected'],
+    ['where should i park?', 'Behind the church.', 'anywhere you see space', 'rejected'],
+  ];
+  let right = 0;
+  let guessed = 0;
+  let taught = 0;
+  try {
+    twin.settings.set({ enabled: true });
+    const read = (chat: string, ...messages: [mine: boolean, text: string][]) =>
+      twin.sources.observe({ chat, messages: messages.map(([mine, text]) => ({ mine, text })) });
+    const settled = () => twin.learn.stats().reduce((sum, each) => sum + each.seen, 0);
+    read('Bisi Alao', [false, 'hello'], [true, 'hi bisi']);
+    const person = twin.people.list({ limit: 10 }).people.find(each => each.name === 'Bisi Alao')!.id;
+    for (const [incoming, offered, sent, expected] of cases) {
+      clock += minute;
+      read('Bisi Alao', [false, incoming]);
+      clock += minute;
+      twin.learn.offered({ chat: 'Bisi Alao', incoming, offered });
+      clock += minute;
+      const seen = read('Bisi Alao', [true, sent]).seen;
+      const got = seen.used ? 'used' : seen.edited ? 'edited' : seen.own ? 'rejected' : 'none';
+      if (got === expected) right += 1;
+      if (expected !== 'edited') continue;
+      const next = await twin.predict.reply({ person, incoming }, { keep: false });
+      if (next.candidates[0]?.text === sent) taught += 1;
+    }
+    // Nothing here may be settled: each would be a guess
+    const before = settled();
+    clock += minute;
+    read('Bisi Alao', [false, 'can you call me?']);
+    twin.learn.offered({ chat: 'Bisi Alao', incoming: 'can you call me?', offered: 'calling now' });
+    clock += minute;
+    // They wrote again before the answer
+    read('Bisi Alao', [false, 'or text me the address'], [true, 'calling now']);
+    // A draft made of a moment the chat shows was answered before it
+    clock += 10 * minute;
+    twin.learn.offered({ chat: 'Bisi Alao', incoming: 'hello', offered: 'hi bisi' });
+    twin.learn.reconcile();
+    // A message the chat never held
+    twin.learn.offered({ chat: 'Bisi Alao', incoming: 'what colour?', offered: 'blue' });
+    clock += minute;
+    read('Bisi Alao', [true, 'blue']);
+    // Someone on the never list
+    read('Femi Cole', [false, 'send the file']);
+    twin.people.setNever(twin.people.list({ limit: 10 }).people.find(each => each.name === 'Femi Cole')!.id, true);
+    twin.learn.offered({ chat: 'Femi Cole', incoming: 'send the file', offered: 'sending now' });
+    clock += minute;
+    read('Femi Cole', [true, 'sending now']);
+    guessed = settled() - before;
+  } finally {
+    twin.close();
+  }
+  return [
+    {
+      name: 'learn.seen_right',
+      value: share(right, cases.length),
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'Drafts settled as what the user did with them (sent as offered, changed, or wrote their own), from the chat alone.',
+    },
+    {
+      name: 'learn.seen_guessed',
+      value: guessed,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Drafts settled where the chat does not say: more from them in between, an answer from before the draft, a message never read, a never-twin person.',
+    },
+    {
+      name: 'learn.seen_taught',
+      value: share(taught, cases.filter(each => each[3] === 'edited').length),
+      better: 'higher',
+      must: { atLeast: 1 },
+      note: 'After a correction read off the chat, the next draft for that moment offers the corrected words first.',
+    },
+  ];
+}

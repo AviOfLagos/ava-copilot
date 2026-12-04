@@ -11,7 +11,15 @@ vi.mock('../../log', () => ({
   createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() }),
 }));
 
-import { forgetTwinState, liveChat, recordWhatsappSend, stampTime, stampTimes, twinStyleFor } from '../whatsapp';
+import {
+  forgetTwinState,
+  liveChat,
+  offerWhatsappDraft,
+  recordWhatsappSend,
+  stampTime,
+  stampTimes,
+  twinStyleFor,
+} from '../whatsapp';
 
 /** What the extension tells the twin about a chat it read. Every name and message is made up. */
 
@@ -236,6 +244,33 @@ describe('what leaves the extension', () => {
     // A second reply is not an answer to the same message
     await recordWhatsappSend('Kemi Ade', 'Outside now.', NOW + 90_000);
     expect(brain.twinRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the twin a draft is in the box, and still knows what the send answers', async () => {
+    await twinStyleFor('Kemi Ade', read, NOW);
+    await offerWhatsappDraft('Kemi Ade', 'On my way with it.', NOW + 30_000);
+    expect(brain.twinRecord).toHaveBeenCalledWith({
+      platform: 'whatsapp',
+      chat: 'Kemi Ade',
+      incoming: 'bring the flyer',
+      offered: 'On my way with it.',
+      kind: 'offered',
+    });
+    await recordWhatsappSend('Kemi Ade', 'On my way with it.', NOW + 60_000);
+    expect(brain.twinRecord).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'used' }));
+    expect(brain.twinRecord).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers nothing for a chat it did not just read to the end of their words', async () => {
+    await offerWhatsappDraft('Kemi Ade', 'On my way with it.', NOW);
+    await twinStyleFor('Kemi Ade', read, NOW);
+    await offerWhatsappDraft('Tobi Ojo', 'On my way with it.', NOW + 1000);
+    await offerWhatsappDraft('Kemi Ade', '  ', NOW + 1000);
+    await offerWhatsappDraft('Kemi Ade', 'On my way with it.', NOW + 31 * 60_000);
+    expect(brain.twinRecord).not.toHaveBeenCalled();
+    brain.twinRecord.mockRejectedValue(new Error('down'));
+    await twinStyleFor('Kemi Ade', read, NOW + 32 * 60_000);
+    await expect(offerWhatsappDraft('Kemi Ade', 'On my way with it.', NOW + 33 * 60_000)).resolves.toBeUndefined();
   });
 
   it('teaches nothing it would have to guess', async () => {

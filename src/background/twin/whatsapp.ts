@@ -235,6 +235,32 @@ export async function twinStyleFor(
 }
 
 /**
+ * Tells the twin that a draft now sits in the chat box, before anyone knows what becomes of it. The twin keeps it,
+ * and when the chat is read again it compares the draft with what the user really sent: as it was, changed, or
+ * their own words. Nothing is learned here, and what the reply answers stays remembered for the send that may follow.
+ * Only when the chat was read a little while ago and that read ended on the other person's words.
+ */
+export async function offerWhatsappDraft(chat: string, offered: string, now = Date.now()): Promise<void> {
+  const name = chat.trim();
+  const draft = offered.trim();
+  const before = answering.get(name);
+  if (!name || !draft || !before || now - before.at > ANSWERING_FOR_MS) return;
+  if (!(await twinOn(now))) return;
+  try {
+    const reply = await companionClient.twinRecord({
+      platform: 'whatsapp',
+      chat: name,
+      incoming: before.text.slice(0, 4000),
+      offered: draft.slice(0, 4000),
+      kind: 'offered',
+    });
+    if (!reply.on) markOff(now);
+  } catch (error) {
+    logger.debug('The twin was not told about a draft', (error as Error).name);
+  }
+}
+
+/**
  * Tells the twin that the user sent a reply as Ava drafted it: a draft they stood behind. The caller says so only
  * when the words in the chat box were the draft as typed and then left it. Told only when the chat was read a little
  * while ago and that read ended on the other person's words, so it is known what was being answered and that it is

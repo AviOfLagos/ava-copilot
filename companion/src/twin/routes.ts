@@ -182,6 +182,7 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
         edited: each.edited,
         rejected: each.rejected,
         notMe: each.notMe,
+        seen: each.seen,
       })),
     };
   };
@@ -382,10 +383,13 @@ export function twinRoutes(deps: { service: TwinService }): Route[] {
     api(TWIN_API_ROUTES.feedback, 'twin.feedback', async ({ body }) => {
       const input = parse(twinRecordRequestSchema, body);
       if (!service.on()) return json({ ok: true, on: false, learned: false });
-      const result = service.twin.learn.record(
-        { chat: input.chat, platform: input.platform, incoming: input.incoming, offered: input.offered },
-        { kind: input.kind, final: input.final },
-      );
+      const moment = { chat: input.chat, platform: input.platform, incoming: input.incoming, offered: input.offered };
+      if (input.kind === 'offered') {
+        // Kept, not learned: the chat will say what he did with it
+        service.twin.learn.offered(moment);
+        return json({ ok: true, on: true, learned: false });
+      }
+      const result = service.twin.learn.record(moment, { kind: input.kind, final: input.final });
       return json({ ok: true, on: true, learned: result.learned });
     }),
   ];

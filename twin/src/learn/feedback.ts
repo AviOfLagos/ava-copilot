@@ -18,6 +18,9 @@ export interface FeedbackInput {
   note?: string;
 }
 
+// How an event came to be known: the user pressed something, or the chat showed what they sent
+export type FeedbackHow = 'told' | 'seen';
+
 export interface VersionStats {
   version: number | null;
   drafts: number;
@@ -25,6 +28,8 @@ export interface VersionStats {
   edited: number;
   rejected: number;
   notMe: number;
+  // Of those events, the ones read off the chat without the user pressing anything
+  seen: number;
   // Words changed per edited draft, on average
   editDistance: number | null;
 }
@@ -42,7 +47,7 @@ interface DraftRow {
 export class Learn {
   constructor(private readonly db: Db) {}
 
-  feedback(draftId: number, input: FeedbackInput): { ok: true; learned: boolean } {
+  feedback(draftId: number, input: FeedbackInput, how: FeedbackHow = 'told'): { ok: true; learned: boolean } {
     const draft = this.db.get<DraftRow>(
       'SELECT id, person_id, incoming, candidates, model_version FROM drafts WHERE id = ?',
       draftId,
@@ -64,7 +69,7 @@ export class Learn {
         : (this.db.get<{ never: number }>('SELECT never FROM people WHERE id = ?', draft.person_id)?.never ?? 1);
     return this.db.tx(() => {
       this.db.run(
-        'INSERT INTO feedback (draft_id, person_id, kind, final, note, distance, model_version, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO feedback (draft_id, person_id, kind, final, note, distance, model_version, at, how) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         draft.id,
         draft.person_id,
         input.kind,
@@ -73,6 +78,7 @@ export class Learn {
         final && offered ? wordEditDistance(offered, final) : null,
         draft.model_version,
         this.db.now(),
+        how,
       );
       const weight = WEIGHTS[input.kind];
       // Only a moment with someone, and with what they said, can be found again
@@ -99,15 +105,22 @@ export class Learn {
     const drafts = this.db.all<{ version: number | null; n: number }>(
       'SELECT model_version AS version, COUNT(*) AS n FROM drafts GROUP BY model_version',
     );
-    const events = this.db.all<{ version: number | null; kind: FeedbackKind; n: number; distance: number | null }>(
-      `SELECT model_version AS version, kind, COUNT(*) AS n, AVG(CASE WHEN kind = 'edited' THEN distance END) AS distance
+    const events = this.db.all<{
+      version: number | null;
+      kind: FeedbackKind;
+      n: number;
+      seen: number | null;
+      distance: number | null;
+    }>(
+      `SELECT model_version AS version, kind, COUNT(*) AS n, SUM(how = 'seen') AS seen,
+              AVG(CASE WHEN kind = 'edited' THEN distance END) AS distance
          FROM feedback GROUP BY model_version, kind`,
     );
     const versions = new Map<number | null, VersionStats>();
     const at = (version: number | null) => {
       let stats = versions.get(version);
       if (!stats) {
-        stats = { version, drafts: 0, used: 0, edited: 0, rejected: 0, notMe: 0, editDistance: null };
+        stats = { version, drafts: 0, used: 0, edited: 0, rejected: 0, notMe: 0, seen: 0, editDistance: null };
         versions.set(version, stats);
       }
       return stats;
@@ -115,6 +128,7 @@ export class Learn {
     for (const row of drafts) at(row.version).drafts = row.n;
     for (const row of events) {
       const stats = at(row.version);
+      stats.seen += row.seen ?? 0;
       if (row.kind === 'used') stats.used = row.n;
       else if (row.kind === 'rejected') stats.rejected = row.n;
       else if (row.kind === 'not_me') stats.notMe = row.n;
