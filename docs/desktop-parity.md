@@ -35,7 +35,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Extension | App | Mark | Owner / note |
 |---|---|---|---|
 | Chat (threads, history, attachments, stop, follow-ups) | Chat | 🟡 | `chat`: attachments, chat list/history parity, permission prompts at Claude Code level |
-| Home / Today (the day's numbers: steps, held, calls, cost, sites) | — | ❌ | `parity` |
+| Home / Today (the day's numbers: steps, held, calls, cost, sites) | Today | ✅ | From Ava Brain: what he asked (app, WhatsApp), Ava's steps and tools, her tasks' runs, calls, what waits. Cost, browser steps by site and held clicks stay on the extension's Today 🌐 |
 | Inbox (approvals, offers, rounds' check-ins, follow-up cards) | Inbox | 🟡 | `parity`: check-in offers and follow-up "mark done" offers shown and answerable; `chat`: approvals in place |
 | Tasks (board, WhatsApp tasks, call tasks) | Tasks | 🟡 | `tasks` |
 | People (who's who, follow-up status) | People | 🟡 | `tasks`: follow-up status per person |
@@ -89,7 +89,7 @@ icons (`icons`).
 1. ~~WhatsApp settings in the app (number, test, shared folders, guests, groups).~~ Done; quiet hours and what Ava messages him about come with the settings mirror in 2.
 2. ~~Meetings settings, Check-ins and WhatsApp's notices and quiet hours in Settings (mirror the records).~~ Done; an older Ava Brain gets the other settings and these wait until Ava is updated.
 3. ~~Mac notifications when Ava waits for his click.~~ Done.
-4. Today on the app's home.
+4. ~~Today on the app's home.~~ Done.
 5. Help › Feedback; first-run walk-through.
 
 ## 4. QA log

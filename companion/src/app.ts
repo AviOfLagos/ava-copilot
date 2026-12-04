@@ -74,6 +74,7 @@ import { AgentRunner } from './agents/runner';
 import { JobRunner } from './jobs/runner';
 import { jobRoutes } from './jobs/routes';
 import { JobStore, jobIdOf } from './jobs/store';
+import { todayRoutes } from './today/routes';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -366,6 +367,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
+  server.add(...todayRoutes({ db: avaStore.database, data: dataStore, jobs: jobStore, now }));
   // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page
   const learner = new ChatLearner({
     chats: chatsStore,
