@@ -10,9 +10,12 @@ import { TwinError } from '../types';
  * 2. Else a name the twin already has for the user (they gave it, or an earlier export taught it) that is in these
  *    chats, provided the chats do not speak against it: no other name is in more of them. A name of the user's on
  *    another app can be a friend's name here, and then the friend is in one chat while someone else is in all.
- * 3. Else, with three chats or more, the one name that is in every chat, when no other name is in all but one of
- *    them. Two chats are not enough (the same friend can be in both), and a friend who is in every chat while the
- *    user left one would otherwise be taken for the owner.
+ * 3. Else, with three chats or more, the one name that is in every chat, when no other name is in half of them or
+ *    more. Two chats are not enough (the same friend can be in both), and a friend who is in every chat while the
+ *    user left some would otherwise be taken for the owner.
+ *
+ * When it cannot tell, the user is asked for their name as the app shows it. That settles every case but one: the
+ * right name is known and someone else is still in more chats, which only the export's profile file can settle.
  */
 export interface Owner {
   // The owner as the export spells it
@@ -67,11 +70,15 @@ export function exportOwner(
 
   const total = threads.length;
   const everywhere = [...seenIn.keys()].filter(key => count(key) === total);
-  const nearly = [...seenIn.keys()].filter(key => count(key) === total - 1);
-  return total >= 3 && everywhere.length === 1 && !nearly.length ? owner(everywhere[0], true) : 'unknown';
+  if (total < 3 || everywhere.length !== 1) return 'unknown';
+  const often = [...seenIn.keys()].some(key => key !== everywhere[0] && count(key) * 2 >= total);
+  return often ? 'unknown' : owner(everywhere[0], true);
 }
 
-/** The owner of an app's export, or the error that says what the user can do about it. */
+/**
+ * The owner of an app's export, or the error that says what the user can do about it. Both ask for a name, so the
+ * page offers the box for it and an export waiting in Downloads is tried again once a name is added.
+ */
 export function ownerOrThrow(found: Owner | 'unknown' | 'conflict', app: string, profile: string): Owner {
   if (found === 'unknown') {
     throw new TwinError(
@@ -81,8 +88,8 @@ export function ownerOrThrow(found: Owner | 'unknown' | 'conflict', app: string,
   }
   if (found === 'conflict') {
     throw new TwinError(
-      'unreadable',
-      `Ava could not tell which side of these chats is you: a name it has for you is in fewer of them than someone else’s. Ask ${app} for the export again with ${profile} included, then import it.`,
+      'needs_name',
+      `Ava could not tell which side of these chats is you: the name it has for you is in fewer of them than someone else’s. If ${app} shows you under another name, add it and import again. If not, ${profile}`,
     );
   }
   return found;

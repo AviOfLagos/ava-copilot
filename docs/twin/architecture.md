@@ -51,13 +51,18 @@ Phase 2 importers (`importers/telegram.ts`, `importers/messenger.ts`):
 - **Telegram**: Telegram Desktop's JSON (`result.json`), one exported chat or the whole account (`chats.list`, with
   its saved contacts). Telegram gives every account a number, so sides are told apart by that. The whole-account
   export states the user's; otherwise it is the one account that wrote, besides the other person, in the chats with
-  one person (whose own number is the other person's), and it holds for every export added together, so a group
-  exported beside such a chat is read by account too. When the numbers of a chat do not add up (its number is not
-  among the writers, or a third account wrote) the user's name decides, and only when one account alone carries it;
-  otherwise the chat is not read. Channels, bots and Saved Messages are not conversations with a person; a channel's
-  post or a group posting as itself is no one's words; a forwarded message is not the user's own. People, groups
-  and supergroups are keyed apart, since they can carry the same number. A message with no unix time is read as UTC,
-  so a second read on a computer set to another zone adds nothing (its time is then off by the exporter's zone).
+  one person (whose own number is the other person's). While the exports added together agree on it, it holds for
+  all of them, so a group exported beside such a chat, or beside a whole-account export, is read by account too.
+  When they name more than one account (one of them was made by someone else), none is taken on the numbers alone:
+  the user's name must say the same. The name also decides where the numbers of a chat say nothing (its number is
+  not among its two writers, or it is a lone group), and only when one account alone carries it. A chat with one
+  person in which a third account wrote is not read. Nor is a chat with one person named as the user is, unless the
+  account is stated or another chat shows it: it may be the other person's export of the same chat, and the error
+  says to export the whole account instead. Channels, bots and Saved Messages are not conversations with a person;
+  a channel's post or a group posting as itself is no one's words; a forwarded message is not the user's own.
+  People, groups and supergroups are keyed apart, since they can carry the same number. A message with no unix time
+  is read as UTC, so a second read on a computer set to another zone adds nothing (its time is then off by the
+  exporter's zone).
 - **Messenger**: Facebook's "Download your information" in JSON (the same `messages/inbox/<chat>/message_N.json` as
   Instagram's, with the same mis-encoded text), and Messenger's own "Download secure storage data" for end-to-end
   encrypted chats (one JSON file a chat, other field names). Neither says which participant is the user.
@@ -67,13 +72,16 @@ words as the user's, so it answers only when the export settles it:
 
 1. its profile file names the owner;
 2. else a name the twin already has for the user that is in these chats, unless the chats speak against it (another
-   name is in more of them): a name of the user's on another app can be a friend's name here. Then it refuses and
-   says to get the export again with the profile included;
-3. else, with three chats or more, the one name in every chat, when no other name is in all but one. Two chats are
-   not enough (the same friend can be in both), and a friend in every chat while the user left one is not the owner.
+   name is in more of them): a name of the user's on another app can be a friend's name here;
+3. else, with three chats or more, the one name in every chat, when no other name is in half of them or more. Two
+   chats are not enough (the same friend can be in both), and a friend in every chat while the user left some is
+   not the owner.
 
-Otherwise it asks for the name. A chat the user is not in, or one where someone else carries their name, is left
-out, and anyone who wrote in a chat counts as in it, so a group someone left is still a group.
+Otherwise it asks for the name as the app shows it (`needs_name`, so the page offers the box for it and an export
+waiting in Downloads is tried again once a name is added). Where the chats speak against a name it has, the message
+adds the one way out a name cannot give: the export again, with the profile included. A chat the user is not in,
+or one where someone else carries their name, is left out, and anyone who wrote in a chat counts as in it, so a
+group someone left is still a group.
 
 **Facebook's files and Instagram's** keep chats under the same `messages/inbox`. A chat file is Facebook's when the
 folders above its `messages/` say so (`your_facebook_activity/`, a `facebook-…` folder), or when it sits in an

@@ -183,7 +183,11 @@ export const messenger: Importer = {
       const profile = asRecord(asRecord(parseJson(await input.read(profileFile)))?.profile_v2);
       stated = repairText(asText(asRecord(profile?.name)?.full_name)).trim();
     }
-    const owner = ownerOrThrow(exportOwner(all, settings.myNames, stated), 'Messenger', 'your profile information');
+    const owner = ownerOrThrow(
+      exportOwner(all, settings.myNames, stated),
+      'Messenger',
+      'ask Facebook for the export again with your profile information included: it says whose export it is.',
+    );
     if (owner.learned) emit.me(owner.name);
 
     let kept = 0;

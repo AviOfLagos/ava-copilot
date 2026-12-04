@@ -23,7 +23,9 @@ const OWNER = /(?:^|\/)personal_information\.json$/;
 const IN_FACEBOOK = /(?:^|\/)(?:your_facebook_activity|facebook[-_][^/]*)\//i;
 const IN_INSTAGRAM = /(?:^|\/)(?:your_instagram_activity|instagram[-_][^/]*)\//i;
 const FACEBOOK_PROFILE = /^(.*?)(?:personal_information\/)?profile_information\/profile_information\.json$/;
-const above = (file: string) => file.replace(/(^|\/)messages\/.*$/, '$1');
+// The folders above a chat file's own `messages/<section>/<chat>/<file>`: the last such `messages`, since a folder
+// someone keeps exports in may itself be called that
+const above = (file: string) => /^(.*)messages\/[^/]+\/[^/]+\/[^/]+$/.exec(file)?.[1] ?? file;
 
 /** Tells Facebook's files in an export from Instagram's: Messenger chats are read by the Messenger importer. */
 export function facebookFile(input: Pick<ImportInput, 'name' | 'files'>): (file: string) => boolean {
@@ -155,7 +157,11 @@ export const instagram: Importer = {
       senders: [...new Set(thread.messages.map(message => message.sender))],
     }));
     const found = all.length
-      ? ownerOrThrow(exportOwner(all, settings.myNames, owner), 'Instagram', 'your personal information')
+      ? ownerOrThrow(
+          exportOwner(all, settings.myNames, owner),
+          'Instagram',
+          'ask Instagram for the export again with your personal information included: it says whose export it is.',
+        )
       : null;
     if (found?.learned) emit.me(found.name);
     const isMe = (name: string) => Boolean(found?.isMe(name));

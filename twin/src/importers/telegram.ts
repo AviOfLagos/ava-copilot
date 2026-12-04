@@ -101,12 +101,29 @@ function mineIn(chat: Chat): string | null {
   return [...wrote].find(each => each !== `user${chat.id}`) ?? '';
 }
 
+/** The accounts in a chat that wrote under one of the user's names. */
+const namedMine = (chat: Chat, myKeys: ReadonlySet<string>): Set<string> =>
+  new Set(
+    chat.messages
+      .filter(message => asText(message.type) === 'message' && myKeys.has(nameKey(asText(message.from))))
+      .map(senderOf)
+      .filter(Boolean),
+  );
+
 /**
  * The user's account in a chat: '' when they did not write in it, null when it cannot be told (the chat is then not
- * read). By number wherever the numbers settle it. By the user's name only where they do not, and only when one
- * account alone carries that name and, in a chat with one person, that person does not.
+ * read). By number wherever the numbers settle it. By the user's name where they do not (a chat whose number is not
+ * among its two writers, a group with no account known, exports that disagree about the account), and only when one
+ * account alone carries that name. A chat with one person who carries the user's own name is never read without
+ * the account stated: it may be the other person's export of the same chat.
  */
-function mineOf(chat: Chat, group: boolean, myId: string, myKeys: ReadonlySet<string>): string | null {
+function mineOf(
+  chat: Chat,
+  group: boolean,
+  myId: string,
+  myKeys: ReadonlySet<string>,
+  doubted: boolean,
+): string | null {
   const wrote = writers(chat);
   if (group && myId) return myId;
   if (!group) {
@@ -115,16 +132,17 @@ function mineOf(chat: Chat, group: boolean, myId: string, myKeys: ReadonlySet<st
       // With the user's account known, a chat with one person holds those two accounts and no other
       return their && their !== myId && [...wrote].every(id => id === myId || id === their) ? myId : null;
     }
-    const here = mineIn(chat);
-    if (here !== null) return here;
     if (wrote.size > 2 || myKeys.has(nameKey(chat.name))) return null;
+    const here = mineIn(chat);
+    // Only the other person wrote: nothing is the user's, whoever they are
+    if (here === '') return '';
+    if (here && !doubted) return here;
+    // The numbers do not settle it, or the exports disagree: the name must say the same
+    const named = namedMine(chat, myKeys);
+    if (named.size !== 1) return null;
+    return here === null || named.has(here) ? [...named][0] : null;
   }
-  const named = new Set(
-    chat.messages
-      .filter(message => asText(message.type) === 'message' && myKeys.has(nameKey(asText(message.from))))
-      .map(senderOf)
-      .filter(Boolean),
-  );
+  const named = namedMine(chat, myKeys);
   return named.size === 1 ? [...named][0] : null;
 }
 
@@ -184,20 +202,29 @@ export const telegram: Importer = {
     }
     if (!exports.length) throw new TwinError('unreadable', 'That result.json is not a Telegram export.');
 
-    // Where no export states the user's account, it is the one account that wrote, besides the other person, in
-    // the chats with one person. Chats whose numbers do not add up say nothing
+    // The user's account, for the exports that do not state it: the one another export states, or the one account
+    // that wrote, besides the other person, in the chats with one person. Chats whose numbers do not add up say
+    // nothing. When the exports name more than one account they disagree about who the user is (or one was made
+    // by someone else), and then no account is taken on the numbers alone
     const seen = new Set<string>();
     for (const each of exports) {
-      if (each.stated) continue;
+      if (each.stated) {
+        seen.add(each.stated);
+        continue;
+      }
       for (const chat of each.list) {
-        const here = ONE_TO_ONE.has(chat.type) && chat.name ? mineIn(chat) : null;
+        // A chat named for the user may be the other person's export of it: its numbers say nothing here
+        if (!ONE_TO_ONE.has(chat.type) || !chat.name || myKeys.has(nameKey(chat.name))) continue;
+        const here = mineIn(chat);
         if (here) seen.add(here);
       }
     }
     const worked = seen.size === 1 ? [...seen][0] : '';
+    const disagree = seen.size > 1;
 
     let chats = 0;
     let unnamed = 0;
+    let namesakes = 0;
     for (const { json, list, stated } of exports) {
       const myId = stated || worked;
       const profile = asRecord(json.personal_information);
@@ -210,9 +237,11 @@ export const telegram: Importer = {
         if (!group && !ONE_TO_ONE.has(chat.type)) continue;
         // An account that was deleted has no name left: no one to link it to
         if (!chat.name) continue;
-        const mine = mineOf(chat, group, myId, myKeys);
+        const mine = mineOf(chat, group, myId, myKeys, disagree && !stated);
         if (mine === null) {
-          unnamed += 1;
+          // A name does not help where the other person carries the user's own
+          if (!group && !myId && myKeys.has(nameKey(chat.name))) namesakes += 1;
+          else unnamed += 1;
           continue;
         }
         // A group no one else wrote in has no one to learn about
@@ -269,6 +298,12 @@ export const telegram: Importer = {
       throw new TwinError(
         'needs_name',
         'Ava could not tell which side of this chat is you. Add your name as Telegram shows it, then import again.',
+      );
+    }
+    if (!chats && namesakes) {
+      throw new TwinError(
+        'unreadable',
+        'This chat is with someone who carries your name, so Ava cannot tell which side is you. Export your whole Telegram account instead (Settings, Advanced, Export Telegram data): it says which account is yours.',
       );
     }
     if (!chats) throw new TwinError('unreadable', 'No Telegram chats with a person were found in that export.');
