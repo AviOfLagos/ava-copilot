@@ -6,6 +6,8 @@ import { contacts } from './vcard';
 import { openInput } from './input';
 import type { ImportInput, Importer } from './input';
 import { instagram } from './instagram';
+import { messenger } from './messenger';
+import { telegram } from './telegram';
 import { whatsappExport } from './whatsapp';
 
 /**
@@ -41,7 +43,7 @@ export interface Batch {
 }
 
 export class Importers {
-  private readonly list: Importer[] = [whatsappExport, instagram, contacts];
+  private readonly list: Importer[] = [whatsappExport, instagram, messenger, telegram, contacts];
 
   register(importer: Importer): void {
     const at = this.list.findIndex(each => each.kind === importer.kind);
@@ -105,7 +107,7 @@ export class Importers {
         if (!picked) {
           throw new TwinError(
             'unreadable',
-            'Ava does not know this kind of file. It reads WhatsApp chat exports, Instagram exports (JSON) and contacts files (.vcf).',
+            'Ava does not know this kind of file. It reads WhatsApp chat exports, Instagram, Messenger and Telegram exports (JSON) and contacts files (.vcf).',
           );
         }
         take(await this.readOne(input, picked.importer, known));

@@ -14,8 +14,8 @@ import { addedLine, groupName, neverLine, personLine, questionLine, sourceLine, 
 import { Armed, Oops, useAct, useFresh } from './twin-ui';
 
 /**
- * Teaching the twin: the exports he adds (WhatsApp, Instagram, Contacts), each of which he can remove, and the
- * people it found in them. Where it is not sure two names are one person, it asks; it never guesses.
+ * Teaching the twin: the exports he adds (WhatsApp, Instagram, Messenger, Telegram, Contacts), each of which he can
+ * remove, and the people it found in them. Where it is not sure two names are one person, it asks; it never guesses.
  */
 export function TeachSection({ overview, changed }: { overview: TwinOverview; changed: () => void }) {
   const { busy, error, act } = useAct(changed);
@@ -93,6 +93,15 @@ export function TeachSection({ overview, changed }: { overview: TwinOverview; ch
           <li>
             <strong>Instagram:</strong> Accounts Centre › Your information and permissions › Download your information.
             Choose Messages, and the JSON format.
+          </li>
+          <li>
+            <strong>Messenger:</strong> the same place on Facebook: Download your information, Messages, JSON. Chats
+            that are end-to-end encrypted are not in it: get those from Messenger › Privacy and safety › End-to-end
+            encrypted chats › Message storage › Download secure storage data.
+          </li>
+          <li>
+            <strong>Telegram:</strong> in Telegram Desktop on this Mac, open a chat, then ⋯ › Export chat history.
+            Untick the media and choose “Machine-readable JSON”. Add the folder it makes.
           </li>
           <li>
             <strong>Contacts:</strong> in the Contacts app, select everyone, then File › Export › Export vCard.

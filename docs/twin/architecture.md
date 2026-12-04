@@ -44,7 +44,27 @@ export twice, or an export that overlaps a live read, adds nothing.
 Phase 1 importers: WhatsApp chat export (`.txt` or `.zip`, iOS and Android line formats, both date orders, 12- and
 24-hour clocks), Instagram "Download your information" (JSON; messages, followers, following; Meta's mis-encoded
 text is repaired), Contacts vCard (2.1, 3.0, 4.0; phones, emails, social profiles). `observe()` takes live messages
-from Ava's own WhatsApp Web reads. Telegram, Facebook, iMessage and the rest are new importers, nothing else.
+from Ava's own WhatsApp Web reads.
+
+Phase 2 importers (`importers/telegram.ts`, `importers/messenger.ts`):
+
+- **Telegram**: Telegram Desktop's JSON (`result.json`), one exported chat or the whole account (`chats.list`, with
+  its saved contacts). Telegram gives every account a number, so sides are told apart by that and never by a name:
+  the whole-account export names its owner, and in one exported chat the chat's own number is the other person's.
+  A group exported alone names no one as the user, so it asks for the user's name. Channels, bots and Saved Messages
+  are not conversations with a person and are left out; a forwarded message is not the user's own words.
+- **Messenger**: Facebook's "Download your information" in JSON (the same `messages/inbox/<chat>/message_N.json` as
+  Instagram's, with the same mis-encoded text), and Messenger's own "Download secure storage data" for end-to-end
+  encrypted chats (one JSON file a chat, other field names). Neither says which participant is the user: that is
+  read from Facebook's profile file when the export has it, else it is the one name in every chat, else the twin
+  asks. An export is Facebook's when it is named `facebook-…` or holds `your_facebook_activity/` or Facebook's
+  profile file; then Instagram's reader leaves it alone, so no chat is read twice under two apps. A Facebook export
+  unzipped into a folder of another name, in the old layout and with nothing but messages, cannot be told from
+  Instagram's by its file names and is read as Instagram.
+
+Both were written from the documented shape of these exports and made-up files in that shape. No real export was
+read while building them (the repository is public and the data is private), so a field these apps have since
+renamed shows up as fewer messages read, not as wrong ones. iMessage and the rest are new importers, nothing else.
 
 **Who is "me".** Each importer says which sender is the user (Instagram's export names its owner; in a WhatsApp
 export it is the sender who is not the chat's title, or the one seen across several chats). The user can correct it;
@@ -190,7 +210,7 @@ stored per style-model version, so a change that made drafts worse shows up as a
 
 | Thing | Interface | Phase 1 |
 |---|---|---|
-| Importer | `Importer` | WhatsApp export, Instagram, Contacts |
+| Importer | `Importer` | WhatsApp export, Instagram, Messenger, Telegram, Contacts |
 | Link signal | `LinkSignal` (a weight for a pair of people) | identifiers, stated handles, names |
 | Language markers | `LanguageLexicon` | English, Pidgin, Yoruba, Igbo, Hausa |
 | Similarity | `Similarity` (text, text → 0..1) | words + character trigrams; an embedder can replace it |

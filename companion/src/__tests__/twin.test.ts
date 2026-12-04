@@ -16,6 +16,7 @@ import {
   twinVoiceReplySchema,
   twinWaitingReplySchema,
 } from '@protocol';
+import { makeZip } from '../../../twin/src/__tests__/support';
 import type { RouteContext } from '../http/server';
 import { twinRoutes } from '../twin/routes';
 import { cardOf, hostPerson, TwinService } from '../twin/service';
@@ -299,6 +300,31 @@ describe('the twin in Ava Brain', () => {
     // What it remembers of a file is its size and time, never its name
     const { readFileSync } = await import('node:fs');
     expect(readFileSync(join(dir, 'twin', 'downloads-seen.json'), 'utf8')).not.toContain('Kemi');
+  });
+
+  it('reads a Facebook export saved to Downloads as Messenger', async () => {
+    const { call, service, home } = setup();
+    await call(DESKTOP_TWIN_ROUTES.settings, { enabled: true, addName: ME });
+    const thread = JSON.stringify({
+      participants: [{ name: KEMI }, { name: ME }],
+      title: KEMI,
+      messages: [
+        { sender_name: ME, timestamp_ms: 1767600060000, content: 'yes o, i go come' },
+        { sender_name: KEMI, timestamp_ms: 1767600000000, content: 'are you coming on sunday?' },
+      ],
+    });
+    writeFileSync(
+      join(home, 'Downloads', 'facebook-someone-2026-01-05.zip'),
+      makeZip({ 'your_facebook_activity/messages/inbox/kemi_1/message_1.json': thread }),
+    );
+    await call(DESKTOP_TWIN_ROUTES.settings, { autoImport: true });
+    // The click itself starts one read; wait for it
+    for (let tries = 0; tries < 100 && service.twin.sources.list().length === 0; tries += 1) {
+      await new Promise(done => setTimeout(done, 20));
+    }
+    const overview = twinOverviewReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.overview));
+    expect(overview.sources.map(source => source.kind)).toEqual(['messenger']);
+    expect(overview.counts).toMatchObject({ messages: 2, mine: 1 });
   });
 
   it('does not follow a link in Downloads, and looks again once he gives the name an export needed', async () => {

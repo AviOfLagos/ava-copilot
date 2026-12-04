@@ -880,3 +880,208 @@ export function waitingMetrics(): Metric[] {
     },
   ];
 }
+
+/**
+ * Telegram and Messenger exports, in a small world of their own: a whole-account Telegram export (chats with people,
+ * a group, and a channel, a bot and Saved Messages that are not conversations), Facebook's Messenger folder (with
+ * Meta's spelled-out bytes, a reaction line and a call line) and Messenger's own download of encrypted chats. Every
+ * message a person wrote must be stored once, on the right side, and nothing else.
+ */
+export async function appsMetrics(): Promise<Metric[]> {
+  const dir = mkdtempSync(join(tmpdir(), 'twin-eval-apps-'));
+  const write = (name: string, content: string) => {
+    const path = join(dir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    return path;
+  };
+  const me = 'Dayo Bello';
+  const myId = 7770002;
+  const start = new Date(2026, 0, 5, 9, 0).getTime();
+  const people = ['Ada Obi', 'Sam Ade', 'Kemi Ojo', 'Tolu Bankole', 'Zoë Ade', 'Bola Ige'];
+  // Unequal sides, so sides swapped could not give the same counts
+  const said = (index: number): [mine: boolean, text: string][] =>
+    Array.from({ length: 5 + index }, (_, at) => [at % 3 === 1, `made-up line ${index}.${at} of the chat`]);
+  const written = { telegram: { messages: 0, mine: 0 }, messenger: { messages: 0, mine: 0 } };
+  const count = (app: 'telegram' | 'messenger', lines: [boolean, string][]) => {
+    written[app].messages += lines.length;
+    written[app].mine += lines.filter(([mine]) => mine).length;
+  };
+
+  const tgMessage = (id: number, from: number, name: string, text: unknown, at: number, more: object = {}) => ({
+    id,
+    type: 'message',
+    date_unixtime: String(Math.round(at / 1000)),
+    from: name,
+    from_id: `user${from}`,
+    text,
+    ...more,
+  });
+  const tgChats = people.slice(0, 4).map((name, index) => {
+    const lines = said(index);
+    count('telegram', lines);
+    const their = 5550001 + index;
+    return {
+      name,
+      type: 'personal_chat',
+      id: their,
+      messages: [
+        ...lines.map(([mine, text], at) =>
+          tgMessage(at + 1, mine ? myId : their, mine ? me : name, at === 2 ? [text] : text, start + at * 60_000),
+        ),
+        { id: 99, type: 'service', date_unixtime: String(Math.round(start / 1000) + 9000), action: 'phone_call' },
+      ],
+    };
+  });
+  const groupLines: [boolean, string][] = [
+    [false, 'made-up group line one'],
+    [true, 'made-up group line two'],
+    [false, 'made-up group line three'],
+  ];
+  count('telegram', groupLines);
+  const telegramFile = write(
+    'DataExport_2026-01-05/result.json',
+    JSON.stringify({
+      personal_information: { user_id: myId, first_name: 'Dayo', last_name: 'Bello' },
+      chats: {
+        list: [
+          ...tgChats,
+          {
+            name: 'House Plans',
+            type: 'private_group',
+            id: 4440001,
+            messages: groupLines.map(([mine, text], at) =>
+              tgMessage(at + 1, mine ? myId : 5550001 + at, mine ? me : people[at], text, start + at * 60_000),
+            ),
+          },
+          {
+            name: 'Daily News',
+            type: 'public_channel',
+            id: 3330001,
+            messages: [tgMessage(1, 3330001, 'Daily News', 'made-up headline', start)],
+          },
+          { name: 'Some Bot', type: 'bot_chat', id: 2220001, messages: [tgMessage(1, myId, me, '/start', start)] },
+          { name: '', type: 'saved_messages', id: myId, messages: [tgMessage(1, myId, me, 'made-up note', start)] },
+        ],
+      },
+    }),
+  );
+
+  const meta = (text: string) => Buffer.from(text, 'utf8').toString('latin1');
+  people.slice(2, 6).forEach((name, index) => {
+    const lines = said(index + 1);
+    count('messenger', lines);
+    write(
+      `facebook-dayobello/your_facebook_activity/messages/inbox/chat_${index}/message_1.json`,
+      JSON.stringify({
+        participants: [{ name: meta(name) }, { name: me }],
+        title: meta(name),
+        messages: [
+          ...lines.map(([mine, text], at) => ({
+            sender_name: mine ? me : meta(name),
+            timestamp_ms: start + at * 60_000,
+            content: meta(`${text} 😂`),
+          })),
+          {
+            sender_name: meta(name),
+            timestamp_ms: start + 9_000_000,
+            content: meta(`${name} reacted 😂 to your message `),
+          },
+          { sender_name: me, timestamp_ms: start + 9_100_000, content: 'You called.', call_duration: 12 },
+        ],
+      }),
+    );
+  });
+  people.slice(0, 2).forEach((name, index) => {
+    const lines = said(index + 2);
+    count('messenger', lines);
+    write(
+      `secure/${name}_${index + 10}.json`,
+      JSON.stringify({
+        participants: [name, me],
+        threadName: `${name}_${index + 10}`,
+        messages: [
+          ...lines.map(([mine, text], at) => ({
+            isUnsent: false,
+            media: [],
+            reactions: [],
+            senderName: mine ? me : name,
+            text,
+            timestamp: start + at * 60_000,
+            type: 'text',
+          })),
+          {
+            isUnsent: true,
+            media: [],
+            senderName: me,
+            text: 'made-up unsent',
+            timestamp: start + 9_000_000,
+            type: 'text',
+          },
+        ],
+      }),
+    );
+  });
+
+  const twin = openTwin({ file: ':memory:', now: () => new Date(2026, 2, 1).getTime() });
+  const read = { telegram: { messages: 0, mine: 0 }, messenger: { messages: 0, mine: 0 } };
+  let again = 0;
+  let strangers = 0;
+  try {
+    twin.settings.set({ enabled: true });
+    const paths = [dirname(telegramFile), join(dir, 'facebook-dayobello'), join(dir, 'secure')];
+    for (const path of paths) await twin.sources.add(path);
+    for (const source of twin.sources.list()) {
+      const app = source.kind === 'telegram' ? read.telegram : source.kind === 'messenger' ? read.messenger : null;
+      if (!app) continue;
+      app.messages += source.messages;
+      app.mine += source.mine;
+    }
+    const before = twin.status().messages;
+    for (const path of paths) await twin.sources.add(path);
+    again = twin.status().messages - before;
+    // A channel, a bot or the user's own notes kept as a person
+    strangers = twin.people
+      .list({ limit: 200 })
+      .people.filter(person => ['Daily News', 'Some Bot', me].includes(person.name)).length;
+  } finally {
+    twin.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const right = (app: 'telegram' | 'messenger') =>
+    share(
+      Math.min(read[app].mine, written[app].mine) +
+        Math.min(read[app].messages - read[app].mine, written[app].messages - written[app].mine),
+      Math.max(read[app].messages, written[app].messages),
+    );
+  return [
+    {
+      name: 'import.telegram',
+      value: right('telegram'),
+      better: 'higher',
+      must: { atLeast: 1, atMost: 1 },
+      note: 'Telegram: messages people wrote that are stored on the right side, over the larger of written and stored.',
+    },
+    {
+      name: 'import.messenger',
+      value: right('messenger'),
+      better: 'higher',
+      must: { atLeast: 1, atMost: 1 },
+      note: 'Messenger, both of its exports: the same measure.',
+    },
+    {
+      name: 'import.apps_duplicates',
+      value: again,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'Messages added by reading the Telegram and Messenger exports a second time.',
+    },
+    {
+      name: 'import.apps_strangers',
+      value: strangers,
+      better: 'lower',
+      must: { atMost: 0 },
+      note: 'A channel, a bot or the user themself kept as a person.',
+    },
+  ];
+}

@@ -36,6 +36,8 @@ const KIND_NAMES: Record<string, string> = {
   whatsapp_export: 'WhatsApp export',
   whatsapp_live: 'WhatsApp Web, read by Ava',
   instagram: 'Instagram export',
+  messenger: 'Messenger export',
+  telegram: 'Telegram export',
   contacts: 'Contacts',
   ava_people: 'Ava’s People',
 };

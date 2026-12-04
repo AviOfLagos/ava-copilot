@@ -16,6 +16,16 @@ const FOLLOWERS = /(?:^|\/)followers(?:_\d+)?\.json$/;
 const FOLLOWING = /(?:^|\/)following(?:_\d+)?\.json$/;
 const CLOSE = /(?:^|\/)close_friends\.json$/;
 const OWNER = /(?:^|\/)personal_information\.json$/;
+// Facebook keeps Messenger chats under the same `messages/inbox` as Instagram does. These are only in Facebook's
+// export, and its zip and folder are named "facebook-<name>"
+const FACEBOOK_FILE = /(?:^|\/)(?:your_facebook_activity\/|profile_information\/profile_information\.json$)/;
+const INSTAGRAM_FILE = /(?:^|\/)your_instagram_activity\//;
+
+/** Whether an export is Facebook's and not Instagram's: its Messenger chats are read by the Messenger importer. */
+export function isFacebookExport(input: Pick<ImportInput, 'name' | 'files'>): boolean {
+  if (input.files.some(file => INSTAGRAM_FILE.test(file))) return false;
+  return /^facebook[-_]/i.test(input.name) || input.files.some(file => FACEBOOK_FILE.test(file));
+}
 
 // Lines Instagram writes itself in a person's name
 const AUTO =
@@ -99,6 +109,7 @@ export const instagram: Importer = {
   label: 'Instagram export',
 
   async detect(input) {
+    if (isFacebookExport(input)) return 0;
     if (input.files.some(file => THREAD.test(file))) return 0.95;
     if (input.files.some(file => HTML_THREAD.test(file))) return 0.6;
     return input.files.some(file => /followers_and_following\//.test(file) && FOLLOWERS.test(file)) ? 0.7 : 0;

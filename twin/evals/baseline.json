@@ -36,5 +36,9 @@
   "next.waiting_recall": 1,
   "next.waiting_incoming": 1,
   "next.waiting_order": 1,
-  "privacy.waiting_never": 0
+  "privacy.waiting_never": 0,
+  "import.telegram": 1,
+  "import.messenger": 1,
+  "import.apps_duplicates": 0,
+  "import.apps_strangers": 0
 }
