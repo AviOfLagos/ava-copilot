@@ -229,6 +229,11 @@ describe('a job given from his task list', () => {
     await done.runner.settled();
     expect(done.store.get(job.id)).toMatchObject({ status: 'done', taskId: 'task-1' });
     expect(done.closed).toEqual(['task-1']);
+    // Run again after he reopened it: not ticked a second time
+    done.runner.command(job.id, 'run');
+    await done.runner.settled();
+    expect(done.store.runs(job.id).filter(run => run.status === 'done')).toHaveLength(2);
+    expect(done.closed).toEqual(['task-1']);
 
     const failing = setup(async () => {
       throw new Error('no model');

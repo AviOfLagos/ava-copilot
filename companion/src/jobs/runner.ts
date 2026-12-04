@@ -235,7 +235,9 @@ export class JobRunner {
         this.now(),
       );
       if (done) this.deps.tell?.(done, 'done', `Ava finished "${job.title}": ${answer}`);
-      if (done?.status === 'done' && done.taskId) this.closeTask(done);
+      // Only its first finish: a task he reopened after that is his to tick again
+      const firstDone = store.runs(job.id).filter(run => run.status === 'done').length === 1;
+      if (done?.status === 'done' && done.taskId && firstDone) this.closeTask(done);
     } catch (error) {
       if (entry.byHim) {
         store.endRun(runId, { status: 'stopped', error: 'You stopped it.', at: this.now() });

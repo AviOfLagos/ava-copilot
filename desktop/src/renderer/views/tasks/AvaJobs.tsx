@@ -270,7 +270,13 @@ function NewJob({
       const reply = await callView(
         DESKTOP_JOB_ROUTES.create,
         // A repeating job never ticks his task: only a one-off one that finishes does
-        { requestId: requestId(), title, instructions, schedule, ...(draft ? { taskId: draft.taskId } : {}) },
+        {
+          requestId: requestId(),
+          title,
+          instructions,
+          schedule,
+          ...(draft && (when === 'now' || when === 'once') ? { taskId: draft.taskId } : {}),
+        },
         desktopJobReplySchema,
       );
       onDone(reply.job.id);
