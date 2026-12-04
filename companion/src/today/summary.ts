@@ -26,13 +26,17 @@ export function summarizeDay(input: DayInput): Omit<DesktopTodayReply, 'ok'> {
   const toolCounts = new Map<string, number>();
   for (const message of input.messages) {
     if (message.at < dayStart || message.at > now) continue;
+    // His chats in the app ("dc_…") and on WhatsApp ("wa:…"); a task's own run ("job:…") is Ava's prompt, not his ask
+    const his = message.conversation.startsWith('dc_') || message.conversation.startsWith('wa:');
     if (message.role === 'user') {
+      if (!his) continue;
       if (message.conversation.startsWith('wa:')) asks.whatsapp += 1;
       else asks.app += 1;
       hours[hourOf(message.at)].asks += 1;
       continue;
     }
-    answers += 1;
+    // Steps count wherever Ava took them for him, her tasks included; answers only to him
+    if (his) answers += 1;
     steps += message.tools.length;
     hours[hourOf(message.at)].steps += message.tools.length;
     for (const tool of message.tools) toolCounts.set(tool.name, (toolCounts.get(tool.name) ?? 0) + 1);

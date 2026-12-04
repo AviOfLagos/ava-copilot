@@ -75,14 +75,14 @@ export function todayRoutes(deps: { db: DatabaseSync; data: DataStore; jobs: Job
           .list('inbox')
           .map(item => inboxView(item, false))
           .filter(item => item.kind === 'approval' && item.status !== 'done').length;
-        const tasks = deps.jobs
-          .list()
-          .filter(
-            job =>
-              job.status === 'proposed' ||
-              job.status === 'failed' ||
-              (job.status === 'running' && Boolean(job.note?.startsWith('Waiting for your click'))),
-          ).length;
+        const tasks = deps.jobs.list().filter(
+          job =>
+            job.status === 'proposed' ||
+            job.status === 'failed' ||
+            // A repeating task whose last run failed, as the Tasks badge counts it
+            (job.status === 'queued' && job.attempts === 0 && job.lastRun?.status === 'failed') ||
+            (job.status === 'running' && Boolean(job.note?.startsWith('Waiting for your click'))),
+        ).length;
         return json({
           ok: true,
           ...summarizeDay({ messages, runs, meetings, waiting: { approvals, tasks }, dayStart, now }),

@@ -22,6 +22,9 @@ describe('summarizeDay', () => {
         { conversation: 'wa:me', role: 'user', at: DAY + 10 * H, tools: [] },
         { conversation: 'wa:me', role: 'assistant', at: DAY + 10 * H + 1, tools: [{ name: 'send_file' }] },
         { conversation: 'dc_2', role: 'user', at: DAY - H, tools: [] },
+        // A task's run: Ava's prompt is not his ask; her steps still count
+        { conversation: 'job:abc', role: 'user', at: DAY + 11 * H, tools: [] },
+        { conversation: 'job:abc', role: 'assistant', at: DAY + 11 * H + 1, tools: [{ name: 'search' }] },
       ],
       runs: [
         { startedAt: DAY + 11 * H, status: 'done' },
@@ -37,10 +40,10 @@ describe('summarizeDay', () => {
     });
     expect(today.asks).toEqual({ app: 1, whatsapp: 1 });
     expect(today.answers).toBe(2);
-    expect(today.steps).toBe(3);
+    expect(today.steps).toBe(4);
     expect(today.tools).toEqual([
-      { name: 'search', share: 2 / 3 },
-      { name: 'send_file', share: 1 / 3 },
+      { name: 'search', share: 3 / 4 },
+      { name: 'send_file', share: 1 / 4 },
     ]);
     expect(today.runs).toEqual({ done: 1, failed: 1, other: 1 });
     // The call from last night counts from midnight; the one running counts until now
