@@ -49,7 +49,8 @@ export function wordMatch(expected: string, heard: string): number {
 }
 
 // A step that never answers (a microphone prompt left open, Ava Brain gone) fails, it does not hang the check
-const STEP_MS = { microphone: 20_000, speak: 20_000, listen: 60_000 };
+// Ava's voice gets longer: on a busy Mac, its first render after start-up can take a while
+const STEP_MS = { microphone: 20_000, speak: 45_000, listen: 60_000 };
 export function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`${what} did not answer in ${Math.round(ms / 1000)} s.`)), ms);

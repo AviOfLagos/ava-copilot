@@ -8,6 +8,7 @@ import {
   chatsPinRequestSchema,
   chatsRemoveRequestSchema,
   chatsRenameRequestSchema,
+  chatsBranchRequestSchema,
   chatsRewindRequestSchema,
   chatsSendRequestSchema,
   DESKTOP_CHATS_ROUTES,
@@ -166,6 +167,19 @@ export function chatsRoutes(deps: {
         const mine = chats.messages(chatId).some(message => message.id === messageId);
         const attachments = mine ? chats.attachments(messageId) : [];
         return json({ ok: true, removed: chats.rewind(chatId, messageId), attachments });
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_CHATS_ROUTES.branch,
+      'chats.branch',
+      async ({ body }) => {
+        const { chatId, messageId } = parse(chatsBranchRequestSchema, body);
+        if (assistant.busyWith(chatId)) fail('unavailable', 'Ava is still answering in this chat. Stop her first.');
+        const branchId = `dc_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
+        const copied = chats.branch(chatId, messageId, branchId);
+        if (!copied) fail('not_found', 'That message is not in this chat any more.');
+        return json({ ok: true, chatId: branchId, copied });
       },
       { dedupe: true },
     ),

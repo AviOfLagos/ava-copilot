@@ -91,6 +91,11 @@ export class MacSpeech {
     return this.voices;
   }
 
+  /** Loads the voice list and the speech engine once, so her first answer is not the slow one. Never throws. */
+  async warm(): Promise<void> {
+    await this.render('Hello.', null, 'en-US', 1).catch(() => undefined);
+  }
+
   /** One sentence of Ava's voice, as a WAV file (16-bit, 22.05 kHz, mono). */
   async render(text: string, chosen: string | null, lang: string, rate: number): Promise<Uint8Array> {
     const words = sayText(text);
