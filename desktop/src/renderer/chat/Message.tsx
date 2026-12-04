@@ -1,4 +1,4 @@
-import { Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
+import { GitBranch, Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
 import { useState } from 'react';
 import { Icon } from '../icons';
 import type { ChatLive, ChatToolStep } from '@protocol';
@@ -110,6 +110,7 @@ export function Message({
   canAskAgain,
   onEdit,
   onAskAgain,
+  onBranch,
   onRetry,
 }: {
   line: ChatLine;
@@ -120,6 +121,8 @@ export function Message({
   canAskAgain: boolean;
   onEdit: (line: ChatLine & { role: 'you' }, text: string) => void;
   onAskAgain: (line: ChatLine) => void;
+  // A new chat with everything up to this answer (Claude Code's fork); absent where it cannot branch
+  onBranch?: (line: ChatLine) => void;
   onRetry: (line: ChatLine & { role: 'you' }) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -234,6 +237,16 @@ export function Message({
             title="Ask again for a new answer">
             <Icon icon={RotateCcw} size={14} />
             Ask again
+          </button>
+        ) : null}
+        {onBranch && line.mid !== undefined && !busy ? (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => onBranch(line)}
+            title="A new chat with everything up to here; this chat stays as it is">
+            <Icon icon={GitBranch} size={14} />
+            Branch
           </button>
         ) : null}
       </div>

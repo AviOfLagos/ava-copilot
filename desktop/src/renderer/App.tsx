@@ -810,6 +810,9 @@ export function App() {
                         if (you.mid !== undefined) void editResend(you.mid, words);
                       }}
                       onAskAgain={askAgain}
+                      onBranch={branchLine => {
+                        if (branchLine.mid !== undefined) void chats.branch(branchLine.mid);
+                      }}
                       onRetry={retry}
                     />
                   );

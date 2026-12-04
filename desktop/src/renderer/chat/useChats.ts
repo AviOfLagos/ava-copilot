@@ -4,6 +4,7 @@ import {
   chatsGetReplySchema,
   chatsListReplySchema,
   chatsLiveReplySchema,
+  chatsBranchReplySchema,
   chatsOkReplySchema,
   chatsRewindReplySchema,
   DESKTOP_PERMISSIONS_ROUTES,
@@ -54,6 +55,8 @@ export interface Chats {
   rename: (chatId: string, title: string) => Promise<void>;
   pin: (chatId: string, pinned: boolean) => Promise<void>;
   remove: (chatId: string) => Promise<boolean>;
+  // A new chat with this chat's messages up to this one, opened
+  branch: (messageId: number) => Promise<void>;
   compact: () => Promise<void>;
   setModel: (model: string | null) => Promise<void>;
 }
@@ -256,6 +259,23 @@ export function useChats(args: {
     [refresh, refreshList],
   );
 
+  const branch = useCallback(
+    async (messageId: number) => {
+      try {
+        const reply = await callView(
+          DESKTOP_CHATS_ROUTES.branch,
+          { requestId: requestId(), chatId: chatRef.current.chatId, messageId },
+          chatsBranchReplySchema,
+        );
+        refreshList();
+        await open(reply.chatId);
+      } catch (error) {
+        setProblem(message(error));
+      }
+    },
+    [open, refreshList],
+  );
+
   const remove = useCallback(
     async (chatId: string) => {
       try {
@@ -313,6 +333,7 @@ export function useChats(args: {
   }, []);
 
   return {
+    branch,
     asks,
     decide,
     list,
