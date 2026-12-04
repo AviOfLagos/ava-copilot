@@ -4276,6 +4276,8 @@ export const jobSchema = z.object({
   conversation: z.string().max(100),
   // How the newest run stands: notifications and the badge read this, since a repeating job goes back to queued
   lastRun: z.object({ id: z.number().int(), status: jobRunSchema.shape.status }).nullable().default(null),
+  // The task on his board this job was given from: ticked done when a one-off job finishes
+  taskId: z.string().max(200).nullable().default(null),
 });
 export type Job = z.infer<typeof jobSchema>;
 
@@ -4305,6 +4307,8 @@ export const desktopJobCreateRequestSchema = z.object({
   instructions: z.string().trim().max(JOB_INSTRUCTIONS_MAX).default(''),
   // Null: now
   schedule: jobScheduleSchema.nullable(),
+  // "Ava, do this" on a task of his board
+  taskId: z.string().min(1).max(200).optional(),
 });
 export const JOB_COMMANDS = ['start', 'run', 'stop', 'retry', 'pause', 'resume', 'delete'] as const;
 export const desktopJobCommandRequestSchema = z.object({

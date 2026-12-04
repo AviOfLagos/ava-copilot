@@ -23,7 +23,7 @@ export function AvaJobs({
 }: {
   active: boolean;
   // A task from his board he handed to Ava ("Ava, do this")
-  draft: { title: string; notes: string } | null;
+  draft: { title: string; notes: string; taskId: string } | null;
   onDraftUsed: () => void;
 }) {
   const { loaded, reload } = useView(DESKTOP_JOB_ROUTES.list, desktopJobsReplySchema, { active, everyMs: 3000 });
@@ -185,6 +185,9 @@ function JobDetail({
         {nextLine(job, now) ? ` · ${nextLine(job, now)}` : ''} · <Chip job={job} />
       </p>
       {job.instructions ? <p className="job-instructions">{job.instructions}</p> : null}
+      {job.taskId && (job.schedule === null || job.schedule.kind === 'once') ? (
+        <p className="muted">From your task list: ticked done when she finishes.</p>
+      ) : null}
       {job.note ? <div className={job.status === 'failed' ? 'note note-error' : 'note'}>{job.note}</div> : null}
       {job.status === 'running' ? <BrowserLive chatId={job.conversation} working /> : null}
       <div className="browser-live-actions">
@@ -238,7 +241,13 @@ function JobDetail({
 
 const pad = (value: number) => String(value).padStart(2, '0');
 
-function NewJob({ draft, onDone }: { draft: { title: string; notes: string } | null; onDone: (id?: string) => void }) {
+function NewJob({
+  draft,
+  onDone,
+}: {
+  draft: { title: string; notes: string; taskId: string } | null;
+  onDone: (id?: string) => void;
+}) {
   const today = new Date();
   const [title, setTitle] = useState(draft?.title ?? '');
   const [instructions, setInstructions] = useState(draft?.notes ?? '');
@@ -260,7 +269,14 @@ function NewJob({ draft, onDone }: { draft: { title: string; notes: string } | n
     try {
       const reply = await callView(
         DESKTOP_JOB_ROUTES.create,
-        { requestId: requestId(), title, instructions, schedule },
+        // A repeating job never ticks his task: only a one-off one that finishes does
+        {
+          requestId: requestId(),
+          title,
+          instructions,
+          schedule,
+          ...(draft && (when === 'now' || when === 'once') ? { taskId: draft.taskId } : {}),
+        },
         desktopJobReplySchema,
       );
       onDone(reply.job.id);
@@ -327,6 +343,9 @@ function NewJob({ draft, onDone }: { draft: { title: string; notes: string } | n
         </label>
       ) : null}
       <p className="muted">Ava works on her own. Anything that sends, posts or buys still waits for your click.</p>
+      {draft && (when === 'now' || when === 'once') ? (
+        <p className="muted">When she finishes, it is ticked done on your task list.</p>
+      ) : null}
       {error ? <div className="note note-error">{error}</div> : null}
       <div className="browser-live-actions">
         <button type="submit" className="primary" disabled={saving || title.trim().length < 2}>

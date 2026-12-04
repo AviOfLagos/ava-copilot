@@ -52,6 +52,7 @@ export function jobRoutes(deps: { runner: JobRunner; store: JobStore }): Route[]
           schedule: request.schedule,
           origin: 'app',
           proposed: false,
+          taskId: request.taskId ?? null,
         });
         return json(one(job.id));
       },
