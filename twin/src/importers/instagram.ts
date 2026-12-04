@@ -1,8 +1,8 @@
-import { nameKey } from '../text';
 import type { SeenHandle, Settings } from '../types';
 import { TwinError } from '../types';
 import { decodeText } from './input';
 import type { Emit, ImportInput, Importer } from './input';
+import { exportOwner, ownerOrThrow, splits } from './owner';
 
 /**
  * Instagram's "Download your information", in JSON: the direct messages (both sides), followers, following and
@@ -16,6 +16,26 @@ const FOLLOWERS = /(?:^|\/)followers(?:_\d+)?\.json$/;
 const FOLLOWING = /(?:^|\/)following(?:_\d+)?\.json$/;
 const CLOSE = /(?:^|\/)close_friends\.json$/;
 const OWNER = /(?:^|\/)personal_information\.json$/;
+// Facebook keeps Messenger chats under the same `messages/inbox` as Instagram does. A chat file is Facebook's when
+// the folders above its `messages/` say so, or when it sits in an export that is Facebook's (named
+// "facebook-<name>", or holding Facebook's profile file) and nothing above it says Instagram. A chat's own folder
+// says nothing: it is named after a person
+const IN_FACEBOOK = /(?:^|\/)(?:your_facebook_activity|facebook[-_][^/]*)\//i;
+const IN_INSTAGRAM = /(?:^|\/)(?:your_instagram_activity|instagram[-_][^/]*)\//i;
+const FACEBOOK_PROFILE = /^(.*?)(?:personal_information\/)?profile_information\/profile_information\.json$/;
+// The folders above a chat file's own `messages/<section>/<chat>/<file>`: the last such `messages`, since a folder
+// someone keeps exports in may itself be called that
+const above = (file: string) => /^(.*)messages\/[^/]+\/[^/]+\/[^/]+$/.exec(file)?.[1] ?? file;
+
+/** Tells Facebook's files in an export from Instagram's: Messenger chats are read by the Messenger importer. */
+export function facebookFile(input: Pick<ImportInput, 'name' | 'files'>): (file: string) => boolean {
+  const roots = input.files.flatMap(file => FACEBOOK_PROFILE.exec(file)?.[1] ?? []);
+  if (/^facebook[-_]/i.test(input.name)) roots.push('');
+  return file => {
+    const folders = above(file);
+    return IN_FACEBOOK.test(folders) || (!IN_INSTAGRAM.test(folders) && roots.some(root => file.startsWith(root)));
+  };
+}
 
 // Lines Instagram writes itself in a person's name
 const AUTO =
@@ -99,20 +119,23 @@ export const instagram: Importer = {
   label: 'Instagram export',
 
   async detect(input) {
-    if (input.files.some(file => THREAD.test(file))) return 0.95;
-    if (input.files.some(file => HTML_THREAD.test(file))) return 0.6;
+    const facebook = facebookFile(input);
+    const mine = (file: string) => !facebook(file);
+    if (input.files.some(file => THREAD.test(file) && mine(file))) return 0.95;
+    if (input.files.some(file => HTML_THREAD.test(file) && mine(file))) return 0.6;
     return input.files.some(file => /followers_and_following\//.test(file) && FOLLOWERS.test(file)) ? 0.7 : 0;
   },
 
   async read(input: ImportInput, emit: Emit, settings: Settings) {
-    const threadFiles = input.files.filter(file => THREAD.test(file));
-    if (!threadFiles.length && input.files.some(file => HTML_THREAD.test(file))) {
+    const facebook = facebookFile(input);
+    const threadFiles = input.files.filter(file => THREAD.test(file) && !facebook(file));
+    if (!threadFiles.length && input.files.some(file => HTML_THREAD.test(file) && !facebook(file))) {
       throw new TwinError(
         'unreadable',
         'This Instagram export is in HTML. Ask Instagram for it again and pick JSON as the format.',
       );
     }
-    // Who the export belongs to: its own file says, else the name that is in every thread
+    // Who the export belongs to: its own file says, else `exportOwner` works it out or says it cannot
     let owner = '';
     const ownerFile = input.files.find(file => OWNER.test(file));
     if (ownerFile) {
@@ -129,32 +152,24 @@ export const instagram: Importer = {
       if (known) known.messages.push(...thread.messages);
       else threads.set(key, thread);
     }
-    const all = [...threads.values()];
-    const myKeys = new Set(settings.myNames.map(nameKey));
-    if (owner) myKeys.add(nameKey(owner));
-    const present = () => all.some(thread => thread.participants.some(name => myKeys.has(nameKey(name))));
-    if (all.length >= 2 && !present()) {
-      const seenIn = new Map<string, number>();
-      for (const thread of all) {
-        for (const name of new Set(thread.participants)) seenIn.set(name, (seenIn.get(name) ?? 0) + 1);
-      }
-      const everywhere = [...seenIn].filter(([, count]) => count === all.length).map(([name]) => name);
-      if (everywhere.length === 1) {
-        owner = everywhere[0];
-        myKeys.add(nameKey(owner));
-      }
-    }
-    if (all.length && !present()) {
-      throw new TwinError(
-        'needs_name',
-        'Ava could not tell which side of these chats is you. Add your name as Instagram shows it, then import again.',
-      );
-    }
-    if (owner && present()) emit.me(owner);
-    const isMe = (name: string) => myKeys.has(nameKey(name));
+    const all = [...threads.values()].map(thread => ({
+      ...thread,
+      senders: [...new Set(thread.messages.map(message => message.sender))],
+    }));
+    const found = all.length
+      ? ownerOrThrow(
+          exportOwner(all, settings.myNames, owner),
+          'Instagram',
+          'ask Instagram for the export again with your personal information included: it says whose export it is.',
+        )
+      : null;
+    if (found?.learned) emit.me(found.name);
+    const isMe = (name: string) => Boolean(found?.isMe(name));
 
-    for (const thread of threads.values()) {
-      const others = thread.participants.filter(name => !isMe(name));
+    for (const thread of all) {
+      // A chat the user is not in, or one where someone else carries their name, cannot be split into sides
+      if (!found || !splits(thread, found)) continue;
+      const others = [...new Set([...thread.participants, ...thread.senders])].filter(name => !isMe(name));
       // A closed account shows as "Instagram User": no one to link, nothing to learn a relationship from
       if (!others.length || others.every(name => /^instagram user$/i.test(name))) continue;
       const group = others.length > 1;

@@ -69,6 +69,8 @@ async function plainly(run: () => Promise<RouteResult> | RouteResult): Promise<R
 const PLATFORM_NAMES: Record<string, string> = {
   whatsapp: 'WhatsApp',
   instagram: 'Instagram',
+  messenger: 'Messenger',
+  telegram: 'Telegram',
   contacts: 'Contacts',
   ava: 'Ava',
 };

@@ -45,8 +45,10 @@ export interface TwinServiceDeps {
   file?: string;
 }
 
-// Exports as the apps name them, in Downloads: "WhatsApp Chat - <name>.zip", "instagram-<name>.zip", "contacts.vcf"
-const EXPORT_NAME = /^(?:whatsapp chat|_chat|instagram-|contacts?)[^/]*\.(?:zip|txt|vcf)$|\.vcf$/i;
+// Exports as the apps name them, in Downloads: "WhatsApp Chat - <name>.zip", "instagram-<name>.zip", "facebook-<name>.zip", "contacts.vcf"
+// Meta's exports come as a zip only: a text file that happens to start "facebook-" is not one
+const EXPORT_NAME =
+  /^(?:(?:whatsapp chat|_chat|contacts?)[^/]*\.(?:zip|txt|vcf)|(?:instagram|facebook)-[^/]*\.zip)$|\.vcf$/i;
 const DOWNLOADS_EVERY_MS = 5 * 60_000;
 // An export older than this was not just made for the twin
 const DOWNLOADS_FRESH_MS = 30 * 24 * 60 * 60_000;

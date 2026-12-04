@@ -78,8 +78,9 @@ export function TwinView({ active }: ViewProps) {
               </>
             ) : (
               <div className="empty-line">
-                Turn it on, then add an export of your WhatsApp or Instagram chats. No chat is read until you add it. It
-                starts with the names and numbers Ava already has under People, which you can switch off.
+                Turn it on, then add an export of your chats (WhatsApp, Instagram, Messenger or Telegram). No chat is
+                read until you add it. It starts with the names and numbers Ava already has under People, which you can
+                switch off.
               </div>
             )}
           </>
@@ -106,7 +107,7 @@ function PrivacySection({
     <Section title="Privacy">
       <Row
         label="Read new exports from Downloads"
-        hint="Ava reads a WhatsApp, Instagram or Contacts export as soon as you save it to Downloads.">
+        hint="Ava reads a WhatsApp, Instagram, Facebook or Contacts export as soon as you save it to Downloads.">
         <Toggle
           label="Read new exports from Downloads"
           checked={settings.autoImport}

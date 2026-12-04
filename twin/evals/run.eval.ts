@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildWorld } from './harness';
 import type { World } from './harness';
 import {
+  appsMetrics,
   groupMetrics,
   importAgain,
   importMetrics,
@@ -50,6 +51,7 @@ beforeAll(async () => {
   metrics.push(...(await lookalikeMetrics()));
   metrics.push(...(await seenMetrics()));
   metrics.push(...waitingMetrics());
+  metrics.push(...(await appsMetrics()));
 }, 120_000);
 
 afterAll(() => world?.close());
