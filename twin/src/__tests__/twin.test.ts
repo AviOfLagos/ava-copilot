@@ -617,11 +617,14 @@ describe('what happens next', () => {
       'ok then',
       '🙏🙏',
       'good night, see you soon',
+      'have a great weekend',
     ]) {
       expect(closes(text), text).toBe(true);
     }
     for (const text of [
       'ok?',
+      '❓',
+      'ok ？',
       'ok so when are you coming',
       'thanks, send me the address',
       'i don land',
@@ -657,6 +660,9 @@ describe('what happens next', () => {
     );
     // A request still stands with a thank-you after it
     live('Dupe Ajayi', [false, 'can you send me the account number?', 1.1], [false, 'thanks', 1]);
+    // Not waiting: a goodbye in two messages, a remark with a laugh after it
+    live('Gbenga Ojo', [true, 'safe journey', 4], [false, 'have a great weekend', 3.9], [false, 'bye', 3.8]);
+    live('Halima Sani', [false, 'the man came with a ladder', 3], [false, 'hahaha', 2.9]);
     // Not waiting: a sign-off, a bare emoji, a chat the user answered, a plain message from long ago
     live('Kemi Ojo', [false, 'which gate?', 3], [true, 'second gate', 2.9], [false, 'ok thanks 👍', 2.8]);
     live('Sola Ade', [true, 'happy birthday!', 4], [false, '🙏🙏', 3]);

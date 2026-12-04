@@ -42,6 +42,7 @@ const PHRASES = [
   "you(?:'|’)?re welcome",
   'safe',
   'take care',
+  'have a (?:great|good|nice|lovely|blessed) (?:day|night|evening|weekend|week|one)',
   'god bless(?: you)?',
   'e ?se',
   'o ?se',
@@ -50,10 +51,12 @@ const PHRASES = [
 const TAIL = '(?: (?:o+|sir|ma|bro|man|boss|dear|then|too))?';
 const CLOSER = new RegExp(`^(?:(?:${PHRASES.join('|')})${TAIL}(?: +|$))+$`, 'i');
 const LONGEST = 160;
+// A question mark as any keyboard writes it, the emoji ones too
+export const ASKS = /[?？؟❓❔⁉]/u;
 
 /** Whether a message reads as the end of a conversation rather than something to answer. */
 export function closes(text: string): boolean {
-  if (text.includes('?') || text.length > LONGEST) return false;
+  if (ASKS.test(text) || text.length > LONGEST) return false;
   // Emoji and punctuation say nothing here: "ok 👍" is "ok", and a bare "🙏" is nothing at all
   const words = text.replace(/[^\p{L}\p{N}'’]+/gu, ' ').trim();
   return !words || CLOSER.test(words);

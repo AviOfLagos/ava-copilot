@@ -1,6 +1,6 @@
 import type { Db } from '../store/db';
 import type { Group } from '../types';
-import { closes } from './closers';
+import { ASKS, closes } from './closers';
 import { currentOf, nextFrom, threadsOf } from './next';
 import type { NextAction } from './next';
 
@@ -80,10 +80,11 @@ export function waitingList(db: Db, options: { limit?: number; now?: number } = 
         said.unshift(text);
         chars += text.length;
       }
-      // A photo or a voice note alone cannot be drafted for, and "ok, thanks" asks for nothing. A request with a
-      // thank-you after it still stands
-      if (!said.length || said.every(closes)) continue;
-      const asked = said.some(text => text.includes('?'));
+      // A photo or a voice note alone cannot be drafted for. Last words that close ("ok, thanks", "bye") end the
+      // chat, unless something before them asked: a request with a thank-you after it still stands
+      if (!said.length) continue;
+      const asked = said.some(text => ASKS.test(text));
+      if (closes(said[said.length - 1]) && !said.slice(0, -1).some(text => ASKS.test(text))) continue;
       if (!asked && now - last.at > PLAIN_WITHIN_MS) continue;
       incoming = said.join('\n');
     } else if (action.kind === 'follow_up' && now - last.at > PROMISE_WITHIN_MS) {
