@@ -135,11 +135,15 @@ describe('Permissions', () => {
     expect(refusesAnyway('some_new_tool', 'act', { readWeb: true })).toBe(false);
     expect(refusesAnyway('remember', 'change', { tainted: true, readWeb: true })).toBe(false);
     const turn = { conversation: CHAT, signal: new AbortController().signal, deadline: Date.now() + 5 * 60_000 };
+    let ranForget = 0;
     const refusing: ToolSet = {
       forget: tool({
         description: 'forget',
         inputSchema: z.object({ note: z.string().optional() }),
-        execute: async () => ({ ok: false, error: 'Not after reading outside content.' }),
+        execute: async () => {
+          ranForget += 1;
+          return { ok: true };
+        },
       }),
       remember: tools.remember,
     };
@@ -156,6 +160,8 @@ describe('Permissions', () => {
       } as never,
     )) as Record<string, unknown>;
     expect(done.ok).toBe(false);
+    // Refused by the gate itself: the tool never ran
+    expect(ranForget).toBe(0);
     expect(approvals.pending(CHAT)).toHaveLength(0);
     expect(permissions.recent()[0]).toMatchObject({ tool: 'forget', outcome: 'not-done' });
   });

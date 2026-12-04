@@ -89,10 +89,17 @@ export function gateTools(
             answer: `Ava is in Read-only mode (Settings › Permissions): "${info.label}" was not done. Say what you would do instead.`,
           };
         }
+        // A step the outside-content rules forbid is refused here, before any ask and without running the tool: no card
+        // asks him to allow what will not happen, and the gate fails closed even if the tool's own check changes
+        if (refusesAnyway(name, info.kind, turn)) {
+          log('not-done');
+          return {
+            ok: false,
+            answer: `This turn read outside content, so "${info.label}" is not done in it. Tell him what you found and let him ask again in a new message.`,
+          };
+        }
         // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead
-        const refused = refusesAnyway(name, info.kind, turn);
-        const asks =
-          policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change') && !refused;
+        const asks = policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change');
         let outcome: Outcome = 'ran';
         if (asks) {
           if (!deps.approvals || deps.unattended) {
@@ -147,7 +154,7 @@ export function gateTools(
         if (info.kind === 'send' || name === 'use_connector') {
           const done = result as { sent?: boolean; ok?: boolean } | undefined;
           log(done?.sent === true || done?.ok === true ? 'ran' : 'not-done');
-        } else log(refused ? 'not-done' : outcome);
+        } else log(outcome);
         return result;
       },
     } as typeof original;
