@@ -847,7 +847,9 @@ export function App() {
                 </div>
               ) : null}
               <BrowserLive chatId={chat.chatId} working={chat.working} />
-              {chat.working ? <LiveTurn live={chats.live} onStop={chats.stop} /> : null}
+              {chat.working ? (
+                <LiveTurn live={chats.live} waiting={Boolean(chats.asks?.length)} onStop={chats.stop} />
+              ) : null}
               <div ref={bottom} />
             </main>
 

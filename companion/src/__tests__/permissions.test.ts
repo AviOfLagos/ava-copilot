@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Approvals } from '../assistant/approvals';
 import { AvaStore } from '../assistant/store';
-import { gateTools, logSummary } from '../permissions/gate';
+import { gateTools, logSummary, refusesAnyway } from '../permissions/gate';
 import { PermissionsStore } from '../permissions/store';
 
 const MODEL = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' };
@@ -123,6 +123,47 @@ describe('Permissions', () => {
     await run('remember', { note: 'likes coffee' });
     expect(ran).toEqual(['remember', 'remember']);
     expect(permissions.recent().map(entry => entry.outcome)).toEqual(['ran', 'allowed-always', 'denied']);
+  });
+
+  it('does not ask about a step the tool will refuse anyway, so no card waits on a no', async () => {
+    const { permissions, approvals, tools } = setup();
+    permissions.setPolicy('remember', 'ask');
+    expect(refusesAnyway('forget', 'change', { tainted: true })).toBe(true);
+    expect(refusesAnyway('forget', 'change', {})).toBe(false);
+    expect(refusesAnyway('use_browser', 'act', { readWeb: true })).toBe(true);
+    expect(refusesAnyway('use_connector', 'act', { readWeb: true })).toBe(true);
+    expect(refusesAnyway('some_new_tool', 'act', { readWeb: true })).toBe(false);
+    expect(refusesAnyway('remember', 'change', { tainted: true, readWeb: true })).toBe(false);
+    const turn = { conversation: CHAT, signal: new AbortController().signal, deadline: Date.now() + 5 * 60_000 };
+    let ranForget = 0;
+    const refusing: ToolSet = {
+      forget: tool({
+        description: 'forget',
+        inputSchema: z.object({ note: z.string().optional() }),
+        execute: async () => {
+          ranForget += 1;
+          return { ok: true };
+        },
+      }),
+      remember: tools.remember,
+    };
+    permissions.setPolicy('forget', 'ask');
+    // The flag is read when the tool is called, not when the gate is built
+    const live: typeof turn & { tainted?: boolean } = { ...turn };
+    const gated = gateTools(refusing, { permissions, approvals, turn: live });
+    live.tainted = true;
+    const done = (await gated.forget.execute!(
+      { note: 'tea' } as never,
+      {
+        toolCallId: 'c1',
+        messages: [],
+      } as never,
+    )) as Record<string, unknown>;
+    expect(done.ok).toBe(false);
+    // Refused by the gate itself: the tool never ran
+    expect(ranForget).toBe(0);
+    expect(approvals.pending(CHAT)).toHaveLength(0);
+    expect(permissions.recent()[0]).toMatchObject({ tool: 'forget', outcome: 'not-done' });
   });
 
   it('lets a change go ahead in Auto-accept mode, and a run that cannot ask does nothing', async () => {
