@@ -26,6 +26,15 @@ describe('Inbox notifications', () => {
     expect([...first.state.seen!]).toEqual(['a']);
   });
 
+  it('an empty first answer learns nothing, and an item that leaves the list and comes back is not new', () => {
+    const empty = inboxNotice({ seen: null, lastAt: 0 }, [], false, T);
+    expect(empty.state.seen).toBeNull();
+    const learned = inboxNotice(empty.state, [item('a', { kind: 'approval' })], false, T);
+    expect(learned.notice).toBeNull();
+    const gone = inboxNotice(learned.state, [item('b')], false, T);
+    expect(inboxNotice(gone.state, [item('a', { kind: 'approval' })], false, T + NOTICE_GAP_MS).notice).toBeNull();
+  });
+
   it('a new approval is shown, with its title and never its body', () => {
     const state: NoticeState = { seen: new Set(['a']), lastAt: 0 };
     const next = inboxNotice(state, [item('a'), item('b', { kind: 'approval', title: 'Send the invoice?' })], true, T);

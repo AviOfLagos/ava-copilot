@@ -10,6 +10,8 @@ import type { DesktopInboxItem } from '@protocol';
 // As the extension's NOTIFY_MIN_GAP_MS (src/background/inbox/constants.ts)
 export const NOTICE_GAP_MS = 2 * 60_000;
 const TITLE_MAX = 200;
+// Ids remembered, the newest kept
+const SEEN_MAX = 5000;
 
 export interface NoticeState {
   // Items already seen; null before the first read, which only learns what is there
@@ -33,7 +35,11 @@ export function inboxNotice(
   browserOpen: boolean,
   now: number,
 ): { notice: Notice | null; state: NoticeState } {
-  const seen = new Set(items.map(item => item.id));
+  // Before Ava Brain has the Inbox (an empty first answer), nothing is learned yet: the first real list is not "new"
+  if (!state.seen && !items.length) return { notice: null, state };
+  // Every id ever seen, so an item that drops out of the newest ones and comes back is not raised again
+  const seen = new Set([...(state.seen ?? []), ...items.map(item => item.id)]);
+  if (seen.size > SEEN_MAX) for (const id of [...seen].slice(0, seen.size - SEEN_MAX)) seen.delete(id);
   if (!state.seen) return { notice: null, state: { seen, lastAt: state.lastAt } };
   const fresh = items.filter(item => !state.seen!.has(item.id) && waitsForHim(item, browserOpen));
   // A burst inside the gap is not shown later: the badge and the Inbox still say it
