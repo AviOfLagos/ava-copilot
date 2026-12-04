@@ -45,6 +45,14 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 | macOS permission status with one-click fixes | n/a | n/a | 🟡 mic in Get Ava ready | PR 2 (mic and calendar with Allow / Open System Settings; accessibility and screen recording shown as "not used yet", since Ava uses neither) |
 | Audit log of what ran and who allowed it | 🟡 transcripts | ✅ activity | ❌ | PR 2 (Settings › Permissions › What Ava did; inputs shortened, a send logs only who it went to, never its words or a number) |
 
+## After PR 2
+
+| Gap | Closed by |
+|---|---|
+| A chat the browser answers was not kept in the list | PR 3 (#301): his message and the browser's answer are kept in `ava.db` |
+| Branching a chat (Claude Code's fork) | PR 4: **Branch** on an answer opens a new chat with everything up to it (words, tool steps, attachments, taint, its model); the first chat stays as it was |
+| After outside content, a card asked him to allow a step the tool then refused anyway; while a card waited, the live line still said "working" | PR 5: no card for a step that will be refused (logged as not done); the live line says "Waiting for your OK below" |
+
 ## Rules kept
 
 - Anything that sends to another person always asks, in every mode, every time. "Always allow" is never offered for
@@ -55,9 +63,9 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 
 ## Not in scope (said plainly)
 
-- A chat answered by the browser (only when Ava Brain has no model of its own) is not kept in the chats list, and
-  takes no attachments; it shows in the window as before.
+- A chat answered by the browser (only when Ava Brain has no model of its own) takes no attachments: the browser
+  cannot read his files. Since PR 3 it is kept in the chats list like the others; the browser's answers are kept as
+  outside content, so a later turn that reads them follows the same rules as reading a page.
 
 - Claude Code's file-edit diffs and shell tools: Ava has no file-writing or shell tool, so "accept edits" means her own
   notes, tasks and memory.
-- Branching a chat into two (Claude Code's fork): edit-and-resend replaces the turns after the edited message instead.

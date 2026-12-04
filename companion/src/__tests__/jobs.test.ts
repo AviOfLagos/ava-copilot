@@ -14,9 +14,13 @@ afterEach(async () => {
   runners = [];
 });
 
-function setup(answer: (turn: AgentTurn) => Promise<string>, options: { needed?: () => boolean } = {}) {
+function setup(
+  answer: (turn: AgentTurn) => Promise<string>,
+  options: { needed?: () => boolean; closeTask?: (taskId: string) => void; db?: DatabaseSync } = {},
+) {
   let now = Date.UTC(2026, 11, 3, 8, 0);
-  const store = new JobStore(new DatabaseSync(':memory:'));
+  const store = new JobStore(options.db ?? new DatabaseSync(':memory:'));
+  const closed: string[] = [];
   const told: string[] = [];
   const turns: AgentTurn[] = [];
   const runner = new JobRunner({
@@ -38,12 +42,16 @@ function setup(answer: (turn: AgentTurn) => Promise<string>, options: { needed?:
     plainError: error => (error as Error).message,
     needsFix: error => (error as Error).message === 'no model',
     tell: (_job, event, text) => told.push(`${event}: ${text}`),
+    closeTask: taskId => {
+      options.closeTask?.(taskId);
+      closed.push(taskId);
+    },
     log: memoryLogger(),
     now: () => now,
     timeZone: TZ,
   });
   runners.push(runner);
-  return { runner, store, told, turns, tick: (ms: number) => (now += ms), at: () => now };
+  return { runner, store, told, turns, closed, tick: (ms: number) => (now += ms), at: () => now };
 }
 
 describe('Ava’s jobs', () => {
@@ -201,6 +209,68 @@ describe('Ava’s jobs', () => {
     expect(test.store.get(job.id)!.nextAt!).toBeGreaterThan(test.at());
     test.runner.command(job.id, 'delete');
     expect(test.store.get(job.id)).toBeNull();
+  });
+});
+
+describe('a job given from his task list', () => {
+  const give = (test: ReturnType<typeof setup>, schedule: Parameters<JobRunner['create']>[0]['schedule'] = null) =>
+    test.runner.create({
+      title: 'Book the venue',
+      instructions: '',
+      schedule,
+      origin: 'app',
+      proposed: false,
+      taskId: 'task-1',
+    });
+
+  it('ticks that task when a one-off job finishes, and not when it fails', async () => {
+    const done = setup(async () => 'Booked.');
+    const job = give(done);
+    await done.runner.settled();
+    expect(done.store.get(job.id)).toMatchObject({ status: 'done', taskId: 'task-1' });
+    expect(done.closed).toEqual(['task-1']);
+    // Run again after he reopened it: not ticked a second time
+    done.runner.command(job.id, 'run');
+    await done.runner.settled();
+    expect(done.store.runs(job.id).filter(run => run.status === 'done')).toHaveLength(2);
+    expect(done.closed).toEqual(['task-1']);
+
+    const failing = setup(async () => {
+      throw new Error('no model');
+    });
+    give(failing);
+    await failing.runner.settled();
+    expect(failing.closed).toEqual([]);
+  });
+
+  it('never ticks it from a repeating job, and a task already gone leaves the result standing', async () => {
+    const daily = setup(async () => 'Checked.');
+    const job = give(daily, { kind: 'daily', time: '08:00' });
+    daily.tick(86_400_000);
+    daily.runner.command(job.id, 'run');
+    await daily.runner.settled();
+    expect(daily.store.get(job.id)!.lastRun?.status).toBe('done');
+    expect(daily.closed).toEqual([]);
+
+    const gone = setup(async () => 'Booked.', {
+      closeTask: () => {
+        throw new Error('That task is gone.');
+      },
+    });
+    const kept = give(gone);
+    await gone.runner.settled();
+    expect(gone.store.get(kept.id)).toMatchObject({ status: 'done', result: 'Booked.' });
+  });
+
+  it('adds the task column to a jobs table made before it', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE ava_jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL, instructions TEXT NOT NULL,
+      origin TEXT NOT NULL, status TEXT NOT NULL, schedule TEXT, paused INTEGER NOT NULL DEFAULT 0, next_at INTEGER,
+      attempts INTEGER NOT NULL DEFAULT 0, note TEXT, result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
+    db.exec(`INSERT INTO ava_jobs (id, title, instructions, origin, status, created_at, updated_at)
+      VALUES ('job_oldjobaaaa', 'Old', '', 'app', 'done', 1, 1)`);
+    const store = new JobStore(db);
+    expect(store.get('job_oldjobaaaa')).toMatchObject({ title: 'Old', taskId: null, lastRun: null });
   });
 });
 

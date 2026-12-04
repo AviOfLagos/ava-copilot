@@ -70,7 +70,11 @@ describe('Inbox, Tasks and People in the window', () => {
         .filter(ours),
     ).toEqual(['chat', 'inbox', 'tasks', 'people', 'knowledge', 'keys', 'agents', 'settings']);
     // No reading yet: no badge
-    expect(listViews()[0].count?.()).toBeNull();
+    expect(
+      listViews()
+        .find(view => view.id === 'inbox')
+        ?.count?.(),
+    ).toBeNull();
   });
 
   it('filters the Inbox as the extension does, and counts what waits for him', () => {

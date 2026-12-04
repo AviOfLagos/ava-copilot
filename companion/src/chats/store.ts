@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { learnedKey } from '../memory/learn';
 
 /**
  * The window's conversations (docs/desktop-chat-parity.md): their list, names, pins, a model of their own, and the
@@ -206,7 +207,67 @@ export class ChatsStore {
   delete(chatId: string): boolean {
     const removed = Number(this.db.prepare('DELETE FROM messages WHERE conversation = ?').run(chatId).changes);
     const meta = Number(this.db.prepare('DELETE FROM chats WHERE id = ?').run(chatId).changes);
+    // How far Ava read it to learn about him: nothing of a deleted chat stays
+    this.db.prepare('DELETE FROM settings WHERE key = ?').run(learnedKey(chatId));
     return removed + meta > 0;
+  }
+
+  /**
+   * A new chat with this chat's messages up to and including `messageId` (Claude Code's fork): the same words, tool
+   * steps, attachments and taint, its model, and the title marked as a branch. The summary is not carried: the branch
+   * reads its copied messages and is summarised again when it grows long. Returns how many messages were copied.
+   */
+  branch(chatId: string, messageId: number, newId: string): number {
+    this.db.exec('BEGIN');
+    try {
+      const copied = this.copyBranch(chatId, messageId, newId);
+      this.db.exec('COMMIT');
+      return copied;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  private copyBranch(chatId: string, messageId: number, newId: string): number {
+    const copied = Number(
+      this.db
+        .prepare(
+          `INSERT INTO messages (conversation, role, text, at, tainted, tools, attachments)
+           SELECT ?, role, text, at, tainted, tools, attachments FROM messages
+           WHERE conversation = ? AND id <= ? ORDER BY id`,
+        )
+        .run(newId, chatId, messageId).changes,
+    );
+    if (!copied) return 0;
+    const meta = this.meta(chatId);
+    const first = this.db
+      .prepare("SELECT text FROM messages WHERE conversation = ? AND role = 'user' ORDER BY id LIMIT 1")
+      .get(chatId) as { text: string } | undefined;
+    this.ensure(newId);
+    this.rename(newId, `${meta.title ?? defaultTitle(first?.text ?? '')} (branch)`);
+    if (meta.model) this.setModel(newId, meta.model);
+    // How far Ava read it to learn about him carries over, so the copied words are not learned from twice
+    const learned = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(learnedKey(chatId)) as
+      { value: string } | undefined;
+    const upto = Math.min(Number(learned?.value ?? 0), messageId);
+    const read = (
+      this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation = ? AND id <= ?').get(chatId, upto) as {
+        n: number;
+      }
+    ).n;
+    if (read > 0) {
+      const mark = this.db
+        .prepare('SELECT id FROM messages WHERE conversation = ? ORDER BY id LIMIT 1 OFFSET ?')
+        .get(newId, read - 1) as { id: number } | undefined;
+      if (mark)
+        this.db
+          .prepare(
+            'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+          )
+          .run(learnedKey(newId), String(mark.id));
+    }
+    return copied;
   }
 
   /**

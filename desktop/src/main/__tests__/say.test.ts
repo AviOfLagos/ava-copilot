@@ -52,4 +52,14 @@ describe('the Mac voice as sound', () => {
     expect(run.input).toBe('Hi -v there');
     await expect(readFile(out)).rejects.toThrow();
   });
+
+  it('warms up once and never throws, even when say fails', async () => {
+    const calls: string[][] = [];
+    const speech = new MacSpeech(async (_file, args) => {
+      calls.push(args);
+      throw new Error('say is gone');
+    });
+    await expect(speech.warm()).resolves.toBeUndefined();
+    expect(calls.length).toBeGreaterThan(0);
+  });
 });

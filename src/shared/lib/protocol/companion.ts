@@ -4276,6 +4276,8 @@ export const jobSchema = z.object({
   conversation: z.string().max(100),
   // How the newest run stands: notifications and the badge read this, since a repeating job goes back to queued
   lastRun: z.object({ id: z.number().int(), status: jobRunSchema.shape.status }).nullable().default(null),
+  // The task on his board this job was given from: ticked done when a one-off job finishes
+  taskId: z.string().max(200).nullable().default(null),
 });
 export type Job = z.infer<typeof jobSchema>;
 
@@ -4305,6 +4307,8 @@ export const desktopJobCreateRequestSchema = z.object({
   instructions: z.string().trim().max(JOB_INSTRUCTIONS_MAX).default(''),
   // Null: now
   schedule: jobScheduleSchema.nullable(),
+  // "Ava, do this" on a task of his board
+  taskId: z.string().min(1).max(200).optional(),
 });
 export const JOB_COMMANDS = ['start', 'run', 'stop', 'retry', 'pause', 'resume', 'delete'] as const;
 export const desktopJobCommandRequestSchema = z.object({
@@ -4317,3 +4321,28 @@ export * from './chats';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';
+
+// ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
+// The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her
+// own tasks' runs, calls, and what waits on him now. Cost is not counted in Ava Brain, so it is not shown as a number.
+export const DESKTOP_TODAY_ROUTES = { read: '/desktop/v1/today' } as const;
+export const desktopTodayRequestSchema = z.object({
+  // Midnight where the window is, in ms; within the last 36 hours
+  dayStart: z.number().int().min(0),
+});
+export type DesktopTodayRequest = z.infer<typeof desktopTodayRequestSchema>;
+export const desktopTodayReplySchema = z.object({
+  ok: z.literal(true),
+  // 24 hours: what he asked, Ava's steps, and whether a call ran
+  hours: z.array(z.object({ asks: z.number().int(), steps: z.number().int(), call: z.boolean() })).length(24),
+  asks: z.object({ app: z.number().int(), whatsapp: z.number().int() }),
+  answers: z.number().int(),
+  steps: z.number().int(),
+  // Tools Ava used most, largest first, as shares of all steps
+  tools: z.array(z.object({ name: z.string(), share: z.number() })).max(8),
+  runs: z.object({ done: z.number().int(), failed: z.number().int(), other: z.number().int() }),
+  calls: z.number().int(),
+  callMinutes: z.number().int(),
+  waiting: z.object({ approvals: z.number().int(), tasks: z.number().int() }),
+});
+export type DesktopTodayReply = z.infer<typeof desktopTodayReplySchema>;

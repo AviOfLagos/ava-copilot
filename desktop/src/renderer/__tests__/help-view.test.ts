@@ -245,3 +245,20 @@ describe('Help view: how do I…', () => {
     expect(matchTasks(shown, '').length).toBe(TASKS.length);
   });
 });
+
+describe('Help › Report a problem', () => {
+  it('opens GitHub’s forms with the app’s version filled in, and nothing else of his', async () => {
+    const { appVersionLine, issueUrl } = await import('../views/help/feedback');
+    expect(appVersionLine('0.3.1', '0.3.1')).toBe('Ava app 0.3.1');
+    expect(appVersionLine('0.3.1', '0.3.0')).toBe('Ava app 0.3.1 (Ava Brain 0.3.0)');
+    expect(appVersionLine('0.3.1', null)).toBe('Ava app 0.3.1');
+    const bug = new URL(issueUrl('bug', { version: 'Ava app 0.3.1' }));
+    expect(bug.origin + bug.pathname).toBe('https://github.com/AviOfLagos/ava-copilot/issues/new');
+    expect(Object.fromEntries(bug.searchParams)).toEqual({
+      template: 'bug_report.yml',
+      version: 'Ava app 0.3.1',
+      browser: 'Ava app on macOS',
+    });
+    expect(new URL(issueUrl('idea', { version: 'x' })).searchParams.get('template')).toBe('feature_request.yml');
+  });
+});

@@ -74,6 +74,7 @@ import { AgentRunner } from './agents/runner';
 import { JobRunner } from './jobs/runner';
 import { jobRoutes } from './jobs/routes';
 import { JobStore, jobIdOf } from './jobs/store';
+import { todayRoutes } from './today/routes';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -321,7 +322,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
-  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop }));
+  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, now }));
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
@@ -339,6 +340,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     store: jobStore,
     assistant,
     browserNeeded: conversation => browserHands.needed(conversation),
+    closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
     plainError: plainTurnError,
     needsFix: error => turnErrorFix(error) === 'model',
     // A job he gave on WhatsApp is answered there; the app shows its own notifications
@@ -366,6 +368,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
+  server.add(...todayRoutes({ db: avaStore.database, data: dataStore, jobs: jobStore, now }));
   // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page
   const learner = new ChatLearner({
     chats: chatsStore,

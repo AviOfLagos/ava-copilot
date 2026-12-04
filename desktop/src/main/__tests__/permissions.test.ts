@@ -13,11 +13,17 @@ describe('what the window may be granted', () => {
     expect(allowPermission('media', { mediaTypes: ['audio'] }, page)).toBe(false);
   });
 
+  it('grants notifications to Ava’s own page only, for what waits on him', () => {
+    expect(allowPermission('notifications', { requestingUrl: page }, page)).toBe(true);
+    expect(allowPermission('notifications', { requestingUrl: 'https://example.com/' }, page)).toBe(false);
+    expect(allowPermission('notifications', {}, page)).toBe(false);
+  });
+
   it('refuses the camera, the screen, and everything else', () => {
     expect(allowPermission('media', { requestingUrl: page, mediaTypes: ['audio', 'video'] }, page)).toBe(false);
     expect(allowPermission('media', { requestingUrl: page, mediaTypes: ['video'] }, page)).toBe(false);
     expect(allowPermission('media', { requestingUrl: page, mediaTypes: [] }, page)).toBe(false);
-    for (const permission of ['geolocation', 'notifications', 'display-capture', 'clipboard-read']) {
+    for (const permission of ['geolocation', 'display-capture', 'clipboard-read']) {
       expect(allowPermission(permission, { requestingUrl: page }, page)).toBe(false);
     }
   });

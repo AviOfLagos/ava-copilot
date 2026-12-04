@@ -16,6 +16,20 @@ export interface GateTurn {
   conversation: string;
   signal: AbortSignal;
   deadline: number;
+  // The turn's outside-content flags (TurnState): a tool that refuses on them is not asked about first
+  tainted?: boolean;
+  readWeb?: boolean;
+}
+
+/**
+ * Whether the tool will refuse on its own, whatever he answers (the outside-content rules in assistant/tools.ts):
+ * then he is not asked to allow something that will not happen.
+ */
+export function refusesAnyway(tool: string, kind: string, turn: Pick<GateTurn, 'tainted' | 'readWeb'>): boolean {
+  if (tool === 'forget') return Boolean(turn.tainted);
+  // Named, not by kind: a new acting tool that does not refuse on its own keeps its ask
+  if (kind === 'act' && (tool === 'use_connector' || tool === 'use_browser')) return Boolean(turn.readWeb);
+  return false;
 }
 
 // Long digit runs (phone numbers, codes) never reach the log
@@ -73,6 +87,15 @@ export function gateTools(
           return {
             ok: false,
             answer: `Ava is in Read-only mode (Settings › Permissions): "${info.label}" was not done. Say what you would do instead.`,
+          };
+        }
+        // A step the outside-content rules forbid is refused here, before any ask and without running the tool: no card
+        // asks him to allow what will not happen, and the gate fails closed even if the tool's own check changes
+        if (refusesAnyway(name, info.kind, turn)) {
+          log('not-done');
+          return {
+            ok: false,
+            answer: `This turn read outside content, so "${info.label}" is not done in it. Tell him what you found and let him ask again in a new message.`,
           };
         }
         // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead

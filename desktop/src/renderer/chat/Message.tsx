@@ -1,4 +1,4 @@
-import { Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
+import { GitBranch, Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
 import { useState } from 'react';
 import { Icon } from '../icons';
 import type { ChatLive, ChatToolStep } from '@protocol';
@@ -80,7 +80,16 @@ const PHASE: Record<ChatLive['phase'], string> = {
 };
 
 /** The turn that is running: words and tool steps in the order they came, and Stop. */
-export function LiveTurn({ live, onStop }: { live: ChatLive | null; onStop: () => void }) {
+export function LiveTurn({
+  live,
+  waiting = false,
+  onStop,
+}: {
+  live: ChatLive | null;
+  // A card below asks for his OK: the turn is paused on him, not working
+  waiting?: boolean;
+  onStop: () => void;
+}) {
   const parts = live?.parts ?? [];
   return (
     <div className="bubble bubble-ava bubble-live" aria-busy>
@@ -92,7 +101,9 @@ export function LiveTurn({ live, onStop }: { live: ChatLive | null; onStop: () =
         ),
       )}
       <div className="live-foot">
-        <span className="muted working-dots">{PHASE[live?.phase ?? 'thinking']}</span>
+        <span className={waiting ? 'muted' : 'muted working-dots'}>
+          {waiting ? 'Waiting for your OK below' : PHASE[live?.phase ?? 'thinking']}
+        </span>
         <button type="button" className="ghost small" onClick={onStop} title="Stop (Escape)">
           <Icon icon={Square} size={14} />
           Stop
@@ -110,6 +121,7 @@ export function Message({
   canAskAgain,
   onEdit,
   onAskAgain,
+  onBranch,
   onRetry,
 }: {
   line: ChatLine;
@@ -120,6 +132,8 @@ export function Message({
   canAskAgain: boolean;
   onEdit: (line: ChatLine & { role: 'you' }, text: string) => void;
   onAskAgain: (line: ChatLine) => void;
+  // A new chat with everything up to this answer (Claude Code's fork); absent where it cannot branch
+  onBranch?: (line: ChatLine) => void;
   onRetry: (line: ChatLine & { role: 'you' }) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -234,6 +248,16 @@ export function Message({
             title="Ask again for a new answer">
             <Icon icon={RotateCcw} size={14} />
             Ask again
+          </button>
+        ) : null}
+        {onBranch && line.mid !== undefined && !busy ? (
+          <button
+            type="button"
+            className="ghost small"
+            onClick={() => onBranch(line)}
+            title="A new chat with everything up to here; this chat stays as it is">
+            <Icon icon={GitBranch} size={14} />
+            Branch
           </button>
         ) : null}
       </div>

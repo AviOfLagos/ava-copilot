@@ -134,7 +134,7 @@ export function desktopRoutes(deps: {
       dedupe: true,
       async handler({ body }) {
         const request = parse(desktopReplyRequestSchema, body);
-        const reply = channel.reply(request.chatId, request.kind, request.text);
+        const reply = channel.reply(request.chatId, request.kind, request.text, undefined, true);
         return json({ ok: true, seq: reply.seq });
       },
     },

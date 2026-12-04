@@ -271,4 +271,22 @@ describe('talking with Ava', () => {
       expect(loop.current).toBe('listening');
     });
   });
+
+  it('waits longer for him to finish with "Let me think"', async () => {
+    const { loop, deps } = setup();
+    loop.start('patient');
+    // A 1.3 s pause in the middle of what he says: not the end with "Let me think"
+    feed(loop, [
+      ...Array(4).fill(0).map(quiet),
+      ...Array(8)
+        .fill(0)
+        .map(() => loud()),
+      ...Array(10).fill(0).map(quiet),
+    ]);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    feed(loop, Array(6).fill(0).map(quiet));
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
 });
