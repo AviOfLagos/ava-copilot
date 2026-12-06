@@ -86,7 +86,7 @@ body {
   display: none;
 }
 /* Folded, the count stays for screen readers; the eye gets the dot below */
-.rail[data-collapsed] .rail-nav .badge {
+.rail[data-collapsed] .rail-row .badge {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -107,7 +107,7 @@ body {
   border-top: 1px solid var(--line-soft);
   padding-top: calc(var(--s) * 0.75);
 }
-.rail-nav .rail-row {
+.rail-row {
   position: relative;
 }
 /* Folded, a waiting count is a dot on its icon */
@@ -216,7 +216,7 @@ button.rail-row[aria-current='page'] {
 button.rail-row[aria-current='page']::before {
   content: '';
   position: absolute;
-  left: -5px;
+  left: -3px;
   top: 25%;
   bottom: 25%;
   width: 3px;
