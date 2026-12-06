@@ -38,7 +38,8 @@ import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
 import { ChatTop } from './chat/ChatTop';
 import { AskCard, parseAsk } from './chat/AskCard';
-import { LiveTurn, Message } from './chat/Message';
+import { AvaMark, LiveTurn, Message } from './chat/Message';
+import { greeting, STARTERS } from './chat/starters';
 import { useChats } from './chat/useChats';
 import './chat/chat.css';
 import { Agents } from './Agents';
@@ -643,6 +644,7 @@ export function App() {
   };
 
   // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
+  const lastAvaIndex = chat.lines.findLastIndex(line => line.role === 'ava');
   const browserClosed = brain?.state === 'on' && !brain.browserOpen && !brain.assistantReady;
   const needsModel = brain?.state === 'on' && !brain.assistantReady;
   // A model to set, or an answer that failed on it: the form is right in the chat, not a trip to Settings
@@ -779,14 +781,37 @@ export function App() {
             ) : null}
             <main className="chat" aria-live="polite">
               {chat.lines.length === 0 ? (
-                <div className="empty">
+                <div className="empty chat-empty">
+                  <span className="orb orb-hero" aria-hidden />
+                  <p className="chat-empty-hello">{greeting(new Date().getHours())}</p>
                   <h1>What can I do for you?</h1>
                   <p>Ask anything. I work on this Mac, and use your browser when a task needs a web page.</p>
                   {needsModel ? (
                     <p className="muted">
                       Set the model I think with below, and I answer here even with the browser closed.
                     </p>
-                  ) : null}
+                  ) : (
+                    <ul className="starters" aria-label="Ideas to start with">
+                      {STARTERS.map(starter => (
+                        <li key={starter.title}>
+                          <button
+                            type="button"
+                            className="starter"
+                            onClick={() => {
+                              setDraft(starter.words);
+                              requestAnimationFrame(() => {
+                                const box = composerRef.current;
+                                box?.focus();
+                                box?.setSelectionRange(starter.words.length, starter.words.length);
+                              });
+                            }}>
+                            <Icon icon={starter.icon} />
+                            <span>{starter.title}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               ) : (
                 chat.lines.map((line, index) => {
@@ -815,6 +840,7 @@ export function App() {
                       speakKey={lineKey(index, line)}
                       busy={chat.working}
                       canAskAgain={line.role === 'ava' && line.mid !== undefined && index === chat.lines.length - 1}
+                      latest={line.role === 'ava' && index === lastAvaIndex && !chat.working}
                       onEdit={(you, words) => {
                         if (you.mid !== undefined) void editResend(you.mid, words);
                       }}
@@ -903,14 +929,6 @@ export function App() {
                     event.target.value = '';
                   }}
                 />
-                <button
-                  type="button"
-                  className="ghost attach-button"
-                  aria-label="Attach a file or picture"
-                  title="Attach a file or picture (or paste one)"
-                  onClick={() => filePicker.current?.click()}>
-                  <Icon icon={Paperclip} />
-                </button>
                 <textarea
                   ref={composerRef}
                   aria-label="Message Ava"
@@ -953,41 +971,58 @@ export function App() {
                     }
                   }}
                 />
-                <button
-                  type="button"
-                  className={`mic${listening ? ' mic-on' : ''}`}
-                  aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
-                  aria-pressed={listening}
-                  title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
-                  disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
-                  onClick={micClick}>
-                  <Icon icon={listening ? Square : Mic} />
-                  {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
-                </button>
-                <button
-                  type="button"
-                  className={`mic${talk.on ? ' mic-on' : ''}`}
-                  aria-pressed={talk.on}
-                  title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
-                  disabled={listening || voiceIn.status === 'writing'}
-                  onClick={talkClick}>
-                  <Icon icon={talk.on || talk.starting ? Square : AudioLines} />
-                  {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
-                </button>
-                {chat.working ? (
-                  <button type="button" className="primary" onClick={chats.stop} title="Stop (Escape)">
-                    <Icon icon={Square} />
-                    Stop
-                  </button>
-                ) : (
+                <div className="composer-tools">
                   <button
-                    type="submit"
-                    className="primary"
-                    disabled={(!draft.trim() && !attachments.length) || listening}>
-                    <Icon icon={ArrowUp} />
-                    Send
+                    type="button"
+                    className="ghost attach-button"
+                    aria-label="Attach a file or picture"
+                    data-tip="Attach a file or picture"
+                    title="Attach a file or picture (or paste one)"
+                    onClick={() => filePicker.current?.click()}>
+                    <Icon icon={Paperclip} />
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className={`mic${listening ? ' mic-on' : ''}`}
+                    aria-label={listening ? 'Stop listening' : 'Talk instead of typing'}
+                    aria-pressed={listening}
+                    title={listening ? 'Stop listening (Escape drops it)' : 'Talk instead of typing'}
+                    disabled={voiceIn.status === 'writing' || talk.on || talk.starting}
+                    onClick={micClick}>
+                    <Icon icon={listening ? Square : Mic} />
+                    {listening ? 'Stop' : voiceIn.status === 'writing' ? 'Writing…' : 'Talk'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`mic${talk.on ? ' mic-on' : ''}`}
+                    aria-pressed={talk.on}
+                    title={talk.on ? 'Stop talking with Ava (Escape)' : 'Talk with Ava hands-free: she answers aloud'}
+                    disabled={listening || voiceIn.status === 'writing'}
+                    onClick={talkClick}>
+                    <Icon icon={talk.on || talk.starting ? Square : AudioLines} />
+                    {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
+                  </button>
+                  <span className="composer-gap" />
+                  {chat.working ? (
+                    <button
+                      type="button"
+                      className="primary send-button"
+                      onClick={chats.stop}
+                      aria-label="Stop"
+                      data-tip="Stop (Escape)">
+                      <Icon icon={Square} size={15} />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="primary send-button"
+                      aria-label="Send"
+                      data-tip="Send (Enter)"
+                      disabled={(!draft.trim() && !attachments.length) || listening}>
+                      <Icon icon={ArrowUp} size={18} />
+                    </button>
+                  )}
+                </div>
               </form>
               {editingMid !== null ? (
                 <p className="muted small-print">

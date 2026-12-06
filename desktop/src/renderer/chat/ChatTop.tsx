@@ -1,4 +1,6 @@
+import { Keyboard } from 'lucide-react';
 import { useState } from 'react';
+import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
 import { modelChoices, presetFor } from '../model-presets';
 import type { Chats } from './useChats';
@@ -123,9 +125,10 @@ export function ChatTop({
           type="button"
           className="ghost small"
           aria-expanded={keysOpen}
+          aria-label="Keyboard shortcuts"
           title="Keyboard shortcuts"
           onClick={() => setKeysOpen(open => !open)}>
-          ⌘
+          <Icon icon={Keyboard} size={15} />
         </button>
       </span>
       {keysOpen ? (
