@@ -74,6 +74,34 @@ interface RailItem {
   builtIn?: BuiltIn;
   icon?: LucideIcon;
   count?: () => number | null;
+  order: number;
+}
+
+export interface RailGroup {
+  title: string;
+  items: RailItem[];
+}
+
+/**
+ * The places in three plain groups, by their order (a feature's place lands in its group by its order alone):
+ * his day, what Ava knows about his world, and setting Ava up. Help and Settings (order 95 and up) stay at the foot,
+ * always in sight however short the window.
+ */
+const GROUPS: { title: string; below: number }[] = [
+  { title: 'Your day', below: 30 },
+  { title: 'What Ava knows', below: 50 },
+  { title: 'Set up Ava', below: 95 },
+  { title: '', below: Infinity },
+];
+
+export function railGroups(items: RailItem[] = railItems()): { groups: RailGroup[]; foot: RailItem[] } {
+  const groups = GROUPS.map(group => ({ title: group.title, items: [] as RailItem[] }));
+  for (const item of items) {
+    const at = GROUPS.findIndex(group => item.order < group.below);
+    groups[at].items.push(item);
+  }
+  const foot = groups.pop()!.items;
+  return { groups: groups.filter(group => group.items.length), foot };
 }
 
 /** Chat first, then the features by their order (Keys and Agents among them), Settings last. */
@@ -91,10 +119,39 @@ export function railItems(): RailItem[] {
     })),
   ].sort((a, b) => a.order - b.order);
   return [
-    { id: 'chat', title: 'Chat', builtIn: 'chat' },
+    { id: 'chat', title: 'Chat', builtIn: 'chat', order: 0 },
     ...middle,
-    { id: 'settings', title: 'Settings', builtIn: 'settings' },
+    { id: 'settings', title: 'Settings', builtIn: 'settings', order: 100 },
   ];
+}
+
+function RailRow({
+  item,
+  current,
+  count,
+  onView,
+}: {
+  item: RailItem;
+  current: boolean;
+  count: number;
+  onView: (view: View) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="rail-row"
+      aria-current={current ? 'page' : undefined}
+      title={count ? `${item.title} (${count} waiting)` : item.title}
+      onClick={() => onView(item.id)}>
+      {item.builtIn ? <Icon icon={BUILT_IN_ICON[item.builtIn]} /> : item.icon ? <Icon icon={item.icon} /> : null}
+      <span className="rail-label">{item.title}</span>
+      {count ? (
+        <span className="badge" aria-label={`${count} waiting for you`}>
+          {count}
+        </span>
+      ) : null}
+    </button>
+  );
 }
 
 export function Rail({
@@ -116,6 +173,8 @@ export function Rail({
   open: boolean;
   onNewChat: () => void;
 }) {
+  const { groups, foot } = railGroups();
+  const countOf = (item: RailItem) => counts[item.id] ?? item.count?.() ?? 0;
   return (
     <aside className="rail" data-collapsed={collapsed || undefined} data-open={open || undefined} aria-label="Ava">
       <div className="rail-lights" />
@@ -123,36 +182,32 @@ export function Rail({
         <span className="orb" aria-hidden />
         <span className="rail-label">Ava</span>
       </div>
-      <button type="button" className="primary rail-new" onClick={onNewChat} title="New chat">
+      <button type="button" className="primary rail-new" onClick={onNewChat} title="New chat (⌘N)">
         <Icon icon={Plus} />
         <span className="rail-label">New chat</span>
+        <kbd className="rail-kbd" aria-hidden>
+          ⌘N
+        </kbd>
       </button>
       <nav className="rail-nav" aria-label="Views">
-        {railItems().map(item => {
-          const count = counts[item.id] ?? item.count?.() ?? 0;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              className="rail-row"
-              aria-current={view === item.id ? 'page' : undefined}
-              title={count ? `${item.title} (${count} waiting)` : item.title}
-              onClick={() => onView(item.id)}>
-              {item.builtIn ? (
-                <Icon icon={BUILT_IN_ICON[item.builtIn]} />
-              ) : item.icon ? (
-                <Icon icon={item.icon} />
-              ) : null}
-              <span className="rail-label">{item.title}</span>
-              {count ? (
-                <span className="badge" aria-label={`${count} waiting for you`}>
-                  {count}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
+        {groups.map(group => (
+          <div key={group.title} className="rail-group" role="group" aria-label={group.title}>
+            <h2 className="rail-group-title" aria-hidden>
+              {group.title}
+            </h2>
+            {group.items.map(item => (
+              <RailRow key={item.id} item={item} current={view === item.id} count={countOf(item)} onView={onView} />
+            ))}
+          </div>
+        ))}
       </nav>
+      {foot.length ? (
+        <div className="rail-group rail-foot" role="group" aria-label="Help and settings">
+          {foot.map(item => (
+            <RailRow key={item.id} item={item} current={view === item.id} count={countOf(item)} onView={onView} />
+          ))}
+        </div>
+      ) : null}
       <ul className="rail-status" aria-label="Status">
         {statusLines(brain).map(line => (
           <li key={line.label} className={`status status-${line.tone}`} title={line.label}>

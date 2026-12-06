@@ -1,4 +1,5 @@
-/* The Ava window. Colours come from the panel's tokens (src/ui/lib/theme.css); spacing follows --density. */
+/* The Ava window (docs/desktop-look.md). Colours come from the panel's tokens (src/ui/lib/theme.css) and the window's
+   own (tokens.css); spacing follows --density. */
 
 * {
   box-sizing: border-box;
@@ -12,15 +13,35 @@ body,
 }
 
 body {
-  background: var(--color-background);
+  background: var(--ground);
   color: var(--color-foreground);
-  font:
-    14px/1.5 -apple-system,
-    BlinkMacSystemFont,
-    'Inter',
-    system-ui,
-    sans-serif;
+  font-family: var(--font-sans);
+  font-size: var(--text-m);
+  line-height: 1.5;
+  font-feature-settings: 'ss01', 'cv11';
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgb(var(--primary-rgb) / 0.3);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-input);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--line-strong);
 }
 
 :root {
@@ -29,30 +50,39 @@ body {
   --s: calc(8px * var(--density));
 }
 
+/* Keyboard focus is always visible, on everything that takes it */
+:focus-visible {
+  outline: 2px solid rgb(var(--primary-rgb) / 0.85);
+  outline-offset: 2px;
+}
+
 .app {
   display: flex;
   /* The root zoom scales everything; the viewport height is divided back so the window is filled exactly */
   height: calc(100vh / var(--ui-zoom));
 }
 
-/* The left rail (Nextmail's shell): flat surface, a line, one accent; it folds to icons, and is a drawer when narrow */
+/* The left rail: frosted over the ground, the places in three plain groups, Ava's state at the foot.
+   It folds to icons, and is a drawer when the window is narrow. */
 .rail {
-  --rail-w: 232px;
+  --rail-w: 244px;
   width: var(--rail-w);
   flex: none;
   display: flex;
   flex-direction: column;
   gap: calc(var(--s) * 0.5);
-  padding: 0 calc(var(--s) * 1.25) calc(var(--s) * 1.5);
-  border-right: 1px solid var(--color-border);
-  background: var(--color-popover);
+  padding: 0 calc(var(--s) * 1.25) calc(var(--s) * 1.25);
+  border-right: 1px solid var(--line-soft);
+  background: var(--surface-sunk);
   overflow: hidden;
-  transition: width 160ms ease;
+  transition: width var(--dur) var(--ease-out);
 }
 .rail[data-collapsed] {
-  --rail-w: 80px;
+  --rail-w: 72px;
 }
-.rail[data-collapsed] .rail-label {
+.rail[data-collapsed] .rail-label,
+.rail[data-collapsed] .rail-kbd,
+.rail[data-collapsed] .rail-group-title {
   display: none;
 }
 /* Folded, the count stays for screen readers; the eye gets the dot below */
@@ -66,8 +96,16 @@ body {
 }
 .rail[data-collapsed] .rail-brand,
 .rail[data-collapsed] .rail-row,
+.rail[data-collapsed] .rail-new,
 .rail[data-collapsed] .status {
   justify-content: center;
+}
+.rail[data-collapsed] .rail-row {
+  padding-inline: 0;
+}
+.rail[data-collapsed] .rail-group + .rail-group {
+  border-top: 1px solid var(--line-soft);
+  padding-top: calc(var(--s) * 0.75);
 }
 .rail-nav .rail-row {
   position: relative;
@@ -85,56 +123,105 @@ body {
 }
 /* Room for the window's traffic lights, and a place to drag it by */
 .rail-lights {
-  height: 44px;
+  height: 40px;
   flex: none;
   -webkit-app-region: drag;
 }
 .rail-brand {
   display: flex;
   align-items: center;
-  gap: var(--s);
-  padding: 0 var(--s) var(--s);
+  gap: calc(var(--s) * 1.25);
+  padding: 0 var(--s) calc(var(--s) * 1.5);
   font-weight: 600;
-  font-size: 15px;
-  letter-spacing: -0.01em;
+  font-size: var(--text-l);
+  letter-spacing: -0.02em;
 }
 .rail-new {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: calc(var(--s) * 0.75);
-  margin-bottom: var(--s);
-  font-weight: 500;
+  gap: calc(var(--s) * 0.9);
+  margin-bottom: calc(var(--s) * 1.25);
+}
+.rail-new .rail-label {
+  flex: 1;
+  text-align: left;
+}
+.rail-kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  opacity: 0.75;
+  letter-spacing: 0.02em;
 }
 .rail-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--s) * 1.5);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  margin: 0 calc(var(--s) * -0.5);
+  padding: 0 calc(var(--s) * 0.5) var(--s);
+  scrollbar-width: none;
+  /* When the places do not all fit, the last ones fade out at the foot rather than stop at a hard edge */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
 }
-.rail-row {
+.rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rail-foot {
+  padding-top: calc(var(--s) * 0.75);
+  border-top: 1px solid var(--line-soft);
+}
+.rail-group-title {
+  margin: 0 0 calc(var(--s) * 0.5);
+  padding: 0 calc(var(--s) * 1.25);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+  opacity: 0.8;
+}
+button.rail-row {
   display: flex;
   align-items: center;
   gap: calc(var(--s) * 1.25);
   width: 100%;
   border: none;
   background: transparent;
-  border-radius: 8px;
-  padding: calc(var(--s) * 0.85) calc(var(--s) * 1.25);
+  border-radius: 9px;
+  padding: calc(var(--s) * 0.7) calc(var(--s) * 1.25);
   color: var(--color-muted-foreground);
   font-size: 13.5px;
   font-weight: 500;
   text-align: left;
+  box-shadow: none;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
-.rail-row:hover {
-  background: var(--color-muted);
+button.rail-row:hover {
+  background: var(--surface-raised-hover);
   color: var(--color-foreground);
 }
-.rail-row[aria-current='page'] {
-  background: var(--primary-tint);
+button.rail-row[aria-current='page'] {
+  background: var(--surface-raised-hover);
   color: var(--color-foreground);
+  box-shadow: var(--shadow-raised);
+}
+/* The place he is on: a short mint mark at the row's edge, and its icon lit */
+button.rail-row[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 25%;
+  bottom: 25%;
+  width: 3px;
+  border-radius: 3px;
+  background: rgb(var(--primary-rgb));
 }
 .rail-row[aria-current='page'] .icon-svg {
   color: rgb(var(--primary-rgb));
@@ -145,17 +232,23 @@ body {
 .rail-status {
   list-style: none;
   margin: 0;
-  padding: var(--s) 0 0;
-  border-top: 1px solid var(--color-border);
+  padding: calc(var(--s) * 0.75) calc(var(--s) * 0.25);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+}
+.rail[data-collapsed] .rail-status {
+  border-color: transparent;
+  background: none;
 }
 .status {
   display: flex;
   align-items: center;
   gap: var(--s);
-  padding: 3px calc(var(--s) * 1.25);
+  padding: 1px calc(var(--s) * 1);
   color: var(--color-muted-foreground);
   font-size: 12px;
   white-space: nowrap;
@@ -166,15 +259,19 @@ body {
   height: 7px;
   border-radius: 50%;
   background: var(--color-muted-foreground);
+  opacity: 0.6;
 }
 .status-ok .dot {
   background: rgb(var(--primary-rgb));
+  opacity: 1;
+  box-shadow: 0 0 8px rgb(var(--primary-rgb) / 0.7);
 }
 .status-hold {
   color: var(--color-hold-foreground);
 }
 .status-hold .dot {
   background: rgb(var(--hold-rgb));
+  opacity: 1;
 }
 .status .rail-label {
   overflow: hidden;
@@ -196,40 +293,44 @@ body {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--color-background);
 }
 .pane-top {
   display: flex;
   align-items: center;
   gap: var(--s);
-  height: 44px;
+  height: 52px;
   flex: none;
   padding: 0 calc(var(--s) * 2);
-  border-bottom: 1px solid var(--color-border);
   -webkit-app-region: drag;
 }
 .pane-top h1 {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-l);
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 .pane-top button {
   -webkit-app-region: no-drag;
 }
-.pane-back {
-  padding: 2px 8px;
-  font-size: 13px;
+button.pane-back {
+  padding: 3px 10px 3px 8px;
+  font-size: var(--text-s);
+  color: var(--color-muted-foreground);
 }
-.rail-toggle {
+button.pane-back:hover {
+  color: var(--color-foreground);
+}
+button.rail-toggle {
   display: inline-flex;
   align-items: center;
   border: none;
   background: transparent;
+  box-shadow: none;
   color: var(--color-muted-foreground);
   padding: 6px;
 }
-.rail-toggle:hover {
-  background: var(--color-muted);
+button.rail-toggle:hover {
+  background: var(--surface-raised-hover);
   color: var(--color-foreground);
 }
 
@@ -238,18 +339,19 @@ body {
   position: fixed;
   inset: 0 auto 0 0;
   z-index: 20;
+  background: var(--color-popover);
   transform: translateX(-100%);
   /* Hidden once it has slid away, so the keyboard does not walk through it */
   visibility: hidden;
   transition:
-    transform 180ms ease,
-    visibility 0s linear 180ms;
+    transform var(--dur) var(--ease-out),
+    visibility 0s linear var(--dur);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.3);
 }
 .app[data-narrow] .rail[data-open] {
   transform: none;
   visibility: visible;
-  transition: transform 180ms ease;
+  transition: transform var(--dur) var(--ease-out);
 }
 .app[data-narrow] .pane-top {
   padding-left: 84px;
@@ -281,9 +383,13 @@ body {
   margin: 16px auto 0;
 }
 .look-card h2 {
-  font-size: 0.95em;
-  margin: 0 0 8px;
-  opacity: 0.8;
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
 }
 @media (prefers-reduced-motion: reduce) {
   .rail,
@@ -292,12 +398,37 @@ body {
   }
 }
 
+/* Ava's presence: a small living orb, mint into periwinkle, that breathes slowly (still when motion is reduced) */
 .orb {
-  width: 14px;
-  height: 14px;
+  position: relative;
+  width: 22px;
+  height: 22px;
+  flex: none;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, rgb(var(--primary-rgb)), rgb(var(--call-rgb) / 0.8));
-  box-shadow: 0 0 12px rgb(var(--primary-rgb) / 0.5);
+  background:
+    radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.85), transparent 28%),
+    radial-gradient(circle at 40% 40%, rgb(var(--primary-rgb)), rgb(var(--call-rgb) / 0.9) 78%);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.12) inset,
+    0 0 18px rgb(var(--primary-rgb) / 0.45);
+  animation: orb-breathe 4s ease-in-out infinite;
+}
+@keyframes orb-breathe {
+  50% {
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.12) inset,
+      0 0 26px rgb(var(--primary-rgb) / 0.7);
+    transform: scale(1.04);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .chips {
@@ -312,10 +443,10 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px calc(var(--s) * 1.25);
-  border: 1px solid var(--color-border);
+  padding: 3px calc(var(--s) * 1.25);
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--color-card);
+  background: var(--surface-raised);
   color: var(--color-muted-foreground);
   font-size: 12px;
   white-space: nowrap;
@@ -355,30 +486,72 @@ body {
 
 button,
 select,
-textarea {
+textarea,
+input {
   font: inherit;
   color: inherit;
 }
 
+/* Buttons: a soft raised surface; primary is the one mint action on a screen; ghost has no surface until hovered */
 button,
 select {
-  border: 1px solid var(--color-border);
-  background: var(--color-secondary);
-  border-radius: 8px;
-  padding: calc(var(--s) * 0.5) calc(var(--s) * 1.25);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  border-radius: 10px;
+  padding: calc(var(--s) * 0.55) calc(var(--s) * 1.4);
   cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+/* Zero specificity, so a component's own hover wins */
+:where(button:hover:not(:disabled), select:hover:not(:disabled)) {
+  background: var(--surface-raised-hover);
+  border-color: var(--line-strong);
+}
+/* A press sinks a little */
+:where(button:active:not(:disabled)) {
+  transform: translateY(0.5px) scale(0.985);
 }
 
 select {
   appearance: none;
-  padding-right: calc(var(--s) * 1.25);
+  padding-right: calc(var(--s) * 3.5);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239097a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
 }
 
-button:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 1px;
+/* Text fields (zero specificity, so a layout's own rule wins) */
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']), textarea) {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+  padding: calc(var(--s) * 0.75) calc(var(--s) * 1.25);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+:where(input, textarea)::placeholder {
+  color: var(--color-muted-foreground);
+  opacity: 0.8;
+}
+:where(
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+  textarea
+):focus-visible {
+  outline: none;
+  border-color: rgb(var(--primary-rgb) / 0.7);
+  box-shadow: 0 0 0 3px rgb(var(--primary-rgb) / 0.18);
+}
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  accent-color: rgb(var(--primary-rgb));
 }
 
 button.icon {
@@ -387,13 +560,27 @@ button.icon {
 
 button.ghost {
   background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+button.ghost:hover:not(:disabled) {
+  background: var(--surface-raised-hover);
+  border-color: transparent;
 }
 
 button.primary {
-  background: var(--primary-strong);
+  background: var(--primary-fill);
   border-color: transparent;
   color: #fff;
   font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    var(--primary-glow);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--primary-fill);
+  filter: brightness(1.08);
+  border-color: transparent;
 }
 
 button:disabled {
@@ -455,11 +642,13 @@ button:disabled {
 .note {
   align-self: center;
   max-width: 90%;
-  padding: calc(var(--s) * 0.75) calc(var(--s) * 1.5);
-  border-radius: 10px;
+  padding: calc(var(--s) * 1) calc(var(--s) * 1.75);
+  border-radius: var(--radius-m);
   font-size: 13px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
   color: var(--color-muted-foreground);
+  text-wrap: pretty;
 }
 
 .note-hold {
@@ -505,6 +694,15 @@ button:disabled {
   max-height: 200px;
 }
 
+/* The box as a whole shows focus, not the bare text area inside it */
+.composer textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.composer:focus-within {
+  border-color: rgb(var(--primary-rgb) / 0.55);
+  box-shadow: 0 0 0 3px rgb(var(--primary-rgb) / 0.14);
+}
 .composer textarea::placeholder {
   color: var(--color-muted-foreground);
 }
@@ -555,12 +753,16 @@ button:disabled {
 /* Views and Ava Keys (#61) */
 .badge {
   margin-left: 6px;
+  min-width: 18px;
   padding: 0 6px;
   border-radius: 999px;
   background: rgb(var(--hold-rgb));
   color: #1a1204;
-  font-size: 0.8em;
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-weight: 600;
+  line-height: 18px;
+  text-align: center;
 }
 [hidden] {
   display: none !important;
@@ -568,7 +770,7 @@ button:disabled {
 .keys {
   flex: 1;
   overflow: auto;
-  padding: 16px 24px 32px;
+  padding: 8px 32px 48px;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -577,19 +779,24 @@ button:disabled {
   margin: 0 auto;
 }
 .keys h2 {
-  font-size: 0.95em;
-  margin: 0 0 8px;
-  opacity: 0.8;
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
 }
 .keys .muted {
   opacity: 0.6;
 }
 .card {
-  border: 1px solid var(--color-border);
-  background: var(--color-card);
-  border-radius: 12px;
-  padding: 12px 16px;
-  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  border-radius: var(--radius-l);
+  padding: 16px 20px;
+  margin-bottom: 12px;
 }
 .card-hold {
   border-color: rgb(var(--hold-rgb) / 0.6);
@@ -612,8 +819,8 @@ button:disabled {
   grid-template-columns: auto 1fr auto;
   gap: 12px;
   align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-soft);
 }
 .switch {
   display: flex;
@@ -634,9 +841,13 @@ button:disabled {
   margin: 0 auto;
 }
 .agents h2 {
-  font-size: 0.95em;
-  margin: 0 0 8px;
-  opacity: 0.8;
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
 }
 .agents h4 {
   font-size: 0.85em;
@@ -812,10 +1023,6 @@ button.link {
 }
 .settings-form input {
   font: inherit;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--color-border);
-  background: transparent;
   color: inherit;
 }
 /* Ava's model, right in the chat when a message needs it */
@@ -842,11 +1049,11 @@ button.link {
 .page {
   flex: 1;
   overflow: auto;
-  padding: 16px 24px 32px;
+  padding: 8px 32px 48px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  max-width: 860px;
+  gap: 28px;
+  max-width: 880px;
   width: 100%;
   margin: 0 auto;
 }
@@ -854,9 +1061,13 @@ button.link {
   max-width: 1180px;
 }
 .section h2 {
-  font-size: 0.95em;
-  margin: 0 0 4px;
-  opacity: 0.8;
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
 }
 .section-hint,
 .row-hint,
@@ -868,18 +1079,19 @@ button.link {
   font-size: 13px;
 }
 .section-body {
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
 }
 .row-line {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 10px 16px;
+  padding: 14px 18px;
 }
 .row-line + .row-line {
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--line-soft);
 }
 .row-words {
   flex: 1;
@@ -891,7 +1103,8 @@ button.link {
   font-weight: 500;
 }
 .row-hint {
-  font-size: 12.5px;
+  font-size: var(--text-s);
+  margin-top: 1px;
 }
 .row-control {
   flex: none;
@@ -899,29 +1112,43 @@ button.link {
   align-items: center;
   gap: 8px;
 }
-.toggle {
-  width: 36px;
-  height: 20px;
-  padding: 2px;
+button.toggle {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  padding: 0;
   border-radius: 999px;
-  border: 1px solid var(--color-border);
-  background: var(--color-secondary);
+  border: 1px solid var(--line);
+  background: var(--color-input);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.2);
   display: inline-flex;
+  flex: none;
 }
-.toggle[aria-checked='true'] {
+button.toggle[aria-checked='true'] {
   background: rgb(var(--primary-rgb));
-  justify-content: flex-end;
+  border-color: transparent;
 }
 .toggle-knob {
-  width: 14px;
-  height: 14px;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: var(--color-popover);
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+  transition: transform var(--dur) var(--ease-out);
+}
+.toggle[aria-checked='true'] .toggle-knob {
+  transform: translateX(16px);
 }
 .empty-line {
-  padding: 24px 16px;
+  padding: 36px 24px;
   text-align: center;
   color: var(--color-muted-foreground);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-l);
+  text-wrap: pretty;
 }
 
 /* Get Ava ready (docs/desktop-app.md §7.11) */

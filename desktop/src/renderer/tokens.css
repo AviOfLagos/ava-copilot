@@ -1,0 +1,92 @@
+/*
+ * The Ava window's own tokens (docs/desktop-look.md), on top of the panel's colours (src/ui/lib/theme.css).
+ * Components use these names, never raw values: change the accent and the two grounds there, and the window follows.
+ */
+
+/* Geist and Geist Mono (OFL, fonts/OFL.txt), bundled: the window makes no third-party calls */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/geist.woff2') format('woff2-variations');
+}
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('./fonts/geist-mono.woff2') format('woff2-variations');
+}
+
+:root {
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Type: one size for reading, one for labels, one for page titles */
+  --text-xs: 11px;
+  --text-s: 12.5px;
+  --text-m: 14px;
+  --text-l: 16px;
+  --text-xl: 22px;
+  --text-display: 30px;
+
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-xl: 22px;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 140ms;
+  --dur: 220ms;
+
+  /* Surfaces: the ground, a raised layer (cards, the sidebar), and the floating layer (the message box, menus) */
+  --surface-sunk: rgba(0, 0, 0, 0.18);
+  --surface-raised: rgba(255, 255, 255, 0.035);
+  --surface-raised-hover: rgba(255, 255, 255, 0.06);
+  --surface-float: rgba(24, 27, 35, 0.82);
+  --line-soft: rgba(255, 255, 255, 0.06);
+  --line: var(--color-border);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --field: rgba(255, 255, 255, 0.04);
+  --shadow-float:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 18px 48px -12px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 1px 2px rgba(0, 0, 0, 0.25);
+  --primary-fill: linear-gradient(180deg, #14a487, #0d8a71);
+  --primary-glow: 0 0 0 1px rgb(var(--primary-rgb) / 0.25), 0 4px 14px -6px rgb(var(--primary-rgb) / 0.45);
+  --you-bubble: rgb(var(--primary-rgb) / 0.11);
+  --you-bubble-line: rgb(var(--primary-rgb) / 0.2);
+  --ground:
+    radial-gradient(900px 520px at 8% -12%, var(--aura-1), transparent 65%),
+    radial-gradient(700px 560px at 105% 18%, var(--aura-2), transparent 70%), var(--color-background);
+}
+
+:root[data-theme='light'] {
+  --surface-sunk: rgba(10, 14, 24, 0.035);
+  --surface-raised: rgba(255, 255, 255, 0.78);
+  --surface-raised-hover: rgba(255, 255, 255, 0.95);
+  --surface-float: rgba(255, 255, 255, 0.9);
+  --line-soft: rgba(10, 14, 24, 0.06);
+  --line-strong: rgba(10, 14, 24, 0.18);
+  --field: rgba(255, 255, 255, 0.85);
+  --shadow-float:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 18px 44px -14px rgba(20, 24, 40, 0.22), 0 2px 6px rgba(20, 24, 40, 0.06);
+  --shadow-raised: 0 1px 2px rgba(20, 24, 40, 0.06);
+  --primary-fill: linear-gradient(180deg, #11957b, #0b7a64);
+  --primary-glow: 0 0 0 1px rgb(var(--primary-rgb) / 0.3), 0 6px 18px -8px rgb(var(--primary-rgb) / 0.6);
+  --you-bubble: rgb(var(--primary-rgb) / 0.1);
+  --you-bubble-line: rgb(var(--primary-rgb) / 0.22);
+}
+
+/* Windows high contrast and macOS "Increase contrast": lines and text get stronger, glass goes away */
+@media (prefers-contrast: more) {
+  :root {
+    --line: var(--line-strong);
+    --color-muted-foreground: var(--color-foreground);
+  }
+}
+@media (forced-colors: active) {
+  :root {
+    --ground: Canvas;
+  }
+}
