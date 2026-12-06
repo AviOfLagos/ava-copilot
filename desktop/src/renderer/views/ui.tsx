@@ -125,8 +125,22 @@ export function Status<T>({
   empty?: (data: T) => ReactNode | null;
   children: (data: T) => ReactNode;
 }) {
-  if (loaded.state === 'loading') return <p className="muted">Loading…</p>;
-  if (loaded.state === 'error') return <div className="note note-error">{loaded.message}</div>;
+  if (loaded.state === 'loading')
+    return (
+      <p className="muted loading-line" role="status">
+        Loading…
+      </p>
+    );
+  if (loaded.state === 'error')
+    return (
+      <div className="note note-error status-error" role="alert">
+        <strong>This page could not load.</strong>
+        <span>{loaded.message}</span>
+        <span className="status-next">
+          Open another page and come back to try again. If it keeps happening, Help shows what is not working.
+        </span>
+      </div>
+    );
   const nothing = empty?.(loaded.data);
   if (nothing) return <div className="empty-line">{nothing}</div>;
   return <>{children(loaded.data)}</>;

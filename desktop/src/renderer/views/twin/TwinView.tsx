@@ -1,6 +1,8 @@
 import { DESKTOP_TWIN_ROUTES, twinOkReplySchema, twinOverviewReplySchema, twinPeopleReplySchema } from '@protocol';
 import type { TwinOverview } from '@protocol';
+import { Fingerprint } from 'lucide-react';
 import { useState } from 'react';
+import { Icon } from '../../icons';
 import type { ViewProps } from '../registry';
 import { Page, Row, Section, Status, Toggle, callView, useView } from '../ui';
 import '../inbox/work.css';
@@ -77,11 +79,28 @@ export function TwinView({ active }: ViewProps) {
                 <PrivacySection overview={data} busy={busy} set={set} changed={changed} />
               </>
             ) : (
-              <div className="empty-line">
-                Turn it on, then add an export of your chats (WhatsApp, Instagram, Messenger or Telegram). No chat is
-                read until you add it. It starts with the names and numbers Ava already has under People, which you can
-                switch off.
-              </div>
+              <section className="intro-card" aria-label="How Twin works">
+                <span className="intro-icon" aria-hidden>
+                  <Icon icon={Fingerprint} size={22} />
+                </span>
+                <h2>Replies that sound like you</h2>
+                <ol className="intro-steps">
+                  <li>
+                    <strong>Turn it on</strong> with the switch above.
+                  </li>
+                  <li>
+                    <strong>Add an export of your chats</strong> from WhatsApp, Instagram, Messenger or Telegram. No
+                    chat is read until you add it.
+                  </li>
+                  <li>
+                    <strong>Ava drafts replies in your words.</strong> You copy one and send it yourself; Twin never
+                    sends anything.
+                  </li>
+                </ol>
+                <p className="muted">
+                  It starts with the names and numbers Ava already has under People, which you can switch off.
+                </p>
+              </section>
             )}
           </>
         )}

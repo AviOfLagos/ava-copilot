@@ -1,6 +1,5 @@
 /* The Models view (docs/desktop-port.md §3, models). Tokens from src/ui/lib/theme.css. */
 .models-title {
-  font-size: 20px;
   margin: 0 0 4px;
 }
 .models-summary {
