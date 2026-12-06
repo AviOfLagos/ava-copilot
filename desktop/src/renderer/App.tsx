@@ -138,45 +138,60 @@ function LookMenu({
   settings: AppearanceSettingsConfig;
   onChange: (changes: Partial<AppearanceSettingsConfig>) => void;
 }) {
+  const segment = <T extends string>(
+    label: string,
+    choices: T[],
+    names: Record<T, string>,
+    value: T,
+    pick: (v: T) => void,
+  ) => (
+    <div className="segmented" role="group" aria-label={label}>
+      {choices.map(choice => (
+        <button
+          key={choice}
+          type="button"
+          className="segment"
+          aria-pressed={value === choice}
+          onClick={() => pick(choice)}>
+          {names[choice]}
+        </button>
+      ))}
+    </div>
+  );
   return (
-    <div className="look" role="group" aria-label="Look">
-      <button
-        type="button"
-        className="icon"
-        aria-label="Smaller text"
-        onClick={() => onChange({ textScale: stepTextScale(settings.textScale, -1) })}>
-        A−
-      </button>
-      <span className="look-value" aria-live="polite">
-        {settings.textScale}%
-      </span>
-      <button
-        type="button"
-        className="icon"
-        aria-label="Larger text"
-        onClick={() => onChange({ textScale: stepTextScale(settings.textScale, 1) })}>
-        A+
-      </button>
-      <select
-        aria-label="Theme"
-        value={settings.theme}
-        onChange={event => onChange({ theme: event.target.value as AppearanceSettingsConfig['theme'] })}>
-        {THEME_CHOICES.map(theme => (
-          <option key={theme} value={theme}>
-            {THEME_LABEL[theme]}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Spacing"
-        value={settings.density}
-        onChange={event => onChange({ density: event.target.value as Density })}>
-        {(Object.keys(DENSITY_LABEL) as Density[]).map(density => (
-          <option key={density} value={density}>
-            {DENSITY_LABEL[density]}
-          </option>
-        ))}
-      </select>
+    <div className="look-rows" role="group" aria-label="Look">
+      <div className="look-row">
+        <span className="look-name">Text size</span>
+        <div className="look">
+          <button
+            type="button"
+            className="icon"
+            aria-label="Smaller text"
+            onClick={() => onChange({ textScale: stepTextScale(settings.textScale, -1) })}>
+            A−
+          </button>
+          <span className="look-value" aria-live="polite">
+            {settings.textScale}%
+          </span>
+          <button
+            type="button"
+            className="icon"
+            aria-label="Larger text"
+            onClick={() => onChange({ textScale: stepTextScale(settings.textScale, 1) })}>
+            A+
+          </button>
+        </div>
+      </div>
+      <div className="look-row">
+        <span className="look-name">Theme</span>
+        {segment('Theme', [...THEME_CHOICES], THEME_LABEL, settings.theme, theme => onChange({ theme }))}
+      </div>
+      <div className="look-row">
+        <span className="look-name">Spacing</span>
+        {segment('Spacing', Object.keys(DENSITY_LABEL) as Density[], DENSITY_LABEL, settings.density, density =>
+          onChange({ density }),
+        )}
+      </div>
     </div>
   );
 }
@@ -722,6 +737,10 @@ export function App() {
         ) : null}
         {tab === 'settings' ? (
           <div className="settings-view">
+            <header className="page-head look-card look-card-head">
+              <h1>Settings</h1>
+              <p className="page-lead">How Ava looks, what she may use on this Mac, and how she keeps up to date.</p>
+            </header>
             <section className="card look-card">
               <h2>Look</h2>
               <LookMenu settings={settings} onChange={changeLook} />

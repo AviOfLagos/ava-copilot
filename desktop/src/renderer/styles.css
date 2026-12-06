@@ -477,6 +477,53 @@ button.rail-toggle:hover {
   gap: calc(var(--s) * 0.5);
 }
 
+/* Settings › Look: a row per choice, the choices side by side */
+.look-rows {
+  display: grid;
+  gap: 4px;
+}
+.look-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 0;
+}
+.look-row + .look-row {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 10px;
+}
+.look-name {
+  font-weight: 500;
+}
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 11px;
+  background: var(--surface-sunk);
+  border: 1px solid var(--line-soft);
+}
+button.segment {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 5px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+button.segment:hover:not(:disabled) {
+  color: var(--color-foreground);
+}
+button.segment[aria-pressed='true'] {
+  background: var(--surface-raised-hover);
+  color: var(--color-foreground);
+  box-shadow: var(--shadow-raised);
+}
+.look-card-head {
+  margin-top: 8px;
+}
 .look-value {
   min-width: 3.2em;
   text-align: center;
@@ -1213,6 +1260,165 @@ button.link {
 }
 .page-wide {
   max-width: 1180px;
+}
+
+/* A page's own title: large and calm, with a short plain line under it saying what the page is for */
+.page-head h1,
+.work-head h1,
+.ws-head h1,
+.help-title,
+.conn-title,
+.models-title {
+  margin: 0 0 6px;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+.page-head {
+  margin-top: 8px;
+}
+.page-eyebrow {
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgb(var(--primary-rgb));
+}
+.page-lead,
+.work-head p,
+.ws-head p {
+  margin: 0;
+  max-width: 62ch;
+  font-size: var(--text-m);
+  color: var(--color-muted-foreground);
+  text-wrap: pretty;
+}
+
+/* The day's two big numbers */
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background:
+    radial-gradient(260px 120px at 0% 0%, rgb(var(--primary-rgb) / 0.1), transparent 70%), var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+}
+.stat-number {
+  font-family: var(--font-mono);
+  font-size: 40px;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.stat-label {
+  margin-top: 6px;
+  font-weight: 600;
+}
+.stat-hint {
+  font-size: var(--text-s);
+  color: var(--color-muted-foreground);
+}
+
+/* A page that is off or new explains itself: what it does, in three steps, and what it never does */
+.intro-card {
+  padding: 24px 26px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background:
+    radial-gradient(420px 200px at 100% 0%, rgb(var(--call-rgb) / 0.1), transparent 70%),
+    radial-gradient(420px 200px at 0% 0%, rgb(var(--primary-rgb) / 0.1), transparent 70%), var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+}
+.intro-card h2 {
+  margin: 14px 0 12px;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.intro-card p {
+  margin: 14px 0 0;
+  font-size: var(--text-s);
+}
+.intro-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  color: rgb(var(--primary-rgb));
+  background: rgb(var(--primary-rgb) / 0.12);
+  border: 1px solid rgb(var(--primary-rgb) / 0.25);
+}
+.intro-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: grid;
+  gap: 10px;
+}
+.intro-steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 2px 0 0 36px;
+  min-height: 24px;
+  color: var(--color-muted-foreground);
+}
+.intro-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-foreground);
+}
+.intro-steps strong {
+  color: var(--color-foreground);
+  font-weight: 600;
+}
+
+/* Loading and failing, the same way on every page */
+.loading-line {
+  animation: working-fade 1.4s ease-in-out infinite;
+}
+.status-error {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-self: stretch;
+  max-width: none;
+}
+.status-error strong {
+  color: rgb(var(--destructive-rgb));
+}
+.status-next {
+  color: var(--color-muted-foreground);
+}
+
+/* An empty list says what will show here and how; its first words stand on their own line */
+.empty-line strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--color-foreground);
+  font-weight: 600;
 }
 .section h2 {
   margin: 0 0 6px;
