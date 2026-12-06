@@ -195,24 +195,30 @@ export function CopyButton({
   text,
   label = 'Copy',
   className = 'ghost small',
+  iconOnly = false,
 }: {
   text: string;
   label?: string;
   className?: string;
+  // A round icon button under a message: the label is its tooltip and its name for a screen reader
+  iconOnly?: boolean;
 }) {
   const [done, setDone] = useState(false);
+  const words = done ? 'Copied' : label;
   return (
     <button
       type="button"
       className={className}
+      aria-label={iconOnly ? words : undefined}
+      data-tip={iconOnly ? words : undefined}
       onClick={() => {
         void navigator.clipboard.writeText(text).then(() => {
           setDone(true);
           setTimeout(() => setDone(false), 1500);
         });
       }}>
-      <Icon icon={done ? Check : Copy} size={14} />
-      {done ? 'Copied' : label}
+      <Icon icon={done ? Check : Copy} size={iconOnly ? 15 : 14} />
+      {iconOnly ? null : words}
     </button>
   );
 }

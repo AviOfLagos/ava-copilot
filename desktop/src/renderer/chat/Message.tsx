@@ -1,4 +1,5 @@
 import { GitBranch, Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { Icon } from '../icons';
 import type { ChatLive, ChatToolStep } from '@protocol';
@@ -33,6 +34,33 @@ const TOOL_LABELS: Record<string, string> = {
 
 export const toolLabel = (name: string) =>
   TOOL_LABELS[name] ?? name.replace(/[_-]+/g, ' ').replace(/^./, letter => letter.toUpperCase());
+
+/**
+ * One action under a message, outside its box: a round icon button whose name is its tooltip and what a screen reader
+ * says. The row shows on hover and on keyboard focus, and always under the latest answer.
+ */
+function Act({
+  icon,
+  label,
+  onClick,
+  pressed,
+}: {
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  pressed?: boolean;
+}) {
+  return (
+    <button type="button" className="act" aria-label={label} aria-pressed={pressed} data-tip={label} onClick={onClick}>
+      <Icon icon={icon} size={15} />
+    </button>
+  );
+}
+
+/** Ava's face beside her words: the same orb as in the sidebar. */
+export function AvaMark({ busy = false }: { busy?: boolean }) {
+  return <span className={busy ? 'orb msg-mark orb-busy' : 'orb msg-mark'} aria-hidden />;
+}
 
 function Step({ step, running }: { step: ChatToolStep; running?: boolean }) {
   return (
@@ -92,22 +120,27 @@ export function LiveTurn({
 }) {
   const parts = live?.parts ?? [];
   return (
-    <div className="bubble bubble-ava bubble-live" aria-busy>
-      {parts.map((part, index) =>
-        part.kind === 'text' ? (
-          <Markdown key={index} text={part.text} />
-        ) : (
-          <Step key={part.id} step={part} running={part.running} />
-        ),
-      )}
-      <div className="live-foot">
-        <span className={waiting ? 'muted' : 'muted working-dots'}>
-          {waiting ? 'Waiting for your OK below' : PHASE[live?.phase ?? 'thinking']}
-        </span>
-        <button type="button" className="ghost small" onClick={onStop} title="Stop (Escape)">
-          <Icon icon={Square} size={14} />
-          Stop
-        </button>
+    <div className="msg msg-ava msg-live" aria-busy>
+      <AvaMark busy={!waiting} />
+      <div className="msg-body">
+        <div className="bubble bubble-ava bubble-live">
+          {parts.map((part, index) =>
+            part.kind === 'text' ? (
+              <Markdown key={index} text={part.text} />
+            ) : (
+              <Step key={part.id} step={part} running={part.running} />
+            ),
+          )}
+          <div className="live-foot">
+            <span className={waiting ? 'live-phase live-phase-hold' : 'live-phase working-dots'}>
+              {waiting ? 'Waiting for your OK below' : PHASE[live?.phase ?? 'thinking']}
+            </span>
+            <button type="button" className="ghost small" onClick={onStop} title="Stop (Escape)">
+              <Icon icon={Square} size={13} />
+              Stop
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -119,6 +152,7 @@ export function Message({
   voice,
   busy,
   canAskAgain,
+  latest = false,
   onEdit,
   onAskAgain,
   onBranch,
@@ -130,6 +164,8 @@ export function Message({
   // A turn is running: nothing is edited or asked again until it ends
   busy: boolean;
   canAskAgain: boolean;
+  // The newest answer keeps its actions in sight, so he finds them without hovering
+  latest?: boolean;
   onEdit: (line: ChatLine & { role: 'you' }, text: string) => void;
   onAskAgain: (line: ChatLine) => void;
   // A new chat with everything up to this answer (Claude Code's fork); absent where it cannot branch
@@ -189,38 +225,38 @@ export function Message({
       );
     }
     return (
-      <div className="bubble bubble-you">
-        {line.attachments?.length ? (
-          <div className="attach-row">
-            {line.attachments.map(file => (
-              <span key={file.name} className="attach-chip">
-                {file.kind === 'image' ? '🖼' : '📄'} {file.name} <span className="muted">{sizeLabel(file.size)}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
-        <div className="bubble-text">{line.text}</div>
-        {line.failed ? (
-          <div className="bubble-failed">
-            Not sent: {line.failed}{' '}
-            <button type="button" className="ghost small" onClick={() => onRetry(line)}>
-              Try again
-            </button>
-          </div>
-        ) : null}
-        <div className="bubble-actions bubble-hover">
-          <CopyButton text={line.text} />
+      <div className="msg msg-you">
+        <div className="bubble bubble-you">
+          {line.attachments?.length ? (
+            <div className="attach-row">
+              {line.attachments.map(file => (
+                <span key={file.name} className="attach-chip">
+                  {file.kind === 'image' ? '🖼' : '📄'} {file.name} <span className="muted">{sizeLabel(file.size)}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <div className="bubble-text">{line.text}</div>
+          {line.failed ? (
+            <div className="bubble-failed">
+              Not sent: {line.failed}{' '}
+              <button type="button" className="ghost small" onClick={() => onRetry(line)}>
+                Try again
+              </button>
+            </div>
+          ) : null}
+        </div>
+        <div className="msg-actions" role="group" aria-label="Your message">
+          <CopyButton text={line.text} className="act" iconOnly />
           {line.mid !== undefined && !busy ? (
-            <button
-              type="button"
-              className="ghost small"
+            <Act
+              icon={Pencil}
+              label="Edit and send again"
               onClick={() => {
                 setWords(line.text);
                 setEditing(true);
-              }}>
-              <Icon icon={Pencil} size={14} />
-              Edit
-            </button>
+              }}
+            />
           ) : null}
         </div>
       </div>
@@ -228,38 +264,32 @@ export function Message({
   }
   const reading = voice.state.lineId === speakKey;
   return (
-    <div className="bubble bubble-ava">
-      {line.tools?.length ? <ToolSteps steps={line.tools} /> : null}
-      <Markdown text={line.text} />
-      <div className="bubble-actions bubble-hover">
-        <CopyButton text={line.text} />
-        <button
-          type="button"
-          className="ghost small"
-          onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}>
-          <Icon icon={reading ? VolumeOff : Volume2} size={14} />
-          {reading ? 'Stop reading' : 'Read aloud'}
-        </button>
-        {canAskAgain && !busy ? (
-          <button
-            type="button"
-            className="ghost small"
-            onClick={() => onAskAgain(line)}
-            title="Ask again for a new answer">
-            <Icon icon={RotateCcw} size={14} />
-            Ask again
-          </button>
-        ) : null}
-        {onBranch && line.mid !== undefined && !busy ? (
-          <button
-            type="button"
-            className="ghost small"
-            onClick={() => onBranch(line)}
-            title="A new chat with everything up to here; this chat stays as it is">
-            <Icon icon={GitBranch} size={14} />
-            Branch
-          </button>
-        ) : null}
+    <div className="msg msg-ava" data-latest={latest || undefined}>
+      <AvaMark />
+      <div className="msg-body">
+        <div className="bubble bubble-ava">
+          {line.tools?.length ? <ToolSteps steps={line.tools} /> : null}
+          <Markdown text={line.text} />
+        </div>
+        <div className="msg-actions" role="group" aria-label="Ava’s answer">
+          <CopyButton text={line.text} className="act" iconOnly />
+          <Act
+            icon={reading ? VolumeOff : Volume2}
+            label={reading ? 'Stop reading' : 'Read aloud'}
+            pressed={reading}
+            onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}
+          />
+          {canAskAgain && !busy ? (
+            <Act icon={RotateCcw} label="Ask again for a new answer" onClick={() => onAskAgain(line)} />
+          ) : null}
+          {onBranch && line.mid !== undefined && !busy ? (
+            <Act
+              icon={GitBranch}
+              label="Branch: a new chat from here (this one stays)"
+              onClick={() => onBranch(line)}
+            />
+          ) : null}
+        </div>
       </div>
     </div>
   );
