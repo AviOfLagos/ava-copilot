@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepRailCollapsed, railCollapsed, statusLines } from '../rail';
+import { keepRailCollapsed, railCollapsed, railGroups, statusLines } from '../rail';
 import type { BrainView } from '../../shared/ipc';
 
 describe('rail', () => {
@@ -36,5 +36,25 @@ describe('rail', () => {
       { label: 'WhatsApp not linked', tone: 'off' },
     ]);
     expect(statusLines({ ...on, assistantReady: false } as BrainView)[1].tone).toBe('hold');
+  });
+
+  it('puts each place in its plain group by its order, Help and Settings at the foot, and drops an empty group', () => {
+    const item = (id: string, order: number) => ({ id, title: id, order });
+    const { groups, foot } = railGroups([
+      item('chat', 0),
+      item('today', 5),
+      item('people', 30),
+      item('keys', 80),
+      item('help', 95),
+      item('settings', 100),
+    ]);
+    expect(groups.map(group => [group.title, group.items.map(entry => entry.id)])).toEqual([
+      ['Your day', ['chat', 'today']],
+      ['What Ava knows', ['people']],
+      ['Set up Ava', ['keys']],
+    ]);
+    // Help and Settings stay at the foot, in sight however short the window
+    expect(foot.map(entry => entry.id)).toEqual(['help', 'settings']);
+    expect(railGroups([item('chat', 0)]).groups.map(group => group.title)).toEqual(['Your day']);
   });
 });
