@@ -708,6 +708,12 @@ async function turnOff(): Promise<void> {
   if (response !== 0) return;
   quitReason = 'off';
   log('turned off');
+  // Not opened at login either; his own opening of Ava puts it back (startup.apply, when Ava Brain starts)
+  try {
+    app.setLoginItemSettings({ openAtLogin: false });
+  } catch {
+    // The mark still keeps Ava closed when macOS says it was opened at login
+  }
   app.quit();
 }
 
