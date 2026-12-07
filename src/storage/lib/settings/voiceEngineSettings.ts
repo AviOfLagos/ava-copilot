@@ -29,7 +29,8 @@ export type MoonshineSize = 'tiny' | 'base';
 // The text model an economy conversation uses: the model the chats use (the default, so voice is as able as chat),
 // the quick model, or a model running on this Mac
 export type EconomyModelRole = 'chat' | 'fast' | 'local';
-// Who answers when that model refuses the voice tools (#183): another of those models, or nobody (Ava says why)
+// Who answers when that model refuses the voice tools (#183): another of those models, or nobody (Ava says why).
+// Nobody unless he chooses one, so a turn never goes to a cloud model he did not pick
 export type EconomyToolsFallback = EconomyModelRole | 'none';
 
 export interface VoiceEngineSettings {
@@ -75,7 +76,8 @@ export const DEFAULT_VOICE_ENGINE_SETTINGS: VoiceEngineSettings = {
   kokoroVoice: 'af_heart',
   economyModel: 'chat',
   economyModelChosen: false,
-  economyToolsFallback: 'chat',
+  // Off until he picks one: a local voice model is often chosen so nothing leaves the Mac
+  economyToolsFallback: 'none',
   idleEndMinutes: 3,
 };
 
@@ -119,7 +121,7 @@ export function migrateVoiceEngineSettings(
     merged.economyModelChosen = merged.economyModel === 'local';
   }
   if (!['chat', 'fast', 'local'].includes(merged.economyModel)) merged.economyModel = 'chat';
-  if (!['chat', 'fast', 'local', 'none'].includes(merged.economyToolsFallback)) merged.economyToolsFallback = 'chat';
+  if (!['chat', 'fast', 'local', 'none'].includes(merged.economyToolsFallback)) merged.economyToolsFallback = 'none';
   return merged;
 }
 

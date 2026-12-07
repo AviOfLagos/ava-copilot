@@ -239,9 +239,9 @@ describe('engine choice for economy conversations', () => {
 });
 
 describe('the model that stands in when the voice model refuses tools (#183)', () => {
-  it('is the chats model by default, and an unknown stored value reads as that', () => {
-    expect(migrateVoiceEngineSettings({}).economyToolsFallback).toBe('chat');
-    expect(migrateVoiceEngineSettings({ economyToolsFallback: 'none' }).economyToolsFallback).toBe('none');
-    expect(migrateVoiceEngineSettings({ economyToolsFallback: 'gpt' as never }).economyToolsFallback).toBe('chat');
+  it('is nobody until he picks one, and an unknown stored value reads as nobody', () => {
+    expect(migrateVoiceEngineSettings({}).economyToolsFallback).toBe('none');
+    expect(migrateVoiceEngineSettings({ economyToolsFallback: 'chat' }).economyToolsFallback).toBe('chat');
+    expect(migrateVoiceEngineSettings({ economyToolsFallback: 'gpt' as never }).economyToolsFallback).toBe('none');
   });
 });
