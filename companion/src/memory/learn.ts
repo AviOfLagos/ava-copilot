@@ -110,7 +110,7 @@ export class ChatLearner {
     const remembered = this.deps.memory.all();
     // Memory full: a guess would push out one he has not looked at yet
     if (remembered.length >= FACTS_MAX) return 0;
-    for (const chat of this.deps.chats.list()) {
+    for (const chat of this.deps.chats.list('', false)) {
       if (chat.updatedAt > now - LEARN_QUIET_MS || chat.updatedAt < now - LEARN_WINDOW_MS) continue;
       if ((this.retryAt.get(chat.id) ?? 0) > now) continue;
       const upto = Number(this.deps.settings.setting(UPTO(chat.id)) ?? 0);

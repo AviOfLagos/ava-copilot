@@ -5261,6 +5261,43 @@
   "voice_engine_textModel_local": {
     "message": "Local model (Ollama, LM Studio)"
   },
+  "voice_engine_toolsFallback_label": {
+    "message": "If that model can't use Ava's tools"
+  },
+  "voice_engine_toolsFallback_chat": {
+    "message": "Answer with the model your chats use"
+  },
+  "voice_engine_toolsFallback_fast": {
+    "message": "Answer with the quick model"
+  },
+  "voice_engine_toolsFallback_local": {
+    "message": "Answer with the local model"
+  },
+  "voice_engine_toolsFallback_none": {
+    "message": "Just tell me"
+  },
+  "voice_engine_lastAnswer": {
+    "message": "Last spoken answer came from $MODEL$.",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      }
+    }
+  },
+  "voice_engine_lastAnswerInstead": {
+    "message": "Last spoken answer came from $MODEL$, because $INSTEAD$ can't use Ava's tools.",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      },
+      "instead": {
+        "content": "$2",
+        "example": "ollama/gemma3"
+      }
+    }
+  },
   "voice_engine_idle_label": {
     "message": "End a quiet conversation after"
   },
