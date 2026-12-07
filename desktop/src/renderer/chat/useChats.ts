@@ -37,6 +37,8 @@ export interface Chats {
   setQuery: (query: string) => void;
   meta: ChatMeta | null;
   live: ChatLive | null;
+  // The chat last read from Ava Brain since it opened: until then its busy state is not known
+  loadedId: string | null;
   asks: PendingAskView[] | null;
   // His click on an ask's card; false when it had closed
   decide: (code: string, decision: 'once' | 'always' | 'deny') => Promise<boolean>;
@@ -78,6 +80,7 @@ export function useChats(args: {
   const [asks, setAsks] = useState<PendingAskView[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [compacting, setCompacting] = useState(false);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
   const chatRef = useRef(chat);
   const shown = useRef(new Map<string, ChatState['lines']>());
   chatRef.current = chat;
@@ -100,6 +103,7 @@ export function useChats(args: {
         summary: reply.chat.summary,
       });
       setChat(current => (current.chatId === chatId ? fromStored(current, reply.chat) : current));
+      setLoadedId(chatId);
       return reply.chat;
     },
     [setChat],
@@ -171,6 +175,7 @@ export function useChats(args: {
   const open = useCallback(
     async (chatId: string) => {
       if (chatId === chatRef.current.chatId) return;
+      setLoadedId(null);
       setLive(null);
       setAsks(null);
       setMeta(null);
@@ -341,6 +346,7 @@ export function useChats(args: {
     setQuery,
     meta,
     live,
+    loadedId,
     problem,
     clearProblem: () => setProblem(null),
     compacting,
