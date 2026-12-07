@@ -1797,7 +1797,7 @@ details > summary {
   height: 64px;
   margin-bottom: 12px;
 }
-.ready-first h1 {
+.ready-first h2 {
   margin: 0;
   font-size: var(--text-display);
   letter-spacing: -0.03em;

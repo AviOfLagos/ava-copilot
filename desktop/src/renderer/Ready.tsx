@@ -137,7 +137,7 @@ export function Ready({
       <section aria-labelledby="ready-title" className="ready ready-first">
         <div className="orb ready-orb" aria-hidden="true" />
         <p className="page-eyebrow">Welcome</p>
-        <h1 id="ready-title">Let’s get Ava ready</h1>
+        <h2 id="ready-title">Let’s get Ava ready</h2>
         <p className="page-lead">
           It takes a minute. Ava set up what she could on her own; macOS asks you to allow a few things, and a key is
           the only thing you might type.
