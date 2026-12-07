@@ -13,8 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || 'pr' }}
-  # A newer push to a PR replaces its run; each merge to feat/restyle is checked on its own, so a red one is not skipped
+  group: ci-${{ github.ref }}
+  # A newer push to a PR replaces its run. Merges to feat/restyle queue in order instead, so the alert below always
+  # reflects the newest finished merge (a waiting one may be replaced by a newer one, which contains it)
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -133,7 +134,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "- \(.key): \(.value.result)"' <<<"$NEEDS")
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "- \(.key): \(.value.result)"' <<<"$NEEDS")
           if [ -n "$failed" ]; then
             .github/scripts/red-alert.sh "feat/restyle is red" red "$(printf 'Failing jobs:\n%s' "$failed")"
           else

@@ -13,14 +13,18 @@ details="${3:-}"
 run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 sha="${GITHUB_SHA:0:8}"
 
-open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number,title \
+# Found by a label, not by search: the search index lags, and a just-opened issue would be missed
+label="ci-red"
+gh label create "$label" --repo "$GITHUB_REPOSITORY" --color B60205 --description "A check on feat/restyle is red" \
+  >/dev/null 2>&1 || true
+open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "$label" --json number,title \
   | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
 
 if [ "$state" = red ]; then
   if [ -n "$open" ]; then
     gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$(printf 'Still red at %s.\n\n%s\n\nRun: %s' "$sha" "$details" "$run_url")"
   else
-    gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
+    gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label "$label" \
       --body "$(printf 'First red commit: %s.\n\n%s\n\nRun: %s\n\nThis issue closes by itself when the check is green again.' "$sha" "$details" "$run_url")"
   fi
 elif [ -n "$open" ]; then
