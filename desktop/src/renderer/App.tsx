@@ -714,7 +714,7 @@ export function App() {
   const talkClick = () => {
     if (talk.on || talk.starting) return stopTalk();
     // The speech model first: the same question, with its size, as the Talk button
-    if (!voiceIn.model?.installed) return voiceIn.toggle();
+    if (!voiceIn.ready) return voiceIn.toggle();
     stopVoice();
     void talk.start();
   };

@@ -10,7 +10,7 @@
 //   pnpm package:mac -- --install → also /Applications/Ava.app
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { chooseIdentity } from './signing.mjs';
 
 if (process.platform !== 'darwin') {
@@ -144,8 +144,31 @@ if (existsSync(onnxBin)) {
   }
 }
 
+// 4b2. The Mac's own speech recognition (docs/desktop-voice.md, V5): a small helper, built here from its Swift source
+// with the Mac's own compiler. A Mac without Xcode's command-line tools builds the app without it; Ava Brain's model
+// writes his words down there
+const listenHelper = join(resources, 'bin', 'ava-listen');
+mkdirSync(dirname(listenHelper), { recursive: true });
+try {
+  execFileSync(
+    '/usr/bin/swiftc',
+    ['-O', '-parse-as-library', join(here, 'native/ava-listen.swift'), '-o', listenHelper],
+    {
+      stdio: ['ignore', 'ignore', 'inherit'],
+    },
+  );
+} catch {
+  console.warn('The listening helper was not built (no Swift compiler): Ava Brain’s model will write his words down.');
+}
+
 // 4c. What macOS shows when it asks for him, in Ava's name (Ava Brain runs as Ava's child), and the ava:// link
 plist(info, 'NSMicrophoneUsageDescription', 'Ava listens when you talk to it.');
+// SpeechTranscriber did not ask on macOS 26.7, but a later macOS may: then this is what it shows
+plist(
+  info,
+  'NSSpeechRecognitionUsageDescription',
+  'Ava writes down what you say on this Mac. Nothing is sent anywhere.',
+);
 plist(info, 'NSCalendarsUsageDescription', 'Ava reads your calendar to know your meetings. It never changes it.');
 plist(
   info,
@@ -225,6 +248,8 @@ const signArgs = [
 const natives = run('/usr/bin/find', [brainDir, '-type', 'f', '(', '-name', '*.node', '-o', '-name', '*.dylib', ')'])
   .split('\n')
   .filter(Boolean);
+// The listening helper is under Resources too
+if (existsSync(listenHelper)) natives.push(listenHelper);
 for (const file of natives) run('/usr/bin/codesign', [...signArgs, file]);
 run('/usr/bin/codesign', [
   '--force',
