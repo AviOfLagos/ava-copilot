@@ -204,6 +204,51 @@ describe('runEconomyTurn', () => {
     expect(itself).toEqual({ said: TOOLS_REFUSED_SENTENCE });
   });
 
+  it('says why when the stand-in cannot be set up', async () => {
+    const refusing = {
+      ...(mockChatModel(textResult('unused')).chatModel.model as object),
+      doGenerate: async () => {
+        throw new Error('tools are not supported');
+      },
+    };
+    const local = mockChatModel(textResult('unused'), 'native', { provider: 'ollama', modelName: 'tiny' }).chatModel;
+    const reply = await runEconomyTurn(turn(), {
+      model: async () => ({ chatModel: { ...local, model: refusing as never }, local: true }),
+      fallbackModel: async () => {
+        throw new Error('No local model is set up.');
+      },
+      runTool: vi.fn(),
+      overBudget: async () => false,
+      capSentence: '',
+    });
+    expect(reply).toEqual({ said: TOOLS_REFUSED_SENTENCE });
+  });
+
+  it('gives the stand-in the pictures, with no note that it cannot see them', async () => {
+    const refusing = {
+      ...(mockChatModel(textResult('unused')).chatModel.model as object),
+      doGenerate: async () => {
+        throw new Error('tools are not supported');
+      },
+    };
+    const local = mockChatModel(textResult('unused'), 'native', { provider: 'ollama', modelName: 'tiny' }).chatModel;
+    const { chatModel: standIn, model } = mockChatModel(textResult('A cat.'));
+    const reply = await runEconomyTurn(
+      turn({ heard: 'what is this', images: [{ mediaType: 'image/png', data: 'aGk=' }] }),
+      {
+        model: async () => ({ chatModel: { ...local, model: refusing as never }, local: true }),
+        fallbackModel: async () => ({ chatModel: standIn, local: false }),
+        runTool: vi.fn(),
+        overBudget: async () => false,
+        capSentence: '',
+      },
+    );
+    expect(reply).toEqual({ said: 'A cat.' });
+    const prompt = JSON.stringify(model.doGenerateCalls[0].prompt);
+    expect(prompt).toContain('image/png');
+    expect(prompt).not.toContain('cannot look at pictures');
+  });
+
   it('keeps to the daily cap before a paid model stands in', async () => {
     const refusing = {
       ...(mockChatModel(textResult('unused')).chatModel.model as object),

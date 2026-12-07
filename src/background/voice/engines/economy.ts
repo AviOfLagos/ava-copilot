@@ -96,6 +96,13 @@ export const TOOLS_REFUSED_SENTENCE =
 const CANNOT_SEE =
   '(The user attached pictures, but this voice model cannot look at pictures. Say so in one short sentence.)';
 
+const withoutPictures = (request: EconomyTurnRequest): EconomyTurnRequest => ({
+  ...request,
+  images: undefined,
+  note: undefined,
+  heard: `${request.heard ?? ''}\n${CANNOT_SEE}`,
+});
+
 /** Whether a provider refused because the model cannot use tools (some local models). */
 function toolsRefused(error: unknown): boolean {
   return /tool|function call/i.test(String((error as { message?: string })?.message ?? error));
@@ -134,8 +141,9 @@ export async function runEconomyTurn(request: EconomyTurnRequest, deps: EconomyB
       try {
         result = await call(true);
       } catch (error) {
-        if (!request.images?.length || toolRuns > 0) throw error;
-        turn = { ...request, images: undefined, note: undefined, heard: `${request.heard ?? ''}\n${CANNOT_SEE}` };
+        // A refusal of the tools is not about the pictures: the stand-in below gets them as they were
+        if (!request.images?.length || toolRuns > 0 || toolsRefused(error)) throw error;
+        turn = withoutPictures(request);
         result = await call(true);
       }
     } catch (error) {
@@ -144,12 +152,20 @@ export async function runEconomyTurn(request: EconomyTurnRequest, deps: EconomyB
       if (!toolsRefused(error) || toolRuns > 0) throw error;
       logger.warning(`The voice model ${modelLabel(chatModel)} refused the voice tools`);
       // The model chosen to stand in answers instead (#183), with the same tools; plain code decides, no model
-      const fallback = await deps.fallbackModel?.();
+      // A stand-in that cannot be set up (no key, nothing installed) leaves the reason to be said
+      const fallback = await Promise.resolve(deps.fallbackModel?.()).catch(() => null);
       if (!fallback || modelLabel(fallback.chatModel) === modelLabel(chatModel))
         return { said: TOOLS_REFUSED_SENTENCE };
       if (!fallback.local && (await deps.overBudget())) return { said: deps.capSentence, ended: true };
       try {
-        result = await call(true, fallback.chatModel);
+        try {
+          result = await call(true, fallback.chatModel);
+        } catch (blind) {
+          // A stand-in that cannot see answers the words, and says it cannot see the pictures
+          if (!request.images?.length || toolRuns > 0 || toolsRefused(blind)) throw blind;
+          turn = withoutPictures(request);
+          result = await call(true, fallback.chatModel);
+        }
       } catch (again) {
         if (!toolsRefused(again) || toolRuns > 0) throw again;
         logger.warning(`The stand-in voice model ${modelLabel(fallback.chatModel)} refused the voice tools too`);
