@@ -41,6 +41,33 @@ const EMBED_PASS = 100;
 const MAX_PAGE_CHARS = 200_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+// Query parameters that only track where a click came from: the page is the same without them
+const TRACKING = /^(utm_\w+|fbclid|gclid|mc_cid|mc_eid|ref_src)$/i;
+
+/**
+ * A page's address without tracking parameters, a trailing slash or a #fragment that only points inside the page,
+ * so one page has one id. A fragment that is a route (`#inbox/<id>`, `#/settings`, `#!/x`) names the page: kept.
+ */
+export function sameDocumentUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const fragment = parsed.hash.slice(1);
+    if (!/^[/!]|\//.test(fragment)) parsed.hash = '';
+    for (const key of [...parsed.searchParams.keys()]) if (TRACKING.test(key)) parsed.searchParams.delete(key);
+    const text = parsed.toString();
+    return parsed.pathname !== '/' && text.endsWith('/') ? text.slice(0, -1) : text;
+  } catch {
+    return url;
+  }
+}
+
+/** Text compared for sameness: case, spacing and punctuation do not count. */
+export const comparableText = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
 // A change to the knowledge base: one item put or removed, all of it wiped, or many changed at once
 export type KbChange = { type: 'put' | 'remove'; itemId: string } | { type: 'wipe' } | { type: 'sync' };
 
@@ -288,10 +315,20 @@ export class KnowledgeBase {
     }
     const item = await this.serial(async () => {
       const now = Date.now();
+      // A page saved before addresses were tidied is under its raw address: the new save replaces it
+      const sourceId = sameDocumentUrl(page.url);
+      if (sourceId !== page.url) {
+        const oldId = itemIdFor({ sourceType: 'page', sourceId: page.url, agentId });
+        if (oldId !== itemIdFor({ sourceType: 'page', sourceId, agentId }) && (await this.deps.store.item(oldId))) {
+          await this.deps.store.remove(oldId);
+          this.changed({ type: 'remove', itemId: oldId });
+        }
+      }
       return this.write(
         {
           sourceType: 'page',
-          sourceId: page.url,
+          // The same page saved again replaces the first, whatever tracking bits its address carried
+          sourceId,
           title: page.title,
           url: page.url,
           sourceDate: now,
@@ -355,9 +392,17 @@ export class KnowledgeBase {
   ): Promise<KnowledgeItem> {
     const body = text.trim();
     if (!body) throw new Error(t('kb_noteEmpty'));
-    const sourceId = crypto.randomUUID();
     const item = await this.serial(async () => {
       const now = Date.now();
+      // The same note kept twice is one note: saving it again only says it is still true
+      const same = await this.sameNote(body, workspaceId, owner.agentId ?? null);
+      if (same) {
+        const refreshed = { ...same, updatedAt: now, checkedAt: now };
+        await this.deps.store.db.kbItems.update(same.id, { updatedAt: now, checkedAt: now });
+        this.changed({ type: 'put', itemId: same.id });
+        return refreshed;
+      }
+      const sourceId = crypto.randomUUID();
       return this.write(
         {
           sourceType: 'note',
@@ -466,6 +511,31 @@ export class KnowledgeBase {
         moved++;
       }
       return moved;
+    });
+  }
+
+  /** A note already kept with the same words, in the same workspace and for the same owner. */
+  private async sameNote(body: string, workspaceId: string | null, agentId: string | null) {
+    // Compared as the chunks it would be stored as, so a long note's overlapping parts compare too
+    const pieces = chunkNote('', body);
+    const wanted = comparableText(pieces.map(piece => piece.text).join(' '));
+    for (const item of await this.deps.store.items()) {
+      if (item.sourceType !== 'note' || item.chunkCount !== pieces.length) continue;
+      if ((item.workspaceId ?? null) !== workspaceId || (item.agentId ?? null) !== agentId) continue;
+      const text = (await this.deps.store.chunks(item.id)).map(chunk => chunk.text).join(' ');
+      if (comparableText(text) === wanted) return item;
+    }
+    return undefined;
+  }
+
+  /** The user said a saved page or note is still true: it is not asked about again for a while. */
+  markChecked(itemId: string, now = Date.now()): Promise<boolean> {
+    return this.serial(async () => {
+      const item = await this.deps.store.item(itemId);
+      if (!item) return false;
+      await this.deps.store.db.kbItems.update(itemId, { checkedAt: now });
+      this.changed({ type: 'put', itemId });
+      return true;
     });
   }
 
@@ -677,7 +747,10 @@ export class KnowledgeBase {
     const answer = (
       await generatePlainText({
         chatModel: await this.deps.answerModel(),
-        messages: [systemMessage(ANSWER_INSTRUCTIONS), userMessage(questionPrompt(question, hits))],
+        messages: [
+          systemMessage(ANSWER_INSTRUCTIONS),
+          userMessage(questionPrompt(question, hits, Date.now(), (await kbSettingsStore.getSettings()).staleDays)),
+        ],
       })
     ).trim();
     return { answer, citations: citationsIn(answer, hits) };

@@ -627,3 +627,8 @@ button.chat-open {
   font-size: 11.5px;
   color: var(--color-muted-foreground);
 }
+
+/* Waiting to try the model again (#212): calm, not an error */
+.live-retry {
+  color: var(--color-muted-foreground);
+}
