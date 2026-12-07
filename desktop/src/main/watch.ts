@@ -133,7 +133,8 @@ export function runWatch(deps: { program: string; bundle: string; mark: string; 
       // No mark: read as "quit long ago"
     }
     const mark = readMark(text);
-    if (mark.state !== 'running' || mark.pid === null) return act(false, mark);
+    // Whatever the mark says, an Ava still alive (a quit or restart still stopping Ava Brain) is left alone
+    if (mark.pid === null) return act(false, mark);
     // comm= is the executable's path as the kernel has it (arguments do not count); a pid that is gone is an error
     execFile('/bin/ps', ['-p', String(mark.pid), '-o', 'comm='], (error, stdout) =>
       act(!error && isAva(String(stdout), deps.program), mark),

@@ -82,6 +82,9 @@ export class Updater {
   private auto = true;
   private readonly settingsFile = join(app.getPath('userData'), 'updates.json');
 
+  // Told just before an install quits Ava, so the watcher knows a restart is coming (main.ts)
+  constructor(private readonly onRestart: () => void = () => undefined) {}
+
   /** Reads his choice and starts looking by itself, when he lets it. */
   async start(): Promise<void> {
     // What an update cut short left beside the app (the swap runs after Ava quits)
@@ -235,6 +238,7 @@ export class Updater {
       swap.unref();
       incoming = null;
       // Quit the usual way: Ava Brain hosted here stops cleanly first
+      this.onRestart();
       app.quit();
       return this.view();
     } catch (error) {

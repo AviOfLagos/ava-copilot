@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -36,7 +36,7 @@ import { allowPermission } from './permissions';
 import { appLog } from './applog';
 import { Startup } from './startup';
 import type { LoginItems } from './startup';
-import { RUNNING_MARK, WATCHER_BEAT, writeMarkText } from './watch';
+import { readMark, RUNNING_MARK, WATCHER_BEAT, writeMarkText } from './watch';
 import type { MarkState } from './watch';
 import { buildStamp, newBuildInstalled, restartNow, shouldRepairWatcher, watcherHealth } from './keep-running';
 import { bundleOf } from './update-rules';
@@ -518,7 +518,10 @@ app.on('open-url', event => {
 app.whenReady().then(() => {
   if (!primary) return;
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
-  updater = new Updater();
+  // An update quits to restart: the watcher gives the new Ava time to open
+  updater = new Updater(() => {
+    quitReason = 'restart';
+  });
   void updater.start();
   // Only the microphone, only for Ava's own page (docs/desktop-voice.md, V2); everything else is refused
   const appPage = pathToFileURL(join(__dirname, 'renderer', 'index.html')).href;
@@ -531,6 +534,19 @@ app.whenReady().then(() => {
   // installed Ava writes it: one run from source must not make the watcher open /Applications/Ava.app
   if (app.isPackaged) {
     mark = join(app.getPath('userData'), RUNNING_MARK);
+    // "Turn Ava off" holds across a login: only his own opening of Ava turns it back on
+    let previous: string | null = null;
+    try {
+      previous = readFileSync(mark, 'utf8');
+    } catch {
+      // First run, or no mark: not off
+    }
+    const before = readMark(previous);
+    if (before.state === 'off' && settings.wasOpenedAtLogin) {
+      log('stayed off at login: he turned Ava off');
+      app.exit(0);
+      return;
+    }
     writeMark('running');
   }
   // The Mac is shutting down or logging out: the watcher waits, so it never holds that up
@@ -562,6 +578,8 @@ app.whenReady().then(() => {
 
 // Keeping Ava on (keep-running.ts): a newer Ava.app installed beside this one, and the watcher macOS should be running
 let newBuild = false;
+// Kept, so the notice is not collected before he clicks it
+let notice: Notification | null = null;
 let startedStamp: string | null = null;
 let watcherRepairedAt: number | null = null;
 const NEW_BUILD_EVERY_MS = 60_000;
@@ -588,6 +606,8 @@ async function watcherView() {
 }
 
 async function checkWatcher(why: 'new build' | 'quiet'): Promise<void> {
+  // He switched it off in System Settings (or macOS waits for his OK): registering again would only nag him
+  if ((await startup.view(await startup.wanted())).watcher === 'requires-approval') return;
   const health = await watcherView();
   const now = Date.now();
   if (why === 'quiet' && !shouldRepairWatcher({ health, repairedAt: watcherRepairedAt, now })) return;
@@ -628,7 +648,7 @@ function keepRunning(): void {
       log('new build installed');
       if (trayState) refreshTray(trayState);
       if (Notification.isSupported()) {
-        const notice = new Notification({
+        notice = new Notification({
           title: 'A new Ava is installed',
           body: 'Click to restart now. If you step away for 5 minutes, Ava restarts by itself.',
         });
@@ -660,7 +680,15 @@ function restartAva(why: string): void {
   }
   spawn(
     '/bin/sh',
-    ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; open "$2"', 'ava-restart', String(process.pid), bundle],
+    [
+      '-c',
+      // Opened again unless he chose "Turn Ava off" while it was restarting
+      'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; grep -q \'"state":"off"\' "$3" 2>/dev/null || open "$2"',
+      'ava-restart',
+      String(process.pid),
+      bundle,
+      mark ?? '/nonexistent',
+    ],
     { detached: true, stdio: 'ignore' },
   ).unref();
   app.quit();
@@ -694,7 +722,7 @@ let quitReason: MarkState = 'quit';
 function writeMark(state: MarkState): void {
   if (!mark) return;
   try {
-    writeFileSync(mark, writeMarkText(state, state === 'running' ? process.pid : null, Date.now()), { mode: 0o600 });
+    writeFileSync(mark, writeMarkText(state, process.pid, Date.now()), { mode: 0o600 });
   } catch {
     // The watcher then reads the last mark
   }
