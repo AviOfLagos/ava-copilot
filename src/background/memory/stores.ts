@@ -1,6 +1,8 @@
 import { aboutYouStore, peopleStore, taskStore } from '@extension/storage';
 import { wrapUntrustedContent } from '../agent/messages/utils';
+import { supportedByUser } from '../identity/facts';
 import { rememberFact } from '../identity/memory';
+import { isSelfName } from '../people/owner';
 import type { MemoryScope } from '../kb/scope';
 import { getKnowledgeBase } from '../kb/shared';
 import { personNote } from '../people/note';
@@ -27,6 +29,15 @@ export function rememberDeps(source: { kind: 'chat' | 'voice'; id?: string }): R
       const item = await kb.saveNote(input.text, undefined, input.workspaceId);
       return `Kept in the knowledge base as "${item.title}"; search_knowledge or recall finds it.`;
     },
+    isOwner: async name => {
+      if (isSelfName(name)) return true;
+      const wanted = name.toLowerCase();
+      // The name facts ("Is called Remi Quill") say who the user is
+      return (await aboutYouStore.getState()).facts.some(
+        fact => fact.category === 'name' && fact.text.toLowerCase().includes(wanted),
+      );
+    },
+    ownWords: supportedByUser,
     task: input =>
       taskAdd(
         taskStore,
@@ -49,11 +60,12 @@ export async function recallEverything(
   const [state, people, tasks, notes] = await Promise.all([
     aboutYouStore.getState(),
     peopleStore.list(),
-    taskStore.list(workspaceId ? { workspaceId } : {}).then(list => list.slice(0, TASKS_SEARCHED)),
+    // The store lists oldest first: the newest are at the end
+    taskStore.list(workspaceId ? { workspaceId } : {}).then(list => list.slice(-TASKS_SEARCHED)),
     kb ? kb.search(question, 6, scope).catch(() => []) : Promise.resolve([]),
   ]);
   // A chat in a workspace also sees the tasks in none
-  const loose = workspaceId ? await taskStore.list({ workspaceId: null }) : [];
+  const loose = workspaceId ? (await taskStore.list({ workspaceId: null })).slice(-TASKS_SEARCHED) : [];
   return recallText(
     question,
     recallFrom({ facts: state.facts, people, tasks: [...tasks, ...loose], notes }, question, workspaceId),

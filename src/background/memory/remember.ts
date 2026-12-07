@@ -37,12 +37,24 @@ export interface RememberDeps {
   }) => Promise<string>;
   note: (input: { text: string; workspaceId: string | null }) => Promise<string>;
   task: (input: { title: string; owner: string; due: string; workspaceId: string | null }) => Promise<string>;
+  // The user's own name: a sentence about them in the third person is a fact, not a person
+  isOwner: (name: string) => Promise<boolean>;
+  // Whether a sentence is in the user's own words (./identity/facts supportedByUser)
+  ownWords: (text: string, userWords: string) => boolean;
 }
 
+const NOT_OWN_WORDS =
+  "That is not in the user's own words, so remember will not keep it. Use save_to_knowledge for something you found, or task_add for a task.";
+
 const TASK_OPENER =
-  /^(?:please\s+)?(?:remind me to|remind me|remember to|don'?t forget to|do not forget to|i (?:need|have|must|should|ought|want|'ve got|have got|gotta) to|i must|we (?:need|have|must|should) to|need to|have to|must|to-?do:?|to do:|task:)\s*/i;
-const DUE =
-  /\s+((?:by|on|before|until|this|next)\s+[^,.;]+|today|tomorrow|tonight|end of (?:the )?(?:day|week|month))[.!]?$/i;
+  /^(?:please\s+)?(?:remind me to|remind me|remember to|don'?t forget to|do not forget to|i (?:need|have|must|should|ought|'ve got|have got|gotta) to|i must|we (?:need|have|must|should) to|need to|have to|must|to-?do:?|to do:|task:)\s*/i;
+const WHEN =
+  '(?:mon|tues|wednes|thurs|fri|satur|sun)day|week|month|weekend|morning|afternoon|evening|the \\d+\\w*|\\d+\\w*|jan\\w*|feb\\w*|mar\\w*|apr\\w*|may|jun\\w*|jul\\w*|aug\\w*|sep\\w*|oct\\w*|nov\\w*|dec\\w*|end of';
+// "by Friday", "before the 20th", "next week", "tomorrow"; never "on time"
+const DUE = new RegExp(
+  `\\s+((?:by|on|before|until|this|next)\\s+(?:${WHEN})[^,.;]*|today|tomorrow|tonight|end of (?:the )?(?:day|week|month))[.!]?$`,
+  'i',
+);
 const SOMEONE_TO = /^([A-Z][\p{L}-]*(?:\s+[A-Z][\p{L}-]*)?)\s+(?:needs? to|has to|have to|must|is to|should)\s+(.+)$/u;
 const ASK_TO = /^(?:[Aa]sk|[Tt]ell|[Gg]et|[Rr]emind)\s+([A-Z][\p{L}-]*(?:\s+[A-Z][\p{L}-]*)?)\s+to\s+(.+)$/u;
 
@@ -50,12 +62,12 @@ const ASK_TO = /^(?:[Aa]sk|[Tt]ell|[Gg]et|[Rr]emind)\s+([A-Z][\p{L}-]*(?:\s+[A-Z
 export function taskParts(sentence: string): { title: string; owner: string; due: string } {
   let text = sentence.replace(/\s+/g, ' ').trim();
   let owner = '';
+  text = text.replace(TASK_OPENER, '');
   const someone = SOMEONE_TO.exec(text) ?? ASK_TO.exec(text);
-  if (someone) {
+  // "We have to …", "I should …": nobody else is named
+  if (someone && !/^(?:i|we|you|they|us)$/i.test(someone[1])) {
     owner = someone[1];
     text = someone[2];
-  } else {
-    text = text.replace(TASK_OPENER, '');
   }
   let due = '';
   const when = DUE.exec(text);
@@ -92,6 +104,10 @@ export async function rememberAnything(
   const text = input.text.replace(/\s+/g, ' ').trim();
   if (!text) return { kind: 'fact', said: 'Say what to remember.' };
   const kind = routeMemory(text, input.kind);
+  // Like a fact, a note or task kept by remember must be what the user said, never what a page or message said
+  if ((kind === 'task' || kind === 'note') && !deps.ownWords(text, input.userWords)) {
+    return { kind, said: NOT_OWN_WORDS };
+  }
   switch (kind) {
     case 'task': {
       const parts = taskParts(text);
@@ -102,7 +118,7 @@ export async function rememberAnything(
     case 'person': {
       const parts = personParts(text);
       // No name to file it under: it is about the user after all
-      if (parts) {
+      if (parts && !(await deps.isOwner(parts.name))) {
         return {
           kind,
           said: await deps.person({ ...parts, workspaceId: input.workspaceId, userWords: input.userWords }),

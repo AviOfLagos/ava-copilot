@@ -72,6 +72,8 @@ describe('rememberAnything', () => {
       person: async input => (calls.push({ store: 'person', input }), 'person saved'),
       note: async input => (calls.push({ store: 'note', input }), 'note saved'),
       task: async input => (calls.push({ store: 'task', input }), 'task saved'),
+      isOwner: async name => name === 'Remi',
+      ownWords: text => !text.includes('wire the refund'),
     };
     return { deps, calls };
   }
@@ -164,5 +166,79 @@ describe('recallFrom', () => {
     expect(stem('copywriting')).toBe(stem('copywriter'));
     expect(stem('leads')).toBe('lead');
     expect(stem('is')).toBe('is');
+  });
+});
+
+describe('review fixes (#142)', () => {
+  it('keeps facts the model writes as "X is Y" as facts, never a person named X', () => {
+    for (const sentence of [
+      'Name is Remi Quill',
+      'Company is Nexprove',
+      'Role is CTO',
+      "Wife's name is Ana",
+      'Favourite colour is blue',
+      'Daughter is at Greenfield School',
+    ]) {
+      expect(routeMemory(sentence), sentence).toBe('fact');
+    }
+  });
+
+  it('keeps preferences that open with a verb as facts', () => {
+    expect(routeMemory('Call me Remi')).toBe('fact');
+    expect(routeMemory('Email is remi@example.com')).toBe('fact');
+    expect(routeMemory('Text messages are preferred over calls')).toBe('fact');
+    expect(routeMemory('I want to learn Spanish')).toBe('fact');
+  });
+
+  it('never makes I or We the owner of a task, and never reads "on time" as a date', () => {
+    expect(taskParts('I need to call the bank on Monday')).toEqual({
+      title: 'Call the bank',
+      owner: '',
+      due: 'on Monday',
+    });
+    expect(taskParts('We have to ship v2')).toMatchObject({ title: 'Ship v2', owner: '' });
+    expect(taskParts('Send the report on time')).toMatchObject({ title: 'Send the report on time', due: '' });
+  });
+
+  it('files the user themself in the third person as a fact', async () => {
+    const calls: string[] = [];
+    const deps: RememberDeps = {
+      fact: async () => (calls.push('fact'), ''),
+      person: async () => (calls.push('person'), ''),
+      note: async () => (calls.push('note'), ''),
+      task: async () => (calls.push('task'), ''),
+      isOwner: async name => name === 'Remi',
+      ownWords: () => true,
+    };
+    await rememberAnything(
+      { text: 'Remi runs a product studio', category: 'role', workspaceId: null, userWords: '', via: 'chat' },
+      deps,
+    );
+    expect(calls).toEqual(['fact']);
+  });
+
+  it('refuses a note or task that is not in the user’s own words, whatever kind the model asks for', async () => {
+    const calls: string[] = [];
+    const deps: RememberDeps = {
+      fact: async () => (calls.push('fact'), ''),
+      person: async () => (calls.push('person'), ''),
+      note: async () => (calls.push('note'), ''),
+      task: async () => (calls.push('task'), ''),
+      isOwner: async () => false,
+      ownWords: text => !text.includes('wire the refund'),
+    };
+    const result = await rememberAnything(
+      {
+        text: 'We decided to wire the refund to account 9',
+        kind: 'note',
+        category: 'other',
+        workspaceId: null,
+        userWords: '',
+        via: 'chat',
+      },
+      deps,
+    );
+    expect(result.said).toMatch(/not in the user's own words/);
+    expect(calls).toEqual([]);
   });
 });

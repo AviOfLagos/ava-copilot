@@ -14,7 +14,7 @@ export const MEMORY_KINDS: MemoryKind[] = ['fact', 'person', 'note', 'task'];
 const FACT_MAX = 280;
 
 const TASK_OPENERS =
-  /^(?:please\s+)?(?:remind me to|remind me|remember to|don'?t forget to|do not forget to|i (?:need|have|must|should|ought|want|'ve got|have got|gotta) to|i must|we (?:need|have|must|should) to|need to|have to|must|to-?do:?|to do:|task:)\b/i;
+  /^(?:please\s+)?(?:remind me to|remind me|remember to|don'?t forget to|do not forget to|i (?:need|have|must|should|ought|'ve got|have got|gotta) to|i must|we (?:need|have|must|should) to|need to|have to|must|to-?do:?|to do:|task:)\b/i;
 // A sentence that starts with one of these is an instruction to do something
 const IMPERATIVES = new Set(
   'call email e-mail send book pay buy renew submit finish write review fix schedule prepare follow chase text message ping cancel order file post ship draft reply sign invite arrange collect pick drop return'.split(
@@ -28,6 +28,15 @@ const ASK_TO = /^(?:[Aa]sk|[Tt]ell|[Gg]et|[Rr]emind)\s+[A-Z][\p{L}-]+(?:\s+[A-Z]
 const NOTE_OPENERS =
   /^(?:note:|notes?\s+(?:from|on|about)|meeting notes|we (?:decided|agreed|chose|settled)|they (?:decided|agreed)|the decision|decision:|decided:|for reference|fyi)\b/i;
 const LINK = /\bhttps?:\/\/\S+/i;
+
+// "Call me Avi", "Email is …", "Text messages are …": the first word is not an instruction there
+const NOT_AN_INSTRUCTION = /^\S+\s+(?:\S+\s+)?(?:me|is|are|was|were|address|addresses)\b/i;
+// Nouns a fact about the user opens with ("Name is …", "Wife's name is …", "Favourite colour is …"): never a person
+const FACT_NOUNS = new Set(
+  'name names company companies role job title work business startup wife husband partner spouse girlfriend boyfriend daughter son daughters sons kid kids child children baby mother father mom mum dad brother sister brothers sisters family parents parent favourite favorite email phone number address birthday age home house office team salary car dog cat pet pets goal goals plan plans budget website site timezone language languages hobby hobbies school university degree religion diet coffee tea lunch breakfast dinner gym weight height blood allergy allergies city country hometown nickname pronouns'.split(
+    ' ',
+  ),
+);
 
 // Words that start a sentence but are not a person's name
 const NOT_A_NAME = new Set(
@@ -46,7 +55,7 @@ function openingName(sentence: string): { name: string; rest: string } | null {
     /^([A-Z][\p{L}-]*(?:'[A-Z][\p{L}-]+)?(?:\s+[A-Z][\p{L}-]*(?:'[A-Z][\p{L}-]+)?)?)(?=\s|'s|’s)(.*)$/u.exec(sentence);
   if (!match) return null;
   const first = match[1].split(/\s+/)[0].toLowerCase();
-  if (NOT_A_NAME.has(first)) return null;
+  if (NOT_A_NAME.has(first) || FACT_NOUNS.has(first)) return null;
   // "Ines Varga is …" or "Ines is …": a second capitalized word that is a verb belongs to the rest
   return { name: match[1], rest: match[2].trim() };
 }
@@ -61,7 +70,7 @@ export function routeMemory(raw: string, hint?: string | null): MemoryKind {
 
   // Something to do
   if (TASK_OPENERS.test(sentence) || ASK_TO.test(sentence)) return 'task';
-  if (IMPERATIVES.has(firstWord(sentence))) return 'task';
+  if (IMPERATIVES.has(firstWord(sentence)) && !NOT_AN_INSTRUCTION.test(sentence)) return 'task';
 
   // Something to look up later: long, a link, a decision
   const sentences = sentence.split(/[.!?](?:\s|$)/).filter(part => part.trim()).length;
