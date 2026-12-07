@@ -150,6 +150,79 @@ describe('runEconomyTurn', () => {
     expect(reply.said).not.toMatch(/can't access/);
   });
 
+  it('hands the turn to the model chosen to stand in when the voice model refuses tools (#183)', async () => {
+    const refusing = {
+      ...(mockChatModel(textResult('unused')).chatModel.model as object),
+      doGenerate: async () => {
+        throw new APICallError({
+          message: 'model does not support tools',
+          url: 'http://localhost:11434',
+          requestBodyValues: {},
+          statusCode: 400,
+          isRetryable: false,
+        });
+      },
+    };
+    const local = mockChatModel(textResult('unused'), 'native', { provider: 'ollama', modelName: 'tiny' }).chatModel;
+    const standIn = mockChatModel([toolCallResult('get_status', {}), textResult('Nothing is running.')]).chatModel;
+    const runTool = vi.fn(async () => 'Nothing is running.');
+    const onAnswered = vi.fn();
+    const reply = await runEconomyTurn(turn(), {
+      model: async () => ({ chatModel: { ...local, model: refusing as never }, local: true }),
+      fallbackModel: async () => ({ chatModel: standIn, local: false }),
+      onAnswered,
+      runTool,
+      overBudget: async () => false,
+      capSentence: '',
+    });
+    expect(reply).toEqual({ said: 'Nothing is running.' });
+    expect(runTool).toHaveBeenCalledWith('get_status', {}, 'what is going on');
+    expect(onAnswered).toHaveBeenCalledWith({ model: 'openai/mock-model', insteadOf: 'ollama/tiny' });
+  });
+
+  it('says why when no model stands in, or the stand-in is the same model', async () => {
+    const refusing = {
+      ...(mockChatModel(textResult('unused')).chatModel.model as object),
+      doGenerate: async () => {
+        throw new Error('This model does not support tools');
+      },
+    };
+    const { chatModel } = mockChatModel(textResult('unused'));
+    const same = { ...chatModel, model: refusing as never };
+    const deps = { runTool: vi.fn(), overBudget: async () => false, capSentence: '' };
+    const none = await runEconomyTurn(turn(), {
+      ...deps,
+      model: async () => ({ chatModel: same, local: true }),
+      fallbackModel: async () => null,
+    });
+    expect(none).toEqual({ said: TOOLS_REFUSED_SENTENCE });
+    const itself = await runEconomyTurn(turn(), {
+      ...deps,
+      model: async () => ({ chatModel: same, local: true }),
+      fallbackModel: async () => ({ chatModel: same, local: true }),
+    });
+    expect(itself).toEqual({ said: TOOLS_REFUSED_SENTENCE });
+  });
+
+  it('keeps to the daily cap before a paid model stands in', async () => {
+    const refusing = {
+      ...(mockChatModel(textResult('unused')).chatModel.model as object),
+      doGenerate: async () => {
+        throw new Error('tools are not supported');
+      },
+    };
+    const local = mockChatModel(textResult('unused'), 'native', { provider: 'ollama', modelName: 'tiny' }).chatModel;
+    const paid = mockChatModel(textResult('Hello.')).chatModel;
+    const reply = await runEconomyTurn(turn(), {
+      model: async () => ({ chatModel: { ...local, model: refusing as never }, local: true }),
+      fallbackModel: async () => ({ chatModel: paid, local: false }),
+      runTool: vi.fn(),
+      overBudget: async () => true,
+      capSentence: 'The daily cost cap is reached.',
+    });
+    expect(reply).toEqual({ said: 'The daily cost cap is reached.', ended: true });
+  });
+
   it('turns a failure into a plain reason, with nothing to say', async () => {
     const reply = await runEconomyTurn(turn(), {
       model: async () => {

@@ -35,7 +35,19 @@ export interface EconomyBrainDeps {
   overBudget: () => Promise<boolean>;
   // Said when the daily cap stops the conversation
   capSentence: string;
+  // The model to ask instead when this one refuses tools (#183, Settings › Voice engines); none says why instead
+  fallbackModel?: () => Promise<{ chatModel: ChatModel; local: boolean } | null>;
+  // Which model answered the turn, and the one it stood in for when the first refused tools (shown in the panel)
+  onAnswered?: (answered: VoiceAnswer) => void;
 }
+
+/** The model that answered a voice turn, as "provider/model", and the voice model it stood in for, if it did. */
+export interface VoiceAnswer {
+  model: string;
+  insteadOf?: string;
+}
+
+const modelLabel = (chatModel: ChatModel) => `${chatModel.provider}/${chatModel.modelName}`;
 
 const noticeText = (notice: string) => `System notice. Tell the user, in one short sentence: ${notice}`;
 
@@ -73,12 +85,13 @@ export function turnMessages(request: EconomyTurnRequest): ModelMessage[] {
 }
 
 /**
- * Said when the model refuses tools. Answering without them would make it claim, truthfully for itself, that it
- * cannot reach the user's chats, memory or notes (issue #34): so the reason is said, never a quiet retry with none.
+ * Said when the model refuses tools and no other model is set to stand in (#183). Answering without them would make
+ * it claim, truthfully for itself, that it cannot reach the user's chats, memory or notes (issue #34): so the reason
+ * is said, never a quiet retry with none.
  */
 export const TOOLS_REFUSED_SENTENCE =
   "The voice model you're using can't use my tools, so I can't look in your chats, memory or notes right now. " +
-  'Pick a different voice model in Models and usage, and ask me again.';
+  'In Settings, under Voice engines, pick a model that can, or one to answer instead, and ask me again.';
 
 const CANNOT_SEE =
   '(The user attached pictures, but this voice model cannot look at pictures. Say so in one short sentence.)';
@@ -103,19 +116,20 @@ export async function runEconomyTurn(request: EconomyTurnRequest, deps: EconomyB
     });
     // A model that cannot see answers the words, and says it cannot see the pictures
     let turn = request;
-    const call = (withTools: boolean) =>
+    const call = (withTools: boolean, by: ChatModel = chatModel) =>
       generateText({
-        model: chatModel.model,
+        model: by.model,
         instructions: [ECONOMY_INSTRUCTIONS, request.instructions].filter(Boolean).join('\n\n'),
         messages: turnMessages(turn),
         ...(withTools ? { tools, stopWhen: [stepCountIs(MAX_STEPS), hasToolCall(END_CONVERSATION)] } : {}),
         maxRetries: 1,
         // The conversation gives up on a turn at 120 s (offscreen/stt/economy.ts); the model call stops first
         abortSignal: AbortSignal.timeout(MODEL_LIMIT_MS),
-        ...chatModel.settings,
-        providerOptions: chatModel.providerOptions,
+        ...by.settings,
+        providerOptions: by.providerOptions,
       });
     let result: Awaited<ReturnType<typeof call>>;
+    let answeredBy = chatModel;
     try {
       try {
         result = await call(true);
@@ -128,10 +142,27 @@ export async function runEconomyTurn(request: EconomyTurnRequest, deps: EconomyB
       // A model that cannot use tools is not asked again without them: it would then say it has no access to the
       // user's chats, memory or notes. The reason is said instead. Never after a tool ran: no answer without it
       if (!toolsRefused(error) || toolRuns > 0) throw error;
-      logger.warning(`The voice model ${chatModel.provider}/${chatModel.modelName} refused the voice tools`);
-      return { said: TOOLS_REFUSED_SENTENCE };
+      logger.warning(`The voice model ${modelLabel(chatModel)} refused the voice tools`);
+      // The model chosen to stand in answers instead (#183), with the same tools; plain code decides, no model
+      const fallback = await deps.fallbackModel?.();
+      if (!fallback || modelLabel(fallback.chatModel) === modelLabel(chatModel))
+        return { said: TOOLS_REFUSED_SENTENCE };
+      if (!fallback.local && (await deps.overBudget())) return { said: deps.capSentence, ended: true };
+      try {
+        result = await call(true, fallback.chatModel);
+      } catch (again) {
+        if (!toolsRefused(again) || toolRuns > 0) throw again;
+        logger.warning(`The stand-in voice model ${modelLabel(fallback.chatModel)} refused the voice tools too`);
+        return { said: TOOLS_REFUSED_SENTENCE };
+      }
+      answeredBy = fallback.chatModel;
     }
-    logger.debug(`Voice turn answered by ${chatModel.provider}/${chatModel.modelName}`);
+    logger.debug(`Voice turn answered by ${modelLabel(answeredBy)}`);
+    deps.onAnswered?.(
+      answeredBy === chatModel
+        ? { model: modelLabel(answeredBy) }
+        : { model: modelLabel(answeredBy), insteadOf: modelLabel(chatModel) },
+    );
     if (ended) return { said: '', ended: true };
     return { said: toSpeakableText(result.text ?? '').slice(0, MAX_SAID) };
   } catch (error) {

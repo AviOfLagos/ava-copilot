@@ -5261,6 +5261,43 @@
   "voice_engine_textModel_local": {
     "message": "本機模型（Ollama、LM Studio）"
   },
+  "voice_engine_toolsFallback_label": {
+    "message": "如果該模型無法使用 Ava 的工具"
+  },
+  "voice_engine_toolsFallback_chat": {
+    "message": "改用聊天所用的模型回答"
+  },
+  "voice_engine_toolsFallback_fast": {
+    "message": "改用快速模型回答"
+  },
+  "voice_engine_toolsFallback_local": {
+    "message": "改用本機模型回答"
+  },
+  "voice_engine_toolsFallback_none": {
+    "message": "只告訴我"
+  },
+  "voice_engine_lastAnswer": {
+    "message": "上一次語音回答來自 $MODEL$。",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      }
+    }
+  },
+  "voice_engine_lastAnswerInstead": {
+    "message": "上一次語音回答來自 $MODEL$，因為 $INSTEAD$ 無法使用 Ava 的工具。",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      },
+      "instead": {
+        "content": "$2",
+        "example": "ollama/gemma3"
+      }
+    }
+  },
   "voice_engine_idle_label": {
     "message": "對話安靜多久後結束"
   },
