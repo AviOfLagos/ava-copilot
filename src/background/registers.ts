@@ -37,6 +37,7 @@ import './threads/register';
 import './products/register';
 import './growth/register';
 import './rounds/register';
+import './selftest/register';
 import './growth-team/register';
 import './voice/vocabulary/register';
 import './tasks/register';
