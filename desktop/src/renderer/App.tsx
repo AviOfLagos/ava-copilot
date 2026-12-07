@@ -877,10 +877,8 @@ export function App() {
             </div>
           ))}
         {firstRun && tab === 'chat' ? (
-          <div className="settings-view">
-            <section className="card look-card">
-              <Ready brain={brain} first onDone={() => setFirstRun(false)} onSettings={toModel} />
-            </section>
+          <div className="settings-view ready-view">
+            <Ready brain={brain} first onDone={() => setFirstRun(false)} onSettings={toModel} />
           </div>
         ) : null}
         <div className="chat-wrap" hidden={tab !== 'chat' || firstRun}>
