@@ -35,4 +35,4 @@
 - 2026-12-07: Ava's Mac app has an Auto switch per chat: she reads and tidies without stopping to ask, while sending to anyone still waits for your click. Each step she took on her own says "went ahead (Auto)". Visual: the switch, then a run of steps with no prompts.
 - 2026-12-07: When the AI provider is busy, Ava's Mac app no longer just fails: it says "The model's provider is busy. Trying again in 4s (try 2 of 3)" and counts down, then carries on. Visual: the countdown ticking to an answer.
 - 2026-12-07: Ava's Mac app: open any chat in its own window, and the list says which sites each chat is about ("on github.com"), so searching "github" finds them. Visual: two chat windows side by side.
-- 2026-12-07: Talk to Ava with a small local model and ask for something only her tools can do: a stronger model quietly answers that turn instead, and Settings shows which one did. Visual: the "Last spoken answer came from …" line.
+- 2026-12-07: Talk to Ava with a small local model and ask for something only her tools can do: if you allow it, a stronger model answers that turn instead, and Settings shows which one did. Visual: the "Last spoken answer came from …" line.
