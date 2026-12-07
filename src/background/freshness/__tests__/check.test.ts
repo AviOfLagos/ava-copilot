@@ -123,3 +123,19 @@ describe('openCards', () => {
     expect(conflictingFacts([facts[0], { ...facts[1], status: 'proposed' }])).toEqual([]);
   });
 });
+
+describe('review fixes', () => {
+  it('finds one-digit numbers and numbers with thousands', () => {
+    expect(disagree(fact('f1', 'Has 2 kids'), fact('f2', 'Has 3 kids'))).toBe('number');
+    expect(disagree(fact('f1', 'Rent is 1,200 a month'), fact('f2', 'Rent is 2,200 a month'))).toBe('number');
+    expect(disagree(fact('f1', 'Rent is 1,200 a month'), fact('f2', 'Rent is 1200 a month'))).toBeNull();
+  });
+
+  it('never asks about copies kept in step with somewhere else', () => {
+    const synced = ['brain:doc', 'vault:notes/a.md', 'whatsapp:team'].map(sourceId => ({
+      ...item(`page:${sourceId}`, 'page', 400),
+      sourceId,
+    }));
+    expect(staleSources(synced, NOW, 90)).toEqual([]);
+  });
+});

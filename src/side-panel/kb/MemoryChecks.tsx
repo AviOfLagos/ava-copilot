@@ -117,7 +117,7 @@ export default function MemoryChecks({ api }: { api: PanelApi }) {
       {cards && cards.length > 0 && (
         <ul aria-label={t('memory_check_title')} className="pb-1">
           {cards.map(card => (
-            <Card key={card.id} card={card} busy={busy === card.id} onAnswer={choice => void answer(card, choice)} />
+            <Card key={card.id} card={card} busy={busy !== null} onAnswer={choice => void answer(card, choice)} />
           ))}
         </ul>
       )}

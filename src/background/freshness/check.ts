@@ -40,6 +40,9 @@ export type CheckCard =
 
 // Saved things that can go out of date; chats, meetings, imported sessions and what was heard are history
 const SAVED: KnowledgeItem['sourceType'][] = ['page', 'note'];
+// Copies kept in step with somewhere else (Ava Brain's documents, the Obsidian vault, WhatsApp chats read again):
+// the next sync brings them back, so forgetting one here would not stick, and their source keeps them current
+const SYNCED = /^(?:brain:|vault:|whatsapp:)/;
 
 /** When a saved item was last saved again or confirmed by the user. */
 export const lastChecked = (item: Pick<KnowledgeItem, 'updatedAt' | 'checkedAt'>): number =>
@@ -49,7 +52,10 @@ export const lastChecked = (item: Pick<KnowledgeItem, 'updatedAt' | 'checkedAt'>
 export function staleSources(items: KnowledgeItem[], now: number, staleDays = DEFAULT_STALE_DAYS): CheckCard[] {
   if (staleDays <= 0) return [];
   return items
-    .filter(item => SAVED.includes(item.sourceType) && now - lastChecked(item) >= staleDays * DAY)
+    .filter(
+      item =>
+        SAVED.includes(item.sourceType) && !SYNCED.test(item.sourceId) && now - lastChecked(item) >= staleDays * DAY,
+    )
     .sort((a, b) => lastChecked(a) - lastChecked(b))
     .map(item => ({
       kind: 'stale',
@@ -93,7 +99,12 @@ const NUMBER_WORDS: Record<string, string> = Object.fromEntries(
 
 function words(text: string): { plain: string[]; numbers: string[] } {
   const all = keyWords(text).map(word => NUMBER_WORDS[word] ?? word);
-  return { plain: all.filter(word => !NUMBER.test(word)), numbers: all.filter(word => NUMBER.test(word)) };
+  // Numbers read on their own: keyWords drops one-digit words, and "1,200" is one number, not two
+  const digits = (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map(number => number.replace(/,/g, ''));
+  const spelled = keyWords(text)
+    .map(word => NUMBER_WORDS[word])
+    .filter((value): value is string => Boolean(value));
+  return { plain: all.filter(word => !NUMBER.test(word)), numbers: [...digits, ...spelled] };
 }
 
 function jaccard(a: string[], b: string[]): number {

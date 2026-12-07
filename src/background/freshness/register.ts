@@ -30,8 +30,17 @@ async function answers(): Promise<CheckAnswers> {
   return stored && typeof stored === 'object' ? (stored as CheckAnswers) : {};
 }
 
+// Answers are written one at a time, so two quick clicks never lose one
+let writing: Promise<unknown> = Promise.resolve();
+
 /** Puts a card aside until `until`; answers whose time passed are dropped, and the newest few hundred kept. */
-async function putAside(cardId: string, until: number, now: number): Promise<void> {
+function putAside(cardId: string, until: number, now: number): Promise<void> {
+  const next = writing.then(() => writeAside(cardId, until, now));
+  writing = next.catch(() => {});
+  return next;
+}
+
+async function writeAside(cardId: string, until: number, now: number): Promise<void> {
   const kept = Object.entries({ ...(await answers()), [cardId]: until })
     .filter(([, time]) => time > now)
     .sort((a, b) => b[1] - a[1])

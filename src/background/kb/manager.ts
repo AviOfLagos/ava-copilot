@@ -42,13 +42,17 @@ const MAX_PAGE_CHARS = 200_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Query parameters that only track where a click came from: the page is the same without them
-const TRACKING = /^(utm_\w+|fbclid|gclid|mc_cid|mc_eid|ref|ref_src)$/i;
+const TRACKING = /^(utm_\w+|fbclid|gclid|mc_cid|mc_eid|ref_src)$/i;
 
-/** A page's address without its #fragment, tracking parameters or a trailing slash, so one page has one id. */
+/**
+ * A page's address without tracking parameters, a trailing slash or a #fragment that only points inside the page,
+ * so one page has one id. A fragment that is a route (`#inbox/<id>`, `#/settings`, `#!/x`) names the page: kept.
+ */
 export function sameDocumentUrl(url: string): string {
   try {
     const parsed = new URL(url);
-    parsed.hash = '';
+    const fragment = parsed.hash.slice(1);
+    if (!/^[/!]|\//.test(fragment)) parsed.hash = '';
     for (const key of [...parsed.searchParams.keys()]) if (TRACKING.test(key)) parsed.searchParams.delete(key);
     const text = parsed.toString();
     return parsed.pathname !== '/' && text.endsWith('/') ? text.slice(0, -1) : text;
@@ -311,11 +315,20 @@ export class KnowledgeBase {
     }
     const item = await this.serial(async () => {
       const now = Date.now();
+      // A page saved before addresses were tidied is under its raw address: the new save replaces it
+      const sourceId = sameDocumentUrl(page.url);
+      if (sourceId !== page.url) {
+        const oldId = itemIdFor({ sourceType: 'page', sourceId: page.url, agentId });
+        if (oldId !== itemIdFor({ sourceType: 'page', sourceId, agentId }) && (await this.deps.store.item(oldId))) {
+          await this.deps.store.remove(oldId);
+          this.changed({ type: 'remove', itemId: oldId });
+        }
+      }
       return this.write(
         {
           sourceType: 'page',
           // The same page saved again replaces the first, whatever tracking bits its address carried
-          sourceId: sameDocumentUrl(page.url),
+          sourceId,
           title: page.title,
           url: page.url,
           sourceDate: now,

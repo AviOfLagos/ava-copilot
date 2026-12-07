@@ -391,4 +391,41 @@ describe('KnowledgeBase', () => {
     await kb.ask('who reviews submissions', AVA);
     expect(prompts.at(-1)).toMatch(/last saved or checked 200 days ago, may be out of date/);
   });
+
+  it('keeps a #fragment that is a route and a ref parameter, so two emails stay two pages', async () => {
+    const { sameDocumentUrl } = await import('../manager');
+    expect(sameDocumentUrl('https://mail.example.com/mail/u/0/#inbox/abc')).toBe(
+      'https://mail.example.com/mail/u/0/#inbox/abc',
+    );
+    expect(sameDocumentUrl('https://app.example.com/#/settings')).toBe('https://app.example.com/#/settings');
+    expect(sameDocumentUrl('https://example.com/doc#section-2')).toBe('https://example.com/doc');
+    expect(sameDocumentUrl('https://example.com/code?ref=v2')).toBe('https://example.com/code?ref=v2');
+    expect(sameDocumentUrl('https://example.com/a/?utm_source=x')).toBe('https://example.com/a');
+  });
+
+  it('replaces a page saved before addresses were tidied instead of adding a second', async () => {
+    const raw = 'https://example.com/handbook?utm_source=mail';
+    const deps = (kb as unknown as { deps: { readTab: () => Promise<unknown> } }).deps;
+    deps.readTab = async () => ({ title: 'Handbook', url: raw, text: 'Mentors review every Stage 2 submission.' });
+    // As the old code saved it: under the raw address
+    await store.put(
+      {
+        id: `page:${raw}`,
+        sourceType: 'page',
+        sourceId: raw,
+        title: 'Handbook',
+        url: raw,
+        sourceDate: 1,
+        sourceUpdatedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        chunkCount: 0,
+        unembedded: 0,
+      },
+      [],
+    );
+    const saved = await kb.savePage(1);
+    expect((await store.items()).map(one => one.id)).toEqual([saved.id]);
+    await kb.embedPending();
+  });
 });
