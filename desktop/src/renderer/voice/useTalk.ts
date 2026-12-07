@@ -2,7 +2,7 @@ import { listenModelFor } from '@protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiveMic } from './recorder';
 import { text, useSettingsRecord } from '../views/settings-common/record';
-import { TalkLoop } from './talk';
+import { TALK_RATE, TalkLoop } from './talk';
 import type { TalkPhase, TurnPatience } from './talk';
 
 /**
@@ -51,6 +51,12 @@ export function useTalk(opts: {
         if (!reply.ok) throw new Error(reply.message);
         return reply.text;
       },
+      // Semantic end of turn (V6): unknown when the model is not downloaded or Ava Brain is off
+      endOfTurn: async samples =>
+        window.ava?.endOfTurn
+          ? // The model hears the last 8 seconds
+            window.ava.endOfTurn(samples.slice(Math.max(0, samples.length - 8 * TALK_RATE))).catch(() => null)
+          : null,
       send: text => latest.current.send(text),
       stopSpeaking: () => latest.current.stopSpeaking(),
       pauseSpeaking: () => latest.current.pauseSpeaking(),

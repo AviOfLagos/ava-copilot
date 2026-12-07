@@ -42,6 +42,7 @@ await build({
     'eve/*',
     'baileys',
     '@huggingface/transformers',
+    'onnxruntime-node',
   ],
   banner: { js: '#!/usr/bin/env node' },
   legalComments: 'none',

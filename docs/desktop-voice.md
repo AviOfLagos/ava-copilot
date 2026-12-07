@@ -208,6 +208,20 @@ finished sentence finished 94 % of the time and a sentence stopped at a pause be
 - macOS 26.7 did not ask for speech-recognition permission. `NSSpeechRecognitionUsageDescription` is set in case a later
   version does.
 
+## V6: knowing when he has finished (2026-12-07, #35)
+
+- Hands-free used to wait for a fixed pause (1 s on "normal") and then answer, so it cut in on a slow thinker and lagged
+  on a quick one. Now, at a **400 ms** pause, the app sends the last 8 s of what he said to Ava Brain's
+  `/desktop/v1/voice/turn`, which runs **Smart Turn v3.2** (`companion/src/voice/turn.ts`, onnxruntime-node, one
+  thread) and answers how likely it is that he finished.
+- Likely finished (0.5, or 0.7 on "patient"): Ava answers at once. Likely mid-thought: she waits for
+  max(his pause setting, 2.5 s). He speaks again: the verdict is dropped. Ava Brain off, slow (over 1.5 s) or the
+  model not downloaded: the plain pause decides, as before (`src/renderer/voice/talk.ts`).
+- The model is one click in Settings › Voice › Hands-free ("Smart pauses", 8.7 MB, checked sums).
+- Checked through a scratch Ava Brain: 12 of 12 whole synthetic sentences judged finished, about 60 ms an answer. Of the
+  same sentences cut at 55 %, 7 of 12 were judged unfinished; most of the others stop on a phrase that is itself
+  complete ("How far with the report?").
+
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.

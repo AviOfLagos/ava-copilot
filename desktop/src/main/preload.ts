@@ -41,6 +41,7 @@ const bridge: AvaBridge = {
   choosePaths: kind => ipcRenderer.invoke(IPC.choosePaths, kind),
   speak: (text, voice, lang, rate) => ipcRenderer.invoke(IPC.speak, text, voice, lang, rate),
   speakStop: () => ipcRenderer.invoke(IPC.speakStop),
+  endOfTurn: samples => ipcRenderer.invoke(IPC.endOfTurn, samples),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);

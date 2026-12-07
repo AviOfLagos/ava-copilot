@@ -2453,12 +2453,14 @@ export const DESKTOP_VOICE_ROUTES = {
   transcribe: '/desktop/v1/voice/transcribe',
   speak: '/desktop/v1/voice/speak',
   speakCancel: '/desktop/v1/voice/speak/cancel',
+  turn: '/desktop/v1/voice/turn',
 } as const;
 export const LISTEN_MODEL_IDS = ['moonshine-base', 'whisper-base'] as const;
 export const listenModelIdSchema = z.enum(LISTEN_MODEL_IDS);
 export type ListenModelId = (typeof LISTEN_MODEL_IDS)[number];
-// Every model the app may keep: the listening ones, and Ava's natural voice (Kokoro, docs/desktop-voice.md, V4)
-export const VOICE_MODEL_IDS = [...LISTEN_MODEL_IDS, 'kokoro'] as const;
+// Every model the app may keep: the listening ones, Ava's natural voice (Kokoro, docs/desktop-voice.md, V4), and the
+// end-of-turn model that hears whether he finished (Smart Turn, V6)
+export const VOICE_MODEL_IDS = [...LISTEN_MODEL_IDS, 'kokoro', 'smart-turn'] as const;
 export const voiceModelIdSchema = z.enum(VOICE_MODEL_IDS);
 export type VoiceModelId = (typeof VOICE_MODEL_IDS)[number];
 // Kokoro's voices the app carries (American and British, each a woman and a man); af_heart is the default
@@ -2473,11 +2475,15 @@ export const desktopSpeakRequestSchema = z.object({
   voice: kokoroVoiceSchema,
   speed: z.number().min(0.5).max(2),
 });
-// A WAV file (16-bit, 24 kHz, mono), base64: 2000 characters are well under a minute of speech
 // He stopped her (or a new answer began): sentences asked for before `before` (ms since 1970, this Mac's clock) and
 // not yet made are dropped, so the next answer does not wait behind them
 export const desktopSpeakCancelRequestSchema = z.object({ before: z.number().int().min(0) });
+// A WAV file (16-bit, 24 kHz, mono), base64: 2000 characters are well under a minute of speech
 export const desktopSpeakReplySchema = z.object({ ok: z.literal(true), audio: z.string().max(8_000_000) });
+// The last 8 seconds of what he said, 16 kHz float32 base64 (512 KB raw); the answer: how sure it is he finished
+export const TURN_AUDIO_BASE64_MAX = 700_000;
+export const desktopTurnRequestSchema = z.object({ audio: z.string().max(TURN_AUDIO_BASE64_MAX) });
+export const desktopTurnReplySchema = z.object({ ok: z.literal(true), complete: z.number().min(0).max(1) });
 
 // English is Moonshine (smaller, faster); his other languages are Whisper
 export const listenModelFor = (language: string): ListenModelId =>

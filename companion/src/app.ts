@@ -58,6 +58,7 @@ import { ListenModels } from './voice/models';
 import { voiceRoutes } from './voice/routes';
 import { Transcriber } from './voice/transcribe';
 import { Speech } from './voice/speak';
+import { TurnDetector } from './voice/turn';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
 import { keysRoutes } from './keys/routes';
@@ -455,6 +456,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       models: listenModels,
       transcriber: new Transcriber({ models: listenModels }),
       speech: new Speech({ models: listenModels }),
+      turn: new TurnDetector({ models: listenModels }),
     }),
   );
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
