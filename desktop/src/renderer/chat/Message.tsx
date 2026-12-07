@@ -69,6 +69,11 @@ function Step({ step, running }: { step: ChatToolStep; running?: boolean }) {
         <span className={`tool-dot${running ? ' tool-dot-running' : ''}`} aria-hidden />
         {toolLabel(step.name)}
         {running ? <span className="muted"> · working…</span> : step.ok ? null : <span> · failed</span>}
+        {step.auto ? (
+          <span className="step-auto" title="Auto is on in this chat, so Ava did this without asking">
+            {' · went ahead (Auto)'}
+          </span>
+        ) : null}
       </summary>
       <div className="tool-io">
         <div className="muted">Asked with</div>

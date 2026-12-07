@@ -5,6 +5,7 @@ import {
   chatsListRequestSchema,
   chatsLiveRequestSchema,
   chatsModelRequestSchema,
+  chatsAutoRequestSchema,
   chatsPinRequestSchema,
   chatsRemoveRequestSchema,
   chatsRenameRequestSchema,
@@ -89,6 +90,7 @@ export function chatsRoutes(deps: {
           title: meta.title || defaultTitle(first),
           pinned: meta.pinned,
           model: meta.model,
+          auto: chats.auto(chatId),
           messages,
           summary: summary ? { upTo: summary.upTo, at: summary.at } : null,
           busy: assistant.busyWith(chatId),
@@ -234,6 +236,17 @@ export function chatsRoutes(deps: {
         const { chatId, model } = parse(chatsModelRequestSchema, body);
         chats.setModel(chatId, model);
         return json({ ok: true, id: `cm_${randomUUID()}` });
+      },
+      { dedupe: true },
+    ),
+    // Auto mode (#211): his switch in the window, the only writer. A turn already running keeps what it started with
+    route(
+      DESKTOP_CHATS_ROUTES.auto,
+      'chats.auto',
+      async ({ body }) => {
+        const { chatId, on } = parse(chatsAutoRequestSchema, body);
+        chats.setAuto(chatId, on);
+        return json({ ok: true, id: `ca_${randomUUID()}` });
       },
       { dedupe: true },
     ),
