@@ -107,6 +107,20 @@ describe('the checks', () => {
     ).toEqual({ kind: 'failed', reason: 'Ava Brain did not answer' });
   });
 
+  it('counts a browser not paired with Ava Brain as nothing to test', async () => {
+    expect((await checkWhatsApp({ whatsapp: async () => null })).outcome).toEqual({
+      kind: 'skipped',
+      reason: 'Ava Brain is not paired',
+    });
+  });
+
+  it('says a lapsed Drive sign-in is broken, not missing', async () => {
+    expect((await checkDrive({ drive: async () => 'signed_out' })).outcome).toEqual({
+      kind: 'failed',
+      reason: 'needs you to sign in again',
+    });
+  });
+
   it('pings Drive only when connected, and reports its refusal', async () => {
     expect((await checkDrive({ drive: async () => null })).outcome.kind).toBe('skipped');
     expect((await checkDrive({ drive: async () => ({ ping: async () => undefined }) })).outcome.kind).toBe('ok');
@@ -135,6 +149,10 @@ describe('the checks', () => {
     expect(since).toEqual([NOW - 60 * MIN]);
     expect(
       (await checkSlack(deps({ ok: false, reason: 'not_connected', detail: 'No Slack connector.' }))).outcome.kind,
+    ).toBe('skipped');
+    // A read tool set to ask first is a setting, not an outage
+    expect(
+      (await checkSlack(deps({ ok: false, reason: 'asks_first', detail: 'The Slack tool asks first.' }))).outcome.kind,
     ).toBe('skipped');
     expect((await checkSlack(deps({ ok: false, reason: 'needs_sign_in', detail: 'Sign in again.' }))).outcome).toEqual({
       kind: 'failed',
@@ -180,5 +198,27 @@ describe('the checks', () => {
       now: () => NOW,
     });
     expect(results.map(result => result.id)).toEqual(['whatsapp', 'drive', 'slack', 'product_api']);
+  });
+});
+
+describe('several workspaces', () => {
+  it('checks every product, and one broken product is broken', async () => {
+    const a = profile({ workspaceId: 'a', agentApi: { kind: 'suture-agent-v1', baseUrl: 'https://a.example' } });
+    const b = profile({ workspaceId: 'b', agentApi: { kind: 'suture-agent-v1', baseUrl: 'https://b.example' } });
+    const checked: string[] = [];
+    const outcome = await checkProductApi({
+      profiles: async () => [a, b],
+      productToken: async () => 'tok',
+      productClient: baseUrl => ({
+        check: async () => {
+          checked.push(baseUrl);
+          return baseUrl.includes('b.')
+            ? ({ ok: false, reason: 'unauthorized', detail: 'The token was refused.' } as never)
+            : ({ ok: true, value: true } as const);
+        },
+      }),
+    });
+    expect(checked).toEqual(['https://a.example', 'https://b.example']);
+    expect(outcome.outcome).toEqual({ kind: 'failed', reason: 'The token was refused.' });
   });
 });

@@ -10,7 +10,8 @@ import { createSutureClient } from '../growth/suture';
 import { jobs, registerJobHandler } from '../jobs/runner';
 import { createLogger } from '../log';
 import { driveClient } from '../recordings/service';
-import { registerCommand, registerRecovery } from '../registry';
+import { connectorStore } from '../integrations/instance';
+import { answerOneOff, registerCommand, registerRecovery } from '../registry';
 import { slackCounts } from '../rounds/slack';
 import { briefMarkdown, DAILY_CRON, healthLines, MIN_GAP_MS, record } from './health';
 import type { ConnectionHealth } from './health';
@@ -22,8 +23,23 @@ const logger = createLogger('SelfTest');
 export const SELFTEST_JOB = 'connection_selftest';
 
 const DEPS: SelfTestDeps = {
-  whatsapp: async () => (await companionClient.whatsappStatus()).status,
-  drive: () => driveClient(),
+  whatsapp: async () => {
+    try {
+      return (await companionClient.whatsappStatus()).status;
+    } catch (error) {
+      // Never paired with Ava Brain: there is no WhatsApp here to test
+      const appError = toAppError(error);
+      if (appError.kind === 'auth' && /not paired/i.test(appError.message)) return null;
+      throw error;
+    }
+  },
+  drive: async () => {
+    const connected = (await connectorStore.list()).some(
+      item => item.catalogId === 'google_drive' && item.authKind === 'oauth' && item.status !== 'disabled',
+    );
+    if (!connected) return null;
+    return (await driveClient()) ?? 'signed_out';
+  },
   profiles: async () => Object.values(await productStore.all()),
   slack: (profile, since) => slackCounts(profile, since),
   productToken: profile => getSecret(productApiTokenRef(profile.workspaceId, profile.agentApi?.baseUrl ?? '')),
@@ -89,3 +105,10 @@ function command<S extends z.ZodType>(type: string, schema: S, run: (input: z.in
 const view = (health: ConnectionHealth) => ({ health, lines: healthLines(health, Date.now()) });
 command('selftest_status', z.object({}), async () => view(await load()));
 command('selftest_run', z.object({}), async () => view(await runChecks()));
+
+// Only pages of the extension send these (Settings › Connection check), never a web page and never an agent
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return;
+  if (typeof message?.type !== 'string' || !message.type.startsWith('selftest_')) return;
+  return answerOneOff(message, sendResponse);
+});

@@ -11,9 +11,10 @@ import type { CheckOutcome, ConnectionId } from './health';
  */
 
 export interface SelfTestDeps {
-  whatsapp: () => Promise<WhatsAppStatus>;
-  // null when the Drive connector was never connected
-  drive: () => Promise<{ ping(): Promise<void> } | null>;
+  // null when this browser is not paired with Ava Brain (nothing to test, not a failure)
+  whatsapp: () => Promise<WhatsAppStatus | null>;
+  // null when the Drive connector was never connected; 'signed_out' when it was and its sign-in has lapsed
+  drive: () => Promise<{ ping(): Promise<void> } | null | 'signed_out'>;
   profiles: () => Promise<ProductProfile[]>;
   slack: (profile: ProductProfile, since: number) => Promise<SlackCounts>;
   productToken: (profile: ProductProfile) => Promise<string | null>;
@@ -36,12 +37,13 @@ export async function checkWhatsApp(deps: Pick<SelfTestDeps, 'whatsapp'>): Promi
     outcome,
     workedAt,
   });
-  let status: WhatsAppStatus;
+  let status: WhatsAppStatus | null;
   try {
     status = await deps.whatsapp();
   } catch {
     return result({ kind: 'failed', reason: 'Ava Brain did not answer' });
   }
+  if (!status) return result({ kind: 'skipped', reason: 'Ava Brain is not paired' });
   const last = Math.max(status.lastInAt ?? 0, status.lastOutAt ?? 0) || null;
   if (status.state === 'not_linked') return result({ kind: 'skipped', reason: 'not linked' });
   if (status.state !== 'linked') {
@@ -58,6 +60,9 @@ export async function checkDrive(deps: Pick<SelfTestDeps, 'drive'>): Promise<Che
   try {
     const drive = await deps.drive();
     if (!drive) return { id: 'drive', outcome: { kind: 'skipped', reason: 'not connected' }, workedAt: null };
+    if (drive === 'signed_out') {
+      return { id: 'drive', outcome: { kind: 'failed', reason: 'needs you to sign in again' }, workedAt: null };
+    }
     await drive.ping();
     return { id: 'drive', outcome: { kind: 'ok' }, workedAt: null };
   } catch (error) {
@@ -65,38 +70,47 @@ export async function checkDrive(deps: Pick<SelfTestDeps, 'drive'>): Promise<Che
   }
 }
 
-/** Reads the last hour of the product's Slack channels: the same read the rounds make, kept short. */
+// Set up so that nothing can be read on its own: a matter of settings, shown in Settings, not an outage
+const SLACK_NOT_SET: readonly string[] = ['not_connected', 'no_channels', 'asks_first', 'no_read_tool'];
+
+/** Reads the last hour of each product's Slack channels: the same read the rounds make, kept short. */
 export async function checkSlack(deps: Pick<SelfTestDeps, 'profiles' | 'slack' | 'now'>): Promise<CheckResult> {
-  const profile = (await deps.profiles()).find(item => item.slackChannels.some(channel => channel.id));
-  if (!profile) return { id: 'slack', outcome: { kind: 'skipped', reason: 'no Slack channel set' }, workedAt: null };
-  try {
-    const counts = await deps.slack(profile, deps.now() - 60 * 60_000);
-    if (counts.ok) return { id: 'slack', outcome: { kind: 'ok' }, workedAt: null };
-    const outcome: CheckOutcome =
-      counts.reason === 'not_connected' || counts.reason === 'no_channels'
-        ? { kind: 'skipped', reason: counts.detail }
-        : { kind: 'failed', reason: counts.detail };
-    return { id: 'slack', outcome, workedAt: null };
-  } catch (error) {
-    return { id: 'slack', outcome: { kind: 'failed', reason: message(error) }, workedAt: null };
+  const result = (outcome: CheckOutcome): CheckResult => ({ id: 'slack', outcome, workedAt: null });
+  const profiles = (await deps.profiles()).filter(item => item.slackChannels.some(channel => channel.id));
+  if (!profiles.length) return result({ kind: 'skipped', reason: 'no Slack channel set' });
+  let skipped: string | null = null;
+  let worked = false;
+  for (const profile of profiles) {
+    try {
+      const counts = await deps.slack(profile, deps.now() - 60 * 60_000);
+      if (counts.ok) worked = true;
+      else if (SLACK_NOT_SET.includes(counts.reason)) skipped ??= counts.detail;
+      else return result({ kind: 'failed', reason: counts.detail });
+    } catch (error) {
+      return result({ kind: 'failed', reason: message(error) });
+    }
   }
+  return worked ? result({ kind: 'ok' }) : result({ kind: 'skipped', reason: skipped ?? 'not set up' });
 }
 
-/** The product's agent API root with its saved token: the API's own "cheap first call". */
+/** Each product's agent API root with its saved token: the API's own "cheap first call". */
 export async function checkProductApi(
   deps: Pick<SelfTestDeps, 'profiles' | 'productToken' | 'productClient'>,
 ): Promise<CheckResult> {
-  const profile = (await deps.profiles()).find(item => item.agentApi?.baseUrl);
   const result = (outcome: CheckOutcome): CheckResult => ({ id: 'product_api', outcome, workedAt: null });
-  if (!profile?.agentApi) return result({ kind: 'skipped', reason: 'no product API set' });
-  const token = await deps.productToken(profile).catch(() => null);
-  if (!token) return result({ kind: 'failed', reason: 'no token saved for the product API' });
-  try {
-    const read = await deps.productClient(profile.agentApi.baseUrl, token).check();
-    return result(read.ok ? { kind: 'ok' } : { kind: 'failed', reason: read.detail });
-  } catch (error) {
-    return result({ kind: 'failed', reason: message(error) });
+  const profiles = (await deps.profiles()).filter(item => item.agentApi?.baseUrl);
+  if (!profiles.length) return result({ kind: 'skipped', reason: 'no product API set' });
+  for (const profile of profiles) {
+    const token = await deps.productToken(profile).catch(() => null);
+    if (!token) return result({ kind: 'failed', reason: 'no token saved for the product API' });
+    try {
+      const read = await deps.productClient(profile.agentApi?.baseUrl ?? '', token).check();
+      if (!read.ok) return result({ kind: 'failed', reason: read.detail });
+    } catch (error) {
+      return result({ kind: 'failed', reason: message(error) });
+    }
   }
+  return result({ kind: 'ok' });
 }
 
 /** Every active check, one after another (they are few, and each is one light call). Meet is stamped on calls. */

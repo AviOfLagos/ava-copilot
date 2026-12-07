@@ -470,7 +470,7 @@ export class MeetingManager {
     const tabId = meeting.tabId;
     const state = await this.callState(tabId, meetingId);
     if (!state) return null;
-    if (state.inCall) await this.readRosterInto(tabId, meetingId);
+    if (state.inCall) await this.readRosterInto(tabId, meetingId, true);
     const plan = keepPlan(meeting, state);
     if (plan.turnOnCaptions) {
       await this.ensureCaptionsOn(tabId, meetingId);
@@ -618,7 +618,7 @@ export class MeetingManager {
    * Who is on the call, read from Google Meet's page: the tile names always, the People panel only while the user
    * has it open. Nothing is clicked. The names stay on this computer (docs/pm-desk.md, rule 5).
    */
-  private async readRosterInto(tabId: number, meetingId: string): Promise<void> {
+  private async readRosterInto(tabId: number, meetingId: string, inCall = false): Promise<void> {
     const meeting = await this.meetings.get(meetingId);
     if (!meeting || meeting.platform !== 'Google Meet') return;
     const [found] = await chrome.scripting
@@ -627,7 +627,8 @@ export class MeetingManager {
     const reading = found?.result as RosterReading | undefined;
     const names = reading?.names ?? [];
     // Whether Meet still marks his own tile the way Ava expects: shown in Settings › Connection check
-    if (reading && typeof reading.selfFound === 'boolean') {
+    // Only during the call: the page after leaving has no tiles, which is no sign of a change in Meet
+    if (inCall && reading && typeof reading.selfFound === 'boolean') {
       stampConnection(
         'meet_self',
         reading.selfFound ? { kind: 'ok' } : { kind: 'failed', reason: 'your own tile was not found on the last call' },
