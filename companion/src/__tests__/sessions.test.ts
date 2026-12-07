@@ -140,6 +140,33 @@ describe('EveStreamMapper', () => {
       ),
     ).toEqual([{ type: 'session.ended', index: 5 * PER_LINE, reason: 'session_stranded' }]);
   });
+  it('hides the settle of a hidden call, and says idle once when several deliveries settle', () => {
+    const mapper = new EveStreamMapper();
+    const facts = (...list: unknown[]) => ({ at: 'x', facts: list });
+    mapper.map(facts({ type: 'turn.started', scope: { turnId: 't' }, data: { turnId: 't' } }), 0);
+    expect(
+      mapper.map(
+        facts(
+          {
+            type: 'call.requested',
+            scope: { turnId: 't' },
+            data: { callId: 'c', capability: { kind: 'control', name: 'eve__task_wait' }, input: {} },
+          },
+          { type: 'call.settled', scope: { turnId: 't' }, data: { callId: 'c', outcome: 'completed', output: {} } },
+        ),
+        1,
+      ),
+    ).toEqual([]);
+    const ended = mapper.map(
+      facts(
+        { type: 'turn.settled', scope: { turnId: 't' }, data: { turnId: 't', outcome: 'completed' } },
+        { type: 'delivery.settled', data: { deliveryId: 'a', outcome: 'handled' } },
+        { type: 'delivery.settled', data: { deliveryId: 'b', outcome: 'handled' } },
+      ),
+      2,
+    );
+    expect(ended.map(event => event.type)).toEqual(['turn.completed', 'session.idle']);
+  });
 });
 
 describe('EveEngine', () => {
@@ -196,6 +223,24 @@ describe('EveEngine', () => {
     // eve is always read from its first line, so the mapper knows every call
     expect(sent.every(request => request.url.endsWith('startIndex=0'))).toBe(true);
     expect(rest.find(event => event.type === 'tool.result')).toMatchObject({ tool: 'mcp_call' });
+  });
+
+  it("follows eve's line count across position records of an old session", async () => {
+    const lines = [
+      { at: 'x', facts: [{ type: 'session.started', data: {} }] },
+      { $eve: 'position', next: 5 },
+      { at: 'x', facts: [{ type: 'turn.started', scope: { turnId: 't' }, data: { turnId: 't' } }] },
+    ];
+    const engine = new EveEngine({
+      packageDir: '/nowhere',
+      log: { debug() {}, info() {}, warn() {}, error() {} } as never,
+      internalUrl: () => 'http://127.0.0.1:1',
+      internalSecret: 's',
+      fetch: (async () =>
+        new Response(lines.map(line => JSON.stringify(line)).join('\n'), { status: 200 })) as typeof fetch,
+    });
+    Object.assign(engine as unknown as { base: string }, { base: 'http://127.0.0.1:9' });
+    expect((await read(engine, 0)).map(event => event.index)).toEqual([0, 5 * PER_LINE]);
   });
 
   it('answers an approval with eve 1.x answers: approve, or deny with the note', async () => {

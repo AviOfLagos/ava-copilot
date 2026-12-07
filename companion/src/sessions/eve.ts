@@ -281,10 +281,12 @@ export class EveEngine implements SessionEngine {
     const mapper = new EveStreamMapper();
     let line = 0;
     for await (const raw of ndjson(response.body as unknown as AsyncIterable<Uint8Array>)) {
-      // Heartbeats and lease ends are not stored lines; the client reconnects when a lease ends
+      // Heartbeats and lease ends are not stored lines; the client reconnects when a lease ends. A position record
+      // stands for old lines with nothing to translate, so the line count follows eve's
       const kind = classifyLine(raw);
       if (kind.kind === 'transport') {
         if (kind.signal === 'stream.lease-ended' || kind.signal === 'stream.ended') return;
+        if (kind.signal === 'position' && kind.next !== undefined) line = Math.max(line, kind.next);
         continue;
       }
       for (const event of mapper.map(raw, line)) if (event.index >= from) yield event;

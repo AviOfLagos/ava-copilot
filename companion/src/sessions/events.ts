@@ -21,13 +21,23 @@ export const PER_LINE = 1000;
 const text = (value: unknown, max = 100_000) => (typeof value === 'string' ? value.slice(0, max) : '');
 const record = (value: unknown): Data => (value && typeof value === 'object' ? (value as Data) : {});
 
-/** What a stored line is: events, one progress record, or a transport record that is not part of the stream. */
+/**
+ * What a stored line is: events, one progress record, or a transport record that is not part of the stream. A
+ * `position` record (sent for an old v26 line with nothing to translate) stands for lines up to `next`.
+ */
 export type EveLine =
-  { kind: 'facts'; facts: Data[] } | { kind: 'progress'; progress: Data } | { kind: 'transport'; signal: string };
+  | { kind: 'facts'; facts: Data[] }
+  | { kind: 'progress'; progress: Data }
+  | { kind: 'transport'; signal: string; next?: number };
 
 export function classifyLine(raw: unknown): EveLine {
   const line = record(raw);
-  if (typeof line.$eve === 'string') return { kind: 'transport', signal: line.$eve };
+  if (typeof line.$eve === 'string')
+    return {
+      kind: 'transport',
+      signal: line.$eve,
+      ...(typeof line.next === 'number' && Number.isInteger(line.next) && line.next >= 0 ? { next: line.next } : {}),
+    };
   if (line.progress && typeof line.progress === 'object') return { kind: 'progress', progress: record(line.progress) };
   return { kind: 'facts', facts: Array.isArray(line.facts) ? line.facts.map(record) : [] };
 }
@@ -41,7 +51,9 @@ export class EveStreamMapper {
   private readonly parts = new Map<string, { kind: string; turnId: string }>();
   private readonly calls = new Map<string, { tool: string; input: unknown; turnId: string }>();
   private readonly usage = new Map<string, { inputTokens: number; outputTokens: number }>();
+  private readonly hiddenCalls = new Set<string>();
   private openTurn: string | null = null;
+  private idleSent = false;
 
   /** The protocol events of one stored line, `line` counted from the stream's first. */
   map(raw: unknown, line: number): SessionEvent[] {
@@ -76,6 +88,7 @@ export class EveStreamMapper {
         break;
       case 'turn.started':
         this.openTurn = turnId;
+        this.idleSent = false;
         mapped = { type: 'turn.started', index, turnId };
         break;
       case 'content.delta': {
@@ -99,12 +112,16 @@ export class EveStreamMapper {
         const tool = text(capability.name, 200);
         this.calls.set(callId, { tool, input: data.input ?? null, turnId });
         // Calls the model never sees as its own work (eve's task controls, hidden tools) are not shown
-        if (capability.kind === 'control' || capability.hidden === true) return null;
+        if (capability.kind === 'control' || capability.hidden === true) {
+          this.hiddenCalls.add(callId);
+          return null;
+        }
         mapped = { type: 'tool.called', index, turnId, calls: [{ callId, tool, input: data.input ?? null }] };
         break;
       }
       case 'call.settled': {
         const callId = text(data.callId, 200);
+        if (this.hiddenCalls.has(callId)) return null;
         const call = this.calls.get(callId);
         const error = record(data.error);
         mapped = {
@@ -181,7 +198,9 @@ export class EveStreamMapper {
       }
       case 'delivery.settled':
         // A message or answer has been dealt with and no turn is running: the session waits for the next message
-        if (data.outcome === 'awaiting-input' || this.openTurn) return null;
+        // (once, though several deliveries can settle as one turn ends)
+        if (data.outcome === 'awaiting-input' || this.openTurn || this.idleSent) return null;
+        this.idleSent = true;
         mapped = { type: 'session.idle', index };
         break;
       case 'session.ended': {
