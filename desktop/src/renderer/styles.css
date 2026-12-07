@@ -1830,7 +1830,7 @@ details > summary {
   height: 100%;
   border-radius: inherit;
   background: var(--primary-fill);
-  box-shadow: 0 0 12px var(--primary-glow);
+  box-shadow: var(--primary-glow);
   transition: width 600ms var(--ease-out);
 }
 .ready-steps {
@@ -1873,7 +1873,7 @@ details > summary {
   border: 0;
   color: #04231d;
   background: var(--primary-fill);
-  box-shadow: 0 0 14px var(--primary-glow);
+  box-shadow: var(--primary-glow);
   animation: pop var(--dur) var(--ease-out) backwards;
 }
 .ready-words {
