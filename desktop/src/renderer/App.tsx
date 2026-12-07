@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
+import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
@@ -103,6 +104,32 @@ function loadChat(): ChatState {
   } catch {
     return emptyChat(newChatId());
   }
+}
+
+/** A newer Ava.app was installed while this one runs: one click restarts into it (it also does so when he is away). */
+function RestartBanner() {
+  const [newBuild, setNewBuild] = useState(false);
+  useEffect(() => {
+    const read = () =>
+      void window.ava
+        .keepRunning()
+        .then(view => setNewBuild(view.newBuild))
+        .catch(() => undefined);
+    read();
+    const timer = setInterval(read, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!newBuild) return null;
+  return (
+    <div className="note note-hold restart-banner" role="status">
+      <span>
+        <strong>{RESTART_BANNER}</strong> {RESTART_BANNER_DETAIL}
+      </span>
+      <button type="button" className="primary" onClick={() => void window.ava.restart()}>
+        Restart to update
+      </button>
+    </div>
+  );
 }
 
 /** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
@@ -799,6 +826,7 @@ export function App() {
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
         </header>
+        <RestartBanner />
 
         {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
         {tab === 'agents' ? (
