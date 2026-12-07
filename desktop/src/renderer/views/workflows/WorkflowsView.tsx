@@ -1,11 +1,11 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Workflow } from 'lucide-react';
 import { DESKTOP_WORKFLOWS_ROUTES, desktopWorkflowsReplySchema } from '@protocol';
 import type { DesktopWorkflowsReply, MirrorRun, MirrorWorkflow, WorkflowsChange } from '@protocol';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
-import { callView, Page, Row, Section, Status, Toggle, useView } from '../ui';
+import { callView, Empty, Page, Row, Section, Status, Toggle, useView } from '../ui';
 import '../inbox/work.css';
 import './workflows.css';
 import {
@@ -145,13 +145,10 @@ function WorkflowList({
       </header>
       {notes}
       {workflows.length === 0 ? (
-        <div className="empty-line">
-          <strong>No workflows yet</strong>
-          <span className="muted">
-            Ask in the browser’s chat and the copilot drafts one for you to check, as a diagram. Nothing runs until you
-            click Create.
-          </span>
-        </div>
+        <Empty icon={Workflow} title="No workflows yet">
+          Ask Ava in Chrome for one, like “every Monday, sum up last week’s sales”. She draws it for you to check, and
+          nothing runs until you click Create.
+        </Empty>
       ) : (
         <>
           {review.length ? (

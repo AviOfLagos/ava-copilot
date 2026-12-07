@@ -1,9 +1,9 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, BookOpen } from 'lucide-react';
 import { DESKTOP_KNOWLEDGE_ROUTES, desktopKnowledgeItemReplySchema, desktopKnowledgeListReplySchema } from '@protocol';
 import type { DesktopKnowledgeEntry } from '@protocol';
 import { useEffect, useState } from 'react';
 import type { ViewProps } from '../registry';
-import { Page, Status, useView } from '../ui';
+import { Empty, Page, Status, useView } from '../ui';
 import '../inbox/work.css';
 import './knowledge.css';
 import { freshness } from '../inbox/work-text';
@@ -140,11 +140,11 @@ function SavedTab({ active }: { active: boolean }) {
                 ))}
               </div>
               {data.items.length === 0 ? (
-                <div className="empty-line">
+                <Empty icon={BookOpen} title={query ? `Nothing about “${query}”` : 'Nothing saved yet'}>
                   {query
-                    ? `Nothing about “${query}” in your knowledge base.`
-                    : 'Nothing here yet. Finished chats and meeting notes are added on their own, and you can save any page from the browser.'}
-                </div>
+                    ? 'Try another word. Ava searches chats, meeting notes, pages and files.'
+                    : 'Finished chats and meeting notes are added on their own. In Chrome, you can save any page here too.'}
+                </Empty>
               ) : (
                 <>
                   {data.matched > data.items.length ? (

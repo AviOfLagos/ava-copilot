@@ -1,9 +1,10 @@
+import { Brain } from 'lucide-react';
 import { DESKTOP_KNOWLEDGE_ROUTES, MEMORY_CATEGORIES, desktopMemoryReplySchema } from '@protocol';
 import type { DesktopMemoryNote } from '@protocol';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
-import { Page, Row, Status, Toggle, callView, useView } from '../ui';
+import { callView, Empty, Page, Row, Status, Toggle, useView } from '../ui';
 import '../inbox/work.css';
 import './memory.css';
 import { ago } from '../inbox/work-text';
@@ -97,9 +98,11 @@ export function MemoryView({ active }: ViewProps) {
                 </div>
               )}
               {data.notes.length === 0 ? (
-                <div className="empty-line">
-                  {query ? `Nothing about “${query}”.` : 'Nothing yet. Add something above, or tell Ava in the chat.'}
-                </div>
+                <Empty icon={Brain} title={query ? `Nothing about “${query}”` : 'Ava doesn’t know you yet'}>
+                  {query
+                    ? 'Try another word, or add it above.'
+                    : 'Add something above, or say “remember that…” in the chat. You see and can change everything she keeps.'}
+                </Empty>
               ) : null}
               {waiting.length ? (
                 <section className="memory-group" aria-label="Waiting for your OK">

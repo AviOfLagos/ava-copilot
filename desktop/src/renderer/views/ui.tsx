@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import type { LucideIcon } from 'lucide-react';
 import type { ZodType } from 'zod';
+import { Icon } from '../icons';
 
 /**
  * What every feature view shares (docs/desktop-port.md): reading its Ava Brain route, and the plain parts settings
@@ -144,4 +146,33 @@ export function Status<T>({
   const nothing = empty?.(loaded.data);
   if (nothing) return <div className="empty-line">{nothing}</div>;
   return <>{children(loaded.data)}</>;
+}
+
+/**
+ * A page or list with nothing in it yet: what will be here, in one plain line, and the next step when there is one.
+ * Never a bare "No data".
+ */
+export function Empty({
+  icon,
+  title,
+  children,
+  action,
+}: {
+  icon?: LucideIcon;
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="empty-state">
+      {icon ? (
+        <span className="empty-icon" aria-hidden="true">
+          <Icon icon={icon} size={20} />
+        </span>
+      ) : null}
+      <strong>{title}</strong>
+      {children ? <p>{children}</p> : null}
+      {action ? <div className="empty-action">{action}</div> : null}
+    </div>
+  );
 }

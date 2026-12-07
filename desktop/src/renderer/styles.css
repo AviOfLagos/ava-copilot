@@ -1672,3 +1672,103 @@ button.ghost.danger {
   align-self: stretch;
   max-width: none;
 }
+
+/* An empty page or list: a soft mark, what will be here, and the next step */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 28px 36px;
+  text-align: center;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-l);
+  background: radial-gradient(420px 160px at 50% 0%, rgb(var(--primary-rgb) / 0.06), transparent 70%);
+  color: var(--color-muted-foreground);
+  text-wrap: pretty;
+}
+.empty-state > strong {
+  color: var(--color-foreground);
+  font-size: var(--text-m);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.empty-state > p {
+  margin: 0;
+  max-width: 46ch;
+  font-size: var(--text-s);
+  line-height: 1.55;
+}
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 14px;
+  color: var(--color-primary);
+  background: rgb(var(--primary-rgb) / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(var(--primary-rgb) / 0.22);
+}
+.empty-action {
+  margin-top: 10px;
+}
+
+/* Motion: one quiet rise as a page opens (its parts in turn), as a message or card appears, and as a question asks */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.page > *,
+.agents > * {
+  animation: rise 360ms var(--ease-out) backwards;
+}
+.page > :nth-child(2),
+.agents > :nth-child(2) {
+  animation-delay: 40ms;
+}
+.page > :nth-child(3),
+.agents > :nth-child(3) {
+  animation-delay: 80ms;
+}
+.page > :nth-child(4),
+.agents > :nth-child(4) {
+  animation-delay: 120ms;
+}
+.page > :nth-child(n + 5),
+.agents > :nth-child(n + 5) {
+  animation-delay: 160ms;
+}
+/* Not list rows or an empty block: a page's parts already rise, and a search would replay them on every key */
+.msg,
+.queued {
+  animation: rise var(--dur) var(--ease-out) backwards;
+}
+[role='alertdialog'],
+.ask-card,
+.restart-banner {
+  animation: pop var(--dur) var(--ease-out) backwards;
+}
+/* Something opened in place grows out of its row rather than jumping in */
+details[open] > :not(summary) {
+  animation: rise var(--dur) var(--ease-out) backwards;
+}
+details > summary {
+  cursor: pointer;
+}

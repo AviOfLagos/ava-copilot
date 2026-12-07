@@ -1,9 +1,10 @@
+import { Package } from 'lucide-react';
 import { productWidens } from '@protocol';
 import type { DesktopWorkspacesReply, MirrorProduct, MirrorWorkspace } from '@protocol';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { ViewProps } from '../registry';
-import { Page, Row, Section, Status } from '../ui';
+import { Empty, Page, Row, Section, Status } from '../ui';
 import { useWorkspaces, WaitingChip } from '../workspaces/data';
 import {
   badNumbers,
@@ -113,12 +114,16 @@ function Product({
   if (!product && !editing) {
     return (
       <Section title={workspace.name}>
-        <div className="empty-line">
-          No product for this workspace yet.{' '}
-          <button type="button" className="ghost" onClick={() => setEditing(true)}>
-            Add the product this workspace sells
-          </button>
-        </div>
+        <Empty
+          icon={Package}
+          title="No product here yet"
+          action={
+            <button type="button" className="primary" onClick={() => setEditing(true)}>
+              Add the product this workspace sells
+            </button>
+          }>
+          Tell Ava what you sell once, and every agent uses the same facts.
+        </Empty>
       </Section>
     );
   }

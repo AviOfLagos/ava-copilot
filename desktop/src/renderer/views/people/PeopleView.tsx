@@ -1,8 +1,9 @@
+import { Users } from 'lucide-react';
 import { DESKTOP_WORK_ROUTES, desktopPeopleReplySchema } from '@protocol';
 import type { DesktopPerson } from '@protocol';
 import { useEffect, useState } from 'react';
 import type { ViewProps } from '../registry';
-import { Page, Status, useView } from '../ui';
+import { Empty, Page, Status, useView } from '../ui';
 import '../inbox/work.css';
 import { freshness } from '../inbox/work-text';
 
@@ -48,11 +49,11 @@ export function PeopleView({ active }: ViewProps) {
             <>
               {note ? <div className="note note-wide">{note}</div> : null}
               {data.people.length === 0 ? (
-                <div className="empty-line">
+                <Empty icon={Users} title={query ? `No one called “${query}”` : 'No people yet'}>
                   {query
-                    ? `No one called “${query}”.`
-                    : 'No people yet. Ava learns them from your calls, invites and inbox, and asks you when she is not sure.'}
-                </div>
+                    ? 'Try a first name, or part of an email.'
+                    : 'Ava meets them in your calls, invites and inbox, and asks you when she is not sure who is who.'}
+                </Empty>
               ) : (
                 <>
                   {data.total > data.people.length && !query ? (

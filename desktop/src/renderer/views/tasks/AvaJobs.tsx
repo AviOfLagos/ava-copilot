@@ -1,9 +1,10 @@
+import { Repeat } from 'lucide-react';
 import { DESKTOP_JOB_ROUTES, desktopJobReplySchema, desktopJobsReplySchema, jobRunSchema, jobSchema } from '@protocol';
 import type { Job } from '@protocol';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { BrowserLive } from '../../BrowserLive';
-import { callView, useView } from '../ui';
+import { callView, Empty, useView } from '../ui';
 import { jobChip, nextLine, runLine, scheduleFrom, scheduleLine, sortJobs } from './jobs-text';
 import type { JobWhen } from './jobs-text';
 
@@ -88,9 +89,9 @@ export function AvaJobs({
           onCommand={which => void command(open.id, which)}
         />
       ) : jobs.length === 0 ? (
-        <div className="empty-line">
-          Nothing yet. Give Ava a task here, or ask in the chat: “every weekday at 9, check my inbox for invoices”.
-        </div>
+        <Empty icon={Repeat} title="Ava is free">
+          Give her a task with the button above, or ask in the chat: “every weekday at 9, check my inbox for invoices”.
+        </Empty>
       ) : (
         <ul className="work-list" aria-label="Ava’s tasks">
           {jobs.map(job => (

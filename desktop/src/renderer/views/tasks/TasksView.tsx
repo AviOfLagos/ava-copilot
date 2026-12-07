@@ -1,9 +1,10 @@
+import { ListChecks } from 'lucide-react';
 import { DESKTOP_WORK_ROUTES, desktopTasksReplySchema } from '@protocol';
 import type { DesktopTask } from '@protocol';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
-import { Page, Status, callView, useView } from '../ui';
+import { callView, Empty, Page, Status, useView } from '../ui';
 import '../inbox/work.css';
 import { PENDING, TASKS_EMPTY, freshness, localDay, taskFrom, tasksDue, tasksIn } from '../inbox/work-text';
 import type { TaskTab } from '../inbox/work-text';
@@ -80,7 +81,13 @@ export function TasksView({ active }: ViewProps) {
                 ))}
               </div>
               {shown.length === 0 ? (
-                <div className="empty-line">{TASKS_EMPTY[tab]}</div>
+                <Empty
+                  icon={ListChecks}
+                  title={
+                    tab === 'open' ? 'No to-dos right now' : tab === 'done' ? 'Nothing done yet' : 'Nothing dropped'
+                  }>
+                  {TASKS_EMPTY[tab]}
+                </Empty>
               ) : (
                 <ul className="work-list" aria-label={`${TABS.find(item => item.id === tab)?.label} tasks`}>
                   {shown.map(task => (

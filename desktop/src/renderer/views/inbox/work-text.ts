@@ -103,9 +103,9 @@ export function tasksIn(tasks: readonly DesktopTask[], tab: TaskTab): DesktopTas
 
 /** The empty line of a tab, the board's own words. */
 export const TASKS_EMPTY: Record<TaskTab, string> = {
-  open: 'No open tasks. Say "Ava, note a task for…" on a call, or add one in the browser.',
-  done: 'Nothing done yet.',
-  dropped: 'Nothing dropped.',
+  open: 'Say "Ava, note a task for…" on a call, or add one in Chrome.',
+  done: 'Tasks you finish move here.',
+  dropped: 'Tasks you drop move here, in case you want one back.',
 };
 
 /** A date as YYYY-MM-DD on this Mac's calendar, as task due dates are written. */
