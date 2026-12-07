@@ -13469,5 +13469,17 @@
         "example": "30"
       }
     }
+  },
+  "selftest_settings_title": {
+    "message": "Connection check"
+  },
+  "selftest_hint": {
+    "message": "Once a day Ava makes one harmless call to each connection (nothing is sent or changed) and notes when it last worked."
+  },
+  "selftest_none": {
+    "message": "Nothing checked yet. Click Check now."
+  },
+  "selftest_checkNow": {
+    "message": "Check now"
   }
 }

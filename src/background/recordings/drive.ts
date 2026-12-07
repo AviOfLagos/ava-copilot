@@ -109,6 +109,15 @@ export class DriveRecordings {
     return (await response.json()) as T;
   }
 
+  /** The self-test's harmless call (#174): lists at most one file the app made. Creates and shares nothing. */
+  async ping(): Promise<void> {
+    await this.json(
+      `${this.api}/files?${new URLSearchParams({ pageSize: '1', fields: 'files(id)', spaces: 'drive' })}`,
+      { method: 'GET' },
+      'list one file',
+    );
+  }
+
   private async child(name: string, parent: string): Promise<string> {
     const q = `name = ${quote(name)} and mimeType = ${quote(FOLDER_MIME)} and ${quote(parent)} in parents and trashed = false`;
     const found = await this.json<{ files?: { id: string }[] }>(

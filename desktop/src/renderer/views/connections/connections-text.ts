@@ -158,9 +158,21 @@ export const WHATSAPP_WORDS: Record<WhatsAppStatus['state'], string> = {
   failed: 'Not working',
 };
 
-export function whatsappLine(status: WhatsAppStatus): string {
+/** "2 min ago" for when something last worked. */
+export function agoWords(at: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - at) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return `${Math.round(minutes / 1440)} days ago`;
+}
+
+/** WhatsApp's state, its number and, once it has carried a message, when it last worked: "last worked 2 min ago". */
+export function whatsappLine(status: WhatsAppStatus, now: number = Date.now()): string {
   const parts = [WHATSAPP_WORDS[status.state]];
   if (status.number) parts.push(`+${status.number}`);
+  const last = Math.max(status.lastInAt ?? 0, status.lastOutAt ?? 0);
+  if (last > 0 && status.state !== 'not_linked') parts.push(`last worked ${agoWords(last, now)}`);
   if (status.message) parts.push(status.message);
   return parts.join(' · ');
 }

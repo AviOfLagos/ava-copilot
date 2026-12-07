@@ -74,6 +74,7 @@ import { withMeetingTasks } from '../tasks/sources';
 import { isKnownMeetingPlatform, placeSegments, platformOf, stitchOverlap, transcriptText } from './segments';
 import { learnFromMeeting } from '../people/meet';
 import { recordMeetingUpdates } from '../followups/updates';
+import { stampConnection } from '../selftest/store';
 
 const logger = createLogger('Meetings');
 
@@ -623,7 +624,15 @@ export class MeetingManager {
     const [found] = await chrome.scripting
       .executeScript({ target: { tabId }, func: readRoster, args: [CALL_DOM] })
       .catch(() => []);
-    const names = (found?.result as RosterReading | undefined)?.names ?? [];
+    const reading = found?.result as RosterReading | undefined;
+    const names = reading?.names ?? [];
+    // Whether Meet still marks his own tile the way Ava expects: shown in Settings › Connection check
+    if (reading && typeof reading.selfFound === 'boolean') {
+      stampConnection(
+        'meet_self',
+        reading.selfFound ? { kind: 'ok' } : { kind: 'failed', reason: 'your own tile was not found on the last call' },
+      );
+    }
     const roster = mergeRoster(meeting.roster ?? [], names);
     if (roster.length !== (meeting.roster ?? []).length) {
       await this.meetings.update(meetingId, { roster });

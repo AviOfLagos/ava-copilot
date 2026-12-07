@@ -13469,5 +13469,17 @@
         "example": "30"
       }
     }
+  },
+  "selftest_settings_title": {
+    "message": "連線檢查"
+  },
+  "selftest_hint": {
+    "message": "Ava 每天對每個連線發出一次無害的呼叫（不會傳送或變更任何內容），並記錄上次正常運作的時間。"
+  },
+  "selftest_none": {
+    "message": "尚未檢查。請按「立即檢查」。"
+  },
+  "selftest_checkNow": {
+    "message": "立即檢查"
   }
 }

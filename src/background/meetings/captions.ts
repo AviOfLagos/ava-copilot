@@ -395,6 +395,8 @@ export interface RosterReading {
   names: string[];
   // The People panel was open, so the list is everyone, not only the tiles in view
   panelOpen: boolean;
+  // The user's own tile was found by its [data-self-name] marker (#174: Meet's markup can change under us)
+  selfFound?: boolean;
 }
 
 /**
@@ -428,7 +430,7 @@ export function readRoster(dom: CallDom): RosterReading {
       add(label);
     }
   }
-  return { names, panelOpen: !!panel };
+  return { names, panelOpen: !!panel, selfFound: document.querySelector('[data-self-name]') !== null };
 }
 
 /** Runs in the meeting page: stops watching captions and the call. */

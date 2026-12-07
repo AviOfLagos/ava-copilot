@@ -138,6 +138,13 @@ describe('Connections view', () => {
     expect(connectorUrlProblem('http://localhost:3000/mcp')).toBeNull();
     expect(connectorUrlProblem('https://d.example.com/mcp?key=x')).toMatch(/browser/);
     expect(whatsappLine(reply().whatsapp)).toBe('Linked · +15550100');
+    const now = 10 * 3600_000;
+    expect(whatsappLine({ ...reply().whatsapp, lastInAt: now - 5 * 60_000, lastOutAt: now - 2 * 60_000 }, now)).toBe(
+      'Linked · +15550100 · last worked 2 min ago',
+    );
+    expect(whatsappLine({ ...reply().whatsapp, lastOutAt: now - 3 * 3600_000 }, now)).toBe(
+      'Linked · +15550100 · last worked 3 h ago',
+    );
     expect(uptime(0, 3 * 3600_000)).toBe('up 3 h');
     expect(shortPath('/Users/someone/Notes/Vault')).toBe('~/Notes/Vault');
     expect(shortPath(`/private/tmp/${'x'.repeat(60)}/vaults/Reading`)).toBe('…/vaults/Reading');

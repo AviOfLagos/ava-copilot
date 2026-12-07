@@ -13469,5 +13469,17 @@
         "example": "30"
       }
     }
+  },
+  "selftest_settings_title": {
+    "message": "Verificação das conexões"
+  },
+  "selftest_hint": {
+    "message": "Uma vez por dia a Ava faz uma chamada inofensiva a cada conexão (nada é enviado nem alterado) e anota quando funcionou pela última vez."
+  },
+  "selftest_none": {
+    "message": "Nada verificado ainda. Clique em Verificar agora."
+  },
+  "selftest_checkNow": {
+    "message": "Verificar agora"
   }
 }
