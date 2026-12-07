@@ -102,9 +102,26 @@ export class KokoroThread {
   }
 }
 
+// The window sends a sentence at a time, already cut where it should be: a longer text (a sample, a test) is cut here
+const CHUNK_CHARS = 220;
+// A dot inside a word or number ("3.5", "v1.2", "example.com") is not the end of a sentence
+const INNER_DOT = '\u2024';
+
+/** The text in pieces the model reads well: as it came when short, else sentences, never cut at "3.5". */
+export function speechPieces(text: string): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!/[\p{L}\p{N}]/u.test(clean)) return [];
+  if (clean.length <= CHUNK_CHARS) return [clean];
+  return splitSentences(clean.replace(/(?<=\w)\.(?=\w)/g, INNER_DOT), CHUNK_CHARS, CHUNK_CHARS).map(piece =>
+    piece.replaceAll(INNER_DOT, '.'),
+  );
+}
+
 export class Speech {
   private queue: Promise<unknown> = Promise.resolve();
   private thread: KokoroThread | null = null;
+  // Requests that arrived before this (ms) and are not made yet are dropped: he stopped her
+  private cancelledBefore = 0;
 
   constructor(private readonly deps: SpeechDeps) {}
 
@@ -115,13 +132,14 @@ export class Speech {
   }
 
   /** The words in her voice, as a WAV file (16-bit, 24 kHz, mono). */
-  async speak(text: string, voice: KokoroVoice, speed: number): Promise<Buffer> {
+  async speak(text: string, voice: KokoroVoice, speed: number, arrived = Date.now()): Promise<Buffer> {
     if (!(await this.deps.models.isInstalled('kokoro'))) {
       fail('not_found', 'Ava’s natural voice is not on this Mac yet. Download it in Settings › Voice.');
     }
-    const pieces = splitSentences(text);
+    const pieces = speechPieces(text);
     if (!pieces.length) fail('invalid', 'Nothing to say.');
     const run = this.queue.then(async () => {
+      if (arrived < this.cancelledBefore) fail('cancelled', 'She was stopped before this sentence.');
       const parts: Float32Array[] = [];
       for (const piece of pieces) {
         const samples = await this.render({ text: piece, voice, speed });
@@ -134,6 +152,11 @@ export class Speech {
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /** He stopped her: sentences asked for before `before` and still waiting are not made. */
+  cancel(before: number): void {
+    this.cancelledBefore = Math.max(this.cancelledBefore, before);
   }
 
   /** Loads the model once, so his first answer is not the slow one. Never throws. */

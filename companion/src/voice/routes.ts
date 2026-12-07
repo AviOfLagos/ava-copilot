@@ -5,6 +5,7 @@ import {
   desktopVoiceDownloadRequestSchema,
   desktopVoiceRemoveRequestSchema,
   desktopSpeakRequestSchema,
+  desktopSpeakCancelRequestSchema,
 } from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
@@ -79,9 +80,21 @@ export function voiceRoutes(deps: { models: ListenModels; transcriber: Transcrib
       auth: 'desktop',
       rate: 'desktop',
       async handler({ body }) {
+        const arrived = Date.now();
         const request = parse(desktopSpeakRequestSchema, body);
-        const audio = await deps.speech.speak(request.text, request.voice, request.speed);
+        const audio = await deps.speech.speak(request.text, request.voice, request.speed, arrived);
         return json({ ok: true, audio: audio.toString('base64') });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_VOICE_ROUTES.speakCancel,
+      name: 'desktop.voice.speak.cancel',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        deps.speech.cancel(parse(desktopSpeakCancelRequestSchema, body).before);
+        return json({ ok: true });
       },
     },
   ];

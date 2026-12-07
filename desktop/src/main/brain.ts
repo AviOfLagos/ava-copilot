@@ -52,6 +52,8 @@ export class BrainError extends Error {
   constructor(
     readonly kind: 'off' | 'auth' | 'refused',
     message: string,
+    // Ava Brain's HTTP status, when it answered
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -178,6 +180,11 @@ export class BrainClient {
     return new Uint8Array(Buffer.from(reply.audio, 'base64'));
   }
 
+  /** He stopped her: Ava Brain drops the sentences asked for before now that it has not made yet. */
+  async speakCancel(before: number): Promise<void> {
+    await this.call(DESKTOP_VOICE_ROUTES.speakCancel, { before }, z.object({ ok: z.literal(true) }));
+  }
+
   private async call<S extends z.ZodType>(
     path: string,
     body: unknown,
@@ -215,6 +222,7 @@ export class BrainClient {
       throw new BrainError(
         response.status === 401 ? 'auth' : 'refused',
         reply?.error?.message ?? `Ava Brain said ${response.status}.`,
+        response.status,
       );
     }
     return schema.parse(await response.json());

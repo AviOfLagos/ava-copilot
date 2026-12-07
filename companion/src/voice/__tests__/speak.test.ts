@@ -24,14 +24,16 @@ describe('Ava’s natural voice', () => {
     expect(render).not.toHaveBeenCalled();
   });
 
-  it('speaks sentence by sentence and gives one WAV file at 24 kHz', async () => {
+  it('speaks what the window sent and gives one WAV file at 24 kHz; a long text sentence by sentence', async () => {
     const render = vi.fn<Render>(async () => tone(0.5));
     const speech = new Speech({ models: models(true), render });
-    const audio = await speech.speak('First one. Second one!', 'bf_emma', 1.2);
+    await speech.speak('First one. Second one!', 'bf_emma', 1.2);
     expect(render.mock.calls.map(([request]) => request)).toEqual([
-      { text: 'First one.', voice: 'bf_emma', speed: 1.2 },
-      { text: 'Second one!', voice: 'bf_emma', speed: 1.2 },
+      { text: 'First one. Second one!', voice: 'bf_emma', speed: 1.2 },
     ]);
+    render.mockClear();
+    const audio = await speech.speak(`${'A sentence of some length here. '.repeat(8)}`, 'bf_emma', 1.2);
+    expect(render.mock.calls.length).toBeGreaterThan(1);
     expect(audio.subarray(0, 4).toString()).toBe('RIFF');
     expect(audio.readUInt32LE(24)).toBe(24_000);
     // Two half-second pieces and a short breath between them
@@ -111,5 +113,38 @@ describe('wav', () => {
     expect(out.readInt16LE(44)).toBe(32767);
     expect(out.readInt16LE(46)).toBe(-32767);
     expect(out.readInt16LE(48)).toBe(0);
+  });
+});
+
+describe('what the natural voice is given', () => {
+  it('keeps a sentence whole, dots in numbers, versions and addresses included', async () => {
+    const { speechPieces } = await import('../speak');
+    expect(speechPieces('It costs 3.5 dollars.')).toEqual(['It costs 3.5 dollars.']);
+    expect(speechPieces('Open example.com now, then try v1.2 today.')).toEqual([
+      'Open example.com now, then try v1.2 today.',
+    ]);
+    // A long sentence from the window (up to 220 characters) is not cut at 90
+    const long = `${'word '.repeat(40).trim()}.`;
+    expect(speechPieces(long)).toEqual([long]);
+    // Only a long text is cut, at sentence ends, never inside 3.5
+    const page = `${'The price is 3.5 dollars today. '.repeat(10)}`.trim();
+    expect(speechPieces(page).every(piece => !/\d\.$/.test(piece))).toBe(true);
+    expect(speechPieces(' … ')).toEqual([]);
+  });
+
+  it('drops sentences asked for before he stopped her, and makes the ones after', async () => {
+    const render = vi.fn<Render>(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return tone(0.1);
+    });
+    const speech = new Speech({ models: models(true), render });
+    const first = speech.speak('One.', 'af_heart', 1, 100);
+    const stale = speech.speak('Two.', 'af_heart', 1, 101);
+    speech.cancel(150);
+    const next = speech.speak('Three.', 'af_heart', 1, 200);
+    await first.catch(() => undefined);
+    await expect(stale).rejects.toThrow(/stopped/);
+    await expect(next).resolves.toBeInstanceOf(Buffer);
+    expect(render.mock.calls.map(([request]) => request.text)).not.toContain('Two.');
   });
 });

@@ -94,6 +94,8 @@ export function useVoiceOut(): VoiceOut {
     };
   }, [speakers, active]);
   const stopAll = useCallback(() => {
+    // Sentences still being made for what she was saying are dropped, so the next answer is not behind them
+    if (speakers.played && speakers.played.current.status !== 'idle') void window.ava?.speakStop?.();
     speakers.played?.stop();
     speakers.system?.stop();
   }, [speakers]);

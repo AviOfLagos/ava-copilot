@@ -2452,6 +2452,7 @@ export const DESKTOP_VOICE_ROUTES = {
   remove: '/desktop/v1/voice/remove',
   transcribe: '/desktop/v1/voice/transcribe',
   speak: '/desktop/v1/voice/speak',
+  speakCancel: '/desktop/v1/voice/speak/cancel',
 } as const;
 export const LISTEN_MODEL_IDS = ['moonshine-base', 'whisper-base'] as const;
 export const listenModelIdSchema = z.enum(LISTEN_MODEL_IDS);
@@ -2473,6 +2474,9 @@ export const desktopSpeakRequestSchema = z.object({
   speed: z.number().min(0.5).max(2),
 });
 // A WAV file (16-bit, 24 kHz, mono), base64: 2000 characters are well under a minute of speech
+// He stopped her (or a new answer began): sentences asked for before `before` (ms since 1970, this Mac's clock) and
+// not yet made are dropped, so the next answer does not wait behind them
+export const desktopSpeakCancelRequestSchema = z.object({ before: z.number().int().min(0) });
 export const desktopSpeakReplySchema = z.object({ ok: z.literal(true), audio: z.string().max(8_000_000) });
 
 // English is Moonshine (smaller, faster); his other languages are Whisper

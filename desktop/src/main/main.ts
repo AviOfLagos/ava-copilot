@@ -443,6 +443,8 @@ function registerIpc(): void {
       try {
         return { ok: true, audio: await brain.speak(text, engine.voice, Math.min(2, Math.max(0.5, rate))) };
       } catch (error) {
+        // He stopped her before this sentence was made: nobody wants it, in any voice
+        if (error instanceof BrainError && error.status === 409) return { ok: false, message: 'She was stopped.' };
         // Her natural voice could not say it (not downloaded, Ava Brain busy or off): the Mac voice says it instead
         log('natural voice fell back', { why: error instanceof BrainError ? error.message : 'error' });
       }
@@ -455,6 +457,10 @@ function registerIpc(): void {
     } catch {
       return { ok: false, message: 'The Mac voice did not speak.' };
     }
+  });
+  ipcMain.handle(IPC.speakStop, async () => {
+    // Stamped here, before any sentence of a next answer can reach Ava Brain
+    await brain.speakCancel(Date.now()).catch(() => undefined);
   });
   ipcMain.handle(IPC.openChatWindow, (_event, chatId: unknown) => openChatWindow(chatId));
   ipcMain.handle(IPC.chatWindow, (_event, chatId: unknown, action: unknown) => chatWindow(chatId, action));
