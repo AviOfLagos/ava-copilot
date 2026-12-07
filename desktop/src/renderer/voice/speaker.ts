@@ -1,3 +1,4 @@
+import { voiceRank } from '../../shared/mac-voices';
 import { speechChunks } from './speakable';
 
 /**
@@ -20,6 +21,9 @@ export interface SpeakOptions {
   lang: string;
   // A chosen Mac voice; missing or gone: the language's default
   voice: SpeechSynthesisVoice | null;
+  // The voice the app's own player asks for (docs/desktop-voice.md, V4): `kokoro:<voice>` for Ava's natural voice, a
+  // Mac voice's name, or null for the Mac's best voice in his language. Missing: the chosen Mac voice's name
+  engineVoice?: string | null;
 }
 
 export interface SpeakerState {
@@ -152,9 +156,12 @@ export function voiceFor(
   const exact = chosen ? voices.find(voice => voice.voiceURI === chosen) : undefined;
   if (exact) return exact;
   const base = lang.split('-')[0].toLowerCase();
+  // The best of them, never a joke voice by default ("Albert" comes first in the Mac's list)
+  const best = (list: SpeechSynthesisVoice[]) =>
+    [...list].sort((a, b) => voiceRank(a.name) - voiceRank(b.name)).find(voice => voiceRank(voice.name) < 9);
   return (
-    voices.find(voice => voice.lang.toLowerCase() === lang.toLowerCase() && voice.localService) ??
-    voices.find(voice => voice.lang.toLowerCase().startsWith(base) && voice.localService) ??
+    best(voices.filter(voice => voice.lang.toLowerCase() === lang.toLowerCase() && voice.localService)) ??
+    best(voices.filter(voice => voice.lang.toLowerCase().startsWith(base) && voice.localService)) ??
     null
   );
 }

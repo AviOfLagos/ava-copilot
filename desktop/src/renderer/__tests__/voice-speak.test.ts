@@ -149,6 +149,21 @@ describe('the Mac voice', () => {
     expect(voiceFor(voices, null, 'de-DE')).toBeNull();
   });
 
+  it('never falls back to a joke voice, which comes first in the Mac’s list', () => {
+    const mac = [voice('Albert', 'en-US'), voice('Bubbles', 'en-US'), voice('Samantha', 'en-US')];
+    expect(voiceFor(mac, null, 'en-US')?.name).toBe('Samantha');
+    expect(voiceFor([voice('Albert', 'en-US')], null, 'en-US')).toBeNull();
+  });
+
+  it('asks for Ava’s natural voice unless he chose a Mac voice', async () => {
+    const { engineVoiceFor, NATURAL_DEFAULT } = await import('../voice/natural');
+    expect(engineVoiceFor(null, null)).toBe(NATURAL_DEFAULT);
+    expect(engineVoiceFor('kokoro:bm_george', null)).toBe('kokoro:bm_george');
+    expect(engineVoiceFor('uri:Samantha', voice('Samantha', 'en-US'))).toBe('Samantha');
+    // A Mac voice that is gone: the natural one, never a guess
+    expect(engineVoiceFor('uri:Gone', voice('Samantha', 'en-US'))).toBe(NATURAL_DEFAULT);
+  });
+
   it('offers local voices of his language, his own accent first', () => {
     expect(voicesFor(voices, 'en-US').map(item => item.name)).toEqual(['Samantha', 'Daniel']);
   });

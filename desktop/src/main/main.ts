@@ -41,6 +41,7 @@ import type { MarkState } from './watch';
 import { buildStamp, newBuildInstalled, restartNow, shouldRepairWatcher, watcherHealth } from './keep-running';
 import { bundleOf } from './update-rules';
 import { MacSpeech, SPEAK_TEXT_MAX } from './say';
+import { speakEngine } from './voice-engine';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -437,11 +438,29 @@ function registerIpc(): void {
       lang.length <= 20 &&
       typeof rate === 'number';
     if (!valid) return { ok: false, message: 'That could not be read aloud.' };
+    const engine = speakEngine(voice);
+    if (engine.engine === 'kokoro') {
+      try {
+        return { ok: true, audio: await brain.speak(text, engine.voice, Math.min(2, Math.max(0.5, rate))) };
+      } catch (error) {
+        // He stopped her before this sentence was made: nobody wants it, in any voice
+        if (error instanceof BrainError && error.status === 409) return { ok: false, message: 'She was stopped.' };
+        // Her natural voice could not say it (not downloaded, Ava Brain busy or off): the Mac voice says it instead
+        log('natural voice fell back', { why: error instanceof BrainError ? error.message : 'error' });
+      }
+    }
     try {
-      return { ok: true, audio: await macSpeech.render(text, voice, lang, rate) };
+      return {
+        ok: true,
+        audio: await macSpeech.render(text, engine.engine === 'mac' ? engine.voice : null, lang, rate),
+      };
     } catch {
       return { ok: false, message: 'The Mac voice did not speak.' };
     }
+  });
+  ipcMain.handle(IPC.speakStop, async () => {
+    // Stamped here, before any sentence of a next answer can reach Ava Brain
+    await brain.speakCancel(Date.now()).catch(() => undefined);
   });
   ipcMain.handle(IPC.openChatWindow, (_event, chatId: unknown) => openChatWindow(chatId));
   ipcMain.handle(IPC.chatWindow, (_event, chatId: unknown, action: unknown) => chatWindow(chatId, action));

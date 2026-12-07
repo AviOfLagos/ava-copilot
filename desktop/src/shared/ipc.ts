@@ -115,6 +115,8 @@ export interface AvaBridge {
     lang: string,
     rate: number,
   ) => Promise<{ ok: true; audio: Uint8Array } | { ok: false; message: string }>;
+  // She was stopped: sentences of hers still being made are dropped, so the next answer starts at once
+  speakStop: () => Promise<void>;
 }
 
 export const IPC = {
@@ -146,6 +148,7 @@ export const IPC = {
   readyDone: 'ava:ready-done',
   transcribe: 'ava:transcribe',
   speak: 'ava:speak',
+  speakStop: 'ava:speak-stop',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
   keepRunning: 'ava:keep-running',

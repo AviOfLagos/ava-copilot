@@ -4,11 +4,13 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { downloadBytes, VOICE_MODEL_CATALOG } from '@voice-catalog';
-import type { CatalogComponent, VoiceModelCatalog } from '@voice-catalog';
-import { LISTEN_MODEL_IDS } from '@protocol';
-import type { ListenModelStatusWire } from '@protocol';
+import { downloadBytes } from '@voice-catalog';
+import type { CatalogComponent } from '@voice-catalog';
+import { LISTEN_MODEL_IDS, VOICE_MODEL_IDS } from '@protocol';
+import type { ListenModelStatusWire, VoiceModelId } from '@protocol';
 import { fail } from '../errors';
+import { APP_VOICE_CATALOG } from './catalog';
+import type { AppVoiceCatalog } from './catalog';
 
 /**
  * The speech models Ava writes his words down with on this Mac (docs/desktop-voice.md, V2): the extension's own pinned
@@ -18,6 +20,8 @@ import { fail } from '../errors';
 
 export const LISTEN_MODELS = LISTEN_MODEL_IDS;
 export type ListenModelId = (typeof LISTEN_MODEL_IDS)[number];
+// Every model kept here: the listening ones and Ava's natural voice (Kokoro)
+type ModelId = VoiceModelId;
 
 // downloading: how far, while it downloads; error: the last download that failed, in plain words
 export type ListenModelStatus = ListenModelStatusWire;
@@ -28,21 +32,21 @@ const DONE_FILE = '.checked.json';
 const sumsOf = (component: CatalogComponent) => component.files.map(file => `${file.path}:${file.sha256}`).join('\n');
 
 export class ListenModels {
-  private readonly downloads = new Map<ListenModelId, { done: number; total: number }>();
-  private readonly errors = new Map<ListenModelId, string>();
-  private readonly installed = new Map<ListenModelId, boolean>();
+  private readonly downloads = new Map<ModelId, { done: number; total: number }>();
+  private readonly errors = new Map<ModelId, string>();
+  private readonly installed = new Map<ModelId, boolean>();
 
   constructor(
     private readonly deps: {
       // <data folder>/voice-models
       dir: string;
       fetch: typeof fetch;
-      catalog?: VoiceModelCatalog;
+      catalog?: AppVoiceCatalog;
     },
   ) {}
 
-  private get catalog(): VoiceModelCatalog {
-    return this.deps.catalog ?? VOICE_MODEL_CATALOG;
+  private get catalog(): AppVoiceCatalog {
+    return this.deps.catalog ?? APP_VOICE_CATALOG;
   }
 
   /** The folder transformers.js reads, one folder per model. */
@@ -50,7 +54,7 @@ export class ListenModels {
     return this.deps.dir;
   }
 
-  async isInstalled(id: ListenModelId): Promise<boolean> {
+  async isInstalled(id: ModelId): Promise<boolean> {
     const known = this.installed.get(id);
     if (known !== undefined) return known;
     const done = await readFile(join(this.deps.dir, id, DONE_FILE), 'utf8').catch(() => null);
@@ -61,7 +65,7 @@ export class ListenModels {
 
   async status(): Promise<ListenModelStatus[]> {
     return Promise.all(
-      LISTEN_MODELS.map(async id => ({
+      VOICE_MODEL_IDS.map(async id => ({
         id,
         bytes: downloadBytes(this.catalog[id]),
         installed: await this.isInstalled(id),
@@ -75,7 +79,7 @@ export class ListenModels {
    * His click: fetches the model's files in the background. Returns at once; `status` shows how far it is. A second
    * click while it runs, or once it is there, changes nothing.
    */
-  async download(id: ListenModelId): Promise<void> {
+  async download(id: ModelId): Promise<void> {
     if (this.downloads.has(id)) return;
     const component = this.catalog[id];
     const progress = { done: 0, total: downloadBytes(component) };
@@ -97,7 +101,7 @@ export class ListenModels {
   }
 
   private async fetchAll(
-    id: ListenModelId,
+    id: ModelId,
     component: CatalogComponent,
     progress: { done: number; total: number },
   ): Promise<void> {
@@ -129,7 +133,7 @@ export class ListenModels {
   }
 
   /** Forgets a model and its files. */
-  async remove(id: ListenModelId): Promise<void> {
+  async remove(id: ModelId): Promise<void> {
     if (this.downloads.has(id)) fail('invalid', 'It is still downloading.');
     await rm(join(this.deps.dir, id), { recursive: true, force: true });
     this.installed.set(id, false);

@@ -21,6 +21,7 @@
       "@twin": ["../twin/src/index.ts"],
       "@engine/*": ["../src/background/workflows/*"],
       "@voice-catalog": ["../src/shared/lib/voice-models/catalog.ts"],
+      "@voice-text": ["../src/offscreen/tts-local/text.ts"],
       "@extension/shared": ["./src/engine/shared.ts"],
       "@extension/storage": ["./src/engine/storage-types.ts"]
     }

@@ -53,6 +53,13 @@ describe('her voice played by the window', () => {
     expect(speaker.level()).toBe(0);
   });
 
+  it('asks for the engine voice it was given (Ava’s natural voice), not the system voice’s name', async () => {
+    const { speaker, render } = setup();
+    speaker.speak('a1', 'Hello.', { ...options, engineVoice: 'kokoro:af_heart' });
+    await settle();
+    expect(render).toHaveBeenCalledWith('Hello.', 'kokoro:af_heart', 'en-GB', 1);
+  });
+
   it('a sentence that arrives while paused waits for resume; skip and stop drop what was coming', async () => {
     const { speaker, played, out } = setup();
     speaker.speak('a1', 'One. Two.', options);

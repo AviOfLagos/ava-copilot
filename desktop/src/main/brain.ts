@@ -9,6 +9,7 @@ import {
   DESKTOP_VOICE_ROUTES,
   TWIN_SLOW_ROUTES,
   desktopTranscribeReplySchema,
+  desktopSpeakReplySchema,
   desktopReplySchema,
   desktopStatusSchema,
   keysViewReplySchema,
@@ -16,7 +17,14 @@ import {
   desktopAgentCommandReplySchema,
   modelStatusReplySchema,
 } from '@protocol';
-import type { AssistantModel, DesktopAgentCommandRequest, DesktopReply, DesktopStatus, ListenModelId } from '@protocol';
+import type {
+  AssistantModel,
+  DesktopAgentCommandRequest,
+  DesktopReply,
+  DesktopStatus,
+  KokoroVoice,
+  ListenModelId,
+} from '@protocol';
 import { z } from 'zod';
 
 /**
@@ -44,6 +52,8 @@ export class BrainError extends Error {
   constructor(
     readonly kind: 'off' | 'auth' | 'refused',
     message: string,
+    // Ava Brain's HTTP status, when it answered
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -157,6 +167,24 @@ export class BrainClient {
     );
   }
 
+  /** A sentence in Ava's natural voice (Kokoro, docs/desktop-voice.md, V4), made on this Mac: a WAV file. */
+  async speak(text: string, voice: KokoroVoice, speed: number): Promise<Uint8Array> {
+    // The first sentence also loads the model (about a second)
+    const reply = await this.call(
+      DESKTOP_VOICE_ROUTES.speak,
+      { text, voice, speed },
+      desktopSpeakReplySchema,
+      true,
+      SPEAK_TIMEOUT_MS,
+    );
+    return new Uint8Array(Buffer.from(reply.audio, 'base64'));
+  }
+
+  /** He stopped her: Ava Brain drops the sentences asked for before now that it has not made yet. */
+  async speakCancel(before: number): Promise<void> {
+    await this.call(DESKTOP_VOICE_ROUTES.speakCancel, { before }, z.object({ ok: z.literal(true) }));
+  }
+
   private async call<S extends z.ZodType>(
     path: string,
     body: unknown,
@@ -194,6 +222,7 @@ export class BrainClient {
       throw new BrainError(
         response.status === 401 ? 'auth' : 'refused',
         reply?.error?.message ?? `Ava Brain said ${response.status}.`,
+        response.status,
       );
     }
     return schema.parse(await response.json());
@@ -204,6 +233,7 @@ export class BrainClient {
 export const VIEW_PATH = /^\/desktop\/v1\/[a-z0-9-]+(?:\/[a-z0-9-]+){0,4}$/;
 export const VIEW_BODY_MAX = 512_000;
 const TRANSCRIBE_TIMEOUT_MS = 90_000;
+const SPEAK_TIMEOUT_MS = 30_000;
 const SLOW_VIEWS = new Set<string>(TWIN_SLOW_ROUTES);
 const SLOW_VIEW_TIMEOUT_MS = 5 * 60_000;
 

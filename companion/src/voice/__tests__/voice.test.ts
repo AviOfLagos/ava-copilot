@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { desktopVoiceDownloadRequestSchema, listenModelFor } from '@protocol';
-import type { VoiceModelCatalog } from '@voice-catalog';
 import { describe, expect, it, vi } from 'vitest';
+import type { AppVoiceCatalog } from '../catalog';
 import { ListenModels } from '../models';
 import { MAX_SECONDS, SAMPLE_RATE, samplesFromBase64, Transcriber, whisperLanguage } from '../transcribe';
 
@@ -23,7 +23,8 @@ const catalog = {
     files: [file('config.json', BODIES['config.json']), file('onnx/model.onnx', BODIES['onnx/model.onnx'])],
   },
   'whisper-base': { id: 'whisper-base', files: [file('config.json', '{}')] },
-} as unknown as VoiceModelCatalog;
+  kokoro: { id: 'kokoro', files: [file('voices/af_heart.bin', 'style')] },
+} as unknown as AppVoiceCatalog;
 
 const served = (bodies: Record<string, string>) =>
   vi.fn(async (url: string | URL | Request) => {
