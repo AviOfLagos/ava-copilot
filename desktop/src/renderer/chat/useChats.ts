@@ -332,16 +332,15 @@ export function useChats(args: {
   }, []);
 
   const setAuto = useCallback(async (on: boolean) => {
+    const chatId = chatRef.current.chatId;
     try {
-      await callView(
-        DESKTOP_CHATS_ROUTES.auto,
-        { requestId: requestId(), chatId: chatRef.current.chatId, on },
-        chatsOkReplySchema,
-      );
+      await callView(DESKTOP_CHATS_ROUTES.auto, { requestId: requestId(), chatId, on }, chatsOkReplySchema);
     } catch (error) {
       setProblem(message(error));
       return;
     }
+    // He moved to another chat while this was saved: that chat's switch is its own
+    if (chatRef.current.chatId !== chatId) return;
     setMeta(current =>
       current ? { ...current, auto: on } : { title: 'New chat', pinned: false, summary: null, model: null, auto: on },
     );

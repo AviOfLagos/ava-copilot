@@ -106,7 +106,9 @@ export function gateTools(
         let outcome: Outcome = 'ran';
         // Auto mode: what would ask goes ahead in a chat he watches, logged and marked in the chat (sends never get here)
         // Not in a turn that read outside content: its words may not widen what goes ahead
-        if (asks && turn.auto === true && !turn.tainted && !deps.unattended && deps.approvals) {
+        // Only her own notes, tasks and look-ups: handing work to the browser or a service keeps its ask
+        const autoKind = info.kind === 'read' || info.kind === 'change';
+        if (asks && autoKind && turn.auto === true && !turn.tainted && !deps.unattended && deps.approvals) {
           outcome = 'auto-approved';
           const callId = (options as { toolCallId?: string } | undefined)?.toolCallId;
           if (callId) turn.autoApproved?.add(callId);

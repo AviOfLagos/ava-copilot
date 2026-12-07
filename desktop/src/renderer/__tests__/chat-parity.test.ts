@@ -109,7 +109,7 @@ describe('Auto mode (#211)', () => {
 
   it('says plainly what still asks', async () => {
     const { AUTO_STILL_ASKS, AUTO_TIP } = await import('../chat/ChatTop');
-    expect(AUTO_STILL_ASKS).toMatch(/Sending to someone.*deleting, paying/);
+    expect(AUTO_STILL_ASKS).toMatch(/Sending to someone, your connected services/);
     expect(AUTO_TIP).toContain('without asking');
   });
 });

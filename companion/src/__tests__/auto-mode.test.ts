@@ -9,7 +9,6 @@ import { AvaStore } from '../assistant/store';
 import { ChatsStore } from '../chats/store';
 import { stepsOf, toolEnded, toolStarted } from '../chats/live';
 import type { LiveTurn } from '../chats/live';
-import { autoStillAsks } from '../permissions/auto';
 import { gateTools } from '../permissions/gate';
 import { PermissionsStore } from '../permissions/store';
 
@@ -60,6 +59,32 @@ describe('Auto mode in the window (#211)', () => {
     expect(turn.autoApproved.size).toBe(0);
   });
 
+  it('keeps the ask for handing work to the browser or a service', async () => {
+    const store = new AvaStore(':memory:');
+    const permissions = new PermissionsStore(store.database, () => 1000);
+    const approvals = new Approvals({ tell: async () => undefined });
+    permissions.setPolicy('use_browser', 'ask');
+    const turn = {
+      conversation: CHAT,
+      signal: new AbortController().signal,
+      deadline: Date.now() + 5 * 60_000,
+      auto: true,
+      autoApproved: new Set<string>(),
+    };
+    const tools: ToolSet = {
+      use_browser: tool({ description: 'b', inputSchema: z.object({}), execute: async () => ({ ok: true }) }),
+    };
+    const gated = gateTools(tools, { permissions, approvals, turn });
+    const asked = gated.use_browser.execute!({} as never, { toolCallId: 'b1', messages: [] } as never) as Promise<
+      Record<string, unknown>
+    >;
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(approvals.pending(CHAT)).toHaveLength(1);
+    approvals.decide(CHAT, approvals.pending(CHAT)[0].code, 'deny');
+    expect((await asked).ok).toBe(false);
+    expect(turn.autoApproved.size).toBe(0);
+  });
+
   it('still asks in a turn that read outside content', async () => {
     const { permissions, approvals, run, turn } = setup({ auto: true });
     (turn as { tainted?: boolean }).tainted = true;
@@ -86,42 +111,6 @@ describe('Auto mode in the window (#211)', () => {
     expect(agent.turn.autoApproved.size).toBe(0);
   });
 
-  it('keeps asking for service tools that send, post, delete, pay or change access', () => {
-    for (const name of [
-      'send_email',
-      'gmail_send',
-      'createPost',
-      'reply_to_thread',
-      'delete_file',
-      'removeMember',
-      'create_payment',
-      'refund_charge',
-      'share_document',
-      'update_permissions',
-      'invite_user',
-      'archive_issue',
-      'create_order',
-      'SENDEMAIL',
-      'postMessage',
-      'do_thing',
-      'run_workflow',
-      '',
-    ]) {
-      expect(autoStillAsks(name), name).toBe(true);
-    }
-    for (const name of [
-      'search_issues',
-      'create_issue',
-      'list_events',
-      'update_task',
-      'get_page',
-      'createDraft',
-      'GetPAGE',
-    ]) {
-      expect(autoStillAsks(name), name).toBe(false);
-    }
-  });
-
   it('keeps the switch per chat; a new chat starts off', () => {
     const store = new AvaStore(':memory:');
     const chats = new ChatsStore(store.database);
@@ -140,6 +129,13 @@ describe('Auto mode in the window (#211)', () => {
     toolEnded(live, 'a', true, { ok: true }, true);
     toolEnded(live, 'b', true, { ok: true });
     expect(stepsOf(live).map(step => step.auto)).toEqual([true, undefined]);
+  });
+
+  it('never skips a connected service’s own ask', () => {
+    const tools = readFileSync(join(__dirname, '..', 'assistant', 'tools.ts'), 'utf8');
+    const connector = tools.slice(tools.indexOf('export function connectorToolFor'));
+    expect(connector).not.toMatch(/turn\.auto/);
+    expect(connector).toContain("if (item.policy === 'approve') {");
   });
 
   it('is written only by his click in the window', () => {

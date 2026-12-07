@@ -23,7 +23,7 @@ export const SHORTCUTS: [string, string][] = [
 
 // Kept in step with Ava Brain's permissions/auto.ts
 export const AUTO_STILL_ASKS =
-  'Sending to someone, posting, deleting, paying, changing who has access, and anything after Ava read a page or file still ask you.';
+  'Sending to someone, your connected services, and anything after Ava read a page or file still ask you.';
 export const AUTO_TIP = `Auto: Ava goes ahead in this chat without asking you first. ${AUTO_STILL_ASKS}`;
 
 export function ChatTop({
