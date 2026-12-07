@@ -426,10 +426,12 @@ function registerIpc(): void {
       return { ok: false, message: 'That recording is longer than a minute.' };
     }
     // The Mac itself first: most accurate, fastest, nothing to download; Ava Brain's model when it cannot
+    let macFailed = false;
     if (await macListener.canListen(language)) {
       try {
         return { ok: true, text: await macListener.transcribe(samples, language) };
       } catch (error) {
+        macFailed = true;
         log('mac listening fell back', { why: error instanceof Error ? error.message : 'error' });
       }
     }
@@ -437,6 +439,8 @@ function registerIpc(): void {
       const reply = await brain.transcribe(id, language, samples);
       return { ok: true, text: reply.text };
     } catch (error) {
+      // Without the model in Ava Brain, a Mac that failed once is the whole story: say so, and ask him to repeat it
+      if (macFailed) return { ok: false, message: 'The Mac could not write that down. Please say it again.' };
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not write it down.' };
     }
   });

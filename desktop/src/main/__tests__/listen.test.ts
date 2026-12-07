@@ -43,11 +43,12 @@ describe('the Mac’s own speech recognition', () => {
       vi.fn<Run>(async () => 'not json'),
     );
     expect(await broken.canListen('en-US')).toBe(false);
-    const missing = new MacListener(
-      '/x',
-      vi.fn<Run>(async () => Promise.reject(new Error('ENOENT'))),
-    );
+    const fails = vi.fn<Run>(async () => Promise.reject(new Error('ENOENT')));
+    const missing = new MacListener('/x', fails);
     expect(await missing.canListen('en-US')).toBe(false);
+    // A helper that failed to answer is asked again next time, not written off for ten minutes
+    expect(await missing.canListen('en-US')).toBe(false);
+    expect(fails).toHaveBeenCalledTimes(2);
   });
 
   it('sends the samples on stdin and reads the words back', async () => {

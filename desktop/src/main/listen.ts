@@ -69,7 +69,11 @@ export class MacListener {
         const reply = parse(output);
         return reply.supported === true && reply.installed === true;
       })
-      .catch(() => false);
+      .catch(() => {
+        // The helper failed to answer (slow first start, a crash): ask again next time rather than for 10 minutes
+        this.ready.delete(locale);
+        return false;
+      });
     this.ready.set(locale, { at: this.now(), ok });
     return ok;
   }

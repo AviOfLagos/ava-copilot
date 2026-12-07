@@ -54,7 +54,7 @@ export function useListenModels(watch: boolean) {
  * Whether the Mac itself writes down his language (docs/desktop-voice.md, V5): then no model is downloaded or asked
  * for. null while the main process is being asked.
  */
-export function useMacListening(lang: string): boolean | null {
+export function useMacListening(lang: string, again = 0): boolean | null {
   const [ready, setReady] = useState<{ lang: string; ok: boolean } | null>(null);
   useEffect(() => {
     let live = true;
@@ -70,14 +70,19 @@ export function useMacListening(lang: string): boolean | null {
     return () => {
       live = false;
     };
-  }, [lang]);
+  }, [lang, again]);
   return ready && ready.lang === lang ? ready.ok : null;
 }
 
 export function useVoiceIn(lang: string, onText: (text: string, send: boolean) => void) {
   const id = listenModelFor(lang);
-  const mac = useMacListening(lang);
   const [status, setStatus] = useState<ListenStatus>('idle');
+  // Asked again each time he finishes with the mic, so a helper that failed once is not written off
+  const [finished, setFinished] = useState(0);
+  useEffect(() => {
+    if (status === 'idle') setFinished(count => count + 1);
+  }, [status]);
+  const mac = useMacListening(lang, finished);
   const [error, setError] = useState<string | null>(null);
   const listen = useListenModels(status !== 'recording' && status !== 'writing');
   const model = listen.models?.find(item => item.id === id) ?? null;

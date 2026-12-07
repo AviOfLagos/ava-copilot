@@ -42,7 +42,10 @@ func transcribe(_ wanted: Locale, samples: Data) async throws -> String {
   samples.withUnsafeBytes { raw in
     _ = memcpy(buffer.floatChannelData![0], raw.baseAddress!, samples.count)
   }
-  // The recording goes through a private file for as long as it takes to read it, then is deleted
+  // The recording goes through a private file (owner-only from the start) for as long as it takes to read it, then is
+  // deleted; one left by a helper that was stopped mid-way is swept on the next start
+  umask(0o077)
+  sweepStale()
   let file = FileManager.default.temporaryDirectory.appendingPathComponent("ava-listen-\(UUID().uuidString).caf")
   defer { try? FileManager.default.removeItem(at: file) }
   do {
@@ -62,6 +65,18 @@ func transcribe(_ wanted: Locale, samples: Data) async throws -> String {
   }
   try await analyzer.start(inputAudioFile: try AVAudioFile(forReading: file), finishAfterFile: true)
   return try await collect.value.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Removes recordings older than two minutes that a stopped or crashed helper could not delete itself.
+func sweepStale() {
+  let dir = FileManager.default.temporaryDirectory
+  guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+  let cutoff = Date().addingTimeInterval(-120)
+  for name in names where name.hasPrefix("ava-listen-") && name.hasSuffix(".caf") {
+    let path = dir.appendingPathComponent(name)
+    let made = (try? FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate]) as? Date
+    if let made, made < cutoff { try? FileManager.default.removeItem(at: path) }
+  }
 }
 
 @main
