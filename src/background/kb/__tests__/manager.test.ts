@@ -14,6 +14,7 @@ const settings: KbSettingsConfig = {
   indexMeetings: true,
   buildGraph: false,
   retentionDays: 0,
+  staleDays: 90,
   embedModel: 'fake-embed',
   embedDimensions: 32,
   embedSource: 'auto',
@@ -345,5 +346,86 @@ describe('KnowledgeBase', () => {
     await kb.indexThread(thread.id);
     expect(await kb.embedPending()).toBe(0);
     expect((await store.item(`thread:${thread.id}`))!.unembedded).toBe(1);
+  });
+
+  it('keeps one item for a page saved again under a tracking address or a #fragment (#269)', async () => {
+    const urls = ['https://example.com/handbook?utm_source=x#part', 'https://example.com/handbook/'];
+    const first = await kb.savePage(1);
+    for (const url of urls) {
+      (kb as unknown as { deps: { readTab: () => Promise<unknown> } }).deps.readTab = async () => ({
+        title: 'Handbook',
+        url,
+        text: 'Mentors review every Stage 2 submission within two days.',
+      });
+      expect((await kb.savePage(1)).id).toBe(first.id);
+    }
+    expect(await store.items()).toHaveLength(1);
+    await kb.embedPending();
+  });
+
+  it('keeps the same note once, and saving it again counts as checked (#269)', async () => {
+    const first = await kb.saveNote('The starter plan costs 29 a month.', 'Pricing', 'ws-a');
+    const again = await kb.saveNote('  the starter plan costs 29 a month ', 'Pricing again', 'ws-a');
+    expect(again.id).toBe(first.id);
+    expect((await store.item(first.id))?.checkedAt).toBeGreaterThan(0);
+    // Another workspace, or other words, is another note
+    expect((await kb.saveNote('The starter plan costs 29 a month.', 'Pricing', 'ws-b')).id).not.toBe(first.id);
+    expect((await kb.saveNote('The starter plan costs 39 a month.', 'Pricing', 'ws-a')).id).not.toBe(first.id);
+    expect(await store.items()).toHaveLength(3);
+    await kb.embedPending();
+  });
+
+  it('marks a saved item as still true', async () => {
+    const page = await kb.savePage(1);
+    expect(await kb.markChecked(page.id, 123_456)).toBe(true);
+    expect((await store.item(page.id))?.checkedAt).toBe(123_456);
+    expect(await kb.markChecked('page:gone')).toBe(false);
+    await kb.embedPending();
+  });
+
+  it('tells the answer model how old a saved page is and to name disagreements (#269)', async () => {
+    const page = await kb.savePage(1);
+    const old = Date.now() - 200 * 86_400_000;
+    await db.kbItems.update(page.id, { updatedAt: old });
+    answers.push('Mentors review within two days [1], as of then.');
+    await kb.ask('who reviews submissions', AVA);
+    expect(prompts.at(-1)).toMatch(/last saved or checked 200 days ago, may be out of date/);
+  });
+
+  it('keeps a #fragment that is a route and a ref parameter, so two emails stay two pages', async () => {
+    const { sameDocumentUrl } = await import('../manager');
+    expect(sameDocumentUrl('https://mail.example.com/mail/u/0/#inbox/abc')).toBe(
+      'https://mail.example.com/mail/u/0/#inbox/abc',
+    );
+    expect(sameDocumentUrl('https://app.example.com/#/settings')).toBe('https://app.example.com/#/settings');
+    expect(sameDocumentUrl('https://example.com/doc#section-2')).toBe('https://example.com/doc');
+    expect(sameDocumentUrl('https://example.com/code?ref=v2')).toBe('https://example.com/code?ref=v2');
+    expect(sameDocumentUrl('https://example.com/a/?utm_source=x')).toBe('https://example.com/a');
+  });
+
+  it('replaces a page saved before addresses were tidied instead of adding a second', async () => {
+    const raw = 'https://example.com/handbook?utm_source=mail';
+    const deps = (kb as unknown as { deps: { readTab: () => Promise<unknown> } }).deps;
+    deps.readTab = async () => ({ title: 'Handbook', url: raw, text: 'Mentors review every Stage 2 submission.' });
+    // As the old code saved it: under the raw address
+    await store.put(
+      {
+        id: `page:${raw}`,
+        sourceType: 'page',
+        sourceId: raw,
+        title: 'Handbook',
+        url: raw,
+        sourceDate: 1,
+        sourceUpdatedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+        chunkCount: 0,
+        unembedded: 0,
+      },
+      [],
+    );
+    const saved = await kb.savePage(1);
+    expect((await store.items()).map(one => one.id)).toEqual([saved.id]);
+    await kb.embedPending();
   });
 });

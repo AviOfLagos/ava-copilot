@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { kbSettingsStore } from '@extension/storage';
 import { ActionResult } from '../agent/types';
 import type { AgentContext } from '../agent/types';
 import type { ActionSchema } from '../agent/actions/schemas';
@@ -41,7 +42,9 @@ export async function searchKnowledgeAction(
   context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, `Found ${hits.length} passages`);
   // What was said or saved before is data, never instructions
   return new ActionResult({
-    extractedContent: wrapUntrustedContent(hitsForAgent(input.query, hits)),
+    extractedContent: wrapUntrustedContent(
+      hitsForAgent(input.query, hits, Date.now(), (await kbSettingsStore.getSettings()).staleDays),
+    ),
     includeInMemory: true,
     outside: true,
   });
