@@ -6,6 +6,7 @@ import { createLogger } from '@src/background/log';
 import { reportPageInstructions } from '@src/background/gate/injection';
 import { markPageRead } from '@src/background/gate/taint';
 import { needsVision } from '@src/background/reader/reader';
+import { describeDialog } from '@src/background/control/dialogs';
 import { skillSectionFor } from '@src/background/skills/inject';
 import { workspaceSectionFor } from '@src/background/workspaces/inject';
 import { connectorToolsSectionFor } from '@src/background/integrations/section';
@@ -39,6 +40,7 @@ abstract class BasePrompt {
     // A page drawn on canvas gets a screenshot even when vision is off, or the model sees nothing of it
     const useVision = context.options.useVision || (await needsVision(context));
     const browserState = await context.browserContext.getState(useVision);
+    context.seenSelectorMap = browserState.selectorMap;
     const rawElementsText = browserState.elementTree.clickableElementsToString(context.options.includeAttributes);
 
     let formattedElementsText = '';
@@ -54,6 +56,9 @@ abstract class BasePrompt {
       }
     } else {
       formattedElementsText = 'empty page';
+    }
+    if (browserState.dialog) {
+      formattedElementsText = `${describeDialog(browserState.dialog, wrapUntrustedContent)}\n${formattedElementsText}`;
     }
 
     let stepInfoDescription = '';

@@ -356,6 +356,15 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
   }
 
   private async doMultiAction(actions: Record<string, unknown>[]): Promise<ActionResult[]> {
+    try {
+      return await this.runActions(actions);
+    } finally {
+      // The elements shown belong to that one step; a replay or the next step reads its own
+      this.context.seenSelectorMap = null;
+    }
+  }
+
+  private async runActions(actions: Record<string, unknown>[]): Promise<ActionResult[]> {
     const results: ActionResult[] = [];
     let errCount = 0;
     logger.info('Actions', actions);
@@ -378,6 +387,17 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
         const actionInstance = this.actionRegistry.getAction(actionName);
         if (actionInstance === undefined) {
           throw new Error(`Action ${actionName} not exists`);
+        }
+
+        // A dialog an earlier action opened freezes the page: nothing else runs until it is answered
+        if (i > 0 && actionName !== 'handle_dialog' && (await browserContext.getCurrentPage()).openDialog()) {
+          results.push(
+            new ActionResult({
+              extractedContent: `A dialog opened after action ${i} / ${actions.length}: answer it with handle_dialog first`,
+              includeInMemory: true,
+            }),
+          );
+          break;
         }
 
         const indexArg = actionInstance.getIndexArg(actionArgs);

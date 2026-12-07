@@ -41,6 +41,19 @@ import {
   searchKnowledgeActionSchema,
 } from '@src/background/kb/action';
 
+import {
+  dragAndDropAction,
+  dragAndDropActionSchema,
+  handleDialogAction,
+  handleDialogActionSchema,
+  noteDialogFromClick,
+  scrollAction,
+  scrollActionSchema,
+} from '@src/background/control/actions';
+import { resolveElement } from '@src/background/control/resolve';
+import { NotActionableError } from '@src/background/control/actionable';
+import { describeDialog } from '@src/background/control/dialogs';
+
 const logger = createLogger('Action');
 
 export class InvalidInputError extends Error {
@@ -244,10 +257,21 @@ export class ActionBuilder {
         const page = await this.context.browserContext.getCurrentPage();
         const state = await page.getState();
 
-        const elementNode = state?.selectorMap.get(input.index);
-        if (!elementNode) {
+        // The element the model was shown under this index; the page may have redrawn since
+        const pickedNode = this.context.seenSelectorMap?.get(input.index) ?? state?.selectorMap.get(input.index);
+        if (!pickedNode) {
           throw new Error(t('act_errors_elementNotExist', [input.index.toString()]));
         }
+        const dialogOpen = page.openDialog();
+        if (dialogOpen) {
+          throw new Error(describeDialog(dialogOpen, wrapUntrustedContent));
+        }
+        // The page may have drawn the element anew since it was read: find it again by its name (control/resolve.ts)
+        const resolved = await resolveElement(page, pickedNode);
+        if (!resolved) {
+          throw new Error(t('act_errors_elementNoLongerAvailable', [input.index.toString()]));
+        }
+        const elementNode = resolved.node;
 
         // Check if element is a file uploader
         if (page.isFileUploader(elementNode)) {
@@ -272,8 +296,20 @@ export class ActionBuilder {
         try {
           const initialTabIds = await this.context.browserContext.getAllTabIds();
           // A click that commits is tried once: a second try could send twice
-          await page.clickElementNode(this.context.options.useVision, elementNode, { once: review.commit !== null });
+          const clicked = await page.clickElementNode(this.context.options.useVision, elementNode, {
+            once: review.commit !== null,
+          });
           let msg = t('act_click_ok', [input.index.toString(), elementNode.getAllTextTillNextClickableElement(2)]);
+          if (resolved.refound) {
+            msg += ' - the page had drawn it anew, so it was found again by its name';
+          }
+          if (clicked.dialog) {
+            // The page is frozen until the dialog is answered: nothing more is read from it now
+            noteDialogFromClick(page, review.commit !== null);
+            msg += `\n${describeDialog(clicked.dialog, wrapUntrustedContent)}`;
+            this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
+            return new ActionResult({ extractedContent: msg, includeInMemory: true });
+          }
           logger.info(msg);
           const verification = await verifyCommit(this.context, page, review.commit);
           if (verification) {
@@ -295,7 +331,10 @@ export class ActionBuilder {
           this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
           return new ActionResult({ extractedContent: msg, includeInMemory: true });
         } catch (error) {
-          const msg = t('act_errors_elementNoLongerAvailable', [input.index.toString()]);
+          const msg =
+            error instanceof NotActionableError
+              ? error.detail
+              : t('act_errors_elementNoLongerAvailable', [input.index.toString()]);
           this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, msg);
           return new ActionResult({
             error: error instanceof Error ? error.message : String(error),
@@ -348,10 +387,20 @@ export class ActionBuilder {
         const page = await this.context.browserContext.getCurrentPage();
         const state = await page.getState();
 
-        const elementNode = state?.selectorMap.get(input.index);
-        if (!elementNode) {
+        // The element the model was shown under this index; the page may have redrawn since
+        const pickedNode = this.context.seenSelectorMap?.get(input.index) ?? state?.selectorMap.get(input.index);
+        if (!pickedNode) {
           throw new Error(t('act_errors_elementNotExist', [input.index.toString()]));
         }
+        const dialogOpen = page.openDialog();
+        if (dialogOpen) {
+          throw new Error(describeDialog(dialogOpen, wrapUntrustedContent));
+        }
+        const resolved = await resolveElement(page, pickedNode);
+        if (!resolved) {
+          throw new Error(t('act_errors_elementNoLongerAvailable', [input.index.toString()]));
+        }
+        const elementNode = resolved.node;
 
         // Passwords, one-time codes and CAPTCHAs are the user's to type
         const review = await reviewAction(this.context, page, { action: 'input_text', args: input, node: elementNode });
@@ -813,6 +862,23 @@ export class ActionBuilder {
       true,
     );
     actions.push(selectDropdownOption);
+
+    // Drag, wheel scrolling and dialogs, shaped like Claude's own browser tools (control/actions.ts)
+    actions.push(
+      new Action(
+        async (input: z.infer<typeof dragAndDropActionSchema.schema>) => dragAndDropAction(this.context, input),
+        dragAndDropActionSchema,
+        true,
+      ),
+      new Action(
+        async (input: z.infer<typeof scrollActionSchema.schema>) => scrollAction(this.context, input),
+        scrollActionSchema,
+      ),
+      new Action(
+        async (input: z.infer<typeof handleDialogActionSchema.schema>) => handleDialogAction(this.context, input),
+        handleDialogActionSchema,
+      ),
+    );
 
     // Actions that features register (routines, connectors, agents)
     actions.push(...registeredActions(this.context));
