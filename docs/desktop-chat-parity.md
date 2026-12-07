@@ -90,3 +90,12 @@ cannot tell whether it sends, shares, pays or deletes, so it is never guessed); 
 outside content (a page, a file, a service's answer). Read-only mode, tools turned off and the outside-content refusals
 are unchanged: Auto only removes asks, never a refusal. The switch is written only by the window's `chats/auto` route;
 a branch starts with it off; runs nobody watches (agents, routines, WhatsApp) never use it.
+
+## Live retry countdowns (#212)
+
+The extension's #189, in the app. When the model's provider is busy (5xx), asks Ava to slow down (429) or cannot be
+reached, Ava Brain waits and tries again itself (`companion/src/assistant/retry.ts`; the AI SDK's own silent retries are
+off for window chats) and the live turn says so, counting down: "The model's provider is busy. Trying again in 4s
+(try 2 of 3)." A provider's retry-after is followed (at most 60 s); three tries in all; a wait never runs past the
+turn's time limit, and Stop ends it. A try is repeated only when nothing was said or done in it yet, so a step never
+runs twice. Wrong keys, refused requests and missing models are not retried: their plain error shows as before.

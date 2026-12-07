@@ -139,6 +139,16 @@ export const chatLiveSchema = z.object({
   startedAt: z.number(),
   phase: z.enum(['thinking', 'compacting', 'answering']),
   parts: z.array(chatLivePartSchema),
+  // Waiting to try the model again (#212); an older Ava Brain sends none
+  retry: z
+    .object({
+      attempt: z.number(),
+      of: z.number(),
+      until: z.number(),
+      why: z.enum(['rate-limit', 'busy', 'unreachable']),
+    })
+    .nullable()
+    .default(null),
 });
 export type ChatLive = z.infer<typeof chatLiveSchema>;
 
