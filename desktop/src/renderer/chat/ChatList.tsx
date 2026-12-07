@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChatListItem } from '@protocol';
 import type { Chats } from './useChats';
+import { windowChatId } from '../chat';
 
 /**
  * His chats (docs/desktop-chat-parity.md), as Claude's sidebar: search, pinned first, then newest; each one opens,
- * and can be renamed, pinned or deleted (deleting asks once more).
+ * and can be renamed, pinned, opened in its own window or deleted (deleting asks once more). Under a chat's name, the
+ * sites it is about (#213); searching a site's name finds them.
  */
 
 export function when(at: number, now = Date.now()): string {
@@ -15,6 +17,11 @@ export function when(at: number, now = Date.now()): string {
   }
   if (now - at < 7 * day) return date.toLocaleDateString([], { weekday: 'short' });
   return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+/** The sites a chat is about, for its line in the list: "on example.com, docs.example.org". */
+export function sitesLabel(sites: string[]): string {
+  return sites.length ? `on ${sites.join(', ')}` : '';
 }
 
 function Row({ item, current, chats }: { item: ChatListItem; current: boolean; chats: Chats }) {
@@ -73,6 +80,11 @@ function Row({ item, current, chats }: { item: ChatListItem; current: boolean; c
           {item.pinned ? <span aria-label="Pinned">📌 </span> : null}
           {item.title}
         </span>
+        {item.sites.length ? (
+          <span className="chat-sites" title="Sites this chat is about">
+            {sitesLabel(item.sites)}
+          </span>
+        ) : null}
         <span className="muted chat-when">{when(item.updatedAt)}</span>
       </button>
       <span className="chat-actions">
@@ -82,6 +94,17 @@ function Row({ item, current, chats }: { item: ChatListItem; current: boolean; c
           title={item.pinned ? 'Unpin' : 'Pin to the top'}
           onClick={() => void chats.pin(item.id, !item.pinned)}>
           {item.pinned ? 'Unpin' : 'Pin'}
+        </button>
+        <button
+          type="button"
+          className="ghost small"
+          title="Open this chat in its own window"
+          onClick={() => {
+            void window.ava.openChatWindow(item.id);
+            // The chat moves to its own window, so this one starts a new chat rather than show it twice
+            if (current && !windowChatId(location.search)) chats.startNew();
+          }}>
+          New window
         </button>
         <button
           type="button"

@@ -361,6 +361,8 @@ export interface KnowledgeItem {
   scope?: 'private' | 'team';
   // An imported AI session: which tool, which project folder, and which import brought it in
   origin?: { tool: string; project: string | null; importId: string } | null;
+  // When the user last said a saved page or note is still true (src/background/freshness), so it is not asked again
+  checkedAt?: number;
 }
 
 export interface KnowledgeChunk {

@@ -6,12 +6,14 @@ import {
   KOKORO_VOICES,
   sttModelId,
   ttsSettingsStore,
+  VOICE_ANSWER_KEY,
   voiceEngineSettingsStore,
   voiceTtsEngine,
 } from '@extension/storage';
 import type {
   InstalledVoiceModels,
   SttEngineId,
+  VoiceAnswerRecord,
   VoiceEngineSettings as Settings,
   VoiceModelId,
   VoiceTtsEngineId,
@@ -80,6 +82,22 @@ export default function VoiceEngineSettings({ api }: { api: PanelApi }) {
   const { flow, state: flowState } = useRequirementFlow();
   const [asking, setAsking] = useState<'stt' | 'moonshine' | 'tts' | 'model' | null>(null);
   const [localChat, setLocalChat] = useState<boolean | null>(null);
+  // Which model answered the last spoken turn, and the one it stood in for (#183)
+  const [answer, setAnswer] = useState<VoiceAnswerRecord | null>(null);
+
+  useEffect(() => {
+    const read = () =>
+      void chrome.storage.session
+        .get(VOICE_ANSWER_KEY)
+        .then(found => setAnswer((found[VOICE_ANSWER_KEY] as VoiceAnswerRecord | undefined) ?? null))
+        .catch(() => {});
+    read();
+    const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === 'session' && VOICE_ANSWER_KEY in changes) read();
+    };
+    chrome.storage.onChanged.addListener(changed);
+    return () => chrome.storage.onChanged.removeListener(changed);
+  }, []);
 
   useEffect(() => {
     const load = () => void voiceEngineSettingsStore.getSettings().then(setSettings);
@@ -398,6 +416,35 @@ export default function VoiceEngineSettings({ api }: { api: PanelApi }) {
         )}
       </div>
       {card('model')}
+
+      <div className={ROW}>
+        <label htmlFor="voice-engine-tools-fallback" className="text-[13px]">
+          {t('voice_engine_toolsFallback_label')}
+        </label>
+        <select
+          id="voice-engine-tools-fallback"
+          className={SELECT_CLASS}
+          // The same model standing in for itself is no stand-in: Ava says why instead
+          value={settings.economyToolsFallback === settings.economyModel ? 'none' : settings.economyToolsFallback}
+          onChange={event => update({ economyToolsFallback: event.target.value as Settings['economyToolsFallback'] })}>
+          {settings.economyModel !== 'chat' && <option value="chat">{t('voice_engine_toolsFallback_chat')}</option>}
+          {settings.economyModel !== 'fast' && <option value="fast">{t('voice_engine_toolsFallback_fast')}</option>}
+          {settings.economyModel !== 'local' && (
+            <option value="local">
+              {t('voice_engine_toolsFallback_local')}
+              {localChat === false ? installSuffix() : ''}
+            </option>
+          )}
+          <option value="none">{t('voice_engine_toolsFallback_none')}</option>
+        </select>
+        {answer && (
+          <p className="text-muted-foreground text-[11.5px]" data-testid="voice-engine-last-answer">
+            {answer.insteadOf
+              ? t('voice_engine_lastAnswerInstead', [answer.model, answer.insteadOf])
+              : t('voice_engine_lastAnswer', [answer.model])}
+          </p>
+        )}
+      </div>
 
       <div className={ROW}>
         <label htmlFor="voice-engine-idle" className="text-[13px]">

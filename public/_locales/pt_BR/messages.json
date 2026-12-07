@@ -5261,6 +5261,43 @@
   "voice_engine_textModel_local": {
     "message": "Modelo local (Ollama, LM Studio)"
   },
+  "voice_engine_toolsFallback_label": {
+    "message": "Se esse modelo não puder usar as ferramentas da Ava"
+  },
+  "voice_engine_toolsFallback_chat": {
+    "message": "Responder com o modelo dos seus chats"
+  },
+  "voice_engine_toolsFallback_fast": {
+    "message": "Responder com o modelo rápido"
+  },
+  "voice_engine_toolsFallback_local": {
+    "message": "Responder com o modelo local"
+  },
+  "voice_engine_toolsFallback_none": {
+    "message": "Só me avisar"
+  },
+  "voice_engine_lastAnswer": {
+    "message": "A última resposta falada veio de $MODEL$.",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      }
+    }
+  },
+  "voice_engine_lastAnswerInstead": {
+    "message": "A última resposta falada veio de $MODEL$, porque $INSTEAD$ não pode usar as ferramentas da Ava.",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      },
+      "instead": {
+        "content": "$2",
+        "example": "ollama/gemma3"
+      }
+    }
+  },
   "voice_engine_idle_label": {
     "message": "Encerrar uma conversa parada após"
   },
@@ -13469,5 +13506,91 @@
         "example": "30"
       }
     }
+  },
+  "memory_check_title": {
+    "message": "Isto ainda é verdade?"
+  },
+  "memory_check_hint": {
+    "message": "Coisas que a Ava guarda que podem estar desatualizadas ou que se contradizem. Um clique cada."
+  },
+  "memory_check_none": {
+    "message": "Nada para verificar agora."
+  },
+  "memory_check_question": {
+    "message": "Isto ainda é verdade?"
+  },
+  "memory_check_conflict_question": {
+    "message": "Estes dois se contradizem. Qual é verdade?"
+  },
+  "memory_check_stale_detail": {
+    "message": "\"$TITLE$\", salvo em $DATE$ (há $DAYS$ dias).",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Pricing page"
+      },
+      "date": {
+        "content": "$2",
+        "example": "3 Mar 2026"
+      },
+      "days": {
+        "content": "$3",
+        "example": "120"
+      }
+    }
+  },
+  "memory_check_open": {
+    "message": "Abrir"
+  },
+  "memory_check_older": {
+    "message": "Mais antigo"
+  },
+  "memory_check_newer": {
+    "message": "Mais recente"
+  },
+  "memory_check_still_true": {
+    "message": "Ainda é verdade"
+  },
+  "memory_check_forget": {
+    "message": "Esquecer"
+  },
+  "memory_check_later": {
+    "message": "Perguntar depois"
+  },
+  "memory_check_keep_newer": {
+    "message": "O mais recente"
+  },
+  "memory_check_keep_older": {
+    "message": "O mais antigo"
+  },
+  "memory_check_both": {
+    "message": "Os dois são verdade"
+  },
+  "memory_check_inbox_one": {
+    "message": "1 coisa para verificar: ainda é verdade?"
+  },
+  "memory_check_inbox_many": {
+    "message": "$COUNT$ coisas para verificar: ainda são verdade?",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "memory_check_inbox_body": {
+    "message": "Algumas páginas salvas são antigas, ou dois fatos sobre você se contradizem. Responda cada um com um clique."
+  },
+  "memory_check_inbox_link": {
+    "message": "Verificar"
+  },
+  "options_kb_stale": {
+    "message": "Perguntar se ainda é verdade após"
+  },
+  "options_kb_stale_desc": {
+    "message": "Páginas e notas salvas mais antigas que isso recebem um cartão \"Isto ainda é verdade?\", e as respostas baseadas nelas dizem \"em\" sua data."
+  },
+  "options_kb_stale_never": {
+    "message": "Nunca"
   }
 }

@@ -15,6 +15,7 @@ import { RequirementCard, installSuffix, useRequirementFlow } from '../../requir
 import { HINT, Row, SELECT, useStoreSettings } from './ui';
 
 const RETENTION_DAYS = [0, 30, 90, 180, 365];
+const STALE_DAYS = [0, 30, 90, 180, 365];
 
 /** The background owns the knowledge base and its search index; settings ask it. */
 async function kbRequest(message: Record<string, unknown>): Promise<{ ok: boolean; count?: number; error?: string }> {
@@ -112,6 +113,19 @@ export function MemoryIndexSection() {
           {RETENTION_DAYS.map(days => (
             <option key={days} value={days}>
               {days === 0 ? t('options_kb_retention_forever') : t('options_kb_retention_days', [String(days)])}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row title={t('options_kb_stale')} hint={t('options_kb_stale_desc')} htmlFor="settings-stale">
+        <select
+          id="settings-stale"
+          value={settings.staleDays}
+          onChange={event => void kbSettingsStore.updateSettings({ staleDays: Number(event.target.value) })}
+          className={SELECT}>
+          {STALE_DAYS.map(days => (
+            <option key={days} value={days}>
+              {days === 0 ? t('options_kb_stale_never') : t('options_kb_retention_days', [String(days)])}
             </option>
           ))}
         </select>

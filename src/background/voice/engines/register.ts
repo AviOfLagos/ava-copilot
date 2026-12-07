@@ -6,6 +6,7 @@ import {
   localSttChoice,
   speechToTextModelStore,
   ttsSettingsStore,
+  VOICE_ANSWER_KEY,
   VOICE_MODEL_SIZES_MB,
   voiceEngineSettingsStore,
   voiceHealthStore,
@@ -22,6 +23,7 @@ import { pauseSpeaking } from '../../tts/speak';
 import * as geminiEngine from '../../tts/geminiEngine';
 import { isOverDailyBudget } from '../../usage/budget';
 import { END_CONVERSATION, runEconomyTurn } from './economy';
+import type { VoiceAnswer } from './economy';
 import { isVoiceActivity, shouldEndIdle } from './idle';
 import { localSpeaking, speakLocally } from './localTts';
 import { checkRunning, checkThisComputer, recordHearingTrouble, recordSpoken } from './health';
@@ -32,7 +34,7 @@ import { hasGeminiSpeechToText } from '../dictation';
 import { economyTurnRequest, systemSayRequest } from './protocol';
 import type { EconomyTurnReply } from './protocol';
 import type { VoiceEngineRuntimeStatus } from './wire';
-import type { EconomyModelRole } from '@extension/storage';
+import type { EconomyModelRole, VoiceAnswerRecord } from '@extension/storage';
 import { chatModelTarget } from './self';
 import { currentTabLine } from '../../capabilities/instance';
 
@@ -260,6 +262,18 @@ export async function createEconomyModel(role: EconomyModelRole) {
   return createRoleModel('fast', { ...scope, explicit: await chatModelTarget() });
 }
 
+/** Keeps which model answered (Settings shows it), and tells the panel when another model stood in. */
+function recordAnswer(answered: VoiceAnswer): void {
+  const record: VoiceAnswerRecord = { ...answered, at: Date.now() };
+  void chrome.storage.session.set({ [VOICE_ANSWER_KEY]: record }).catch(() => {});
+  if (!answered.insteadOf) return;
+  try {
+    void Promise.resolve(chrome.runtime.sendMessage({ type: 'voice_answer', ...record })).catch(() => {});
+  } catch {
+    // No page is listening
+  }
+}
+
 async function economyTurn(message: unknown): Promise<EconomyTurnReply> {
   const parsed = economyTurnRequest.safeParse(message);
   if (!parsed.success) return { said: '', error: 'The turn was not valid.' };
@@ -280,6 +294,14 @@ async function economyTurn(message: unknown): Promise<EconomyTurnReply> {
     runTool: (name, args, heard) => voice.onTool(name, args, heard),
     overBudget: () => isOverDailyBudget(),
     capSentence: t('usage_capReached_short'),
+    // A model that refuses the voice tools hands the turn to the one chosen to stand in (#183)
+    fallbackModel: async () => {
+      const role = settings.economyToolsFallback;
+      if (role === 'none' || role === settings.economyModel) return null;
+      const { chatModel, choice } = await createEconomyModel(role);
+      return { chatModel, local: choice.local };
+    },
+    onAnswered: answered => recordAnswer(answered),
   });
 }
 
