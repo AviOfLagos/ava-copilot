@@ -29,6 +29,9 @@ export type MoonshineSize = 'tiny' | 'base';
 // The text model an economy conversation uses: the model the chats use (the default, so voice is as able as chat),
 // the quick model, or a model running on this Mac
 export type EconomyModelRole = 'chat' | 'fast' | 'local';
+// Who answers when that model refuses the voice tools (#183): another of those models, or nobody (Ava says why).
+// Nobody unless he chooses one, so a turn never goes to a cloud model he did not pick
+export type EconomyToolsFallback = EconomyModelRole | 'none';
 
 export interface VoiceEngineSettings {
   mode: VoiceMode;
@@ -45,6 +48,7 @@ export interface VoiceEngineSettings {
   economyModel: EconomyModelRole;
   // The user picked the text model in Settings › Voice engines (an older stored "fast" may just be the old default)
   economyModelChosen: boolean;
+  economyToolsFallback: EconomyToolsFallback;
   // A conversation with nothing said and no task running for this long ends by itself; 0 never
   idleEndMinutes: number;
 }
@@ -72,6 +76,8 @@ export const DEFAULT_VOICE_ENGINE_SETTINGS: VoiceEngineSettings = {
   kokoroVoice: 'af_heart',
   economyModel: 'chat',
   economyModelChosen: false,
+  // Off until he picks one: a local voice model is often chosen so nothing leaves the Mac
+  economyToolsFallback: 'none',
   idleEndMinutes: 3,
 };
 
@@ -115,8 +121,20 @@ export function migrateVoiceEngineSettings(
     merged.economyModelChosen = merged.economyModel === 'local';
   }
   if (!['chat', 'fast', 'local'].includes(merged.economyModel)) merged.economyModel = 'chat';
+  if (!['chat', 'fast', 'local', 'none'].includes(merged.economyToolsFallback)) merged.economyToolsFallback = 'none';
   return merged;
 }
+
+/**
+ * The model that answered the last spoken turn, as "provider/model", and the voice model it stood in for when that one
+ * refused the tools (#183). Kept in storage.session under VOICE_ANSWER_KEY; Settings › Voice engines shows it.
+ */
+export interface VoiceAnswerRecord {
+  model: string;
+  insteadOf?: string;
+  at: number;
+}
+export const VOICE_ANSWER_KEY = 'voiceAnswer';
 
 /** The local voice models (downloaded on first use, or packed by the setup scripts), and the wake word's Vosk model. */
 export type VoiceModelId = 'kitten' | 'kokoro' | 'moonshine-tiny' | 'moonshine-base' | 'whisper-base' | 'vosk';

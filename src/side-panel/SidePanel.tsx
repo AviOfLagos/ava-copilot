@@ -135,6 +135,8 @@ const SidePanel = () => {
   const [voiceHidden, setVoiceHidden] = useState(false);
   // When the user last ended the voice conversation
   const endedAtRef = useRef(0);
+  // The voice models another model already stood in for this panel (#183), so the note is said once
+  const stoodInFor = useRef(new Set<string>());
   const [savedSkillIn, setSavedSkillIn] = useState<string | null>(null);
   // Where a citation points in the meeting's transcript, in seconds
   const [meetingFocusT, setMeetingFocusT] = useState<number | null>(null);
@@ -630,8 +632,15 @@ const SidePanel = () => {
       if (message.threadId) setVoiceThreadId(message.threadId);
       if (message.error) setBanner(message.error);
     };
-    const onSpeech = (message: { type?: string; paused?: boolean }) => {
+    const onSpeech = (message: { type?: string; paused?: boolean; model?: string; insteadOf?: string }) => {
       if (message?.type === 'voice_speech') setVoiceSpeechPaused(message.paused === true);
+      // Another model answered because the voice model refused the tools (#183): said once per model it stood in for
+      if (message?.type === 'voice_answer' && message.model && message.insteadOf) {
+        if (!stoodInFor.current.has(message.insteadOf)) {
+          stoodInFor.current.add(message.insteadOf);
+          setBanner(t('voice_engine_lastAnswerInstead', [message.model, message.insteadOf]));
+        }
+      }
     };
     chrome.runtime.onMessage.addListener(onStatus);
     chrome.runtime.onMessage.addListener(onSpeech);
