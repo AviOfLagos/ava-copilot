@@ -93,7 +93,9 @@ installer falls back to plain node. An existing install switches with `sh script
 - **eve:** started with `EVE_TELEMETRY_DISABLED=1` (every eve command reports usage to Vercel otherwise), on a
   random loopback port, accepting only Ava Brain's per-boot secret and no browser `Origin`; `defaultTools: false`
   so a session has only its profile's tools; `modelContextWindowTokens` always given (no AI Gateway lookup); its
-  store `.eve/` made 0700. Pinned to `eve@0.75.1`: a session can only resume on the eve version that started it.
+  store `.eve/` made 0700. Pinned to `eve@1.6.1` (stable APIs under semver from 1.0). Ava Brain reads eve's stream
+  version 27 (`src/sessions/events.ts`, checked against a recorded stream in `src/__tests__/fixtures`); a session
+  started on eve 0.x does not carry over to 1.x.
 
 ### mcp.json
 
