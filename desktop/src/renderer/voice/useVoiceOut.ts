@@ -5,9 +5,11 @@ import { readAloudOf } from './speakable';
 import type { ReadAloud } from './speakable';
 import { AudioSpeaker, WebAudioOut } from './player';
 import { IDLE, Speaker, voiceFor } from './speaker';
+import { engineVoiceFor, isNatural } from './natural';
 import type { SpeakOptions, SpeakerState } from './speaker';
 
-// The Mac voice he chose: about this Mac, so it is kept in the window, not in the records shared with Chrome
+// The voice he chose (a Mac voice, or `kokoro:<voice>` for Ava's natural voice): about this Mac, so it is kept in the
+// window, not in the records shared with Chrome
 export const MAC_VOICE_KEY = 'ava.macVoice';
 
 export const chosenMacVoice = (): string | null => localStorage.getItem(MAC_VOICE_KEY);
@@ -112,7 +114,10 @@ export function useVoiceOut(): VoiceOut {
   const speak = useCallback(
     (lineId: string, words: string) => {
       stopAll();
-      const options = { rate, lang, voice: voiceFor(voices, chosenMacVoice(), lang) };
+      const chosen = chosenMacVoice();
+      // The system voice (the last fallback) never gets a natural voice's name
+      const voice = voiceFor(voices, isNatural(chosen) ? null : chosen, lang);
+      const options = { rate, lang, voice, engineVoice: engineVoiceFor(chosen, voice) };
       speakers.fallback.options = options;
       (speakers.played ?? speakers.system)?.speak(lineId, words, options);
     },

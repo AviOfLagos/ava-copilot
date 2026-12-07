@@ -4,6 +4,7 @@ import {
   desktopTranscribeRequestSchema,
   desktopVoiceDownloadRequestSchema,
   desktopVoiceRemoveRequestSchema,
+  desktopSpeakRequestSchema,
 } from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
@@ -12,6 +13,7 @@ import type { Route } from '../http/server';
 import type { ListenModels } from './models';
 import { samplesFromBase64 } from './transcribe';
 import type { Transcriber } from './transcribe';
+import type { Speech } from './speak';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
   const parsed = schema.safeParse(body);
@@ -20,7 +22,7 @@ function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
 }
 
 /** The window's voice routes (auth 'desktop'): the speech models, and his words written down on this Mac. */
-export function voiceRoutes(deps: { models: ListenModels; transcriber: Transcriber }): Route[] {
+export function voiceRoutes(deps: { models: ListenModels; transcriber: Transcriber; speech: Speech }): Route[] {
   return [
     {
       method: 'POST',
@@ -68,6 +70,18 @@ export function voiceRoutes(deps: { models: ListenModels; transcriber: Transcrib
         const request = parse(desktopTranscribeRequestSchema, body);
         const text = await deps.transcriber.transcribe(request.id, samplesFromBase64(request.audio), request.language);
         return json({ ok: true, text: text.slice(0, 10_000) });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_VOICE_ROUTES.speak,
+      name: 'desktop.voice.speak',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const request = parse(desktopSpeakRequestSchema, body);
+        const audio = await deps.speech.speak(request.text, request.voice, request.speed);
+        return json({ ok: true, audio: audio.toString('base64') });
       },
     },
   ];

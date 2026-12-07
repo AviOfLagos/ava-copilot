@@ -2,6 +2,9 @@ import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { voiceRank } from '../shared/mac-voices';
+
+export { voiceRank };
 
 /**
  * Ava's voice as sound the window plays itself (docs/desktop-voice.md, "Her voice is never his").
@@ -36,7 +39,7 @@ export function parseVoices(listing: string): MacVoice[] {
 }
 
 /**
- * The `say` voice for what the window asked: the voice he chose when `say` has it by that name, else the first voice
+ * The `say` voice for what the window asked: the voice he chose when `say` has it by that name, else the best voice
  * for his language (exact region first), else none (the Mac's default).
  */
 export function pickVoice(voices: readonly MacVoice[], chosen: string | null, lang: string): string | null {
@@ -46,9 +49,10 @@ export function pickVoice(voices: readonly MacVoice[], chosen: string | null, la
   }
   const want = lang.replace('-', '_').toLowerCase();
   const base = want.split('_')[0];
+  const best = (list: MacVoice[]) => [...list].sort((a, b) => voiceRank(a.name) - voiceRank(b.name))[0]?.name;
   return (
-    voices.find(voice => voice.locale.toLowerCase() === want)?.name ??
-    voices.find(voice => voice.locale.toLowerCase().split('_')[0] === base)?.name ??
+    best(voices.filter(voice => voice.locale.toLowerCase() === want && voiceRank(voice.name) < 9)) ??
+    best(voices.filter(voice => voice.locale.toLowerCase().split('_')[0] === base)) ??
     null
   );
 }

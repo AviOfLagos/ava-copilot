@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { MacSpeech, parseVoices, pickVoice, sayRate, sayText } from '../say';
+import { MacSpeech, parseVoices, pickVoice, sayRate, sayText, voiceRank } from '../say';
+import { speakEngine } from '../voice-engine';
 
 const LISTING = [
   'Albert              en_US    # Hello! My name is Albert.',
@@ -25,6 +26,31 @@ describe('the Mac voice as sound', () => {
     expect(pickVoice(voices, 'Gone', 'en-GB')).toBe('Daniel');
     expect(pickVoice(voices, null, 'fr-CA')).toBe('Thomas');
     expect(pickVoice(voices, null, 'yo-NG')).toBeNull();
+  });
+
+  it('never answers in a joke voice: Albert was the default for American English', () => {
+    const mac = [
+      { name: 'Albert', locale: 'en_US' },
+      { name: 'Bubbles', locale: 'en_US' },
+      { name: 'Eddy (English (US))', locale: 'en_US' },
+      { name: 'Samantha', locale: 'en_US' },
+      { name: 'Daniel', locale: 'en_GB' },
+    ];
+    expect(pickVoice(mac, null, 'en-US')).toBe('Samantha');
+    // A voice he added himself beats the built-in ones
+    expect(pickVoice([...mac, { name: 'Zoe (Premium)', locale: 'en_US' }], null, 'en-US')).toBe('Zoe (Premium)');
+    // Only joke voices in his region: a good one in his language instead
+    expect(pickVoice([mac[0], mac[4]], null, 'en-US')).toBe('Daniel');
+    // He may still choose one on purpose
+    expect(pickVoice(mac, 'Albert', 'en-US')).toBe('Albert');
+    expect(voiceRank('Ava (Enhanced)')).toBeLessThan(voiceRank('Samantha'));
+  });
+
+  it('sends kokoro voices to Ava’s natural voice and everything else to the Mac', () => {
+    expect(speakEngine('kokoro:bm_george')).toEqual({ engine: 'kokoro', voice: 'bm_george' });
+    expect(speakEngine('kokoro:nobody')).toEqual({ engine: 'kokoro', voice: 'af_heart' });
+    expect(speakEngine('Samantha')).toEqual({ engine: 'mac', voice: 'Samantha' });
+    expect(speakEngine(null)).toEqual({ engine: 'mac', voice: null });
   });
 
   it('keeps say’s own commands out of his text and holds the rate in range', () => {

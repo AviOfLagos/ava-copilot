@@ -57,6 +57,7 @@ import { ChatsStore } from './chats/store';
 import { ListenModels } from './voice/models';
 import { voiceRoutes } from './voice/routes';
 import { Transcriber } from './voice/transcribe';
+import { Speech } from './voice/speak';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
 import { keysRoutes } from './keys/routes';
@@ -449,7 +450,13 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     dir: join(config.dataDir, 'voice-models'),
     fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
   });
-  server.add(...voiceRoutes({ models: listenModels, transcriber: new Transcriber({ models: listenModels }) }));
+  server.add(
+    ...voiceRoutes({
+      models: listenModels,
+      transcriber: new Transcriber({ models: listenModels }),
+      speech: new Speech({ models: listenModels }),
+    }),
+  );
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(

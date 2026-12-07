@@ -5,13 +5,14 @@ import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGE
 import { voiceFor, voicesFor } from '../../voice/speaker';
 import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
 import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
+import { engineVoiceFor, isNatural, naturalChoices } from '../../voice/natural';
 import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices';
 import type { AudioDevice, DeviceKind } from '../../voice/devices';
 import { WebAudioOut } from '../../voice/player';
 import { checkVoice } from '../../voice/check';
 import type { CheckLine } from '../../voice/check';
 import { openMic } from '../../voice/devices';
-import { DESKTOP_VOICE_ROUTES, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
+import { DESKTOP_VOICE_ROUTES, LISTEN_MODEL_IDS, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -79,6 +80,7 @@ export function VoiceSettings() {
                 />
               </Row>
               <RateRow rate={num(value, 'rate', 1)} onSave={rate => void tts.save({ rate })} />
+              <NaturalVoiceRow />
               <MacVoiceRow
                 lang={
                   identity.loaded.state === 'ok' && identity.loaded.data
@@ -119,7 +121,9 @@ function HandsFreeSection({ lang }: { lang: string }) {
     setChecking(true);
     setLines(null);
     try {
-      setLines(await checkVoice(voiceCheckDeps(lang, voiceFor(voices, chosenMacVoice(), lang), rate)));
+      const chosen = chosenMacVoice();
+      const voice = voiceFor(voices, isNatural(chosen) ? null : chosen, lang);
+      setLines(await checkVoice(voiceCheckDeps(lang, engineVoiceFor(chosen, voice), rate)));
     } finally {
       setChecking(false);
     }
@@ -162,7 +166,7 @@ function HandsFreeSection({ lang }: { lang: string }) {
 }
 
 /** The real microphone, Mac voice and speech model for "Check voice". */
-function voiceCheckDeps(lang: string, voice: SpeechSynthesisVoice | null, rate: number) {
+function voiceCheckDeps(lang: string, voice: string, rate: number) {
   return {
     microphone: async () => {
       const stream = await openMic();
@@ -172,7 +176,7 @@ function voiceCheckDeps(lang: string, voice: SpeechSynthesisVoice | null, rate: 
       return result;
     },
     speak: async (words: string) => {
-      const reply = await window.ava.speak(words, voice?.name ?? null, lang, rate);
+      const reply = await window.ava.speak(words, voice, lang, rate);
       if (!reply.ok) throw new Error(reply.message);
       // Decoded at the speech model's rate: the context resamples it
       const context = new AudioContext({ sampleRate: 16_000 });
@@ -207,46 +211,84 @@ function ListeningSection() {
       title="Voice input"
       hint="The Talk button in the chat writes down what you say with a model on this Mac. Your voice never leaves it.">
       {listen.error ? <p className="note note-error">{listen.error}</p> : null}
-      {(listen.models ?? []).map(model => (
-        <Row
-          key={model.id}
-          label={MODEL_NAMES[model.id]}
-          hint={
-            model.downloading
-              ? `Downloading: ${megabytes(model.downloading.done)} of ${megabytes(model.downloading.total)}…`
-              : (model.error ??
-                (model.installed
-                  ? `On this Mac (${megabytes(model.bytes)}).`
-                  : `Not downloaded. ${megabytes(model.bytes)} from Hugging Face, once.`))
-          }>
-          {model.downloading ? null : model.installed ? (
-            <button type="button" className="ghost" onClick={() => void listen.remove(model.id)}>
-              Remove
-            </button>
-          ) : (
-            <button type="button" className="ghost" onClick={() => void listen.download(model.id)}>
-              Download {megabytes(model.bytes)}
-            </button>
-          )}
-        </Row>
-      ))}
+      {(listen.models ?? [])
+        .flatMap(model => (isListenModel(model.id) ? [model] : []))
+        .map(model => (
+          <Row
+            key={model.id}
+            label={MODEL_NAMES[model.id]}
+            hint={
+              model.downloading
+                ? `Downloading: ${megabytes(model.downloading.done)} of ${megabytes(model.downloading.total)}…`
+                : (model.error ??
+                  (model.installed
+                    ? `On this Mac (${megabytes(model.bytes)}).`
+                    : `Not downloaded. ${megabytes(model.bytes)} from Hugging Face, once.`))
+            }>
+            {model.downloading ? null : model.installed ? (
+              <button type="button" className="ghost" onClick={() => void listen.remove(model.id)}>
+                Remove
+              </button>
+            ) : (
+              <button type="button" className="ghost" onClick={() => void listen.download(model.id)}>
+                Download {megabytes(model.bytes)}
+              </button>
+            )}
+          </Row>
+        ))}
     </Section>
   );
 }
 
+const isListenModel = (id: string): id is (typeof LISTEN_MODEL_IDS)[number] =>
+  (LISTEN_MODEL_IDS as readonly string[]).includes(id);
+
 /**
- * The voice the app speaks with on this Mac (docs/desktop-voice.md, V1): one of the Mac's own, offline voices. Kept
- * in the window, not shared with Chrome, which has its own voices.
+ * Ava's natural voice (docs/desktop-voice.md, V4): Kokoro, made on this Mac by Ava Brain. Fetched only on his click on
+ * a button that shows the size; until then she reads with the Mac's best voice.
+ */
+function NaturalVoiceRow() {
+  const models = useListenModels(true);
+  const model = models.models?.find(item => item.id === 'kokoro') ?? null;
+  if (models.error) return <p className="note note-error">{models.error}</p>;
+  if (!model) return null;
+  return (
+    <Row
+      label="Natural voice"
+      hint={
+        model.downloading
+          ? `Downloading: ${megabytes(model.downloading.done)} of ${megabytes(model.downloading.total)}…`
+          : (model.error ??
+            (model.installed
+              ? `On this Mac (${megabytes(model.bytes)}). Made here, offline and free; nothing is sent anywhere.`
+              : `A voice that sounds like a person, made on this Mac. Until it is downloaded, Ava uses the Mac’s best voice. ${megabytes(model.bytes)} from Hugging Face, once.`))
+      }>
+      {model.downloading ? null : model.installed ? (
+        <button type="button" className="ghost" onClick={() => void models.remove('kokoro')}>
+          Remove
+        </button>
+      ) : (
+        <button type="button" onClick={() => void models.download('kokoro')}>
+          Download {megabytes(model.bytes)}
+        </button>
+      )}
+    </Row>
+  );
+}
+
+/**
+ * The voice the app speaks with on this Mac (docs/desktop-voice.md, V1 and V4): Ava's natural voice by default, or one
+ * of the Mac's own. Kept in the window, not shared with Chrome, which has its own voices.
  */
 function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
   const voices = voicesFor(useMacVoices(), lang);
   const [chosen, setChosen] = useState(chosenMacVoice() ?? '');
   const hear = () => {
-    const voice = voices.find(item => item.voiceURI === chosen);
+    const voice = isNatural(chosen) ? null : (voices.find(item => item.voiceURI === chosen) ?? null);
     const words = 'Hello, this is how I sound on this Mac.';
     window.dispatchEvent(new Event(VOICE_STOP_EVENT));
-    // As the chat plays her: the Mac voice rendered to sound, on the speaker he chose
-    void sample(words, voice?.name ?? null, voice?.lang ?? lang, rate).catch(() => {
+    // As the chat plays her: rendered to sound, on the speaker he chose
+    void sample(words, engineVoiceFor(chosen || null, voice), voice?.lang ?? lang, rate).catch(() => {
       const utterance = new SpeechSynthesisUtterance(words);
       utterance.rate = rate;
       utterance.lang = voice?.lang ?? lang;
@@ -258,7 +300,7 @@ function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
   return (
     <Row
       label="Voice in this app"
-      hint="The Mac’s own voices, offline and free. Add better ones in System Settings › Accessibility › Spoken Content › System voice › Manage voices.">
+      hint="Ava’s natural voice is made on this Mac. The Mac’s own voices are offline too; add better ones in System Settings › Accessibility › Spoken Content › System voice › Manage voices.">
       <select
         aria-label="Voice in this app"
         value={chosen}
@@ -266,12 +308,21 @@ function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
           setChosen(event.target.value);
           chooseMacVoice(event.target.value || null);
         }}>
-        <option value="">The Mac’s default for the language</option>
-        {voices.map(voice => (
-          <option key={voice.voiceURI} value={voice.voiceURI}>
-            {`${voice.name} · ${voice.lang}`}
-          </option>
-        ))}
+        <option value="">Natural · Heart (default)</option>
+        <optgroup label="Natural, made on this Mac">
+          {naturalChoices.map(choice => (
+            <option key={choice.value} value={choice.value}>
+              {choice.label}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="The Mac’s own voices">
+          {voices.map(voice => (
+            <option key={voice.voiceURI} value={voice.voiceURI}>
+              {`${voice.name} · ${voice.lang}`}
+            </option>
+          ))}
+        </optgroup>
       </select>
       <button type="button" className="ghost" onClick={hear}>
         Hear it

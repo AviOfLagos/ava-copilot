@@ -2451,16 +2451,35 @@ export const DESKTOP_VOICE_ROUTES = {
   download: '/desktop/v1/voice/download',
   remove: '/desktop/v1/voice/remove',
   transcribe: '/desktop/v1/voice/transcribe',
+  speak: '/desktop/v1/voice/speak',
 } as const;
 export const LISTEN_MODEL_IDS = ['moonshine-base', 'whisper-base'] as const;
 export const listenModelIdSchema = z.enum(LISTEN_MODEL_IDS);
 export type ListenModelId = (typeof LISTEN_MODEL_IDS)[number];
+// Every model the app may keep: the listening ones, and Ava's natural voice (Kokoro, docs/desktop-voice.md, V4)
+export const VOICE_MODEL_IDS = [...LISTEN_MODEL_IDS, 'kokoro'] as const;
+export const voiceModelIdSchema = z.enum(VOICE_MODEL_IDS);
+export type VoiceModelId = (typeof VOICE_MODEL_IDS)[number];
+// Kokoro's voices the app carries (American and British, each a woman and a man); af_heart is the default
+export const KOKORO_VOICES = ['af_heart', 'am_michael', 'bf_emma', 'bm_george'] as const;
+export const kokoroVoiceSchema = z.enum(KOKORO_VOICES);
+export type KokoroVoice = (typeof KOKORO_VOICES)[number];
+export const DEFAULT_KOKORO_VOICE: KokoroVoice = 'af_heart';
+// One chunk of an answer (the app sends a sentence at a time)
+export const SPEAK_TEXT_MAX = 2000;
+export const desktopSpeakRequestSchema = z.object({
+  text: z.string().min(1).max(SPEAK_TEXT_MAX),
+  voice: kokoroVoiceSchema,
+  speed: z.number().min(0.5).max(2),
+});
+// A WAV file (16-bit, 24 kHz, mono), base64: 2000 characters are well under a minute of speech
+export const desktopSpeakReplySchema = z.object({ ok: z.literal(true), audio: z.string().max(8_000_000) });
 
 // English is Moonshine (smaller, faster); his other languages are Whisper
 export const listenModelFor = (language: string): ListenModelId =>
   language.toLowerCase().startsWith('en') ? 'moonshine-base' : 'whisper-base';
 export const listenModelStatusSchema = z.object({
-  id: listenModelIdSchema,
+  id: voiceModelIdSchema,
   bytes: z.number().int().min(0),
   installed: z.boolean(),
   downloading: z.object({ done: z.number().min(0), total: z.number().min(0) }).nullable(),
@@ -2472,8 +2491,8 @@ export const desktopVoiceModelsReplySchema = z.object({
   models: z.array(listenModelStatusSchema),
 });
 // confirmed: he saw the size and clicked; nothing is fetched without it
-export const desktopVoiceDownloadRequestSchema = z.object({ id: listenModelIdSchema, confirmed: z.literal(true) });
-export const desktopVoiceRemoveRequestSchema = z.object({ id: listenModelIdSchema });
+export const desktopVoiceDownloadRequestSchema = z.object({ id: voiceModelIdSchema, confirmed: z.literal(true) });
+export const desktopVoiceRemoveRequestSchema = z.object({ id: voiceModelIdSchema });
 // 16 kHz mono, little-endian 32-bit floats, base64: a minute is 3.84 MB raw, 5.12 MB as base64
 export const VOICE_AUDIO_BASE64_MAX = 5_200_000;
 export const desktopTranscribeRequestSchema = z.object({

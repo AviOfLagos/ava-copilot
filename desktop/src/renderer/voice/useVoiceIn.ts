@@ -1,5 +1,5 @@
 import { DESKTOP_VOICE_ROUTES, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
-import type { ListenModelId, ListenModelStatusWire } from '@protocol';
+import type { ListenModelStatusWire, VoiceModelId } from '@protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { callView } from '../views/ui';
 import { LISTEN_MAX_SAMPLES, MicRecorder, samplesOf } from './recorder';
@@ -11,9 +11,10 @@ import { LISTEN_MAX_SAMPLES, MicRecorder, samplesOf } from './recorder';
 
 export type ListenStatus = 'idle' | 'asking' | 'recording' | 'writing';
 
-export const MODEL_NAMES: Record<ListenModelId, string> = {
+export const MODEL_NAMES: Record<VoiceModelId, string> = {
   'moonshine-base': 'Moonshine (English)',
   'whisper-base': 'Whisper (many languages)',
+  kokoro: 'Natural voice (Kokoro)',
 };
 
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
@@ -44,8 +45,8 @@ export function useListenModels(watch: boolean) {
     error,
     reload: read,
     // His click on a button that showed the size
-    download: (id: ListenModelId) => read(DESKTOP_VOICE_ROUTES.download, { id, confirmed: true }),
-    remove: (id: ListenModelId) => read(DESKTOP_VOICE_ROUTES.remove, { id }),
+    download: (id: VoiceModelId) => read(DESKTOP_VOICE_ROUTES.download, { id, confirmed: true }),
+    remove: (id: VoiceModelId) => read(DESKTOP_VOICE_ROUTES.remove, { id }),
   };
 }
 

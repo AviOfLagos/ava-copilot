@@ -136,8 +136,13 @@ export class AudioSpeaker {
   private clip(index: number): Promise<Clip> {
     let clip = this.clips.get(index);
     if (!clip) {
-      const { voice, lang, rate } = this.options!;
-      clip = this.render(this.chunks[index], voice?.name ?? null, lang, rate).then(bytes => this.out.decode(bytes));
+      const { voice, lang, rate, engineVoice } = this.options!;
+      clip = this.render(
+        this.chunks[index],
+        engineVoice !== undefined ? engineVoice : (voice?.name ?? null),
+        lang,
+        rate,
+      ).then(bytes => this.out.decode(bytes));
       // A failure is handled where the clip is played, not as an unhandled rejection while it waits its turn
       clip.catch(() => undefined);
       this.clips.set(index, clip);

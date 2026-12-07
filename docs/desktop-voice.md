@@ -135,6 +135,65 @@ Settings › Voice › Hands-free:
 Not in the app yet: the extension's vocabulary (its words live in the extension's own database, not in Ava Brain) and
 its voice presets (they choose between engines the app does not have).
 
+## V4: a voice that sounds like a person (2026-12-07)
+
+Avi called the app's voice "the browser-nonsense voice". The cause was found in the code, not the engine: with no
+voice chosen, the window took the first local voice for his language from the Mac's list, and the first `en_US` voice
+there is **Albert**, a 1990s joke voice (`say -v ?` lists them alphabetically). Every answer was read in it.
+
+- **Natural voice (default).** Kokoro-82M with the `af_heart` voice, the one Avi uses for his build-in-public videos,
+  made by Ava Brain on this Mac (`companion/src/voice/speak.ts`, `kokoro-worker.ts`). It runs in a worker thread of its
+  own on onnxruntime-node (native, several cores), with eSpeak NG phonemes (`phonemizer`, Apache-2.0 wrapper), the
+  extension's own text fixes (`@voice-text`). The thread is needed twice over: the model keeps a core busy, and the
+  phoneme library sets process-wide crash handlers, which must not be Ava Brain's. The model is let go after ten
+  quiet minutes (it holds about 650 MB) and loads again in half a second.
+- **Downloaded on one click, with the size shown**: Settings › Voice › Voice output › Natural voice, "Download 328 MB"
+  (`/desktop/v1/voice/download` still refuses without `confirmed: true`). Pinned files with sizes and SHA-256 sums
+  (`companion/src/voice/catalog.ts`). Until it is there, nothing waits: the main process reads with the Mac voice.
+- **Played by the window**, as before: the main process asks Ava Brain for each sentence (`ava:speak` with
+  `kokoro:<voice>`, `src/main/voice-engine.ts`) and the window plays the WAV through Web Audio, so the echo canceller,
+  the double-talk guard, barge-in and the player bar work unchanged. A sentence the natural voice cannot say (not
+  downloaded, Ava Brain off, a broken output) is read by the Mac voice instead.
+- **The Mac voice fallback never picks a joke voice** (`src/shared/mac-voices.ts`): voices he added (Premium,
+  Enhanced) first, then the good built-in ones (Daniel, Samantha, Karen, Moira, Tessa, Rishi), the old flat Siri-era
+  ones after, joke voices only if he chooses one by name.
+- Settings › Voice › Voice in this app lists the natural voices (Heart, Michael, Emma, George) above the Mac's own.
+
+### Choosing by measurement
+
+Apple M3, 8 cores, 16 GB, macOS 26.7, measured in Ava Brain's own runtime (Node 24, transformers.js 4.3.1,
+onnxruntime-node 1.30). Test audio is synthetic only (Kokoro and Mac voices reading ten assistant-style sentences, four
+of them with Nigerian-English words and phrasing, each clean and with a "radio" of other speech and hiss about 12 dB
+under): no real voices. No Nigerian-accented synthetic voice exists on this Mac, so the Nigerian rows test the words,
+not the accent; a check with his own voice is still due.
+
+**Speaking**
+
+| Engine | First short sentence | Real-time factor | Download | Quality |
+|---|---|---|---|---|
+| Mac `say` (Albert / Samantha) | 0.5–0.7 s for a whole line | n/a | none | robotic / dated |
+| Kokoro 8-bit (extension's file) | 0.79 s | 0.40 | 92 MB | good |
+| Kokoro half precision | 0.54 s | 0.27 | 163 MB | **4 of 40 sentences came out as silence (NaN)**: not used |
+| **Kokoro full precision** | **0.46 s** (0.41 s through the built thread) | **0.24–0.30** | 328 MB | best; Avi's own voice |
+| Gemini TTS (cloud) | not measured: no key for Ava is reachable from a build session | | none | |
+
+Through a scratch Ava Brain's HTTP route: first sentence after start 1.0 s (model load included), "Sure, I can help with
+that." 0.45 s, a 100-character sentence 1.55 s for 6 s of speech.
+
+**Listening** (word error rate, lower is better; time per 4-second sentence)
+
+| Engine | All | Clean | Radio | Nigerian words | Median time | Download |
+|---|---|---|---|---|---|---|
+| **Apple SpeechTranscriber (macOS 26, on device)** | **4.9 %** | 4.8 % | 5.0 % | 10.2 % | **0.12 s** | none (part of macOS) |
+| Moonshine base (today's default) | 5.6 % | 5.0 % | 6.2 % | 10.2 % | 0.15 s | 67 MB |
+| Whisper base | 5.7 % | 5.3 % | 6.1 % | 9.9 % | 0.60 s | 80 MB |
+
+All three trip on the same words ("Abeg", "naira", "Ikeja"); vocabulary hints did not change Apple's result.
+
+**End of turn**: Pipecat's Smart Turn v3.2 (BSD-2, 8.7 MB) runs in 60 ms on one core. On synthetic speech it calls a
+finished sentence finished 94 % of the time and a sentence stopped at a pause between words unfinished 39 %
+(synthetic voices end every fragment with falling pitch, so this is a floor, not its real rate).
+
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.
