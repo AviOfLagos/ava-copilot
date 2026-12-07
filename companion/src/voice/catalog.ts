@@ -35,10 +35,27 @@ export const KOKORO_COMPONENT: CatalogComponent = {
   ],
 };
 
+// Pipecat's Smart Turn v3.2 (BSD 2-Clause), the CPU build: hears from the sound of his voice whether he finished
+const SMART_TURN = 'https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93';
+export const SMART_TURN_FILE = 'smart-turn-v3.2-cpu.onnx';
+export const SMART_TURN_COMPONENT = {
+  // The extension's catalog type names its own components; this one is the app's alone
+  id: 'smart-turn',
+  files: [
+    {
+      path: SMART_TURN_FILE,
+      url: `${SMART_TURN}/${SMART_TURN_FILE}`,
+      bytes: 8679182,
+      sha256: '2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f',
+    },
+  ],
+} as unknown as CatalogComponent;
+
 export type AppVoiceCatalog = Record<VoiceModelId, CatalogComponent>;
 
 export const APP_VOICE_CATALOG: AppVoiceCatalog = {
   'moonshine-base': VOICE_MODEL_CATALOG['moonshine-base'],
   'whisper-base': VOICE_MODEL_CATALOG['whisper-base'],
   kokoro: KOKORO_COMPONENT,
+  'smart-turn': SMART_TURN_COMPONENT,
 };

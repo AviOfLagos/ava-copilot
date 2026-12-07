@@ -15,6 +15,7 @@ export const MODEL_NAMES: Record<VoiceModelId, string> = {
   'moonshine-base': 'Moonshine (English)',
   'whisper-base': 'Whisper (many languages)',
   kokoro: 'Natural voice (Kokoro)',
+  'smart-turn': 'Smart pauses',
 };
 
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;

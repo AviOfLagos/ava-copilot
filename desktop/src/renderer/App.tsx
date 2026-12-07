@@ -251,8 +251,15 @@ function TalkNote({ talk }: { talk: Talk }) {
   }
   if (talk.phase === 'off') return null;
   return (
-    <div className="note listening talk-note" role="status">
-      <span>{TALK_LINES[talk.phase]}</span>
+    <div className="note listening talk-note" role="status" data-phase={talk.phase}>
+      {/* Who has the turn, at a glance: him (still, then moving as he talks), Ava thinking, Ava speaking */}
+      <span className="voice-meter" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="talk-line">{TALK_LINES[talk.phase]}</span>
       <button type="button" className="ghost" onClick={talk.stop}>
         Stop
       </button>

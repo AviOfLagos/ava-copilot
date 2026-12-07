@@ -150,6 +150,7 @@ function HandsFreeSection({ lang }: { lang: string }) {
           </Row>
         )}
       </RecordStatus>
+      <SmartPausesRow />
       <Row
         label="Check voice"
         hint="Tests the microphone, Ava’s voice and writing down on this Mac. You don’t need to talk, and nothing is played aloud.">
@@ -255,6 +256,38 @@ function ListeningSection({ lang }: { lang: string }) {
           </Row>
         ))}
     </Section>
+  );
+}
+
+/**
+ * Smart pauses (docs/desktop-voice.md, V6, #35): a small model that hears from his voice whether he finished, so Ava
+ * answers a finished sentence sooner and waits when he stops mid-thought. Fetched only on his click.
+ */
+function SmartPausesRow() {
+  const models = useListenModels(true);
+  const model = models.models?.find(item => item.id === 'smart-turn') ?? null;
+  if (!model) return null;
+  return (
+    <Row
+      label="Smart pauses"
+      hint={
+        model.downloading
+          ? `Downloading: ${megabytes(model.downloading.done)} of ${megabytes(model.downloading.total)}…`
+          : (model.error ??
+            (model.installed
+              ? 'On. Ava hears when you have finished, answers sooner, and waits when you stop mid-thought.'
+              : `Ava hears from your voice whether you have finished, so she answers sooner and does not cut in when you pause to think. ${megabytes(model.bytes)} from Hugging Face, once.`))
+      }>
+      {model.downloading ? null : model.installed ? (
+        <button type="button" className="ghost" onClick={() => void models.remove('smart-turn')}>
+          Remove
+        </button>
+      ) : (
+        <button type="button" onClick={() => void models.download('smart-turn')}>
+          Download {megabytes(model.bytes)}
+        </button>
+      )}
+    </Row>
   );
 }
 

@@ -290,3 +290,66 @@ describe('talking with Ava', () => {
     expect(deps.transcribe).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('knowing when he has finished (smart pauses)', () => {
+  const speech = () => [
+    ...Array(4).fill(0).map(quiet),
+    ...Array(8)
+      .fill(0)
+      .map(() => loud()),
+  ];
+  const silence = (frames: number) => Array(frames).fill(0).map(quiet);
+
+  function withModel(answer: (samples: Float32Array) => Promise<number | null>) {
+    const made = setup();
+    const endOfTurn = vi.fn(answer);
+    const loop = new TalkLoop({ ...made.deps, endOfTurn });
+    return { ...made, loop, endOfTurn };
+  }
+
+  it('answers after a short pause when the sentence sounds finished', async () => {
+    const { loop, deps, endOfTurn } = withModel(async () => 0.9);
+    loop.start();
+    feed(loop, [...speech(), ...silence(4)]);
+    await settle();
+    expect(endOfTurn).toHaveBeenCalledTimes(1);
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits longer when he stopped mid-thought', async () => {
+    const { loop, deps } = withModel(async () => 0.1);
+    loop.start();
+    feed(loop, [...speech(), ...silence(4)]);
+    await settle();
+    // Past the usual one-second pause, still waiting for him
+    feed(loop, silence(8));
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    feed(loop, silence(9));
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a late verdict once he has started talking again', async () => {
+    let answer: (value: number) => void = () => undefined;
+    const { loop, deps, endOfTurn } = withModel(() => new Promise(resolve => (answer = resolve)));
+    loop.start();
+    feed(loop, [...speech(), ...silence(4)]);
+    expect(endOfTurn).toHaveBeenCalledTimes(1);
+    feed(loop, [loud(), loud()]);
+    answer(0.95);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the plain pause when the model cannot say', async () => {
+    const { loop, deps } = withModel(async () => null);
+    loop.start();
+    feed(loop, [...speech(), ...silence(4)]);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    feed(loop, silence(5));
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+});

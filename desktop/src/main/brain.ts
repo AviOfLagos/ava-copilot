@@ -10,6 +10,7 @@ import {
   TWIN_SLOW_ROUTES,
   desktopTranscribeReplySchema,
   desktopSpeakReplySchema,
+  desktopTurnReplySchema,
   desktopReplySchema,
   desktopStatusSchema,
   keysViewReplySchema,
@@ -178,6 +179,15 @@ export class BrainClient {
       SPEAK_TIMEOUT_MS,
     );
     return new Uint8Array(Buffer.from(reply.audio, 'base64'));
+  }
+
+  /** How sure the end-of-turn model is that he finished (docs/desktop-voice.md, V6): the last 8 s of what he said. */
+  async endOfTurn(samples: Float32Array): Promise<number> {
+    const last = samples.subarray(Math.max(0, samples.length - 8 * 16_000));
+    const audio = Buffer.from(last.buffer, last.byteOffset, last.byteLength).toString('base64');
+    // A pause is not waited on: an answer later than this is no use
+    const reply = await this.call(DESKTOP_VOICE_ROUTES.turn, { audio }, desktopTurnReplySchema, true, 1500);
+    return reply.complete;
   }
 
   /** He stopped her: Ava Brain drops the sentences asked for before now that it has not made yet. */

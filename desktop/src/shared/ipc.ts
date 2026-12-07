@@ -117,6 +117,8 @@ export interface AvaBridge {
     lang: string,
     rate: number,
   ) => Promise<{ ok: true; audio: Uint8Array } | { ok: false; message: string }>;
+  // At his pause in Hands-free: how sure the end-of-turn model is that he finished (0 to 1), null when it cannot tell
+  endOfTurn: (samples: Float32Array) => Promise<number | null>;
   // She was stopped: sentences of hers still being made are dropped, so the next answer starts at once
   speakStop: () => Promise<void>;
 }
@@ -152,6 +154,7 @@ export const IPC = {
   listenReady: 'ava:listen-ready',
   speak: 'ava:speak',
   speakStop: 'ava:speak-stop',
+  endOfTurn: 'ava:end-of-turn',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
   keepRunning: 'ava:keep-running',

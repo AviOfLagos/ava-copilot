@@ -31,10 +31,19 @@ const BARGE_WINDOW_MS = 700;
 const PREROLL_MS = 400;
 // Her words this recent can come back through the microphone
 const SPOKEN_WINDOW_MS = 30_000;
+// Semantic end of turn (docs/desktop-voice.md, V6, #35): at a pause this long the end-of-turn model is asked whether
+// he finished. Finished: his turn ends there, sooner than his usual pause. Not finished: he gets longer than it
+export const SHORT_PAUSE_MS = 400;
+export const UNFINISHED_WAIT_MS = 2500;
+// How sure the model must be that he finished; "Let me think" asks for more
+const COMPLETE_AT: Record<TurnPatience, number> = { quick: 0.5, normal: 0.5, patient: 0.7 };
 
 export interface TalkDeps {
   // The words in the samples, '' when none were heard; throws with a plain message when it could not be done
   transcribe: (samples: Float32Array) => Promise<string>;
+  // How sure the end-of-turn model is that he finished (0 to 1), from what he said up to a pause; null when it cannot
+  // tell (not downloaded, Ava Brain off). Missing: his pause alone ends his turn, as before
+  endOfTurn?: (samples: Float32Array) => Promise<number | null>;
   send: (text: string) => void;
   stopSpeaking: () => void;
   // Talking over her pauses her until his words are known; then she resumes or stops
@@ -70,6 +79,14 @@ export class TalkLoop {
   private voiced = 0;
   // Bumped by stop: a transcription that ends after it is dropped
   private run = 0;
+  private patience: TurnPatience = 'normal';
+  // His pause so far (samples since his voice was last loud)
+  private quiet = 0;
+  // The end-of-turn model was asked about this pause; bumped when he speaks again, so a late answer is ignored
+  private pause = 0;
+  private asked = false;
+  // The model heard him stop mid-thought: he gets longer than his usual pause
+  private unfinished = false;
 
   constructor(private readonly deps: TalkDeps) {}
 
@@ -79,10 +96,12 @@ export class TalkLoop {
 
   start(patience: TurnPatience = 'normal'): void {
     if (this.phase !== 'off') return;
-    this.gate = new SpeechGate({
-      sampleRate: TALK_RATE,
-      hangoverMs: Object.hasOwn(END_OF_TURN_MS, patience) ? END_OF_TURN_MS[patience] : END_OF_TURN_MS.normal,
-    });
+    this.patience = Object.hasOwn(END_OF_TURN_MS, patience) ? patience : 'normal';
+    // With the end-of-turn model, this loop ends his turn itself (hear); the gate's own end is only the last stop
+    const longest = this.deps.endOfTurn
+      ? Math.max(END_OF_TURN_MS[this.patience], UNFINISHED_WAIT_MS)
+      : END_OF_TURN_MS[this.patience];
+    this.gate = new SpeechGate({ sampleRate: TALK_RATE, hangoverMs: longest });
     this.run++;
     this.echo.reset();
     this.listen();
@@ -168,10 +187,43 @@ export class TalkLoop {
 
   private hear(samples: Float32Array, loudness: number): void {
     const result = this.gate.push(samples);
-    if (loudness > this.gate.threshold(false)) this.voiced += samples.length;
+    if (loudness > this.gate.threshold(false)) {
+      this.voiced += samples.length;
+      this.quiet = 0;
+      // He went on: whatever the model said about the last pause no longer counts
+      if (this.asked) this.pause++;
+      this.asked = false;
+      this.unfinished = false;
+    } else {
+      this.quiet += samples.length;
+    }
     this.keep(result.send);
     const tooLong = this.heardSize >= (MAX_SPEECH_MS / 1000) * TALK_RATE;
-    if (result.ended || tooLong) void this.finish();
+    if (result.ended || tooLong) return void this.finish();
+    if (!this.deps.endOfTurn) return;
+    const quietMs = (this.quiet / TALK_RATE) * 1000;
+    if (!this.asked && quietMs >= SHORT_PAUSE_MS && this.voiced >= (MIN_SPEECH_MS / 1000) * TALK_RATE) {
+      this.asked = true;
+      this.askEndOfTurn();
+    }
+    const limit = this.unfinished
+      ? Math.max(END_OF_TURN_MS[this.patience], UNFINISHED_WAIT_MS)
+      : END_OF_TURN_MS[this.patience];
+    if (quietMs >= limit) void this.finish();
+  }
+
+  private askEndOfTurn(): void {
+    const run = this.run;
+    const pause = this.pause;
+    this.deps.endOfTurn!(concat(this.heard, this.heardSize)).then(
+      complete => {
+        // Stale: stopped, finished meanwhile, or he spoke again since
+        if (this.run !== run || this.pause !== pause || this.phase !== 'hearing' || complete === null) return;
+        if (complete >= COMPLETE_AT[this.patience]) void this.finish();
+        else this.unfinished = true;
+      },
+      () => undefined,
+    );
   }
 
   private keepPreroll(samples: Float32Array): void {
@@ -258,6 +310,10 @@ export class TalkLoop {
     this.heard = [];
     this.heardSize = 0;
     this.voiced = 0;
+    this.quiet = 0;
+    this.asked = false;
+    this.unfinished = false;
+    this.pause++;
     this.overHer = [];
     this.preroll = [];
     this.gate.reset();

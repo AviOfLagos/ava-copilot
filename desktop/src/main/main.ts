@@ -480,6 +480,11 @@ function registerIpc(): void {
       return { ok: false, message: 'The Mac voice did not speak.' };
     }
   });
+  ipcMain.handle(IPC.endOfTurn, async (_event, samples: unknown) => {
+    if (!(samples instanceof Float32Array) || samples.length > TRANSCRIBE_SAMPLES_MAX) return null;
+    // Not downloaded, Ava Brain off or slow: unknown, and his pause alone ends his turn
+    return brain.endOfTurn(samples).catch(() => null);
+  });
   ipcMain.handle(IPC.speakStop, async () => {
     // Stamped here, before any sentence of a next answer can reach Ava Brain
     await brain.speakCancel(Date.now()).catch(() => undefined);

@@ -24,6 +24,7 @@ const catalog = {
   },
   'whisper-base': { id: 'whisper-base', files: [file('config.json', '{}')] },
   kokoro: { id: 'kokoro', files: [file('voices/af_heart.bin', 'style')] },
+  'smart-turn': { id: 'smart-turn', files: [file('turn.onnx', 'turn')] },
 } as unknown as AppVoiceCatalog;
 
 const served = (bodies: Record<string, string>) =>
