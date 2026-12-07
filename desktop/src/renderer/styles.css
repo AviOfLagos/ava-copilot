@@ -947,6 +947,64 @@ button.send-button {
   justify-content: space-between;
   gap: var(--s);
 }
+.talk-note .talk-line {
+  flex: 1;
+}
+/* The hands-free meter: teal while it is his turn, the call blend while Ava speaks, quiet grey while she thinks */
+.voice-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+  --meter: var(--primary-rgb);
+}
+.voice-meter i {
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(var(--meter));
+  transition: height var(--dur-fast) var(--ease-out);
+}
+.talk-note[data-phase='speaking'] .voice-meter {
+  --meter: var(--call-rgb);
+}
+.talk-note[data-phase='writing'] .voice-meter i,
+.talk-note[data-phase='waiting'] .voice-meter i {
+  background: var(--color-muted-foreground);
+  animation: meter-think 1.2s ease-in-out infinite;
+}
+.talk-note[data-phase='hearing'] .voice-meter i,
+.talk-note[data-phase='speaking'] .voice-meter i {
+  animation: meter-talk 0.9s ease-in-out infinite;
+}
+.voice-meter i:nth-child(2) {
+  animation-delay: -0.3s !important;
+}
+.voice-meter i:nth-child(3) {
+  animation-delay: -0.6s !important;
+}
+.voice-meter i:nth-child(4) {
+  animation-delay: -0.15s !important;
+}
+@keyframes meter-talk {
+  50% {
+    height: 14px;
+  }
+}
+@keyframes meter-think {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-meter i {
+    animation: none !important;
+  }
+  .talk-note[data-phase='hearing'] .voice-meter i,
+  .talk-note[data-phase='speaking'] .voice-meter i {
+    height: 10px;
+  }
+}
 .listen-ask p {
   margin: 0 0 var(--s);
 }
