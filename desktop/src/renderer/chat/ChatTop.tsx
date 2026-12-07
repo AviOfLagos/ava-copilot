@@ -1,4 +1,4 @@
-import { Keyboard } from 'lucide-react';
+import { Keyboard, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
@@ -14,12 +14,17 @@ export const SHORTCUTS: [string, string][] = [
   ['Enter', 'Send'],
   ['Shift + Enter', 'New line'],
   ['Escape', 'Stop Ava, or stop her reading'],
-  ['↑ in an empty box', 'Edit your last message'],
+  ['↑ in an empty box', 'Edit your last message, or one waiting to send'],
   ['⌘N', 'New chat'],
   ['⌘K', 'Search chats'],
   ['⌘⇧S', 'Show or hide the chats list'],
   ['⌘V', 'Paste a picture or file to attach'],
 ];
+
+// Kept in step with Ava Brain's permissions/auto.ts
+export const AUTO_STILL_ASKS =
+  'Sending to someone, your connected services, and anything after Ava read a page or file still ask you.';
+export const AUTO_TIP = `Auto: Ava goes ahead in this chat without asking you first. ${AUTO_STILL_ASKS}`;
 
 export function ChatTop({
   chatId,
@@ -42,6 +47,7 @@ export function ChatTop({
   const [name, setName] = useState('');
   const [keysOpen, setKeysOpen] = useState(false);
   const title = chats.meta?.title ?? 'New chat';
+  const auto = chats.meta?.auto ?? false;
   const set = model?.model ?? null;
   const choices = set ? modelChoices(presetFor(set.provider)) : [];
   const own = chats.meta?.model ?? null;
@@ -111,6 +117,15 @@ export function ChatTop({
             </select>
           </label>
         ) : null}
+        <button
+          type="button"
+          className={`ghost small auto-switch${auto ? ' auto-on' : ''}`}
+          aria-pressed={auto}
+          title={auto ? `Auto is on: Ava goes ahead without asking. ${AUTO_STILL_ASKS}` : AUTO_TIP}
+          onClick={() => void chats.setAuto(!auto)}>
+          <Icon icon={Zap} size={14} />
+          {auto ? 'Auto on' : 'Auto'}
+        </button>
         {hasMessages ? (
           <button
             type="button"

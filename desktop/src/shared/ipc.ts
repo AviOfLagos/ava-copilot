@@ -26,6 +26,13 @@ export type BrainView =
       assistantReady: boolean;
     };
 
+/** Keeping Ava on (src/main/keep-running.ts). */
+export interface KeepRunningView {
+  // A newer Ava.app was installed while this one runs: "Restart to update"
+  newBuild: boolean;
+  watcher: { state: 'running' | 'not-running' | 'none'; seenAt: number | null };
+}
+
 /** What a feature view's call gives back: Ava Brain's reply, or why there is none, in plain words. */
 export type ViewReply = { ok: true; data: unknown } | { ok: false; message: string };
 
@@ -82,6 +89,10 @@ export interface AvaBridge {
   // Settings › Startup: open at login, and reopen if it stops without being quit
   startup: () => Promise<StartupView>;
   setStartup: (on: boolean) => Promise<StartupView>;
+  // Keeping Ava on: a newer Ava.app installed beside this one, and whether its watcher runs
+  keepRunning: () => Promise<KeepRunningView>;
+  // Restarts Ava (and Ava Brain with it); a newer Ava.app on disk is the one that opens
+  restart: () => Promise<void>;
   // His recorded words (16 kHz mono samples), written down by the local speech model in Ava Brain (V2)
   transcribe: (
     id: ListenModelId,
@@ -133,6 +144,8 @@ export const IPC = {
   speak: 'ava:speak',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
+  keepRunning: 'ava:keep-running',
+  restart: 'ava:restart',
   openBrowser: 'ava:open-browser',
   choosePaths: 'ava:choose-paths',
 } as const;

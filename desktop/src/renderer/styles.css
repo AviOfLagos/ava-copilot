@@ -822,6 +822,13 @@ button.act[aria-pressed='true'] {
   color: var(--color-hold-foreground);
 }
 
+.restart-banner {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--s) * 1.5);
+  margin: calc(var(--s) * 1) auto 0;
+}
+
 .note-error {
   border-color: rgb(var(--destructive-rgb) / 0.4);
   background: rgb(var(--destructive-rgb) / 0.08);

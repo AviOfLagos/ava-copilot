@@ -2,7 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { KEEPALIVE_PLIST } from './watch';
 
 /**
- * Settings › Startup: Ava opens when he logs in, and its watcher opens it again if it stops without being quit. On by
+ * Settings › Startup: Ava opens when he logs in, and its watcher opens it again if it stops (unless he chose "Turn Ava
+ * off"). On by
  * default (Ava answers WhatsApp for him); his switch turns both off. The choice is kept in the app's own folder.
  */
 
@@ -51,6 +52,21 @@ export class Startup {
       // Shown by view() as whatever macOS reports
     }
     return this.view(on);
+  }
+
+  /**
+   * Registers the watcher again (off, then on): what makes macOS run it after Ava.app was replaced on disk, since the
+   * old registration then fails to start (keep-running.ts). Only when he wants Ava kept running; never throws.
+   */
+  async repairWatcher(): Promise<boolean> {
+    if (!this.deps.packaged || !(await this.wanted())) return false;
+    try {
+      this.deps.items.set({ type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: false });
+      this.deps.items.set({ type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: true });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async set(on: boolean): Promise<StartupView> {

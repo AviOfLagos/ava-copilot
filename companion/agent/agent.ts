@@ -11,15 +11,12 @@ import { loadModel, profileIdOf } from './lib/avi-brain';
 export default defineAgent({
   // Only the profile's tools: no eve sandbox shell, no host-side web_fetch
   defaultTools: false,
-  model: defineDynamic({
-    events: {
-      // Only step.started may return a live model (any OpenAI-compatible endpoint); the context window is
-      // given so eve never asks the AI Gateway catalog. The key is fetched, never stored in the session.
-      'step.started': async (_event, ctx) => {
-        const model = await loadModel(profileIdOf(ctx));
-        const provider = createOpenAICompatible({ name: model.provider, baseURL: model.baseUrl, apiKey: model.apiKey });
-        return { model: provider.chatModel(model.model), modelContextWindowTokens: model.contextWindow };
-      },
-    },
+  // Runs before every model call. The model is any OpenAI-compatible endpoint, and the context window is given so eve
+  // never asks the AI Gateway catalog. The key is fetched (loadModel keeps it in memory for 30 s), never put in a memo,
+  // so it never enters the session or eve's store.
+  model: defineDynamic(async ctx => {
+    const model = await loadModel(profileIdOf(ctx));
+    const provider = createOpenAICompatible({ name: model.provider, baseURL: model.baseUrl, apiKey: model.apiKey });
+    return { model: provider.chatModel(model.model), modelContextWindowTokens: model.contextWindow };
   }),
 });

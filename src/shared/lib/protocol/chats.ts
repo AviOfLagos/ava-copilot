@@ -20,6 +20,7 @@ export const DESKTOP_CHATS_ROUTES = {
   compact: '/desktop/v1/chats/compact',
   model: '/desktop/v1/chats/model',
   branch: '/desktop/v1/chats/branch',
+  auto: '/desktop/v1/chats/auto',
 } as const;
 
 const chatId = z.string().regex(/^dc_[a-z0-9]{8,40}$/);
@@ -91,12 +92,17 @@ export const chatsModelRequestSchema = z.object({
     .nullable(),
 });
 
+// Auto mode (#211): his switch, per chat
+export const chatsAutoRequestSchema = z.object({ requestId, chatId, on: z.boolean() });
+
 export const chatToolStepSchema = z.object({
   id: z.string(),
   name: z.string(),
   input: z.string(),
   output: z.string(),
   ok: z.boolean(),
+  // Went ahead without asking: the chat is in Auto mode
+  auto: z.boolean().optional(),
 });
 export type ChatToolStep = z.infer<typeof chatToolStepSchema>;
 
@@ -143,6 +149,8 @@ export const chatsGetReplySchema = z.object({
     title: z.string(),
     pinned: z.boolean(),
     model: z.string().nullable(),
+    // Auto mode (#211); an older Ava Brain sends none
+    auto: z.boolean().default(false),
     messages: z.array(chatMessageSchema),
     // Older messages the model reads as this summary (all still shown)
     summary: z.object({ upTo: z.number(), at: z.number() }).nullable(),

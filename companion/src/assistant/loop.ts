@@ -534,6 +534,9 @@ export class Assistant {
       signal,
       deadline,
       sent: [],
+      // His switch in the window, read once as the turn starts
+      auto: chats.auto(conversation),
+      autoApproved: new Set<string>(),
     };
     const capabilities = this.deps.capabilities.list().map(item => ({
       label: item.label,
@@ -600,10 +603,16 @@ export class Assistant {
             toolStarted(live, part.toolCallId, part.toolName, part.input);
             break;
           case 'tool-result':
-            toolEnded(live, part.toolCallId, true, part.output);
+            toolEnded(live, part.toolCallId, true, part.output, state.autoApproved?.has(part.toolCallId));
             break;
           case 'tool-error':
-            toolEnded(live, part.toolCallId, false, plainTurnError(part.error));
+            toolEnded(
+              live,
+              part.toolCallId,
+              false,
+              plainTurnError(part.error),
+              state.autoApproved?.has(part.toolCallId),
+            );
             break;
           case 'error':
             failure = part.error;

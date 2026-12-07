@@ -29,7 +29,7 @@ const LIST_MS = 15_000;
 
 export const requestId = () => `rq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
-export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary'>;
+export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary' | 'auto'>;
 
 export interface Chats {
   list: ChatListItem[];
@@ -37,6 +37,8 @@ export interface Chats {
   setQuery: (query: string) => void;
   meta: ChatMeta | null;
   live: ChatLive | null;
+  // The chat last read from Ava Brain since it opened: until then its busy state is not known
+  loadedId: string | null;
   asks: PendingAskView[] | null;
   // His click on an ask's card; false when it had closed
   decide: (code: string, decision: 'once' | 'always' | 'deny') => Promise<boolean>;
@@ -59,6 +61,8 @@ export interface Chats {
   branch: (messageId: number) => Promise<void>;
   compact: () => Promise<void>;
   setModel: (model: string | null) => Promise<void>;
+  // Auto mode (#211): his switch for this chat
+  setAuto: (on: boolean) => Promise<void>;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
@@ -78,6 +82,7 @@ export function useChats(args: {
   const [asks, setAsks] = useState<PendingAskView[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [compacting, setCompacting] = useState(false);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
   const chatRef = useRef(chat);
   const shown = useRef(new Map<string, ChatState['lines']>());
   chatRef.current = chat;
@@ -98,8 +103,10 @@ export function useChats(args: {
         pinned: reply.chat.pinned,
         model: reply.chat.model,
         summary: reply.chat.summary,
+        auto: reply.chat.auto,
       });
       setChat(current => (current.chatId === chatId ? fromStored(current, reply.chat) : current));
+      setLoadedId(chatId);
       return reply.chat;
     },
     [setChat],
@@ -171,6 +178,7 @@ export function useChats(args: {
   const open = useCallback(
     async (chatId: string) => {
       if (chatId === chatRef.current.chatId) return;
+      setLoadedId(null);
       setLive(null);
       setAsks(null);
       setMeta(null);
@@ -318,7 +326,24 @@ export function useChats(args: {
       { requestId: requestId(), chatId: chatRef.current.chatId, model },
       chatsOkReplySchema,
     ).catch(error => setProblem(message(error)));
-    setMeta(current => (current ? { ...current, model } : { title: 'New chat', pinned: false, summary: null, model }));
+    setMeta(current =>
+      current ? { ...current, model } : { title: 'New chat', pinned: false, summary: null, model, auto: false },
+    );
+  }, []);
+
+  const setAuto = useCallback(async (on: boolean) => {
+    const chatId = chatRef.current.chatId;
+    try {
+      await callView(DESKTOP_CHATS_ROUTES.auto, { requestId: requestId(), chatId, on }, chatsOkReplySchema);
+    } catch (error) {
+      setProblem(message(error));
+      return;
+    }
+    // He moved to another chat while this was saved: that chat's switch is its own
+    if (chatRef.current.chatId !== chatId) return;
+    setMeta(current =>
+      current ? { ...current, auto: on } : { title: 'New chat', pinned: false, summary: null, model: null, auto: on },
+    );
   }, []);
 
   const decide = useCallback(async (code: string, decision: 'once' | 'always' | 'deny') => {
@@ -341,6 +366,7 @@ export function useChats(args: {
     setQuery,
     meta,
     live,
+    loadedId,
     problem,
     clearProblem: () => setProblem(null),
     compacting,
@@ -356,5 +382,6 @@ export function useChats(args: {
     remove,
     compact,
     setModel,
+    setAuto,
   };
 }

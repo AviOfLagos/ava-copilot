@@ -11,10 +11,12 @@ import {
   Play,
   SkipForward,
   Square,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
+import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
@@ -36,7 +38,13 @@ import {
 import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
-import { ChatTop } from './chat/ChatTop';
+import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
+import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
+import type { Queued, Queues } from './chat/queue';
+
+// His typed answer to a waiting ask ("YES 4821"): Ava Brain settles it at once, so it never waits in the queue
+const YES_CODE = /^\s*yes[\s,.:!-]*\d{4}/i;
+import { QueuedList } from './chat/QueuedList';
 import { AskCard, parseAsk } from './chat/AskCard';
 import { AvaMark, LiveTurn, Message } from './chat/Message';
 import { greeting, STARTERS } from './chat/starters';
@@ -97,6 +105,32 @@ function loadChat(): ChatState {
   } catch {
     return emptyChat(newChatId());
   }
+}
+
+/** A newer Ava.app was installed while this one runs: one click restarts into it (it also does so when he is away). */
+function RestartBanner() {
+  const [newBuild, setNewBuild] = useState(false);
+  useEffect(() => {
+    const read = () =>
+      void window.ava
+        .keepRunning()
+        .then(view => setNewBuild(view.newBuild))
+        .catch(() => undefined);
+    read();
+    const timer = setInterval(read, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!newBuild) return null;
+  return (
+    <div className="note note-hold restart-banner" role="status">
+      <span>
+        <strong>{RESTART_BANNER}</strong> {RESTART_BANNER_DETAIL}
+      </span>
+      <button type="button" className="primary" onClick={() => void window.ava.restart()}>
+        Restart to update
+      </button>
+    </div>
+  );
 }
 
 /** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
@@ -499,18 +533,48 @@ export function App() {
     return () => window.removeEventListener('keydown', quiet);
   }, [voice.state.status, stopVoice, drawer]);
 
+  // Messages he sends while she is still answering wait here, per chat, and go when she is done (#271)
+  const [queues, setQueues] = useState<Queues>({});
+  const queue = queues[chat.chatId] ?? [];
+  const setQueue = (chatId: string, update: (items: Queued[]) => Queued[]) =>
+    setQueues(current => {
+      const items = update(current[chatId] ?? []);
+      const next = { ...current };
+      if (items.length) next[chatId] = items;
+      else delete next[chatId];
+      return next;
+    });
+
   const send = async (words?: string, spoken = false, again?: ChatAttachment[]) => {
     const text = (words ?? draft).trim();
     // Typed words go with what he attached; words from his voice or a view go on their own; an edit keeps its own
     const files = again ?? (words === undefined ? attachments : []);
     if (!text && !files.length) return;
-    const id = `m${Date.now()}`;
-    lastSendSpoken.current = words === undefined ? spokenDraft.current : spoken;
+    const saidAloud = words === undefined ? spokenDraft.current : spoken;
     spokenDraft.current = false;
     if (words === undefined) {
       setDraft('');
       setAttachments([]);
     }
+    // She is still answering: it waits, shown above the box, and goes when she is done
+    // except his "YES <code>" for a waiting ask: the turn is waiting on it
+    const answersAsk = YES_CODE.test(text);
+    if (chatRef.current.working && !again && !answersAsk) {
+      const item: Queued = {
+        id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        attachments: files,
+        spoken: saidAloud,
+      };
+      setQueue(chatRef.current.chatId, items => enqueue(items, item));
+      return;
+    }
+    await deliver(text, files, saidAloud);
+  };
+
+  const deliver = async (text: string, files: ChatAttachment[], spoken: boolean) => {
+    const id = `m${Date.now()}`;
+    lastSendSpoken.current = spoken;
     // He moved on: what she was reading stops
     stopVoice();
     const meta = files.map(file => ({ name: file.name, kind: file.kind, mime: file.mime, size: file.size }));
@@ -531,6 +595,37 @@ export function App() {
   const retry = (line: ChatState['lines'][number] & { role: 'you' }) => {
     setChat(current => ({ ...current, lines: current.lines.filter(item => item.id !== line.id) }));
     void send(line.text);
+  };
+
+  // Her answer ended: what waited goes as one message. Stop puts it back in the box instead (stopAndKeep)
+  const brainOn = brain?.state === 'on';
+  useEffect(() => {
+    // Only once the chat was read from Ava Brain since it opened: until then "not working" may just be unknown
+    if (chat.working || !queue.length || !brainOn || chats.loadedId !== chat.chatId) return;
+    const chatId = chat.chatId;
+    const next = merge(queue);
+    setQueue(chatId, () => []);
+    if (next) void deliver(next.text, next.attachments, next.spoken);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat.working, chat.chatId, queue, brainOn, chats.loadedId]);
+  // Stop: she stops, and what waited comes back into the box to send or change
+  const stopAndKeep = () => {
+    const waiting = queues[chatRef.current.chatId] ?? [];
+    if (waiting.length) {
+      setDraft(current => backToBox(waiting, current));
+      setAttachments(current => [...current, ...waiting.flatMap(item => item.attachments)]);
+      setQueue(chatRef.current.chatId, () => []);
+    }
+    chats.stop();
+  };
+  // "Send now": she stops, and what waited goes at once (the effect above sends it when she has stopped)
+  const sendNow = () => chats.stop();
+  // Edit a waiting message: it comes back into the box, after what he is typing
+  const editQueued = (item: Queued) => {
+    setQueue(chatRef.current.chatId, items => removeQueued(items, item.id));
+    setDraft(current => [current.trim(), item.text].filter(Boolean).join('\n\n'));
+    if (item.attachments.length) setAttachments(current => [...current, ...item.attachments]);
+    requestAnimationFrame(() => composerRef.current?.focus());
   };
 
   // Files and pictures with the next message: picked, pasted or dropped
@@ -623,7 +718,9 @@ export function App() {
   };
 
   // Claude Code's keys (docs/desktop-chat-parity.md): ⌘N new chat, ⌘K search, ⌘⇧S the list, Escape stops Ava
-  const { startNew: newChat, stop: stopTurn } = chats;
+  const { startNew: newChat } = chats;
+  const stopTurn = useRef(stopAndKeep);
+  stopTurn.current = stopAndKeep;
   const working = chat.working;
   useEffect(() => {
     if (tab !== 'chat' || firstRun) return;
@@ -641,7 +738,7 @@ export function App() {
         event.preventDefault();
         toggleList();
       } else if (event.key === 'Escape' && working && !event.defaultPrevented) {
-        stopTurn();
+        stopTurn.current();
       }
     };
     window.addEventListener('keydown', keys);
@@ -730,6 +827,7 @@ export function App() {
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
         </header>
+        <RestartBanner />
 
         {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
         {tab === 'agents' ? (
@@ -893,7 +991,7 @@ export function App() {
               ) : null}
               <BrowserLive chatId={chat.chatId} working={chat.working} />
               {chat.working ? (
-                <LiveTurn live={chats.live} waiting={Boolean(chats.asks?.length)} onStop={chats.stop} />
+                <LiveTurn live={chats.live} waiting={Boolean(chats.asks?.length)} onStop={stopAndKeep} />
               ) : null}
               <div ref={bottom} />
             </main>
@@ -911,6 +1009,25 @@ export function App() {
               {browserClosed ? (
                 <div className="note note-hold">
                   Your browser is closed. Open it and I’ll answer; your message waits.
+                </div>
+              ) : null}
+              <QueuedList
+                items={queue}
+                working={chat.working}
+                onEdit={editQueued}
+                onRemove={item => setQueue(chat.chatId, items => removeQueued(items, item.id))}
+                onSendNow={sendNow}
+              />
+              {chats.meta?.auto ? (
+                <div className="auto-chip" role="status">
+                  <Icon icon={Zap} size={13} />
+                  <span>
+                    <strong>Auto on</strong>: Ava won’t ask before steps in this chat. {AUTO_STILL_ASKS}
+                  </span>
+                  <span className="composer-gap" />
+                  <button type="button" className="ghost small" onClick={() => void chats.setAuto(false)}>
+                    Turn off
+                  </button>
                 </div>
               ) : null}
               {attachments.length ? (
@@ -951,7 +1068,7 @@ export function App() {
                 <textarea
                   ref={composerRef}
                   aria-label="Message Ava"
-                  placeholder="Message Ava"
+                  placeholder={chat.working ? 'Type ahead. It goes when Ava is done' : 'Message Ava'}
                   value={draft}
                   rows={2}
                   onPaste={event => {
@@ -965,6 +1082,12 @@ export function App() {
                     if (!event.target.value.trim()) spokenDraft.current = false;
                   }}
                   onKeyDown={event => {
+                    if (event.key === 'ArrowUp' && !draft && queue.length) {
+                      // ↑ in an empty box brings back the newest waiting message, as in Claude Code
+                      event.preventDefault();
+                      editQueued(queue[queue.length - 1]);
+                      return;
+                    }
                     if (event.key === 'ArrowUp' && !draft && !chat.working) {
                       // ↑ in an empty box edits his last message, as in Claude Code
                       const last = lastEditable(chatRef.current);
@@ -1022,11 +1145,11 @@ export function App() {
                     {talk.on || talk.starting ? 'Stop' : 'Hands-free'}
                   </button>
                   <span className="composer-gap" />
-                  {chat.working ? (
+                  {chat.working && !draft.trim() && !attachments.length ? (
                     <button
                       type="button"
                       className="primary send-button"
-                      onClick={chats.stop}
+                      onClick={stopAndKeep}
                       aria-label="Stop"
                       data-tip="Stop (Escape)">
                       <Icon icon={Square} size={15} />
@@ -1035,8 +1158,8 @@ export function App() {
                     <button
                       type="submit"
                       className="primary send-button"
-                      aria-label="Send"
-                      data-tip="Send (Enter)"
+                      aria-label={chat.working ? 'Send when Ava is done' : 'Send'}
+                      data-tip={chat.working ? 'Send when Ava is done (Enter)' : 'Send (Enter)'}
                       disabled={(!draft.trim() && !attachments.length) || listening}>
                       <Icon icon={ArrowUp} size={18} />
                     </button>
