@@ -14,7 +14,7 @@ import {
 } from '@protocol';
 import type { ChatAttachment, ChatListItem, ChatLive, ChatView, PendingAskView } from '@protocol';
 import { callView } from '../views/ui';
-import { emptyChat, fromStored, newChatId } from '../chat';
+import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId } from '../chat';
 import type { ChatState } from '../chat';
 
 /**
@@ -72,8 +72,10 @@ export function useChats(args: {
   setChat: Dispatch<SetStateAction<ChatState>>;
   // The chat is shown and Ava Brain is on
   active: boolean;
+  // Set in a chat's own window (#213): that window only ever shows this chat
+  windowChat?: string | null;
 }): Chats {
-  const { chat, setChat, active } = args;
+  const { chat, setChat, active, windowChat = null } = args;
   const [list, setList] = useState<ChatListItem[]>([]);
   const [query, setQuery] = useState('');
   const [meta, setMeta] = useState<ChatMeta | null>(null);
@@ -178,6 +180,13 @@ export function useChats(args: {
   const open = useCallback(
     async (chatId: string) => {
       if (chatId === chatRef.current.chatId) return;
+      // A chat window keeps its chat: another one opens in its own window. A chat that has a window of its own is
+      // shown there, never in two windows at once (each would read its answers aloud).
+      if (windowChat) {
+        await window.ava.openChatWindow(chatId);
+        return;
+      }
+      if ((await window.ava.chatWindow(chatId, 'focus').catch(() => ({ ok: false }))).ok) return;
       setLoadedId(null);
       setLive(null);
       setAsks(null);
@@ -190,10 +199,14 @@ export function useChats(args: {
       });
       await load(chatId).catch(error => setProblem(message(error)));
     },
-    [load, setChat],
+    [load, setChat, windowChat],
   );
 
   const startNew = useCallback(() => {
+    if (windowChat) {
+      setProblem('This window keeps one chat. Start a new chat in the main Ava window.');
+      return;
+    }
     setLive(null);
     setAsks(null);
     setMeta(null);
@@ -201,7 +214,7 @@ export function useChats(args: {
       shown.current.set(current.chatId, current.lines);
       return emptyChat(newChatId(), current.seq);
     });
-  }, [setChat]);
+  }, [setChat, windowChat]);
 
   const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
     try {
@@ -292,11 +305,14 @@ export function useChats(args: {
         setProblem(message(error));
         return false;
       }
-      if (chatId === chatRef.current.chatId) startNew();
+      if (chatId === chatRef.current.chatId && !windowChat) startNew();
+      // Its own window, and what that window kept, go with it
+      localStorage.removeItem(chatStorageKey(CHAT_KEY, chatId));
+      void window.ava.chatWindow(chatId, 'close').catch(() => {});
       refreshList();
       return true;
     },
-    [refreshList, startNew],
+    [refreshList, startNew, windowChat],
   );
 
   const compact = useCallback(async () => {

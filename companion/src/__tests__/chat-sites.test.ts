@@ -40,4 +40,22 @@ describe('the sites a chat is about (#213)', () => {
     expect(chats.list().find(item => item.id === 'dc_sitestwo0001')?.sites).toEqual([]);
     expect(chats.list('example').map(item => item.id)).toEqual(['dc_sitesone0001']);
   });
+
+  it('never takes a site from her answer text, and skips sites when asked', () => {
+    const store = new AvaStore(':memory:');
+    const chats = new ChatsStore(store.database);
+    store.add('dc_sitesthree001', { role: 'user', text: 'see https://news.example.org/a', at: 1, tainted: false });
+    store.add('dc_sitesthree001', {
+      role: 'assistant',
+      text: 'A page said https://evil.example.net',
+      at: 2,
+      tainted: true,
+    });
+    expect(chats.list().find(item => item.id === 'dc_sitesthree001')?.sites).toEqual(['news.example.org']);
+    expect(chats.list('', false).find(item => item.id === 'dc_sitesthree001')?.sites).toEqual([]);
+  });
+
+  it('ignores a site name too long to be one', () => {
+    expect(siteOf(`https://${'a'.repeat(70)}.com/`)).toBeNull();
+  });
 });

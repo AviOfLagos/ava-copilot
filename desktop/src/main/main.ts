@@ -444,6 +444,7 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle(IPC.openChatWindow, (_event, chatId: unknown) => openChatWindow(chatId));
+  ipcMain.handle(IPC.chatWindow, (_event, chatId: unknown, action: unknown) => chatWindow(chatId, action));
   // Every window follows the Mac's light and dark
   nativeTheme.on('updated', () => {
     for (const open of BrowserWindow.getAllWindows()) {
@@ -496,6 +497,19 @@ function openChatWindow(chatId: unknown): { ok: boolean } {
   made.on('closed', () => {
     if (chatWindows.get(chatId) === made) chatWindows.delete(chatId);
   });
+  return { ok: true };
+}
+
+/** A chat's own window, if open: to the front, or closed. The main window asks before showing that chat itself. */
+function chatWindow(chatId: unknown, action: unknown): { ok: boolean } {
+  if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) return { ok: false };
+  const open = chatWindows.get(chatId);
+  if (!open || open.isDestroyed()) return { ok: false };
+  if (action === 'close') open.close();
+  else {
+    open.show();
+    open.focus();
+  }
   return { ok: true };
 }
 

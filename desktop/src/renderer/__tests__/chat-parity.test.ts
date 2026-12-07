@@ -124,6 +124,16 @@ describe('chats per window and site (#213)', () => {
     expect(chatStorageKey('ava-desktop-chat', 'dc_abcdefgh12')).toBe('ava-desktop-chat:dc_abcdefgh12');
   });
 
+  it('keeps a chat window on its own chat, whatever was saved', async () => {
+    const { startingChat } = await import('../chat');
+    const other = { chatId: 'dc_otherchat01', lines: [{ id: 'a', role: 'user', text: 'hi' }] };
+    expect(startingChat(other, 'dc_newchat0001', 'dc_ownchat0001').chatId).toBe('dc_ownchat0001');
+    expect(startingChat(other, 'dc_newchat0001', 'dc_ownchat0001').lines).toEqual([]);
+    expect(startingChat(other, 'dc_newchat0001', null).chatId).toBe('dc_otherchat01');
+    const own = { chatId: 'dc_ownchat0001', lines: [{ id: 'a', role: 'user', text: 'hi' }] };
+    expect(startingChat(own, 'dc_newchat0001', 'dc_ownchat0001').lines).toHaveLength(1);
+  });
+
   it('says which sites a chat is about', async () => {
     const { sitesLabel } = await import('../chat/ChatList');
     expect(sitesLabel(['example.com', 'docs.example.org'])).toBe('on example.com, docs.example.org');

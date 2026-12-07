@@ -5,6 +5,10 @@
  */
 
 export const SITES_MAX = 3;
+// A site name longer than this is not one he would recognise, and would crowd the list
+const SITE_LENGTH_MAX = 60;
+// Only so much of each text is looked at, so a pasted page costs no more than a short message
+const TEXT_MAX = 20_000;
 
 const URL_PATTERN = /https?:\/\/[^\s"'<>()\\]+/gi;
 
@@ -15,7 +19,8 @@ export function siteOf(address: string): string | null {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     const host = url.hostname.toLowerCase().replace(/^www\./, '');
     // Loopback and bare names (localhost, a printer) are not sites he browses
-    if (!host.includes('.') || /^(\d+\.){3}\d+$/.test(host) || host === '127.0.0.1') return null;
+    if (!host.includes('.') || host.length > SITE_LENGTH_MAX || /^(\d+\.){3}\d+$/.test(host) || host === '127.0.0.1')
+      return null;
     return host;
   } catch {
     return null;
@@ -27,7 +32,7 @@ export function sitesIn(texts: string[]): string[] {
   const found: string[] = [];
   for (let i = texts.length - 1; i >= 0 && found.length < SITES_MAX; i--) {
     const inText: string[] = [];
-    for (const match of texts[i].matchAll(URL_PATTERN)) {
+    for (const match of texts[i].slice(0, TEXT_MAX).matchAll(URL_PATTERN)) {
       const site = siteOf(match[0].replace(/[.,;:!?]+$/, ''));
       if (site && !inText.includes(site)) inText.push(site);
     }

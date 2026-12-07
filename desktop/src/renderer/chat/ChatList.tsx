@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChatListItem } from '@protocol';
 import type { Chats } from './useChats';
+import { windowChatId } from '../chat';
 
 /**
  * His chats (docs/desktop-chat-parity.md), as Claude's sidebar: search, pinned first, then newest; each one opens,
@@ -98,7 +99,11 @@ function Row({ item, current, chats }: { item: ChatListItem; current: boolean; c
           type="button"
           className="ghost small"
           title="Open this chat in its own window"
-          onClick={() => void window.ava.openChatWindow(item.id)}>
+          onClick={() => {
+            void window.ava.openChatWindow(item.id);
+            // The chat moves to its own window, so this one starts a new chat rather than show it twice
+            if (current && !windowChatId(location.search)) chats.startNew();
+          }}>
           New window
         </button>
         <button

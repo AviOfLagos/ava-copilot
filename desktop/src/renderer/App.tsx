@@ -31,10 +31,11 @@ import {
   lineKey,
   lastSent,
   markFailed,
+  CHAT_KEY,
   chatStorageKey,
   newChatId,
   pendingFix,
-  restoreChat,
+  startingChat,
   windowChatId,
 } from './chat';
 import type { ChatState } from './chat';
@@ -79,7 +80,6 @@ declare global {
   }
 }
 
-const CHAT_KEY = 'ava-desktop-chat';
 const CHATS_LIST_KEY = 'ava-desktop-chats-list';
 const READ_MS = 1500;
 const STATUS_MS = 5000;
@@ -108,7 +108,7 @@ const CHAT_STORE = chatStorageKey(CHAT_KEY, WINDOW_CHAT);
 function loadChat(): ChatState {
   const fallback = WINDOW_CHAT ?? newChatId();
   try {
-    return restoreChat(JSON.parse(localStorage.getItem(CHAT_STORE) ?? 'null'), fallback);
+    return startingChat(JSON.parse(localStorage.getItem(CHAT_STORE) ?? 'null'), fallback, WINDOW_CHAT);
   } catch {
     return emptyChat(fallback);
   }
@@ -398,7 +398,7 @@ export function App() {
   const bottom = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
   // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
-  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on' });
+  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on', windowChat: WINDOW_CHAT });
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
   const toggleList = useCallback(() => {
     setListOpen(open => {
