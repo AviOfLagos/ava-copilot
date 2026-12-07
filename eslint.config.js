@@ -14,6 +14,8 @@ export default [
       '.wxt/**',
       '.output/**',
       '**/tailwind.config.ts',
+      // Vendored from upstream, kept byte for byte (see its NOTICE.md)
+      'src/background/browser-control/**',
       // Only TypeScript is linted, as with the previous `--ext .ts,.tsx` setup.
       '**/*.{js,mjs,cjs,jsx,mts,cts}',
     ],
