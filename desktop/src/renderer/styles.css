@@ -1737,7 +1737,7 @@ button.ghost.danger {
 }
 .page > *,
 .agents > * {
-  animation: rise 360ms var(--ease-out) both;
+  animation: rise 360ms var(--ease-out) backwards;
 }
 .page > :nth-child(2),
 .agents > :nth-child(2) {
@@ -1755,20 +1755,19 @@ button.ghost.danger {
 .agents > :nth-child(n + 5) {
   animation-delay: 160ms;
 }
+/* Not list rows or an empty block: a page's parts already rise, and a search would replay them on every key */
 .msg,
-.queued,
-.empty-state,
-.work-list > li {
-  animation: rise var(--dur) var(--ease-out) both;
+.queued {
+  animation: rise var(--dur) var(--ease-out) backwards;
 }
 [role='alertdialog'],
 .ask-card,
 .restart-banner {
-  animation: pop var(--dur) var(--ease-out) both;
+  animation: pop var(--dur) var(--ease-out) backwards;
 }
 /* Something opened in place grows out of its row rather than jumping in */
 details[open] > :not(summary) {
-  animation: rise var(--dur) var(--ease-out) both;
+  animation: rise var(--dur) var(--ease-out) backwards;
 }
 details > summary {
   cursor: pointer;
