@@ -16,6 +16,13 @@ FAIL On WhatsApp Ava knows she can answer with a voice note
 evals: 6 total, 5 passed, 1 failed
 ```
 
+## Memory evals
+
+`evals/memory.eval.test.ts` scores Ava's memory on a made-up owner (`evals/memory/fixture.ts`: 45 facts, 8 people,
+8 notes, 6 tasks, all invented): how many of 24 questions one `recall` call answers in its top three, per store, and
+how well "Is this still true?" (#269) catches facts that disagree. Each line prints its score and a floor; raise the
+floor when a change makes it better.
+
 ## Where cases come from
 
 - `cases/`: written by hand from a failure (`source` says when it was found and which PR fixed it).

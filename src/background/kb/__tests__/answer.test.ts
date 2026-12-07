@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { KnowledgeChunk, KnowledgeItem } from '@extension/storage';
-import { citationsIn, dayLabel, describeSource, hitsForAgent, questionPrompt } from '../answer';
+import {
+  ANSWER_INSTRUCTIONS,
+  ageNote,
+  citationsIn,
+  dayLabel,
+  describeSource,
+  hitsForAgent,
+  questionPrompt,
+} from '../answer';
 import type { SearchHit } from '../search';
 import { parseKbExport } from '../transfer';
 
@@ -111,5 +119,27 @@ describe('parseKbExport', () => {
     expect(() => parseKbExport({ format: 'other' })).toThrow(/Not a knowledge base export/);
     expect(() => parseKbExport(null)).toThrow(/Not a knowledge base export/);
     expect(() => parseKbExport({ ...valid, items: [{ id: 'x' }] })).toThrow(/Not a knowledge base export/);
+  });
+});
+
+describe('ageNote (#269)', () => {
+  const DAY = 86_400_000;
+  const at = (sourceType: 'page' | 'note' | 'thread', updatedAt: number, checkedAt?: number) =>
+    ({ item: { sourceType, updatedAt, checkedAt } }) as unknown as Parameters<typeof ageNote>[0];
+
+  it('marks a saved page or note past the set days, counting from the last save or check', () => {
+    expect(ageNote(at('page', 0), 200 * DAY, 90)).toBe(' (last saved or checked 200 days ago, may be out of date)');
+    expect(ageNote(at('note', 0, 150 * DAY), 200 * DAY, 90)).toBe('');
+    expect(ageNote(at('page', 150 * DAY), 200 * DAY, 90)).toBe('');
+  });
+
+  it('never marks a chat, and marks nothing when the setting is 0', () => {
+    expect(ageNote(at('thread', 0), 400 * DAY, 90)).toBe('');
+    expect(ageNote(at('page', 0), 400 * DAY, 0)).toBe('');
+  });
+
+  it('tells the model to name disagreements and old sources', () => {
+    expect(ANSWER_INSTRUCTIONS).toMatch(/disagree/);
+    expect(ANSWER_INSTRUCTIONS).toMatch(/as of/);
   });
 });
