@@ -16,6 +16,15 @@ export interface LiveTurn {
   startedAt: number;
   phase: 'thinking' | 'compacting' | 'answering';
   parts: LivePart[];
+  // Waiting to try the model again (#212): which try is next, of how many, until when, and why
+  retry?: LiveRetry | null;
+}
+
+export interface LiveRetry {
+  attempt: number;
+  of: number;
+  until: number;
+  why: 'rate-limit' | 'busy' | 'unreachable';
 }
 
 // The most text one live turn holds (the stored answer is capped elsewhere)
@@ -38,6 +47,11 @@ export class LiveTurns {
   end(conversation: string, turn: LiveTurn): void {
     if (this.turns.get(conversation) === turn) this.turns.delete(conversation);
   }
+}
+
+export function setRetry(turn: LiveTurn, retry: LiveRetry | null) {
+  turn.retry = retry;
+  turn.version += 1;
 }
 
 export function setPhase(turn: LiveTurn, phase: LiveTurn['phase']) {
@@ -70,10 +84,11 @@ export function toolStarted(turn: LiveTurn, id: string, name: string, input: unk
   turn.version += 1;
 }
 
-export function toolEnded(turn: LiveTurn, id: string, ok: boolean, output: unknown) {
+export function toolEnded(turn: LiveTurn, id: string, ok: boolean, output: unknown, auto = false) {
   const part = turn.parts.find(item => item.kind === 'tool' && item.id === id);
   if (!part || part.kind !== 'tool') return;
   part.running = false;
+  if (auto) part.auto = true;
   part.ok = ok;
   part.output = shortJson(output, TOOL_OUTPUT_MAX);
   turn.version += 1;
@@ -82,7 +97,18 @@ export function toolEnded(turn: LiveTurn, id: string, ok: boolean, output: unkno
 /** The tool steps as they are kept with the answer. */
 export function stepsOf(turn: LiveTurn): ToolStep[] {
   return turn.parts.flatMap(part =>
-    part.kind === 'tool' ? [{ id: part.id, name: part.name, input: part.input, output: part.output, ok: part.ok }] : [],
+    part.kind === 'tool'
+      ? [
+          {
+            id: part.id,
+            name: part.name,
+            input: part.input,
+            output: part.output,
+            ok: part.ok,
+            ...(part.auto ? { auto: true } : {}),
+          },
+        ]
+      : [],
   );
 }
 

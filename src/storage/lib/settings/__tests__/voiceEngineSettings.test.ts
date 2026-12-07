@@ -237,3 +237,11 @@ describe('engine choice for economy conversations', () => {
     expect(localVoice('kokoro', settings({ kokoroVoice: 'Leo' }))).toBe('af_heart');
   });
 });
+
+describe('the model that stands in when the voice model refuses tools (#183)', () => {
+  it('is nobody until he picks one, and an unknown stored value reads as nobody', () => {
+    expect(migrateVoiceEngineSettings({}).economyToolsFallback).toBe('none');
+    expect(migrateVoiceEngineSettings({ economyToolsFallback: 'chat' }).economyToolsFallback).toBe('chat');
+    expect(migrateVoiceEngineSettings({ economyToolsFallback: 'gpt' as never }).economyToolsFallback).toBe('none');
+  });
+});

@@ -11,7 +11,7 @@ import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
 import { redact } from '../log';
 import { hostToolEnv } from '../sandbox/process';
-import { mapEveEvent, ndjson } from './events';
+import { EveStreamMapper, classifyLine, ndjson } from './events';
 
 /**
  * Agent sessions run by Vercel eve (see SPIKE.md). Ava Brain starts `eve start` on a random loopback
@@ -251,10 +251,10 @@ export class EveEngine implements SessionEngine {
 
   async answer(sessionId: string, approvalId: string, approved: boolean, note?: string): Promise<void> {
     await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}`, {
-      inputResponses: [
+      answers: [
         {
-          requestId: approvalId,
-          optionId: approved ? 'approve' : 'cancel',
+          interactionId: approvalId,
+          optionId: approved ? 'approve' : 'deny',
           ...(!approved && note ? { text: note } : {}),
         },
       ],
@@ -267,19 +267,30 @@ export class EveEngine implements SessionEngine {
 
   async *events(sessionId: string, cursor: number, signal: AbortSignal): AsyncGenerator<SessionEvent> {
     const base = this.ready();
-    const response = await this.doFetch(
-      `${base}/eve/v1/session/${encodeURIComponent(sessionId)}/stream?startIndex=${Math.max(0, Math.floor(cursor))}`,
-      { headers: this.headers(), signal },
-    ).catch(error => {
+    // From the first line, so the mapper knows every call and part; only events at or after the cursor are sent
+    const response = await this.doFetch(`${base}/eve/v1/session/${encodeURIComponent(sessionId)}/stream?startIndex=0`, {
+      headers: this.headers(),
+      signal,
+    }).catch(error => {
       throw toAppError(error);
     });
     if (response.status === 404) throw new AppError('not_found', 'There is no such session.');
+    if (response.status === 410) throw new AppError('not_found', 'That session has expired.');
     if (!response.ok || !response.body) throw new AppError('unavailable', 'The session stream is not available.');
-    let index = Math.max(0, Math.floor(cursor));
+    const from = Math.max(0, Math.floor(cursor));
+    const mapper = new EveStreamMapper();
+    let line = 0;
     for await (const raw of ndjson(response.body as unknown as AsyncIterable<Uint8Array>)) {
-      const mapped = mapEveEvent(raw, index);
-      index++;
-      if (mapped) yield mapped;
+      // Heartbeats and lease ends are not stored lines; the client reconnects when a lease ends. A position record
+      // stands for old lines with nothing to translate, so the line count follows eve's
+      const kind = classifyLine(raw);
+      if (kind.kind === 'transport') {
+        if (kind.signal === 'stream.lease-ended' || kind.signal === 'stream.ended') return;
+        if (kind.signal === 'position' && kind.next !== undefined) line = Math.max(line, kind.next);
+        continue;
+      }
+      for (const event of mapper.map(raw, line)) if (event.index >= from) yield event;
+      line++;
     }
   }
 }

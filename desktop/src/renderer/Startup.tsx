@@ -1,19 +1,30 @@
 import { useEffect, useState } from 'react';
 import type { StartupView } from '../main/startup';
+import type { KeepRunningView } from '../shared/ipc';
+import { watcherLine } from './keep-running-text';
 
 const NEEDS_APPROVAL =
   'macOS is waiting for your OK: open System Settings › General › Login Items & Extensions and turn Ava on.';
 
-/** Settings › Startup: Ava opens when you log in, and opens again if it stops without being quit. */
+/** Settings › Startup: Ava opens when you log in, and opens again if it stops (only "Turn Ava off" keeps it closed). */
 export function Startup() {
   const [view, setView] = useState<StartupView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keep, setKeep] = useState<KeepRunningView | null>(null);
   useEffect(() => {
     window.ava
       .startup()
       .then(setView)
       .catch(() => setError('Ava could not read how it starts. Reopen Ava and try again.'));
+    const read = () =>
+      void window.ava
+        .keepRunning()
+        .then(setKeep)
+        .catch(() => undefined);
+    read();
+    const timer = setInterval(read, 10_000);
+    return () => clearInterval(timer);
   }, []);
   if (!view) return error ? <p className="note note-error">{error}</p> : null;
   const waiting = view.login === 'requires-approval' || view.watcher === 'requires-approval';
@@ -27,13 +38,17 @@ export function Startup() {
         ? 'macOS did not take Ava’s login item. Turn the switch off and on again, or reinstall Ava.'
         : view.watcher === null
           ? 'Ava opens when you log in. (This copy runs from source, so nothing reopens it.)'
-          : 'Ava opens when you log in, and opens again by itself if it is stopped without you quitting it.';
+          : 'Ava opens when you log in, and opens again by itself if it stops or is quit. Only “Turn Ava off” in the menu bar keeps it closed.';
+  const watcher = keep && view.on ? watcherLine(keep, Date.now()) : null;
   return (
     <section aria-labelledby="startup-title">
       <h2 id="startup-title">Startup</h2>
       <p className={refused && view.on && !waiting ? 'note note-error' : waiting ? 'note note-hold' : 'muted'}>
         {line}
       </p>
+      {watcher ? (
+        <p className={keep?.watcher.state === 'not-running' ? 'note note-error' : 'muted'}>{watcher}</p>
+      ) : null}
       {error ? <p className="note note-error">{error}</p> : null}
       <label className="switch">
         <input
@@ -54,6 +69,11 @@ export function Startup() {
         />
         Keep Ava running: open it at login and if it stops (so WhatsApp is answered)
       </label>
+      <div className="actions">
+        <button type="button" className="ghost" onClick={() => void window.ava.restart()}>
+          Restart Ava
+        </button>
+      </div>
     </section>
   );
 }

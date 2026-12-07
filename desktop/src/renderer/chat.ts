@@ -289,3 +289,22 @@ export function askedBefore(state: ChatState, answer: ChatLine): (ChatLine & { r
   }
   return null;
 }
+
+/** The chat a window of its own was opened for (#213: `?chat=dc_…`); null for the main window. */
+export function windowChatId(search: string): string | null {
+  const id = new URLSearchParams(search).get('chat');
+  return id && /^dc_[a-z0-9]{8,40}$/.test(id) ? id : null;
+}
+
+// The main window's saved chat; a chat window's is this plus ':' and its chat id
+export const CHAT_KEY = 'ava-desktop-chat';
+
+/** Where a window keeps its chat between launches: the main window its own, each chat window by its chat. */
+export const chatStorageKey = (base: string, windowChat: string | null) =>
+  windowChat ? `${base}:${windowChat}` : base;
+
+/** The chat a window starts on: a chat window always its own chat, whatever was saved; the main window its last one. */
+export function startingChat(saved: unknown, fallbackId: string, windowChat: string | null): ChatState {
+  const restored = restoreChat(saved, windowChat ?? fallbackId);
+  return windowChat && restored.chatId !== windowChat ? emptyChat(windowChat) : restored;
+}

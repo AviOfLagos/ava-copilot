@@ -1,0 +1,305 @@
+/**
+ * A made-up owner's memory, for the memory evals: facts (more than the prompt shows), people, saved notes and
+ * tasks, in two workspaces, and the questions a person would ask about them. Every name and number is invented.
+ */
+import type { KnowledgeChunk, KnowledgeItem, Person, Task, UserFact } from '@extension/storage';
+
+export type Store = 'fact' | 'person' | 'note' | 'task';
+
+export const WS_BAKERY = 'ws_bakery';
+export const WS_AGENCY = 'ws_agency';
+
+const DAY = 86_400_000;
+// A fixed "now", so ages never depend on the day the eval runs
+export const NOW = Date.UTC(2026, 11, 1, 12);
+
+let factClock = NOW - 200 * DAY;
+function fact(id: string, text: string, category: UserFact['category'], workspaceId: string | null = null): UserFact {
+  factClock += DAY;
+  return {
+    id,
+    text,
+    category,
+    workspaceId,
+    source: 'said',
+    status: 'active',
+    via: 'chat',
+    createdAt: factClock,
+    updatedAt: factClock,
+    previous: [],
+  };
+}
+
+// Forty-five facts: far more than the 1,500 characters the prompt shows, so most can only be found by recall
+export const FACTS: UserFact[] = [
+  fact('f01', 'Is called Remi Quill', 'name'),
+  fact('f02', 'Runs a small product studio', 'role'),
+  fact('f03', 'Founded Lantern Loaf, a bakery ordering app', 'company', WS_BAKERY),
+  fact('f04', 'Prefers short answers in plain words', 'preference'),
+  fact('f05', 'Drinks oat milk, never dairy', 'preference'),
+  fact('f06', 'Daughter goes to Brightwater Primary school', 'person'),
+  fact('f07', 'Plays five-a-side football on Thursday evenings', 'other'),
+  fact('f08', 'Wants Lantern Loaf to reach 500 paying bakeries this year', 'goal', WS_BAKERY),
+  fact('f09', 'Banks with Harbor Mutual', 'other'),
+  fact('f10', 'Accountant is a firm called Ledgerwise', 'other'),
+  fact('f11', 'Car is a blue hatchback, plate ends in 42', 'other'),
+  fact('f12', 'Allergic to peanuts', 'other'),
+  fact('f13', 'Favourite cuisine is Ethiopian', 'preference'),
+  fact('f14', 'Gym membership renews every March', 'other'),
+  fact('f15', 'Wife works as a paediatric nurse', 'person'),
+  fact('f16', 'Lives in the Northgate area of town', 'other'),
+  fact('f17', 'Wakes at six and works best before noon', 'preference'),
+  fact('f18', 'Does not take meetings on Friday afternoons', 'preference'),
+  fact('f19', 'The agency bills clients monthly in arrears', 'other', WS_AGENCY),
+  fact('f20', 'Agency day rate is 900 for design work', 'other', WS_AGENCY),
+  fact('f21', 'Uses Figment for design files', 'preference'),
+  fact('f22', 'Learning Portuguese on weekday mornings', 'goal'),
+  fact('f23', 'Mother lives in Coastford', 'person'),
+  fact('f24', 'Birthday is on 14 August', 'other'),
+  fact('f25', 'Lantern Loaf runs on a Postgres database hosted in Frankfurt', 'other', WS_BAKERY),
+  fact('f26', 'Lantern Loaf charges bakeries 29 a month', 'other', WS_BAKERY),
+  fact('f27', 'Studio office is on the third floor of the Kiln building', 'other'),
+  fact('f28', 'Dentist appointment is every six months', 'other'),
+  fact('f29', 'Reads one book a month, mostly history', 'preference'),
+  fact('f30', 'Passport expires in 2029', 'other'),
+  fact('f31', 'Prefers WhatsApp to email for quick questions', 'preference'),
+  fact('f32', 'Son is learning the violin', 'person'),
+  fact('f33', 'Agency has three retainer clients', 'other', WS_AGENCY),
+  fact('f34', 'Wi-Fi at the studio is on the fibre plan', 'other'),
+  fact('f35', 'Coffee order is a flat white', 'preference'),
+  fact('f36', 'Does yoga on Sunday mornings', 'other'),
+  fact('f37', 'Wants to take August off every year', 'goal'),
+  fact('f38', 'Lantern Loaf launched in the spring of 2025', 'other', WS_BAKERY),
+  fact('f39', 'Board meeting happens every quarter', 'other', WS_BAKERY),
+  fact('f40', 'Laptop is a 14-inch model bought in 2024', 'other'),
+  fact('f41', 'Pays the cleaner every second Monday', 'other'),
+  fact('f42', 'Insurance broker is Calder and Finch', 'other'),
+  fact('f43', 'Wants the agency to hire a second designer', 'goal', WS_AGENCY),
+  fact('f44', 'Bike was serviced in October', 'other'),
+  fact('f45', 'Keeps receipts in a shared drive folder called Paper Trail', 'other'),
+];
+
+function person(id: string, name: string, about: string, workspaceIds: string[], aliases: string[] = []): Person {
+  return {
+    id,
+    name,
+    aliases: aliases.map(text => ({ text, workspaceId: null, from: 'avi' as const })),
+    handles: [],
+    emails: [],
+    phones: [],
+    workspaceIds,
+    seen: [],
+    about,
+    createdAt: NOW - 90 * DAY,
+    updatedAt: NOW - 10 * DAY,
+    nameKey: name.toLowerCase(),
+    aliasKeys: [],
+    handleKeys: [],
+  };
+}
+
+export const PEOPLE: Person[] = [
+  person('per_tobin', 'Tobin Marsh', 'Lead developer on Lantern Loaf', [WS_BAKERY], ['Tobs']),
+  person('per_ines', 'Ines Varga', 'Designer at the agency, part time', [WS_AGENCY]),
+  person('per_kofi', 'Kofi Brandt', 'Investor, sits on the Lantern Loaf board', [WS_BAKERY]),
+  person('per_mira', 'Mira Holt', 'Head of a bakery chain trialling the app', [WS_BAKERY]),
+  person('per_pell', 'Pell Arkwright', 'Agency client, runs a furniture shop', [WS_AGENCY]),
+  person('per_suki', 'Suki Lorne', 'Freelance copywriter the agency hires', [WS_AGENCY]),
+  person('per_dov', 'Dov Rennick', 'Accountant at Ledgerwise', []),
+  person('per_wren', 'Wren Abara', 'Support lead for Lantern Loaf customers', [WS_BAKERY]),
+];
+
+function note(id: string, title: string, text: string, workspaceId: string | null, ageDays: number) {
+  const item: KnowledgeItem = {
+    id: `note:${id}`,
+    sourceType: 'note',
+    sourceId: id,
+    title,
+    url: '',
+    sourceDate: NOW - ageDays * DAY,
+    sourceUpdatedAt: NOW - ageDays * DAY,
+    createdAt: NOW - ageDays * DAY,
+    updatedAt: NOW - ageDays * DAY,
+    chunkCount: 1,
+    unembedded: 0,
+    workspaceId,
+  };
+  const chunk: KnowledgeChunk = {
+    id: `${item.id}#0`,
+    itemId: item.id,
+    index: 0,
+    text,
+    label: 'note',
+    anchor: { kind: 'none' } as unknown as KnowledgeChunk['anchor'],
+    hash: id,
+    vector: null,
+    embedModel: null,
+  };
+  return { item, chunk };
+}
+
+export const NOTES = [
+  note(
+    'n_pricing',
+    'Pricing decision',
+    'We agreed to keep the starter plan at 29 a month and add a 79 plan for chains with more than five shops.',
+    WS_BAKERY,
+    20,
+  ),
+  note(
+    'n_launch',
+    'Spring campaign',
+    'The spring campaign starts on 3 March with a free first month for bakeries that sign up through a partner.',
+    WS_BAKERY,
+    40,
+  ),
+  note(
+    'n_wifi',
+    'Studio router',
+    'The router password is on the sticker under the desk; the admin page is reached through the 192 address.',
+    null,
+    120,
+  ),
+  note(
+    'n_pell_brief',
+    'Furniture shop brief',
+    'The furniture shop wants a new catalogue site with a booking form for showroom visits, live before summer.',
+    WS_AGENCY,
+    15,
+  ),
+  note(
+    'n_hiring',
+    'Designer hiring plan',
+    'Post the designer role in January, interview in February, and offer a three-month trial.',
+    WS_AGENCY,
+    30,
+  ),
+  note(
+    'n_api',
+    'Order API outage',
+    'The order API went down for two hours because the database ran out of connections; we raised the pool to 40.',
+    WS_BAKERY,
+    10,
+  ),
+  note(
+    'n_recipe',
+    'Sourdough notes',
+    'Feed the starter twice a day, 1:5:5, and bake at 240 for the first twenty minutes with steam.',
+    null,
+    200,
+  ),
+  note(
+    'n_tax',
+    'Tax deadlines',
+    'The studio files its return by 31 January; payments on account are due in January and July.',
+    null,
+    60,
+  ),
+];
+
+function task(id: string, title: string, workspaceId: string | null, ownerName: string | null, due?: string): Task {
+  return {
+    id,
+    title,
+    workspaceId,
+    workspaceSetBy: 'ava',
+    ownerId: null,
+    ownerName,
+    status: 'open',
+    due,
+    source: 'avi',
+    seenIn: [],
+    links: [],
+    externalRefs: [],
+    createdAt: NOW - 5 * DAY,
+    updatedAt: NOW - 5 * DAY,
+  } as unknown as Task;
+}
+
+export const TASKS: Task[] = [
+  task('tsk_invoice', 'Send the November invoice to the furniture shop', WS_AGENCY, null, '2026-12-05'),
+  task('tsk_migrate', 'Move the order queue to the new worker', WS_BAKERY, 'Tobin Marsh', '2026-12-10'),
+  task('tsk_deck', 'Update the board deck with the bakery numbers', WS_BAKERY, null, '2026-12-12'),
+  task('tsk_portfolio', 'Refresh the agency portfolio page', WS_AGENCY, 'Ines Varga'),
+  task('tsk_renew', 'Renew the studio insurance', null, null, '2026-12-20'),
+  task('tsk_support', 'Write the support macros for refund requests', WS_BAKERY, 'Wren Abara'),
+];
+
+export interface RecallQuestion {
+  question: string;
+  workspaceId: string | null;
+  // The record that answers it
+  expect: { store: Store; id: string };
+}
+
+// What a person would ask, in their own words; each has one record that answers it
+export const QUESTIONS: RecallQuestion[] = [
+  // Facts beyond the prompt
+  { question: 'Which school does my daughter go to?', workspaceId: null, expect: { store: 'fact', id: 'f06' } },
+  { question: 'Who is my accountant?', workspaceId: null, expect: { store: 'fact', id: 'f10' } },
+  { question: 'Am I allergic to anything?', workspaceId: null, expect: { store: 'fact', id: 'f12' } },
+  { question: 'Where does my mother live?', workspaceId: null, expect: { store: 'fact', id: 'f23' } },
+  { question: 'When does my passport expire?', workspaceId: null, expect: { store: 'fact', id: 'f30' } },
+  { question: 'Who is my insurance broker?', workspaceId: null, expect: { store: 'fact', id: 'f42' } },
+  { question: 'What is our day rate?', workspaceId: WS_AGENCY, expect: { store: 'fact', id: 'f20' } },
+  { question: 'Where is the database hosted?', workspaceId: WS_BAKERY, expect: { store: 'fact', id: 'f25' } },
+  // People
+  { question: 'Who is Tobin?', workspaceId: WS_BAKERY, expect: { store: 'person', id: 'per_tobin' } },
+  { question: 'Who is our investor?', workspaceId: WS_BAKERY, expect: { store: 'person', id: 'per_kofi' } },
+  { question: 'Who does our copywriting?', workspaceId: WS_AGENCY, expect: { store: 'person', id: 'per_suki' } },
+  { question: 'What does Mira do?', workspaceId: WS_BAKERY, expect: { store: 'person', id: 'per_mira' } },
+  { question: 'Who leads support?', workspaceId: WS_BAKERY, expect: { store: 'person', id: 'per_wren' } },
+  { question: 'Who is Tobs?', workspaceId: WS_BAKERY, expect: { store: 'person', id: 'per_tobin' } },
+  // Notes in the knowledge base
+  {
+    question: 'What did we decide about pricing for chains?',
+    workspaceId: WS_BAKERY,
+    expect: { store: 'note', id: 'note:n_pricing' },
+  },
+  {
+    question: 'When does the spring campaign start?',
+    workspaceId: WS_BAKERY,
+    expect: { store: 'note', id: 'note:n_launch' },
+  },
+  {
+    question: 'What does the furniture shop want?',
+    workspaceId: WS_AGENCY,
+    expect: { store: 'note', id: 'note:n_pell_brief' },
+  },
+  { question: 'Why did the order API go down?', workspaceId: WS_BAKERY, expect: { store: 'note', id: 'note:n_api' } },
+  { question: 'When is the tax return due?', workspaceId: null, expect: { store: 'note', id: 'note:n_tax' } },
+  { question: 'How hot do I bake sourdough?', workspaceId: null, expect: { store: 'note', id: 'note:n_recipe' } },
+  // Tasks
+  {
+    question: 'Did I send the invoice to the furniture shop?',
+    workspaceId: WS_AGENCY,
+    expect: { store: 'task', id: 'tsk_invoice' },
+  },
+  { question: 'What is Tobin working on?', workspaceId: WS_BAKERY, expect: { store: 'task', id: 'tsk_migrate' } },
+  { question: 'Is the board deck updated?', workspaceId: WS_BAKERY, expect: { store: 'task', id: 'tsk_deck' } },
+  { question: 'When do I need to renew the insurance?', workspaceId: null, expect: { store: 'task', id: 'tsk_renew' } },
+];
+
+// Pairs of facts, and whether they cannot both be true (#269). Written as a person would say them.
+export const FACT_PAIRS: { a: string; b: string; disagree: boolean }[] = [
+  { a: 'Lantern Loaf charges bakeries 29 a month', b: 'Lantern Loaf charges bakeries 39 a month', disagree: true },
+  { a: 'Banks with Harbor Mutual', b: 'Banks with Crestline Bank', disagree: true },
+  { a: 'Lives in the Northgate area of town', b: 'Lives in Hillcrest', disagree: true },
+  { a: 'Accountant is a firm called Ledgerwise', b: 'Accountant is Taxly', disagree: true },
+  { a: 'Agency day rate is 900 for design work', b: 'Agency day rate is 750 for design work', disagree: true },
+  { a: 'Passport expires in 2029', b: 'Passport expires in 2031', disagree: true },
+  { a: 'Birthday is on 14 August', b: 'Birthday is on 4 September', disagree: true },
+  { a: 'Works at the Kiln building studio', b: 'Works from home in Coastford', disagree: true },
+  { a: 'Dentist is Dr Hale on King Street', b: 'Dentist is the Smile Clinic', disagree: true },
+  { a: 'Agency has three retainer clients', b: 'Agency has five retainer clients', disagree: true },
+  { a: 'Prefers short answers in plain words', b: 'Prefers WhatsApp to email for quick questions', disagree: false },
+  { a: 'Son is learning the violin', b: 'Son plays five-a-side football', disagree: false },
+  { a: 'Wants to take August off every year', b: 'Wants the agency to hire a second designer', disagree: false },
+  { a: 'Drinks oat milk, never dairy', b: 'Coffee order is a flat white', disagree: false },
+  { a: 'Gym membership renews every March', b: 'Dentist appointment is every six months', disagree: false },
+  { a: 'Lantern Loaf launched in the spring of 2025', b: 'Lantern Loaf charges bakeries 29 a month', disagree: false },
+  { a: 'Works best before noon', b: 'Works at the Kiln building studio', disagree: false },
+  { a: 'Reads one book a month, mostly history', b: 'Reads the news every morning', disagree: false },
+  { a: 'Mother lives in Coastford', b: 'Lives in the Northgate area of town', disagree: false },
+  { a: 'Plays five-a-side football on Thursday evenings', b: 'Does yoga on Sunday mornings', disagree: false },
+];

@@ -13481,5 +13481,128 @@
   },
   "selftest_checkNow": {
     "message": "Check now"
+  },
+  "voice_engine_toolsFallback_label": {
+    "message": "If that model can't use Ava's tools"
+  },
+  "voice_engine_toolsFallback_chat": {
+    "message": "Answer with the model your chats use"
+  },
+  "voice_engine_toolsFallback_fast": {
+    "message": "Answer with the quick model"
+  },
+  "voice_engine_toolsFallback_local": {
+    "message": "Answer with the local model"
+  },
+  "voice_engine_toolsFallback_none": {
+    "message": "Just tell me"
+  },
+  "voice_engine_lastAnswer": {
+    "message": "Last spoken answer came from $MODEL$.",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      }
+    }
+  },
+  "voice_engine_lastAnswerInstead": {
+    "message": "Last spoken answer came from $MODEL$, because $INSTEAD$ can't use Ava's tools.",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      },
+      "instead": {
+        "content": "$2",
+        "example": "ollama/gemma3"
+      }
+    }
+  },
+  "memory_check_title": {
+    "message": "Is this still true?"
+  },
+  "memory_check_hint": {
+    "message": "Things Ava keeps that may be out of date, or that disagree with each other. One click each."
+  },
+  "memory_check_none": {
+    "message": "Nothing to check right now."
+  },
+  "memory_check_question": {
+    "message": "Is this still true?"
+  },
+  "memory_check_conflict_question": {
+    "message": "These two disagree. Which is true?"
+  },
+  "memory_check_stale_detail": {
+    "message": "\"$TITLE$\", saved $DATE$ ($DAYS$ days ago).",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Pricing page"
+      },
+      "date": {
+        "content": "$2",
+        "example": "3 Mar 2026"
+      },
+      "days": {
+        "content": "$3",
+        "example": "120"
+      }
+    }
+  },
+  "memory_check_open": {
+    "message": "Open it"
+  },
+  "memory_check_older": {
+    "message": "Older"
+  },
+  "memory_check_newer": {
+    "message": "Newer"
+  },
+  "memory_check_still_true": {
+    "message": "Still true"
+  },
+  "memory_check_forget": {
+    "message": "Forget it"
+  },
+  "memory_check_later": {
+    "message": "Ask me later"
+  },
+  "memory_check_keep_newer": {
+    "message": "The newer one"
+  },
+  "memory_check_keep_older": {
+    "message": "The older one"
+  },
+  "memory_check_both": {
+    "message": "Both are true"
+  },
+  "memory_check_inbox_one": {
+    "message": "1 thing to check: is it still true?"
+  },
+  "memory_check_inbox_many": {
+    "message": "$COUNT$ things to check: are they still true?",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "memory_check_inbox_body": {
+    "message": "Some saved pages are old, or two facts about you disagree. Answer each with one click."
+  },
+  "memory_check_inbox_link": {
+    "message": "Check them"
+  },
+  "options_kb_stale": {
+    "message": "Ask if still true after"
+  },
+  "options_kb_stale_desc": {
+    "message": "Saved pages and notes older than this get an \"Is this still true?\" card, and answers from them say \"as of\" their date."
+  },
+  "options_kb_stale_never": {
+    "message": "Never"
   }
 }

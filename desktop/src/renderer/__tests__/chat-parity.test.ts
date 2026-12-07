@@ -8,6 +8,7 @@ const view = (messages: { id: number; role: 'user' | 'assistant'; text: string; 
   title: 'T',
   pinned: false,
   model: null,
+  auto: false,
   busy: false,
   summary: upTo ? { upTo, at: 5 } : null,
   messages: messages.map(message => ({ ...message, tools: [], attachments: [] })),
@@ -93,5 +94,62 @@ describe('Working, as Ava Brain says', () => {
       ]),
     );
     expect(next.lines.map(line => line.role)).toEqual(['you', 'ava']);
+  });
+});
+
+describe('Auto mode (#211)', () => {
+  it('reads an older Ava Brain without the switch as off', async () => {
+    const { chatsGetReplySchema } = await import('@protocol');
+    const reply = chatsGetReplySchema.parse({
+      ok: true,
+      chat: { id: 'dc_abcdefgh12', title: 'x', pinned: false, model: null, messages: [], summary: null, busy: false },
+    });
+    expect(reply.chat.auto).toBe(false);
+  });
+
+  it('says plainly what still asks', async () => {
+    const { AUTO_STILL_ASKS, AUTO_TIP } = await import('../chat/ChatTop');
+    expect(AUTO_STILL_ASKS).toMatch(/Sending to someone, your connected services/);
+    expect(AUTO_TIP).toContain('without asking');
+  });
+});
+
+describe('chats per window and site (#213)', () => {
+  it('opens a window on its own chat, and keeps it apart from the main window', async () => {
+    const { chatStorageKey, windowChatId } = await import('../chat');
+    expect(windowChatId('?chat=dc_abcdefgh12')).toBe('dc_abcdefgh12');
+    expect(windowChatId('')).toBeNull();
+    expect(windowChatId('?chat=../../etc')).toBeNull();
+    expect(chatStorageKey('ava-desktop-chat', null)).toBe('ava-desktop-chat');
+    expect(chatStorageKey('ava-desktop-chat', 'dc_abcdefgh12')).toBe('ava-desktop-chat:dc_abcdefgh12');
+  });
+
+  it('keeps a chat window on its own chat, whatever was saved', async () => {
+    const { startingChat } = await import('../chat');
+    const other = { chatId: 'dc_otherchat01', lines: [{ id: 'a', role: 'user', text: 'hi' }] };
+    expect(startingChat(other, 'dc_newchat0001', 'dc_ownchat0001').chatId).toBe('dc_ownchat0001');
+    expect(startingChat(other, 'dc_newchat0001', 'dc_ownchat0001').lines).toEqual([]);
+    expect(startingChat(other, 'dc_newchat0001', null).chatId).toBe('dc_otherchat01');
+    const own = { chatId: 'dc_ownchat0001', lines: [{ id: 'a', role: 'user', text: 'hi' }] };
+    expect(startingChat(own, 'dc_newchat0001', 'dc_ownchat0001').lines).toHaveLength(1);
+  });
+
+  it('says which sites a chat is about', async () => {
+    const { sitesLabel } = await import('../chat/ChatList');
+    expect(sitesLabel(['example.com', 'docs.example.org'])).toBe('on example.com, docs.example.org');
+    expect(sitesLabel([])).toBe('');
+  });
+
+  it('reads an older Ava Brain without sites as none', async () => {
+    const { chatListItemSchema } = await import('@protocol');
+    const item = chatListItemSchema.parse({
+      id: 'dc_abcdefgh12',
+      title: 'x',
+      pinned: false,
+      updatedAt: 1,
+      messages: 2,
+      model: null,
+    });
+    expect(item.sites).toEqual([]);
   });
 });

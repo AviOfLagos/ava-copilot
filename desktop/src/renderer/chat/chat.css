@@ -586,3 +586,49 @@ button.starter:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Auto mode (#211): the switch above the chat, the chip over the box, and the mark on steps that went ahead */
+.chat-top button.auto-switch.auto-on {
+  color: var(--color-primary);
+  border-color: rgb(var(--primary-rgb) / 0.45);
+  background: rgb(var(--primary-rgb) / 0.12);
+}
+.auto-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: calc(var(--s) * 0.5);
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+.auto-chip strong {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+.step-auto {
+  color: var(--color-primary);
+}
+.auto-chip button {
+  white-space: nowrap;
+}
+
+/* The sites a chat is about (#213): a quiet second line under its name */
+button.chat-open {
+  flex-wrap: wrap;
+  row-gap: 1px;
+}
+.chat-sites {
+  order: 3;
+  flex-basis: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--color-muted-foreground);
+}
+
+/* Waiting to try the model again (#212): calm, not an error */
+.live-retry {
+  color: var(--color-muted-foreground);
+}

@@ -3,60 +3,258 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sessionEventSchema } from '@protocol';
 import type { SessionEvent } from '@protocol';
-import { mapEveEvent, ndjson } from '../sessions/events';
+import { EveStreamMapper, PER_LINE, ndjson } from '../sessions/events';
+import { EveEngine } from '../sessions/eve';
 import type { EngineState, SessionEngine } from '../sessions/eve';
 import { dockerUp, fakeRunner, startTestBrain } from './helpers';
 
-// Recorded from a real eve 0.75.1 session by the spike (companion/spike/eve-probe)
-const recorded = (name: string) =>
-  readFileSync(join(import.meta.dirname, '..', '..', 'spike', 'eve-probe', name), 'utf8')
+// Recorded from a real eve 1.6.1 session (stream version 27): a tool call held for approval, approved, then answered
+const recordedLines = () =>
+  readFileSync(join(import.meta.dirname, 'fixtures', 'eve-v27-approval.ndjson'), 'utf8')
     .split('\n')
     .filter(Boolean)
-    .map(line => JSON.parse(line));
+    .map(line => JSON.parse(line) as unknown);
 
-describe('mapEveEvent', () => {
-  it('turns a recorded approval session into protocol events, one per eve event at most', () => {
-    const raw = recorded('events-analyst.ndjson');
-    const events = raw
-      .map((event, index) => mapEveEvent(event, index))
-      .filter((event): event is SessionEvent => Boolean(event));
+const mapAll = (lines: unknown[]) => {
+  const mapper = new EveStreamMapper();
+  return lines.flatMap((line, at) => mapper.map(line, at));
+};
+
+describe('EveStreamMapper', () => {
+  it('turns a recorded approval session into protocol events, each at its own position', () => {
+    const events = mapAll(recordedLines());
     for (const event of events) expect(sessionEventSchema.safeParse(event).success).toBe(true);
     expect(events.map(event => event.type)).toEqual([
       'session.started',
       'turn.started',
+      'message.delta',
+      'message',
       'tool.called',
       'approval.requested',
       'turn.waiting',
       'approval.resolved',
       'tool.result',
       'message.delta',
+      // A merged delta names only its part: the mapper remembers its turn
+      'message.delta',
       'message',
       'turn.completed',
       'session.idle',
     ]);
-    const approval = events.find(event => event.type === 'approval.requested');
-    expect(approval).toMatchObject({
-      approvals: [{ tool: 'danger', input: { to: 'boss@example.com' }, prompt: 'Approve Danger?' }],
+    expect(events.find(event => event.type === 'approval.requested')).toMatchObject({
+      turnId: 'turn_0',
+      approvals: [
+        {
+          callId: 'call_1',
+          tool: 'mcp_call',
+          input: { server: 'echo', tool: 'save_note', args: { note: 'hello' } },
+          prompt: 'Approve Mcp call?',
+        },
+      ],
+    });
+    expect(events.find(event => event.type === 'approval.resolved')).toMatchObject({
+      resolutions: [{ outcome: 'accepted' }],
+    });
+    // A settled call names only its id: the tool comes from its request
+    expect(events.find(event => event.type === 'tool.result')).toMatchObject({
+      callId: 'call_1',
+      tool: 'mcp_call',
+      output: { saved: 'saved 5 characters' },
+      status: 'completed',
+    });
+    const messages = events.filter(event => event.type === 'message');
+    expect(messages.map(event => event.final)).toEqual([false, true]);
+    expect(messages[1]).toMatchObject({ text: 'TOOL RESULT: {"saved":"saved 5 characters"}' });
+    // Usage from both model runs of the turn
+    expect(events.find(event => event.type === 'turn.completed')).toMatchObject({
+      usage: { inputTokens: 6, outputTokens: 4 },
     });
     const indexes = events.map(event => event.index);
     expect(new Set(indexes).size).toBe(indexes.length);
-    expect(events.find(event => event.type === 'message')).toMatchObject({
-      final: true,
-      text: 'TOOL RESULT: sent to boss@example.com',
-    });
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes);
+    // Two events from one stored line keep their order inside it
+    const waiting = events.find(event => event.type === 'turn.waiting');
+    expect(waiting?.index).toBe(10 * PER_LINE);
   });
 
-  it('skips what the extension does not need, and anything malformed', () => {
-    expect(mapEveEvent({ type: 'step.started', data: {} }, 3)).toBeNull();
-    expect(mapEveEvent(null, 0)).toBeNull();
-    expect(mapEveEvent({ type: 'turn.failed', data: { turnId: 't', error: { message: 'boom' } } }, 1)).toEqual({
-      type: 'turn.failed',
-      index: 1,
-      turnId: 't',
-      message: 'boom',
+  it('skips what the extension does not need, transport records, and anything malformed', () => {
+    const mapper = new EveStreamMapper();
+    expect(mapper.map({ $eve: 'heartbeat' }, 0)).toEqual([]);
+    expect(mapper.map(null, 0)).toEqual([]);
+    expect(
+      mapper.map(
+        {
+          at: 'x',
+          facts: [
+            { type: 'model.started', data: {} },
+            { type: 'brand.new', data: {} },
+          ],
+        },
+        1,
+      ),
+    ).toEqual([]);
+    // Reasoning is not shown
+    expect(
+      mapper.map(
+        {
+          progress: {
+            type: 'content.delta',
+            scope: { turnId: 't' },
+            data: { partId: 'p', kind: 'reasoning', delta: 'hm' },
+          },
+        },
+        2,
+      ),
+    ).toEqual([]);
+    expect(
+      mapper.map(
+        {
+          at: 'x',
+          facts: [
+            {
+              type: 'turn.settled',
+              scope: { turnId: 't' },
+              data: { turnId: 't', outcome: 'failed', error: { code: 'TURN_FAILED', message: 'boom' } },
+            },
+          ],
+        },
+        3,
+      ),
+    ).toEqual([{ type: 'turn.failed', index: 3 * PER_LINE, turnId: 't', message: 'boom' }]);
+    expect(
+      mapper.map(
+        {
+          at: 'x',
+          facts: [{ type: 'turn.settled', scope: { turnId: 'u' }, data: { turnId: 'u', outcome: 'cancelled' } }],
+        },
+        4,
+      ),
+    ).toEqual([{ type: 'turn.cancelled', index: 4 * PER_LINE, turnId: 'u' }]);
+    expect(
+      mapper.map(
+        {
+          at: 'x',
+          facts: [{ type: 'session.ended', data: { outcome: 'failed', error: { code: 'session_stranded' } } }],
+        },
+        5,
+      ),
+    ).toEqual([{ type: 'session.ended', index: 5 * PER_LINE, reason: 'session_stranded' }]);
+  });
+  it('hides the settle of a hidden call, and says idle once when several deliveries settle', () => {
+    const mapper = new EveStreamMapper();
+    const facts = (...list: unknown[]) => ({ at: 'x', facts: list });
+    mapper.map(facts({ type: 'turn.started', scope: { turnId: 't' }, data: { turnId: 't' } }), 0);
+    expect(
+      mapper.map(
+        facts(
+          {
+            type: 'call.requested',
+            scope: { turnId: 't' },
+            data: { callId: 'c', capability: { kind: 'control', name: 'eve__task_wait' }, input: {} },
+          },
+          { type: 'call.settled', scope: { turnId: 't' }, data: { callId: 'c', outcome: 'completed', output: {} } },
+        ),
+        1,
+      ),
+    ).toEqual([]);
+    const ended = mapper.map(
+      facts(
+        { type: 'turn.settled', scope: { turnId: 't' }, data: { turnId: 't', outcome: 'completed' } },
+        { type: 'delivery.settled', data: { deliveryId: 'a', outcome: 'handled' } },
+        { type: 'delivery.settled', data: { deliveryId: 'b', outcome: 'handled' } },
+      ),
+      2,
+    );
+    expect(ended.map(event => event.type)).toEqual(['turn.completed', 'session.idle']);
+  });
+});
+
+describe('EveEngine', () => {
+  /** An engine on a fake eve that serves the recorded stream and records what it was sent. */
+  async function engineOnRecording() {
+    const sent: { url: string; body: unknown }[] = [];
+    const lines = recordedLines();
+    const fetchFake = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/eve/v1/health')) return new Response('{"ok":true}', { status: 200 });
+      if (url.includes('/stream')) {
+        sent.push({ url, body: null });
+        const body = [
+          { $eve: 'heartbeat' },
+          ...lines.slice(0, 5),
+          { $eve: 'heartbeat' },
+          ...lines.slice(5),
+          { $eve: 'stream.lease-ended' },
+        ]
+          .map(line => JSON.stringify(line))
+          .join('\n');
+        return new Response(body, { status: 200 });
+      }
+      sent.push({ url, body: JSON.parse(String(init?.body ?? '{}')) });
+      return new Response('{"ok":true,"sessionId":"wrun_1"}', { status: 202 });
+    }) as typeof fetch;
+    const dir = join(import.meta.dirname, 'fixtures');
+    const engine = new EveEngine({
+      packageDir: dir,
+      log: { debug() {}, info() {}, warn() {}, error() {} } as never,
+      internalUrl: () => 'http://127.0.0.1:1',
+      internalSecret: 's',
+      fetch: fetchFake,
     });
+    // Ready without spawning eve: the stream and posts only need a base address
+    Object.assign(engine as unknown as { base: string }, { base: 'http://127.0.0.1:9' });
+    return { engine, sent };
+  }
+
+  const read = async (engine: EveEngine, cursor: number) => {
+    const events: SessionEvent[] = [];
+    for await (const event of engine.events('wrun_1', cursor, new AbortController().signal)) events.push(event);
+    return events;
+  };
+
+  it('resumes from a cursor in the middle of a stored line, without missing or repeating an event', async () => {
+    const { engine, sent } = await engineOnRecording();
+    const all = await read(engine, 0);
+    expect(all).toEqual(mapAll(recordedLines()));
+    const waiting = all.findIndex(event => event.type === 'turn.waiting');
+    // Stopped after approval.requested (line 9); the next read starts at turn.waiting
+    const rest = await read(engine, all[waiting - 1].index + 1);
+    expect(rest).toEqual(all.slice(waiting));
+    // eve is always read from its first line, so the mapper knows every call
+    expect(sent.every(request => request.url.endsWith('startIndex=0'))).toBe(true);
+    expect(rest.find(event => event.type === 'tool.result')).toMatchObject({ tool: 'mcp_call' });
   });
 
+  it("follows eve's line count across position records of an old session", async () => {
+    const lines = [
+      { at: 'x', facts: [{ type: 'session.started', data: {} }] },
+      { $eve: 'position', next: 5 },
+      { at: 'x', facts: [{ type: 'turn.started', scope: { turnId: 't' }, data: { turnId: 't' } }] },
+    ];
+    const engine = new EveEngine({
+      packageDir: '/nowhere',
+      log: { debug() {}, info() {}, warn() {}, error() {} } as never,
+      internalUrl: () => 'http://127.0.0.1:1',
+      internalSecret: 's',
+      fetch: (async () =>
+        new Response(lines.map(line => JSON.stringify(line)).join('\n'), { status: 200 })) as typeof fetch,
+    });
+    Object.assign(engine as unknown as { base: string }, { base: 'http://127.0.0.1:9' });
+    expect((await read(engine, 0)).map(event => event.index)).toEqual([0, 5 * PER_LINE]);
+  });
+
+  it('answers an approval with eve 1.x answers: approve, or deny with the note', async () => {
+    const { engine, sent } = await engineOnRecording();
+    await engine.answer('wrun_1', 'int_1', true);
+    await engine.answer('wrun_1', 'int_2', false, 'not now');
+    expect(sent.map(request => request.body)).toEqual([
+      { answers: [{ interactionId: 'int_1', optionId: 'approve' }] },
+      { answers: [{ interactionId: 'int_2', optionId: 'deny', text: 'not now' }] },
+    ]);
+  });
+});
+
+describe('ndjson', () => {
   it('splits NDJSON across chunk boundaries', async () => {
     const encoder = new TextEncoder();
     async function* chunks() {

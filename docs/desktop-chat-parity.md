@@ -77,3 +77,36 @@ above the box ("Sends when Ava is done"), where it can be changed (pencil, or �
 answer ends, everything waiting goes as one message. **Send now** stops her and sends it at once; **Stop** alone puts
 the waiting words back in the box, so nothing goes without him seeing it. Voice typing (Talk) queues the same way.
 The queue lives in the window, per chat; it is not kept if the window is closed.
+
+## Auto mode in the window (#211)
+
+The extension's Auto mode (#188), per chat in the app. **Auto** above the chat turns it on for that chat only; a chip
+over the box says it is on, what still asks, and has **Turn off**. While on, a step of Ava's own (a look-up, a note, a task) that he set to
+Ask first goes ahead, is marked "went ahead (Auto)" on its step in the chat, and is logged in Settings › Permissions › What
+Ava did as "Done without asking: Auto was on".
+
+Still asks, Auto or not: a WhatsApp send (its own code); handing work to the browser or a service; a connected service's tool set to Ask first (a tool's name
+cannot tell whether it sends, shares, pays or deletes, so it is never guessed); and every step in a turn that read
+outside content (a page, a file, a service's answer). Read-only mode, tools turned off and the outside-content refusals
+are unchanged: Auto only removes asks, never a refusal. The switch is written only by the window's `chats/auto` route;
+a branch starts with it off; runs nobody watches (agents, routines, WhatsApp) never use it.
+
+## Live retry countdowns (#212)
+
+The extension's #189, in the app. When the model's provider is busy (5xx), asks Ava to slow down (429) or cannot be
+reached, Ava Brain waits and tries again itself (`companion/src/assistant/retry.ts`; the AI SDK's own silent retries are
+off for window chats) and the live turn says so, counting down: "The model's provider is busy. Trying again in 4s
+(try 2 of 3)." A provider's retry-after is followed (at most 60 s); three tries in all; a wait never runs past the
+turn's time limit, and Stop ends it. A try is repeated only when nothing was said or done in it yet, so a step never
+runs twice. Wrong keys, refused requests and missing models are not retried: their plain error shows as before.
+
+## Chats per window and site (#213)
+
+The panel's per-tab chats (#195), in the app's terms. **Per window:** each chat in the list has **New window**, which
+opens that chat in a window of its own (one window per chat; asking again brings it to the front). A chat window keeps
+its own copy (`ava-desktop-chat:<id>`) and only ever shows that chat: another chat opens in its own window, and the
+main window brings a chat's window to the front instead of showing it too (two windows would read each answer aloud
+twice). Deleting a chat closes its window. **Per site:** under each chat's name
+the list says which sites it is about ("on example.com"), read from the addresses in his messages and in Ava's tool
+steps (pages she read, browser tasks), newest first, at most three (`companion/src/chats/sites.ts`). Searching a
+site's name finds its chats. Hover actions (#190) stay in the extension's navigator.

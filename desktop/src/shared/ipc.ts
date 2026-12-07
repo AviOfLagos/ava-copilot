@@ -26,6 +26,13 @@ export type BrainView =
       assistantReady: boolean;
     };
 
+/** Keeping Ava on (src/main/keep-running.ts). */
+export interface KeepRunningView {
+  // A newer Ava.app was installed while this one runs: "Restart to update"
+  newBuild: boolean;
+  watcher: { state: 'running' | 'not-running' | 'none'; seenAt: number | null };
+}
+
 /** What a feature view's call gives back: Ava Brain's reply, or why there is none, in plain words. */
 export type ViewReply = { ok: true; data: unknown } | { ok: false; message: string };
 
@@ -82,6 +89,10 @@ export interface AvaBridge {
   // Settings › Startup: open at login, and reopen if it stops without being quit
   startup: () => Promise<StartupView>;
   setStartup: (on: boolean) => Promise<StartupView>;
+  // Keeping Ava on: a newer Ava.app installed beside this one, and whether its watcher runs
+  keepRunning: () => Promise<KeepRunningView>;
+  // Restarts Ava (and Ava Brain with it); a newer Ava.app on disk is the one that opens
+  restart: () => Promise<void>;
   // His recorded words (16 kHz mono samples), written down by the local speech model in Ava Brain (V2)
   transcribe: (
     id: ListenModelId,
@@ -90,6 +101,10 @@ export interface AvaBridge {
   ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
   // Opens his browser (Brave, or Chrome when Brave is not installed), so Ava can use web pages again
   openBrowser: () => Promise<{ ok: boolean; message?: string }>;
+  // One chat in a window of its own (#213); the window that has it already comes to the front
+  openChatWindow: (chatId: string) => Promise<{ ok: boolean }>;
+  // A chat's own window, if one is open: brought to the front, or closed (the chat was deleted). `ok` says it was open.
+  chatWindow: (chatId: string, action: 'focus' | 'close') => Promise<{ ok: boolean }>;
   // Files or one folder he picks to add to his knowledge; empty when he cancels
   choosePaths: (kind: 'file' | 'folder') => Promise<string[]>;
   // One sentence of Ava's voice rendered by the Mac's own voices to a WAV file, which the window plays itself so the
@@ -133,6 +148,10 @@ export const IPC = {
   speak: 'ava:speak',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
+  keepRunning: 'ava:keep-running',
+  restart: 'ava:restart',
   openBrowser: 'ava:open-browser',
+  openChatWindow: 'ava:open-chat-window',
+  chatWindow: 'ava:chat-window',
   choosePaths: 'ava:choose-paths',
 } as const;

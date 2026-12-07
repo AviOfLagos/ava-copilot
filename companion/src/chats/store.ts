@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { learnedKey } from '../memory/learn';
+import { sitesIn } from './sites';
 
 /**
  * The window's conversations (docs/desktop-chat-parity.md): their list, names, pins, a model of their own, and the
@@ -13,6 +14,8 @@ export const TITLE_MAX = 80;
 export const LIST_MAX = 200;
 // What a tool step keeps for the window: enough to see what ran, never a whole page
 export const TOOL_INPUT_MAX = 600;
+// How far back a chat's sites are read
+const SITES_MESSAGES = 60;
 export const TOOL_OUTPUT_MAX = 1200;
 export const TOOLS_PER_MESSAGE_MAX = 30;
 
@@ -22,6 +25,8 @@ export interface ToolStep {
   input: string;
   output: string;
   ok: boolean;
+  // It went ahead without asking because the chat is in Auto mode (#211)
+  auto?: boolean;
 }
 
 export interface Attachment {
@@ -50,6 +55,8 @@ export interface ChatSummaryRow {
   updatedAt: number;
   messages: number;
   model: string | null;
+  // The sites it is about, newest first (chats/sites.ts)
+  sites: string[];
 }
 
 export interface ChatSummaryNote {
@@ -74,6 +81,11 @@ export class ChatsStore {
         summary_at INTEGER
       );
     `);
+    // Auto mode (#211): his click in the window only; a branch does not carry it
+    const chatColumns = db.prepare('PRAGMA table_info(chats)').all() as { name: string }[];
+    if (!chatColumns.some(existing => existing.name === 'auto')) {
+      db.exec('ALTER TABLE chats ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
+    }
     const columns = db.prepare('PRAGMA table_info(messages)').all() as { name: string }[];
     for (const column of ['tools', 'attachments']) {
       if (!columns.some(existing => existing.name === column)) {
@@ -82,8 +94,11 @@ export class ChatsStore {
     }
   }
 
-  /** His chats, pinned first then newest; `query` matches the name or any message's words. */
-  list(query = ''): ChatSummaryRow[] {
+  /**
+   * His chats, pinned first then newest; `query` matches the name, the sites or any message's words. `withSites` false
+   * skips reading the sites, for callers that do not show them (the learner).
+   */
+  list(query = '', withSites = true): ChatSummaryRow[] {
     const words = query
       .toLowerCase()
       .split(/\s+/)
@@ -108,9 +123,15 @@ export class ChatsStore {
       model: string | null;
       first: string | null;
     }[];
+    // Sites are read only for the chats that are shown, and for a search only when the name alone did not match
+    const sitesOf = new Map<string, string[]>();
+    const sites = (id: string) => {
+      if (!sitesOf.has(id)) sitesOf.set(id, this.sites(id));
+      return sitesOf.get(id) ?? [];
+    };
+    const has = (text: string) => words.every(word => text.toLowerCase().includes(word));
     const matches = (id: string, title: string) => {
-      if (!words.length) return true;
-      if (words.every(word => title.toLowerCase().includes(word))) return true;
+      if (!words.length || has(title) || has(`${title} ${sites(id).join(' ')}`)) return true;
       const found = this.db
         .prepare(
           `SELECT 1 FROM messages WHERE conversation = ? AND ${words.map(() => 'LOWER(text) LIKE ?').join(' AND ')} LIMIT 1`,
@@ -118,17 +139,35 @@ export class ChatsStore {
         .get(id, ...words.map(word => `%${word.replace(/[%_]/g, '')}%`));
       return Boolean(found);
     };
-    return rows
-      .map(row => ({
+    const shown: ChatSummaryRow[] = [];
+    for (const row of rows) {
+      if (shown.length >= LIST_MAX) break;
+      if (!CHAT_ID.test(row.id)) continue;
+      const title = row.title || defaultTitle(row.first ?? '');
+      if (!matches(row.id, title)) continue;
+      shown.push({
         id: row.id,
-        title: row.title || defaultTitle(row.first ?? ''),
+        title,
         pinned: row.pinned === 1,
         updatedAt: row.updatedAt,
         messages: row.messages,
         model: row.model,
-      }))
-      .filter(row => CHAT_ID.test(row.id) && matches(row.id, row.title))
-      .slice(0, LIST_MAX);
+        sites: withSites ? sites(row.id) : [],
+      });
+    }
+    return shown;
+  }
+
+  /** The sites a chat is about (chats/sites.ts), read from its newest messages and their tool steps. */
+  sites(chatId: string): string[] {
+    const rows = this.db
+      .prepare('SELECT role, text, tools FROM messages WHERE conversation = ? ORDER BY id DESC LIMIT ?')
+      .all(chatId, SITES_MESSAGES) as { role: string; text: string; tools: string | null }[];
+    // His words and the addresses her tools were given; never her answer text, which may quote any link a page held
+    const texts = rows
+      .reverse()
+      .flatMap(row => [row.role === 'user' ? row.text : '', ...parseList<ToolStep>(row.tools).map(step => step.input)]);
+    return sitesIn(texts);
   }
 
   messages(chatId: string): ChatMessage[] {
@@ -201,6 +240,18 @@ export class ChatsStore {
   setModel(chatId: string, model: string | null): void {
     this.ensure(chatId);
     this.db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, chatId);
+  }
+
+  /** Whether the chat is in Auto mode: what would ask him goes ahead, except what always asks (permissions/auto.ts). */
+  auto(chatId: string): boolean {
+    const row = this.db.prepare('SELECT auto FROM chats WHERE id = ?').get(chatId) as { auto: number } | undefined;
+    return row?.auto === 1;
+  }
+
+  /** His switch in the window. Nothing else writes it: not a tool, not the model, not a message. */
+  setAuto(chatId: string, on: boolean): void {
+    this.ensure(chatId);
+    this.db.prepare('UPDATE chats SET auto = ? WHERE id = ?').run(on ? 1 : 0, chatId);
   }
 
   /** The chat and everything in it, gone. */

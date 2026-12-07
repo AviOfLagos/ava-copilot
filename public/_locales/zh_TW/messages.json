@@ -13481,5 +13481,128 @@
   },
   "selftest_checkNow": {
     "message": "立即檢查"
+  },
+  "voice_engine_toolsFallback_label": {
+    "message": "如果該模型無法使用 Ava 的工具"
+  },
+  "voice_engine_toolsFallback_chat": {
+    "message": "改用聊天所用的模型回答"
+  },
+  "voice_engine_toolsFallback_fast": {
+    "message": "改用快速模型回答"
+  },
+  "voice_engine_toolsFallback_local": {
+    "message": "改用本機模型回答"
+  },
+  "voice_engine_toolsFallback_none": {
+    "message": "只告訴我"
+  },
+  "voice_engine_lastAnswer": {
+    "message": "上一次語音回答來自 $MODEL$。",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      }
+    }
+  },
+  "voice_engine_lastAnswerInstead": {
+    "message": "上一次語音回答來自 $MODEL$，因為 $INSTEAD$ 無法使用 Ava 的工具。",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "openai/gpt-5-mini"
+      },
+      "instead": {
+        "content": "$2",
+        "example": "ollama/gemma3"
+      }
+    }
+  },
+  "memory_check_title": {
+    "message": "這仍然正確嗎？"
+  },
+  "memory_check_hint": {
+    "message": "Ava 保存的內容中可能已過時或互相矛盾的項目。每項只需點一下。"
+  },
+  "memory_check_none": {
+    "message": "目前沒有需要確認的項目。"
+  },
+  "memory_check_question": {
+    "message": "這仍然正確嗎？"
+  },
+  "memory_check_conflict_question": {
+    "message": "這兩項互相矛盾。哪一項正確？"
+  },
+  "memory_check_stale_detail": {
+    "message": "「$TITLE$」，儲存於 $DATE$（$DAYS$ 天前）。",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Pricing page"
+      },
+      "date": {
+        "content": "$2",
+        "example": "3 Mar 2026"
+      },
+      "days": {
+        "content": "$3",
+        "example": "120"
+      }
+    }
+  },
+  "memory_check_open": {
+    "message": "開啟"
+  },
+  "memory_check_older": {
+    "message": "較舊"
+  },
+  "memory_check_newer": {
+    "message": "較新"
+  },
+  "memory_check_still_true": {
+    "message": "仍然正確"
+  },
+  "memory_check_forget": {
+    "message": "忘掉它"
+  },
+  "memory_check_later": {
+    "message": "稍後再問"
+  },
+  "memory_check_keep_newer": {
+    "message": "較新的"
+  },
+  "memory_check_keep_older": {
+    "message": "較舊的"
+  },
+  "memory_check_both": {
+    "message": "兩者都正確"
+  },
+  "memory_check_inbox_one": {
+    "message": "有 1 項需要確認：仍然正確嗎？"
+  },
+  "memory_check_inbox_many": {
+    "message": "有 $COUNT$ 項需要確認：仍然正確嗎？",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "3"
+      }
+    }
+  },
+  "memory_check_inbox_body": {
+    "message": "有些已儲存的頁面已經很舊，或關於你的兩項資料互相矛盾。每項只需點一下回答。"
+  },
+  "memory_check_inbox_link": {
+    "message": "前往確認"
+  },
+  "options_kb_stale": {
+    "message": "多久後詢問是否仍正確"
+  },
+  "options_kb_stale_desc": {
+    "message": "超過此時間的已儲存頁面和筆記會出現「這仍然正確嗎？」卡片，根據它們的回答會註明「截至」其日期。"
+  },
+  "options_kb_stale_never": {
+    "message": "永不"
   }
 }

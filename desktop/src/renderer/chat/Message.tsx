@@ -1,12 +1,13 @@
 import { GitBranch, Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Icon } from '../icons';
 import type { ChatLive, ChatToolStep } from '@protocol';
 import type { ChatLine } from '../chat';
 import type { VoiceOut } from '../voice/useVoiceOut';
 import { sizeLabel } from './attachments';
 import { CopyButton, Markdown } from './markdown';
+import { retryLine } from './retry-text';
 
 /**
  * One line of the chat (docs/desktop-chat-parity.md): his words (edit and send again), Ava's answer as Markdown with
@@ -69,6 +70,11 @@ function Step({ step, running }: { step: ChatToolStep; running?: boolean }) {
         <span className={`tool-dot${running ? ' tool-dot-running' : ''}`} aria-hidden />
         {toolLabel(step.name)}
         {running ? <span className="muted"> · working…</span> : step.ok ? null : <span> · failed</span>}
+        {step.auto ? (
+          <span className="step-auto" title="Auto is on in this chat, so Ava did this without asking">
+            {' · went ahead (Auto)'}
+          </span>
+        ) : null}
       </summary>
       <div className="tool-io">
         <div className="muted">Asked with</div>
@@ -119,6 +125,15 @@ export function LiveTurn({
   onStop: () => void;
 }) {
   const parts = live?.parts ?? [];
+  const retry = live?.retry ?? null;
+  // The countdown moves each half second while a retry waits
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!retry) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [retry]);
   return (
     <div className="msg msg-ava msg-live" aria-busy>
       <AvaMark busy={!waiting} />
@@ -132,9 +147,15 @@ export function LiveTurn({
             ),
           )}
           <div className="live-foot">
-            <span className={waiting ? 'live-phase live-phase-hold' : 'live-phase working-dots'}>
-              {waiting ? 'Waiting for your OK below' : PHASE[live?.phase ?? 'thinking']}
-            </span>
+            {retry && !waiting ? (
+              <span className="live-phase live-retry" role="status">
+                {retryLine(retry, now)}
+              </span>
+            ) : (
+              <span className={waiting ? 'live-phase live-phase-hold' : 'live-phase working-dots'}>
+                {waiting ? 'Waiting for your OK below' : PHASE[live?.phase ?? 'thinking']}
+              </span>
+            )}
             <button type="button" className="ghost small" onClick={onStop} title="Stop (Escape)">
               <Icon icon={Square} size={13} />
               Stop

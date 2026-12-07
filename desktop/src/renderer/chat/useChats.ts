@@ -14,7 +14,7 @@ import {
 } from '@protocol';
 import type { ChatAttachment, ChatListItem, ChatLive, ChatView, PendingAskView } from '@protocol';
 import { callView } from '../views/ui';
-import { emptyChat, fromStored, newChatId } from '../chat';
+import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId } from '../chat';
 import type { ChatState } from '../chat';
 
 /**
@@ -29,7 +29,7 @@ const LIST_MS = 15_000;
 
 export const requestId = () => `rq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
-export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary'>;
+export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary' | 'auto'>;
 
 export interface Chats {
   list: ChatListItem[];
@@ -61,6 +61,8 @@ export interface Chats {
   branch: (messageId: number) => Promise<void>;
   compact: () => Promise<void>;
   setModel: (model: string | null) => Promise<void>;
+  // Auto mode (#211): his switch for this chat
+  setAuto: (on: boolean) => Promise<void>;
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
@@ -70,8 +72,10 @@ export function useChats(args: {
   setChat: Dispatch<SetStateAction<ChatState>>;
   // The chat is shown and Ava Brain is on
   active: boolean;
+  // Set in a chat's own window (#213): that window only ever shows this chat
+  windowChat?: string | null;
 }): Chats {
-  const { chat, setChat, active } = args;
+  const { chat, setChat, active, windowChat = null } = args;
   const [list, setList] = useState<ChatListItem[]>([]);
   const [query, setQuery] = useState('');
   const [meta, setMeta] = useState<ChatMeta | null>(null);
@@ -101,6 +105,7 @@ export function useChats(args: {
         pinned: reply.chat.pinned,
         model: reply.chat.model,
         summary: reply.chat.summary,
+        auto: reply.chat.auto,
       });
       setChat(current => (current.chatId === chatId ? fromStored(current, reply.chat) : current));
       setLoadedId(chatId);
@@ -175,6 +180,13 @@ export function useChats(args: {
   const open = useCallback(
     async (chatId: string) => {
       if (chatId === chatRef.current.chatId) return;
+      // A chat window keeps its chat: another one opens in its own window. A chat that has a window of its own is
+      // shown there, never in two windows at once (each would read its answers aloud).
+      if (windowChat) {
+        await window.ava.openChatWindow(chatId);
+        return;
+      }
+      if ((await window.ava.chatWindow(chatId, 'focus').catch(() => ({ ok: false }))).ok) return;
       setLoadedId(null);
       setLive(null);
       setAsks(null);
@@ -187,10 +199,14 @@ export function useChats(args: {
       });
       await load(chatId).catch(error => setProblem(message(error)));
     },
-    [load, setChat],
+    [load, setChat, windowChat],
   );
 
   const startNew = useCallback(() => {
+    if (windowChat) {
+      setProblem('This window keeps one chat. Start a new chat in the main Ava window.');
+      return;
+    }
     setLive(null);
     setAsks(null);
     setMeta(null);
@@ -198,7 +214,7 @@ export function useChats(args: {
       shown.current.set(current.chatId, current.lines);
       return emptyChat(newChatId(), current.seq);
     });
-  }, [setChat]);
+  }, [setChat, windowChat]);
 
   const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
     try {
@@ -289,11 +305,14 @@ export function useChats(args: {
         setProblem(message(error));
         return false;
       }
-      if (chatId === chatRef.current.chatId) startNew();
+      if (chatId === chatRef.current.chatId && !windowChat) startNew();
+      // Its own window, and what that window kept, go with it
+      localStorage.removeItem(chatStorageKey(CHAT_KEY, chatId));
+      void window.ava.chatWindow(chatId, 'close').catch(() => {});
       refreshList();
       return true;
     },
-    [refreshList, startNew],
+    [refreshList, startNew, windowChat],
   );
 
   const compact = useCallback(async () => {
@@ -323,7 +342,24 @@ export function useChats(args: {
       { requestId: requestId(), chatId: chatRef.current.chatId, model },
       chatsOkReplySchema,
     ).catch(error => setProblem(message(error)));
-    setMeta(current => (current ? { ...current, model } : { title: 'New chat', pinned: false, summary: null, model }));
+    setMeta(current =>
+      current ? { ...current, model } : { title: 'New chat', pinned: false, summary: null, model, auto: false },
+    );
+  }, []);
+
+  const setAuto = useCallback(async (on: boolean) => {
+    const chatId = chatRef.current.chatId;
+    try {
+      await callView(DESKTOP_CHATS_ROUTES.auto, { requestId: requestId(), chatId, on }, chatsOkReplySchema);
+    } catch (error) {
+      setProblem(message(error));
+      return;
+    }
+    // He moved to another chat while this was saved: that chat's switch is its own
+    if (chatRef.current.chatId !== chatId) return;
+    setMeta(current =>
+      current ? { ...current, auto: on } : { title: 'New chat', pinned: false, summary: null, model: null, auto: on },
+    );
   }, []);
 
   const decide = useCallback(async (code: string, decision: 'once' | 'always' | 'deny') => {
@@ -362,5 +398,6 @@ export function useChats(args: {
     remove,
     compact,
     setModel,
+    setAuto,
   };
 }

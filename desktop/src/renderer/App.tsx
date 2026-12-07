@@ -11,10 +11,12 @@ import {
   Play,
   SkipForward,
   Square,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
+import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
@@ -29,14 +31,17 @@ import {
   lineKey,
   lastSent,
   markFailed,
+  CHAT_KEY,
+  chatStorageKey,
   newChatId,
   pendingFix,
-  restoreChat,
+  startingChat,
+  windowChatId,
 } from './chat';
 import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
-import { ChatTop } from './chat/ChatTop';
+import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
 
@@ -75,7 +80,6 @@ declare global {
   }
 }
 
-const CHAT_KEY = 'ava-desktop-chat';
 const CHATS_LIST_KEY = 'ava-desktop-chats-list';
 const READ_MS = 1500;
 const STATUS_MS = 5000;
@@ -97,12 +101,43 @@ const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
 };
 const DENSITY_LABEL: Record<Density, string> = { compact: 'Compact', comfortable: 'Comfortable', roomy: 'Roomy' };
 
+// A chat in a window of its own (#213): that window starts on it and keeps its own copy
+const WINDOW_CHAT = windowChatId(location.search);
+const CHAT_STORE = chatStorageKey(CHAT_KEY, WINDOW_CHAT);
+
 function loadChat(): ChatState {
+  const fallback = WINDOW_CHAT ?? newChatId();
   try {
-    return restoreChat(JSON.parse(localStorage.getItem(CHAT_KEY) ?? 'null'), newChatId());
+    return startingChat(JSON.parse(localStorage.getItem(CHAT_STORE) ?? 'null'), fallback, WINDOW_CHAT);
   } catch {
-    return emptyChat(newChatId());
+    return emptyChat(fallback);
   }
+}
+
+/** A newer Ava.app was installed while this one runs: one click restarts into it (it also does so when he is away). */
+function RestartBanner() {
+  const [newBuild, setNewBuild] = useState(false);
+  useEffect(() => {
+    const read = () =>
+      void window.ava
+        .keepRunning()
+        .then(view => setNewBuild(view.newBuild))
+        .catch(() => undefined);
+    read();
+    const timer = setInterval(read, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!newBuild) return null;
+  return (
+    <div className="note note-hold restart-banner" role="status">
+      <span>
+        <strong>{RESTART_BANNER}</strong> {RESTART_BANNER_DETAIL}
+      </span>
+      <button type="button" className="primary" onClick={() => void window.ava.restart()}>
+        Restart to update
+      </button>
+    </div>
+  );
 }
 
 /** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
@@ -363,7 +398,7 @@ export function App() {
   const bottom = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
   // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
-  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on' });
+  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on', windowChat: WINDOW_CHAT });
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
   const toggleList = useCallback(() => {
     setListOpen(open => {
@@ -465,7 +500,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(CHAT_KEY, JSON.stringify({ chatId: chat.chatId, lines: chat.lines }));
+    localStorage.setItem(CHAT_STORE, JSON.stringify({ chatId: chat.chatId, lines: chat.lines }));
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [chat.chatId, chat.lines]);
 
@@ -799,6 +834,7 @@ export function App() {
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
         </header>
+        <RestartBanner />
 
         {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
         {tab === 'agents' ? (
@@ -989,6 +1025,18 @@ export function App() {
                 onRemove={item => setQueue(chat.chatId, items => removeQueued(items, item.id))}
                 onSendNow={sendNow}
               />
+              {chats.meta?.auto ? (
+                <div className="auto-chip" role="status">
+                  <Icon icon={Zap} size={13} />
+                  <span>
+                    <strong>Auto on</strong>: Ava won’t ask before steps in this chat. {AUTO_STILL_ASKS}
+                  </span>
+                  <span className="composer-gap" />
+                  <button type="button" className="ghost small" onClick={() => void chats.setAuto(false)}>
+                    Turn off
+                  </button>
+                </div>
+              ) : null}
               {attachments.length ? (
                 <div className="attach-row">
                   {attachments.map((file, index) => (

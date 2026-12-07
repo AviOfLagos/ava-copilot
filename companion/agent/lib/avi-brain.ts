@@ -50,6 +50,20 @@ export async function loadProfile(profileId: string): Promise<AviProfile> {
   return reply.profile;
 }
 
+/**
+ * The session's profile, asked of Ava Brain once per session: eve runs dynamic definitions before every model call, and
+ * the memo (kept privately with the session) makes that one request. A profile holds no secret.
+ */
+export function sessionProfile(
+  ctx: Parameters<typeof profileIdOf>[0] & {
+    session: { id: string };
+    memo: <T>(key: unknown, fn: () => Promise<T>) => Promise<T>;
+  },
+): Promise<AviProfile> {
+  const profileId = profileIdOf(ctx);
+  return ctx.memo(['profile', ctx.session.id, profileId], () => loadProfile(profileId));
+}
+
 const modelCache = new Map<string, { at: number; model: AviModel }>();
 
 /** The profile's model and key, asked again at most every 30 s. Kept in memory only. */
