@@ -39,6 +39,9 @@ import { ChatList } from './chat/ChatList';
 import { ChatTop } from './chat/ChatTop';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
+
+// His typed answer to a waiting ask ("YES 4821"): Ava Brain settles it at once, so it never waits in the queue
+const YES_CODE = /^\s*yes[\s,.:!-]*\d{4}/i;
 import { QueuedList } from './chat/QueuedList';
 import { AskCard, parseAsk } from './chat/AskCard';
 import { AvaMark, LiveTurn, Message } from './chat/Message';
@@ -526,7 +529,9 @@ export function App() {
       setAttachments([]);
     }
     // She is still answering: it waits, shown above the box, and goes when she is done
-    if (chatRef.current.working && !again) {
+    // except his "YES <code>" for a waiting ask: the turn is waiting on it
+    const answersAsk = YES_CODE.test(text);
+    if (chatRef.current.working && !again && !answersAsk) {
       const item: Queued = {
         id: `q${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
         text,
@@ -567,13 +572,14 @@ export function App() {
   // Her answer ended: what waited goes as one message. Stop puts it back in the box instead (stopAndKeep)
   const brainOn = brain?.state === 'on';
   useEffect(() => {
-    if (chat.working || !queue.length || !brainOn) return;
+    // Only once the chat was read from Ava Brain since it opened: until then "not working" may just be unknown
+    if (chat.working || !queue.length || !brainOn || chats.loadedId !== chat.chatId) return;
     const chatId = chat.chatId;
     const next = merge(queue);
     setQueue(chatId, () => []);
     if (next) void deliver(next.text, next.attachments, next.spoken);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.working, chat.chatId, queue, brainOn]);
+  }, [chat.working, chat.chatId, queue, brainOn, chats.loadedId]);
   // Stop: she stops, and what waited comes back into the box to send or change
   const stopAndKeep = () => {
     const waiting = queues[chatRef.current.chatId] ?? [];
