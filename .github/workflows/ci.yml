@@ -1,5 +1,7 @@
 # Checks every pull request (including ones from forks) before a maintainer reviews it: types, unit tests,
-# locales, and that the extension and the website build. Read-only: it uses no secrets and posts nothing.
+# locales, and that the extension and the website build. Read-only on pull requests: it uses no secrets.
+# It also runs on every merge to feat/restyle, where tests that break only once PRs land together show up; a red run
+# there opens a "feat/restyle is red" issue (closed again by the next green run), the one thing it ever posts (#173).
 name: CI
 
 on:
@@ -12,7 +14,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a PR replaces its run. Merges to feat/restyle queue in order instead, so the alert below always
+  # reflects the newest finished merge (a waiting one may be replaced by a newer one, which contains it)
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   extension:
@@ -113,3 +117,26 @@ jobs:
       - name: Evals
         working-directory: twin
         run: pnpm eval
+
+  alert:
+    name: Alert when feat/restyle is red
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/restyle'
+    needs: [extension, site, desktop, twin]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          failed=$(jq -r 'to_entries[] | select(.value.result != "success") | "- \(.key): \(.value.result)"' <<<"$NEEDS")
+          if [ -n "$failed" ]; then
+            .github/scripts/red-alert.sh "feat/restyle is red" red "$(printf 'Failing jobs:\n%s' "$failed")"
+          else
+            .github/scripts/red-alert.sh "feat/restyle is red" green ""
+          fi
