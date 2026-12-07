@@ -23,7 +23,7 @@ import { ClickableElementProcessor } from './dom/clickable/service';
 import { isUrlAllowed } from './util';
 import { findHiddenControls, formatHoverHints, matchHoverHosts } from './hover';
 import { DialogWatcher, type OpenDialog } from '@src/background/control/dialogs';
-import { NotActionableError, waitForActionable } from '@src/background/control/actionable';
+import { DialogOpenedError, NotActionableError, waitForActionable } from '@src/background/control/actionable';
 
 const logger = createLogger('Page');
 
@@ -382,6 +382,11 @@ export default class Page {
   /** Answers the open dialog. Returns what it was, or null when none is open. */
   async answerDialog(accept: boolean, text?: string): Promise<OpenDialog | null> {
     return (await this._dialogs?.answer(accept, text)) ?? null;
+  }
+
+  /** Resolves when a dialog opens (at once if one is open); stop() ends the wait. */
+  watchDialog(): { opened: Promise<OpenDialog>; stop: () => void } {
+    return this._dialogs?.next() ?? { opened: new Promise<OpenDialog>(() => undefined), stop: () => undefined };
   }
 
   /** The puppeteer page, for the pointer actions in control/. */
@@ -1407,7 +1412,7 @@ export default class Page {
     useVision: boolean,
     elementNode: DOMElementNode,
     options: { once?: boolean } = {},
-  ): Promise<{ dialog?: OpenDialog }> {
+  ): Promise<{ dialog?: OpenDialog; direct?: string }> {
     if (!this._puppeteerPage) {
       throw new Error('Puppeteer is not connected');
     }
@@ -1415,7 +1420,7 @@ export default class Page {
     const already = this.openDialog();
     if (already) return { dialog: already };
     // A dialog the click opens freezes the page, and the click never returns: it ends the click instead
-    const watch = this._dialogs?.next() ?? { opened: new Promise<OpenDialog>(() => undefined), stop: () => undefined };
+    const watch = this.watchDialog();
     const dialogOpened = watch.opened.then(dialog => ({ dialog }));
     try {
       const element = await this.locateElement(elementNode);
@@ -1424,7 +1429,23 @@ export default class Page {
       }
 
       // Visible, enabled, still and on top at its centre, as a person would need it (control/actionable.ts)
-      await waitForActionable(element);
+      try {
+        await waitForActionable(element, undefined, watch.opened);
+      } catch (error) {
+        if (error instanceof DialogOpenedError) return { dialog: (await watch.opened) as OpenDialog };
+        // Still moving, covered or marked disabled after the wait: a click that commits nothing is sent straight
+        // to the element, as before (an animated carousel, a styled checkbox over its input, a menu item a
+        // library marks aria-disabled). A commit, a hidden or a removed element fails with its reason.
+        const soft = error instanceof NotActionableError && ['moving', 'covered', 'disabled'].includes(error.reason);
+        if (!soft || options.once) throw error;
+        logger.info('Element not actionable, clicking it directly', error);
+        const clicked = await Promise.race([
+          element.evaluate(el => (el as HTMLElement).click()).then(() => ({})),
+          dialogOpened,
+        ]);
+        if ('dialog' in clicked) return clicked;
+        return { direct: (error as NotActionableError).detail };
+      }
 
       try {
         // First attempt: trusted mouse input at the element's centre

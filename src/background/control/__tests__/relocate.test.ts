@@ -49,16 +49,31 @@ describe('finding an element again after a redraw', () => {
     expect(findSameElement(before, mapOf(button('Open report', 'b', { 'aria-label': 'Close report' })))).toBeNull();
   });
 
-  it('takes the nearest of several look-alikes only when it is clearly nearest', () => {
-    const before = button('Open', 'a', {}, { x: 100, y: 100 });
-    const near = button('Open', 'b', {}, { x: 100, y: 110 });
-    const far = button('Open', 'c', {}, { x: 100, y: 400 });
-    expect(findSameElement(before, mapOf(far, near))).toBe(near);
-    const alsoNear = button('Open', 'd', {}, { x: 100, y: 90 });
-    expect(findSameElement(before, mapOf(near, alsoNear))).toBeNull();
+  it('tells look-alikes apart by their row, and will not guess when it cannot', () => {
+    const row = (name: string, xpath: string) => {
+      const li = new DOMElementNode({
+        tagName: 'li',
+        xpath: `${xpath}/..`,
+        attributes: {},
+        children: [],
+        isVisible: true,
+      });
+      li.children.push(new DOMTextNode(name, true, li));
+      const del = button('Delete', xpath);
+      del.parent = li;
+      li.children.push(del);
+      return del;
+    };
+    const b = row('Invoice B', 'ul/li[2]/button');
+    // A was removed: C now sits at B's old path, but its row says C
+    const c = row('Invoice C', 'ul/li[2]/button');
+    const bMoved = row('Invoice B', 'ul/li[1]/button');
+    const seen = mapOf(row('Invoice A', 'ul/li[1]/button'), b, row('Invoice C', 'ul/li[3]/button'));
+    expect(sameIn(b, mapOf(bMoved, c), seen)).toEqual({ node: bMoved, refound: true });
+    expect(sameIn(b, mapOf(c), seen)).toBeNull();
   });
 
-  it('will not guess between look-alikes it cannot place', () => {
+  it('will not guess between look-alikes with nothing to tell them apart', () => {
     const before = button('Delete', 'a');
     expect(findSameElement(before, mapOf(button('Delete', 'b'), button('Delete', 'c')))).toBeNull();
   });

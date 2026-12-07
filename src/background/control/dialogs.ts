@@ -14,14 +14,21 @@ export interface OpenDialog {
   type: 'alert' | 'confirm' | 'prompt' | 'beforeunload';
   message: string;
   defaultValue: string;
+  /** Which dialog of this tab it is: an approval given for one dialog never answers the next. */
+  seq: number;
 }
 
 export class DialogWatcher {
   private dialog: Dialog | null = null;
+  private seq = 0;
   private waiters: Array<(dialog: OpenDialog) => void> = [];
 
   constructor(page: PuppeteerPage) {
     page.on('dialog', (dialog: Dialog) => this.opened(dialog));
+    // A dialog the person answered in the browser, or one a reload swept away, is gone with its page
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) this.dialog = null;
+    });
   }
 
   private opened(dialog: Dialog): void {
@@ -32,6 +39,7 @@ export class DialogWatcher {
       return;
     }
     this.dialog = dialog;
+    this.seq++;
     const open = this.current()!;
     for (const waiter of this.waiters.splice(0)) waiter(open);
   }
@@ -43,6 +51,7 @@ export class DialogWatcher {
       type: this.dialog.type() as OpenDialog['type'],
       message: this.dialog.message(),
       defaultValue: this.dialog.defaultValue(),
+      seq: this.seq,
     };
   }
 
@@ -64,8 +73,13 @@ export class DialogWatcher {
     const open = this.current();
     if (!dialog) return null;
     this.dialog = null;
-    if (accept) await dialog.accept(text);
-    else await dialog.dismiss();
+    try {
+      if (accept) await dialog.accept(text);
+      else await dialog.dismiss();
+    } catch (error) {
+      // Answered already (by the person, in the browser): it is closed either way
+      logger.info('The dialog was already closed', error);
+    }
     return open;
   }
 }

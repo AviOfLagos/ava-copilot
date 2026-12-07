@@ -517,6 +517,8 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
     historyItem: AgentStepRecord,
     delay: number,
   ): Promise<ActionResult[]> {
+    // A replay re-indexes its actions against the page now, not against a state message
+    this.context.seenSelectorMap = null;
     const state = await this.context.browserContext.getState(this.context.options.useVision);
     if (!state) {
       throw new Error('Invalid browser state');

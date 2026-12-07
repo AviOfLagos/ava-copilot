@@ -267,7 +267,7 @@ export class ActionBuilder {
           throw new Error(describeDialog(dialogOpen, wrapUntrustedContent));
         }
         // The page may have drawn the element anew since it was read: find it again by its name (control/resolve.ts)
-        const resolved = await resolveElement(page, pickedNode);
+        const resolved = await resolveElement(page, pickedNode, this.context.seenSelectorMap);
         if (!resolved) {
           throw new Error(t('act_errors_elementNoLongerAvailable', [input.index.toString()]));
         }
@@ -303,9 +303,12 @@ export class ActionBuilder {
           if (resolved.refound) {
             msg += ' - the page had drawn it anew, so it was found again by its name';
           }
+          if (clicked.direct) {
+            msg += ` - clicked directly, not with the mouse (${clicked.direct}); check that it worked`;
+          }
           if (clicked.dialog) {
             // The page is frozen until the dialog is answered: nothing more is read from it now
-            noteDialogFromClick(page, review.commit !== null);
+            noteDialogFromClick(page, clicked.dialog, review.commit?.kind ?? null);
             msg += `\n${describeDialog(clicked.dialog, wrapUntrustedContent)}`;
             this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
             return new ActionResult({ extractedContent: msg, includeInMemory: true });
@@ -396,7 +399,7 @@ export class ActionBuilder {
         if (dialogOpen) {
           throw new Error(describeDialog(dialogOpen, wrapUntrustedContent));
         }
-        const resolved = await resolveElement(page, pickedNode);
+        const resolved = await resolveElement(page, pickedNode, this.context.seenSelectorMap);
         if (!resolved) {
           throw new Error(t('act_errors_elementNoLongerAvailable', [input.index.toString()]));
         }

@@ -12,6 +12,8 @@ import { classifyLabel } from '@src/background/gate/classify';
 import { resolveElement } from './resolve';
 import { dragAndDrop, elementByText, scrollWheel, type Direction } from './pointer';
 import { NotActionableError } from './actionable';
+import { describeDialog, type OpenDialog } from './dialogs';
+import type { CommitKind } from '@extension/storage';
 
 export const dragAndDropActionSchema = {
   name: 'drag_and_drop',
@@ -24,6 +26,10 @@ export const dragAndDropActionSchema = {
     target_text: z.string().nullable().optional().describe('text or label shown by the place to drop it on'),
     offset_x: z.number().nullable().optional().describe('pixels to move right (negative: left), when no target_index'),
     offset_y: z.number().nullable().optional().describe('pixels to move down (negative: up), when no target_index'),
+    commits: z
+      .boolean()
+      .default(false)
+      .describe('true if this drag sends, posts, submits, deletes, publishes, buys or changes permissions'),
   }),
 } satisfies ActionSchema;
 
@@ -51,12 +57,13 @@ export const handleDialogActionSchema = {
   }),
 } satisfies ActionSchema;
 
-// Pages whose open dialog came from a click the user approved as a commit: accepting it is that commit
-const approvedDialogs = new WeakSet<Page>();
+// The one dialog a click the user approved as a commit opened, and the kind approved: accepting that dialog is
+// that commit. Any other dialog, or one that confirms another kind, needs its own approval.
+const approvedDialogs = new WeakMap<Page, { seq: number; kind: CommitKind }>();
 
-/** Called by click_element when its click opened a dialog. */
-export function noteDialogFromClick(page: Page, approvedCommit: boolean): void {
-  if (approvedCommit) approvedDialogs.add(page);
+/** Called by click_element when its click opened a dialog; `approved` is the commit the user approved, if any. */
+export function noteDialogFromClick(page: Page, dialog: OpenDialog, approved: CommitKind | null): void {
+  if (approved) approvedDialogs.set(page, { seq: dialog.seq, kind: approved });
   else approvedDialogs.delete(page);
 }
 
@@ -76,6 +83,8 @@ export async function dragAndDropAction(
 ): Promise<ActionResult> {
   context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, input.intent || `Drag element ${input.index}`);
   const page = await context.browserContext.getCurrentPage();
+  const dialog = page.openDialog();
+  if (dialog) return failed(context, describeDialog(dialog, wrapUntrustedContent));
   const state = await page.getState();
   const seen = (index: number) => context.seenSelectorMap?.get(index) ?? state.selectorMap.get(index);
   const node = seen(input.index);
@@ -88,53 +97,76 @@ export async function dragAndDropAction(
     return failed(context, 'Say where to drop it: target_index, target_text, or offset_x and offset_y.');
   }
 
-  const source = await resolveElement(page, node);
-  const target = targetNode ? await resolveElement(page, targetNode) : null;
-  if (!source || (targetNode && !target)) {
-    return failed(context, 'The element is no longer on the page. Read the page again and pick it anew.');
-  }
-
-  // Dropping on "Trash" or "Delete" deletes: the drop target is reviewed as a click on it would be
-  if (target) {
-    const review = await reviewAction(context, page, { action: 'click_element', args: input, node: target.node });
-    if (!review.proceed) return review.result;
-  }
-
+  const gone = () => failed(context, 'The element is no longer on the page. Read the page again and pick it anew.');
+  const source = await resolveElement(page, node, context.seenSelectorMap);
+  const target = targetNode ? await resolveElement(page, targetNode, context.seenSelectorMap) : null;
   const puppeteer = page.puppeteerPage;
+  if (!source || (targetNode && !target) || !puppeteer) return gone();
   const sourceHandle = await page.locateElement(source.node);
   const targetHandle = target
     ? await page.locateElement(target.node)
-    : input.target_text && puppeteer
+    : input.target_text
       ? await elementByText(puppeteer, input.target_text)
       : null;
-  if (!puppeteer || !sourceHandle || (target && !targetHandle)) {
-    return failed(context, 'The element is no longer on the page. Read the page again and pick it anew.');
-  }
+  if (!sourceHandle || (target && !targetHandle)) return gone();
   if (input.target_text && !target && !targetHandle) {
     return failed(context, `Nothing on the page shows ${wrapUntrustedContent(input.target_text)} to drop on.`);
   }
-  // A drop zone named by its text is reviewed by that text, as a click on a control so labelled would be
-  if (!target && input.target_text && classifyLabel(input.target_text) !== null) {
-    const review = await reviewAction(context, page, { action: 'click_element', args: input, node: source.node });
-    if (!review.proceed) return review.result;
+
+  // Every drag passes the gate on what it moves ("Slide to pay"), and on where it lands as the page labels it
+  // ("Trash", "Publish"), whichever way the drop was named. A drop whose live label reads as a commit is
+  // declared one, so the user is asked.
+  const dropLabel = targetHandle ? await targetHandle.evaluate(liveLabel).catch(() => '') : '';
+  const declared = input.commits || (dropLabel !== '' && classifyLabel(dropLabel) !== null);
+  const reviewSource = await reviewAction(context, page, {
+    action: 'click_element',
+    args: { ...input, commits: declared, intent: dropLabel ? `${input.intent} (drop on: ${dropLabel})` : input.intent },
+    node: source.node,
+  });
+  if (!reviewSource.proceed) return reviewSource.result;
+  if (target) {
+    const reviewTarget = await reviewAction(context, page, { action: 'click_element', args: input, node: target.node });
+    if (!reviewTarget.proceed) return reviewTarget.result;
   }
+
+  // A drop handler that opens a dialog freezes the page: the drag ends there
+  const watch = page.watchDialog();
   try {
-    const result = await dragAndDrop(
-      puppeteer,
-      sourceHandle,
-      targetHandle ? { target: targetHandle } : { offset: { x: input.offset_x ?? 0, y: input.offset_y ?? 0 } },
-    );
+    const outcome = await Promise.race([
+      dragAndDrop(
+        puppeteer,
+        sourceHandle,
+        targetHandle ? { target: targetHandle } : { offset: { x: input.offset_x ?? 0, y: input.offset_y ?? 0 } },
+      ),
+      watch.opened.then(opened => ({ dialog: opened })),
+    ]);
     const label = wrapUntrustedContent(source.node.getAllTextTillNextClickableElement(2));
     const where = target
       ? `element ${input.target_index}`
       : targetHandle
         ? wrapUntrustedContent(input.target_text ?? '')
         : `(${input.offset_x ?? 0}, ${input.offset_y ?? 0}) px`;
-    const how = result.via === 'html5' ? ' (as HTML5 drag and drop)' : '';
+    if ('dialog' in outcome) {
+      return ok(
+        context,
+        `Dropped element ${input.index} ${label} on ${where}.\n${describeDialog(outcome.dialog, wrapUntrustedContent)}`,
+      );
+    }
+    const how = outcome.via === 'html5' ? ' (as HTML5 drag and drop)' : '';
     return ok(context, `Dragged element ${input.index} ${label} to ${where}${how}. Check the page to see it landed.`);
   } catch (error) {
     return failed(context, `Could not drag element ${input.index}: ${messageOf(error)}`);
+  } finally {
+    watch.stop();
   }
+}
+
+/** In the page: what an element is labelled as, for the gate. Self-contained. */
+function liveLabel(el: Element): string {
+  return `${el.getAttribute('aria-label') ?? ''} ${el.getAttribute('title') ?? ''} ${(el as HTMLElement).innerText ?? ''}`
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
 }
 
 export async function scrollAction(
@@ -143,21 +175,29 @@ export async function scrollAction(
 ): Promise<ActionResult> {
   context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, input.intent || `Scroll ${input.direction}`);
   const page = await context.browserContext.getCurrentPage();
+  const dialog = page.openDialog();
+  if (dialog) return failed(context, describeDialog(dialog, wrapUntrustedContent));
   const puppeteer = page.puppeteerPage;
   if (!puppeteer) return failed(context, 'The page cannot be scrolled: it is not connected.');
   let handle = null;
   if (input.index != null) {
     const node = context.seenSelectorMap?.get(input.index) ?? (await page.getState()).selectorMap.get(input.index);
     if (!node) return failed(context, `There is no element with index ${input.index} on the page now.`);
-    const resolved = await resolveElement(page, node);
+    const resolved = await resolveElement(page, node, context.seenSelectorMap);
     handle = resolved ? await page.locateElement(resolved.node) : null;
     if (!handle) return failed(context, 'The element is no longer on the page. Read the page again and pick it anew.');
   } else if (input.text) {
     handle = await elementByText(puppeteer, input.text);
     if (!handle) return failed(context, `Nothing on the page shows ${wrapUntrustedContent(input.text)}.`);
   }
+  const watch = page.watchDialog();
   try {
-    const { moved } = await scrollWheel(puppeteer, input.direction as Direction, input.amount, handle);
+    const outcome = await Promise.race([
+      scrollWheel(puppeteer, input.direction as Direction, input.amount, handle),
+      watch.opened.then(opened => ({ dialog: opened })),
+    ]);
+    if ('dialog' in outcome) return ok(context, describeDialog(outcome.dialog, wrapUntrustedContent));
+    const { moved } = outcome;
     const over =
       input.index != null
         ? ` over element ${input.index}`
@@ -172,6 +212,8 @@ export async function scrollAction(
         );
   } catch (error) {
     return failed(context, `Could not scroll: ${messageOf(error)}`);
+  } finally {
+    watch.stop();
   }
 }
 
@@ -187,14 +229,16 @@ export async function handleDialogAction(
   // "Delete this item?" with OK is the delete itself. Unless the click that opened it was approved as such, it is
   // cancelled, and the agent is told to click again saying it commits, so the user is asked first.
   const kind = open.type === 'alert' ? null : classifyLabel(open.message);
-  if (input.accept && kind !== null && !approvedDialogs.has(page)) {
+  const grant = approvedDialogs.get(page);
+  approvedDialogs.delete(page);
+  const granted = grant !== undefined && grant.seq === open.seq && grant.kind === kind;
+  if (input.accept && kind !== null && !granted) {
     await page.answerDialog(false);
     return failed(
       context,
       `The dialog asked to confirm something that needs the user's approval, so it was cancelled. Click the control that opened it again with commits: true; the user is asked, and then accept the dialog.`,
     );
   }
-  approvedDialogs.delete(page);
   await page.answerDialog(input.accept, input.text ?? undefined);
   return ok(context, `Answered the ${open.type} dialog with ${input.accept ? 'OK' : 'Cancel'}.`);
 }

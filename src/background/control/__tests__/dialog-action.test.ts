@@ -20,7 +20,7 @@ function setUp(open: OpenDialog | null) {
   return { page, context, answers };
 }
 
-const confirm = (message: string): OpenDialog => ({ type: 'confirm', message, defaultValue: '' });
+const confirm = (message: string, seq = 1): OpenDialog => ({ type: 'confirm', message, defaultValue: '', seq });
 
 describe('handle_dialog', () => {
   it('says so when no dialog is open', async () => {
@@ -44,15 +44,26 @@ describe('handle_dialog', () => {
   });
 
   it('accepts a confirm that deletes when the user approved the click that opened it', async () => {
-    const { page, context, answers } = setUp(confirm('Delete this item?'));
-    noteDialogFromClick(page, true);
+    const dialog = confirm('Delete this item?');
+    const { page, context, answers } = setUp(dialog);
+    noteDialogFromClick(page, dialog, 'delete');
     const result = await handleDialogAction(context, { intent: '', accept: true });
     expect(result.error).toBeFalsy();
     expect(answers).toEqual([{ accept: true, text: undefined }]);
   });
 
+  it('an approval answers only the dialog it was given for, and only for that kind', async () => {
+    const later = setUp(confirm('Delete this item?', 2));
+    noteDialogFromClick(later.page, confirm('Delete this item?', 1), 'delete');
+    expect((await handleDialogAction(later.context, { intent: '', accept: true })).error).toMatch(/commits: true/);
+
+    const otherKind = setUp(confirm('Delete this item?', 1));
+    noteDialogFromClick(otherKind.page, confirm('Delete this item?', 1), 'submit');
+    expect((await handleDialogAction(otherKind.context, { intent: '', accept: true })).error).toMatch(/commits: true/);
+  });
+
   it('may always cancel, and types into a prompt', async () => {
-    const { context, answers } = setUp({ type: 'prompt', message: 'Name the list', defaultValue: '' });
+    const { context, answers } = setUp({ type: 'prompt', message: 'Name the list', defaultValue: '', seq: 1 });
     await handleDialogAction(context, { intent: '', accept: true, text: 'Groceries' });
     expect(answers).toEqual([{ accept: true, text: 'Groceries' }]);
     const deleting = setUp(confirm('Delete everything?'));

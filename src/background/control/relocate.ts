@@ -5,7 +5,7 @@
 // path, and the stored selector no longer finds it. Today's click then fails as "element no longer available" and
 // the whole step is spent. Here the page is read again and the same element looked up by what a person would
 // recognise it by: its tag, its accessible name and the attributes that identify a control.
-import type { DOMElementNode } from '@src/background/browser/dom/views';
+import { DOMElementNode } from '@src/background/browser/dom/views';
 
 // Attributes that name a control, in order of how much they say. An id is left out: pages that redraw often make
 // ids up (`report-1`, `report-2`), and two names that agree are better evidence than one id that does not.
@@ -22,28 +22,54 @@ export function fingerprint(node: DOMElementNode): string {
   return parts.join('|');
 }
 
-/**
- * The element in a fresh page state that is the same as `old`: the one element with the same fingerprint. When
- * several match (a list of "Open" buttons), the one nearest to where the old one was, if the page says where; if
- * it cannot tell them apart it returns null rather than guess, because clicking the wrong "Delete" is worse than
- * failing.
- */
-export function findSameElement(old: DOMElementNode, fresh: Map<number, DOMElementNode>): DOMElementNode | null {
-  const wanted = fingerprint(old);
-  const matches = [...fresh.values()].filter(node => fingerprint(node) === wanted);
-  if (matches.length === 1) return matches[0];
-  if (matches.length === 0) return null;
+/** All the text under a node, joined. */
+function textUnder(node: DOMElementNode): string {
+  const parts: string[] = [];
+  const walk = (current: DOMElementNode) => {
+    for (const child of current.children) {
+      if (child instanceof DOMElementNode) walk(child);
+      else if ('text' in child && typeof child.text === 'string') parts.push(child.text);
+    }
+  };
+  walk(node);
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
 
-  const at = old.pageCoordinates?.center;
-  if (!at) return null;
-  const ranked = matches
-    .map(node => {
-      const center = node.pageCoordinates?.center;
-      return { node, distance: center ? Math.hypot(center.x - at.x, center.y - at.y) : Infinity };
-    })
-    .sort((a, b) => a.distance - b.distance);
-  // Only a clear winner: the nearest must be much nearer than the next
-  if (ranked[0].distance === Infinity) return null;
-  if (ranked[1].distance !== Infinity && ranked[1].distance < ranked[0].distance * 3 + 20) return null;
-  return ranked[0].node;
+/**
+ * What tells one of several look-alikes apart: the text of the nearest ancestor that shows more than the
+ * element itself, such as the row a "Delete" button sits in ("Invoice 12 · Delete").
+ */
+export function rowContext(node: DOMElementNode): string {
+  const own = textUnder(node);
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    const text = textUnder(parent);
+    if (text !== own) return text.slice(0, 200);
+  }
+  return '';
+}
+
+const lookAlikes = (node: DOMElementNode, map: Map<number, DOMElementNode>) => {
+  const wanted = fingerprint(node);
+  return [...map.values()].filter(candidate => fingerprint(candidate) === wanted);
+};
+
+/**
+ * The element in a fresh page state that is the same as `old`. When the page shows exactly one element that looks
+ * like it, and the model was shown only one, that one. When there are several ("Delete" in every row), the one in
+ * the same row, by the row's text; if that does not settle it, null rather than a guess, because clicking the
+ * wrong "Delete" is worse than failing.
+ */
+export function findSameElement(
+  old: DOMElementNode,
+  fresh: Map<number, DOMElementNode>,
+  seen?: Map<number, DOMElementNode> | null,
+): DOMElementNode | null {
+  const candidates = lookAlikes(old, fresh);
+  if (candidates.length === 0) return null;
+  const severalBefore = seen ? lookAlikes(old, seen).length > 1 : false;
+  if (candidates.length === 1 && !severalBefore) return candidates[0];
+  const row = rowContext(old);
+  if (!row) return null;
+  const sameRow = candidates.filter(candidate => rowContext(candidate) === row);
+  return sameRow.length === 1 ? sameRow[0] : null;
 }

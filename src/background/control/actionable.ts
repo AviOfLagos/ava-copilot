@@ -7,6 +7,7 @@
 // not moving and the top element at its centre. Each check is retried on a short schedule within a budget; what
 // still fails is reported with its reason, so the agent can act on it instead of guessing.
 import type { ElementHandle } from 'puppeteer-core/internal/api/ElementHandle.js';
+import { wrapUntrustedContent } from '@src/background/agent/messages/utils';
 
 /** The budget and schedule upstream uses: re-check at 0, 20, 100, 100, 500 ms, then every 500 ms, up to 5 s. */
 export const ACTIONABLE_BUDGET_MS = 5_000;
@@ -72,7 +73,20 @@ export function readActionable(el: Element): Reading {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const same = (a?: Reading['rect'], b?: Reading['rect']) =>
-  !!a && !!b && Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2 && Math.abs(a.width - b.width) < 2;
+  !!a &&
+  !!b &&
+  Math.abs(a.x - b.x) < 2 &&
+  Math.abs(a.y - b.y) < 2 &&
+  Math.abs(a.width - b.width) < 2 &&
+  Math.abs(a.height - b.height) < 2;
+
+/** Thrown when a JavaScript dialog opened while waiting: the page is frozen, and the wait ends there. */
+export class DialogOpenedError extends Error {
+  constructor() {
+    super('A JavaScript dialog is open on the page: answer it with handle_dialog first.');
+    this.name = 'DialogOpenedError';
+  }
+}
 
 export class NotActionableError extends Error {
   constructor(
@@ -97,7 +111,8 @@ export function describeNotActionable(reading: Reading, waitedMs: number): strin
     case 'moving':
       return `The element kept moving for ${seconds} s.`;
     case 'covered':
-      return `The element stayed covered by ${reading.coveredBy ?? 'another element'} for ${seconds} s. Deal with that first (close it, or wait).`;
+      // What covers it is page text: marked as such for the model
+      return `The element stayed covered by ${reading.coveredBy ? wrapUntrustedContent(reading.coveredBy) : 'another element'} for ${seconds} s. Deal with that first (close it, or wait).`;
     default:
       return 'The element could not be used.';
   }
@@ -110,13 +125,20 @@ export function describeNotActionable(reading: Reading, waitedMs: number): strin
 export async function waitForActionable(
   handle: ElementHandle<Element>,
   budgetMs = ACTIONABLE_BUDGET_MS,
+  // Resolves when a dialog opens: a frozen page never answers a reading, so the wait stops there
+  dialogOpened?: Promise<unknown>,
 ): Promise<NonNullable<Reading['rect']>> {
+  const stop = dialogOpened?.then((): never => {
+    throw new DialogOpenedError();
+  });
+  stop?.catch(() => undefined);
   const start = Date.now();
   let attempt = 0;
   let previous: Reading['rect'];
   let last: Reading = { ok: false, reason: 'detached' };
   for (;;) {
-    last = await handle.evaluate(readActionable).catch((): Reading => ({ ok: false, reason: 'detached' }));
+    const reading = handle.evaluate(readActionable).catch((): Reading => ({ ok: false, reason: 'detached' }));
+    last = await (stop ? Promise.race([reading, stop]) : reading);
     if (last.ok) {
       // Stable: two readings in the same place
       if (same(previous, last.rect)) return last.rect!;

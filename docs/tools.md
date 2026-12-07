@@ -8,7 +8,7 @@ when a tool has no row, or when a tool has no group in `TOOL_GROUPS`. Which chan
 and are offered the growth team's tools only when the chat's workspace has a product (the channels below show the
 case with a product).
 
-126 tools. Per channel: panel 95, voice 67, whatsapp 95, agent 91, routine 91.
+129 tools. Per channel: panel 98, voice 67, whatsapp 98, agent 94, routine 94.
 
 "In" says where the tool is defined (chat action, voice tool, or both under one name). "Chars" is the size of its
 definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an agent or a routine.
@@ -31,6 +31,7 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `done` (done) | chat | Screen and tabs | panel, whatsapp, agent, routine | 124 / - | Complete task |
 | `draft_follow_up` (draft follow up) | chat | Tasks | panel, whatsapp, agent, routine | 358 / - | Draft the one follow-up a person may get, at least 3 working days after the first email. |
 | `draft_outreach` (draft outreach) | chat | Tasks | panel, whatsapp, agent, routine | 772 / - | Draft a first email to one person found on a public page where the product is clearly relevant to their work. |
+| `drag_and_drop` (drag and drop) | chat | Screen and tabs | panel, whatsapp, agent, routine | 977 / - | Drag an element and drop it on another element (target_index), on the part of the page that shows a text (target_text, for drop zones and columns that have no… |
 | `drive_create_doc` (drive create doc) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 382 / - | Create a new private Google Doc in the user's own Drive with a title and text |
 | `drive_list` (drive list) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 254 / - | List the files in a Google Drive folder (a folder link or id), or in My Drive when none is given |
 | `drive_read` (drive read) | both | Memory and knowledge | panel, voice, whatsapp, agent, routine | 267 / 263 | Read a Google Doc, Sheet (as CSV), Slides deck or PDF from Google Drive as text |
@@ -48,6 +49,7 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `go_back` (go back) | chat | Screen and tabs | panel, whatsapp, agent, routine | 105 / - | Go back to the previous page |
 | `go_to_url` (go to url) | chat | Screen and tabs | panel, whatsapp, agent, routine | 161 / - | Navigate to URL in the current tab |
 | `hand_to_agent` (hand to agent) | both | Tasks | panel, voice, whatsapp, agent, routine | 564 / 609 | Hand a task to the user's agent that owns its area of work (email, social posts, research, meeting follow-ups, calendar…) or to an agent by name. |
+| `handle_dialog` (handle dialog) | chat | Screen and tabs | panel, whatsapp, agent, routine | 366 / - | Answer the JavaScript dialog (alert, confirm or prompt) that is open on the page: accept true for OK, false for Cancel; text is typed into a prompt. |
 | `hover_element` (hover element) | chat | Screen and tabs | panel, whatsapp, agent, routine | 268 / - | Move the pointer onto an element by index, so controls that only appear on hover show up (listed under [Hidden until hover]) |
 | `input_text` (input text) | chat | Screen and tabs | panel, whatsapp, agent, routine | 299 / - | Input text into an interactive input element |
 | `install_skill` (install skill) | both | Tasks | panel, voice, whatsapp, agent, routine | 492 / 373 | Fetch a skill (a Markdown playbook) from a link the user typed in this chat — a raw .md file, a GitHub file, folder or repo with SKILL.md, or a gist — and save… |
@@ -95,6 +97,7 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `run_workflow` (run workflow) | both | Routines | panel, voice, whatsapp, agent, routine | 217 / 346 | Run a workflow now and get what it produced |
 | `save_to_knowledge` (save to knowledge) | chat | Memory and knowledge | panel, whatsapp, agent, routine | 628 / - | Save something to the user's knowledge base so it can be found later: the current page, or a note you write (facts you found, a summary, a decision). |
 | `say_in_meeting` (say in meeting) | both | Meetings and calendar | panel, voice | 373 / 419 | Say words out loud in the Google Meet call the user is in, as Ava's own participant (she must already be in the call). |
+| `scroll` (scroll) | chat | Screen and tabs | panel, whatsapp, agent, routine | 696 / - | Turn the mouse wheel over an element (index), over the part of the page that shows a text (text, for scroll boxes that have no index), or over the middle of th… |
 | `scroll_to_bottom` (scroll to bottom) | chat | Screen and tabs | panel, whatsapp, agent, routine | 208 / - | Scroll the document in the window or an element to the bottom |
 | `scroll_to_percent` (scroll to percent) | chat | Screen and tabs | panel, whatsapp, agent, routine | 395 / - | Scrolls to a particular vertical percentage of the document or an element. |
 | `scroll_to_text` (scroll to text) | chat | Screen and tabs | panel, whatsapp, agent, routine | 344 / - | If you dont find something which you want to interact with in current viewport, try to scroll to it |

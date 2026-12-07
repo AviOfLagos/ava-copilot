@@ -52,6 +52,9 @@ export class NavigatorPrompt extends BasePrompt {
   }
 
   async getUserMessage(context: AgentContext): Promise<UserModelMessage> {
-    return await this.buildBrowserStateUserMessage(context);
+    const message = await this.buildBrowserStateUserMessage(context);
+    // Only the navigator acts on indexes: its actions mean the elements this message showed
+    context.seenSelectorMap = this.lastSelectorMap;
+    return message;
   }
 }
