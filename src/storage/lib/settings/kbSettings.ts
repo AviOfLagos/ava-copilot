@@ -10,6 +10,9 @@ export interface KbSettingsConfig {
   buildGraph: boolean;
   // Remove items older than this many days; 0 keeps everything
   retentionDays: number;
+  // A saved page or note not saved again or confirmed for this many days is asked about ("Is this still true?")
+  // and answers drawn from it say "as of" its date; 0 never asks
+  staleDays: number;
   embedModel: string;
   embedDimensions: number;
   // Where embeddings come from: Gemini, a local Ollama server, or Gemini when there is a key and Ollama otherwise
@@ -23,6 +26,7 @@ export const DEFAULT_KB_SETTINGS: KbSettingsConfig = {
   indexMeetings: true,
   buildGraph: true,
   retentionDays: 0,
+  staleDays: 90,
   embedModel: 'gemini-embedding-2',
   embedDimensions: 768,
   embedSource: 'auto',
