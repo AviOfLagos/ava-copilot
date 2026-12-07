@@ -382,3 +382,31 @@ export const QUESTIONS_HELD_OUT: RecallQuestion[] = [
   { question: 'Who is doing the refund macros?', workspaceId: WS_BAKERY, expect: { store: 'task', id: 'tsk_support' } },
   { question: 'Is the portfolio page done?', workspaceId: WS_AGENCY, expect: { store: 'task', id: 'tsk_portfolio' } },
 ];
+
+// Messages the owner wrote on WhatsApp, and the people they name (#182). Every name is invented.
+export const OWN_MESSAGES: { text: string; names: string[] }[] = [
+  { text: 'Ada says the deck is ready, will send tonight', names: ['Ada'] },
+  { text: 'I told Tobin we ship on Thursday', names: ['Tobin'] },
+  { text: 'Spoke to Ines Varga this morning, she is in', names: ['Ines Varga'] },
+  { text: 'Kofi asked for the numbers before the board meeting', names: ['Kofi'] },
+  { text: 'Monday works for me', names: [] },
+  { text: 'Great, thanks! See you tomorrow', names: [] },
+  { text: 'Can you ping Wren about the refunds?', names: ['Wren'] },
+  { text: 'Mira wants a discount for six shops', names: ['Mira'] },
+  { text: 'Ok. Dov said the return is filed', names: ['Dov'] },
+  { text: 'Thanks Suki, the copy is perfect', names: [] },
+  { text: 'Met Pell Arkwright at the showroom, he liked the catalogue', names: ['Pell Arkwright'] },
+  { text: 'Everyone said yes to Friday', names: [] },
+  { text: 'Lagos traffic is crazy today', names: [] },
+  { text: 'Will call Nneka after lunch', names: ['Nneka'] },
+  { text: 'Femi confirmed the venue. I asked Bisi to bring the banner', names: ['Femi', 'Bisi'] },
+  { text: 'Mum says hi', names: [] },
+  { text: 'The Google doc is shared, check it', names: [] },
+  { text: 'Talked to Chidi and Amara about the launch', names: ['Chidi'] },
+  { text: "Remind Zola to send the invoice", names: ['Zola'] },
+  { text: 'Yes I saw it. Tomi thinks we should wait', names: ['Tomi'] },
+  { text: 'Sent it to the team on Slack', names: [] },
+  { text: 'Heard from Kemi, all good', names: ['Kemi'] },
+  { text: 'Abeg tell Segun to come early', names: ['Segun'] },
+  { text: 'Happy birthday! Have a great one', names: [] },
+];

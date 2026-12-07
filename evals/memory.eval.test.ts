@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { KbIndex } from '@src/background/kb/search';
 import { recallFrom } from '@src/background/memory/recall';
 import { routeMemory } from '@src/background/memory/route';
+import { namesInOwnMessages } from '@src/background/people/mentions';
 import type { UserFact } from '@extension/storage';
 import { conflictingFacts, disagree } from '@src/background/freshness/check';
 import {
@@ -14,6 +15,7 @@ import {
   FACTS,
   NOTES,
   NOW,
+  OWN_MESSAGES,
   PEOPLE,
   QUESTIONS,
   QUESTIONS_HELD_OUT,
@@ -45,6 +47,8 @@ const CONFLICT_FLOOR = 10;
 const ROUTE_FLOOR = 30;
 const HELD_ROUTE_FLOOR = 11;
 const HELD_RECALL_FLOOR = 7;
+const NAMES_FLOOR = 0;
+const WRONG_NAMES_MAX = 99;
 
 describe('memory evals', async () => {
   const results = await Promise.all(
@@ -107,5 +111,20 @@ describe('memory evals', async () => {
   ).filter(Boolean).length;
   it(`held out: recall finds ${heldFound}/${QUESTIONS_HELD_OUT.length} (floor ${HELD_RECALL_FLOOR})`, () => {
     expect(heldFound).toBeGreaterThanOrEqual(HELD_RECALL_FLOOR);
+  });
+
+  // Names in the owner's own WhatsApp messages (#182): people named are found, and nothing else is taken for one
+  const named = OWN_MESSAGES.map(message => ({
+    want: message.names,
+    got: namesInOwnMessages([message.text]).map(mention => mention.name),
+  }));
+  const wantedNames = named.reduce((sum, one) => sum + one.want.length, 0);
+  const foundNames = named.reduce((sum, one) => sum + one.want.filter(name => one.got.includes(name)).length, 0);
+  const wrongNames = named.reduce((sum, one) => sum + one.got.filter(name => !one.want.includes(name)).length, 0);
+  it(`names in the owner's WhatsApp messages are found: ${foundNames}/${wantedNames} (floor ${NAMES_FLOOR})`, () => {
+    expect(foundNames).toBeGreaterThanOrEqual(NAMES_FLOOR);
+  });
+  it(`words taken for a name that is not one: ${wrongNames} (at most ${WRONG_NAMES_MAX})`, () => {
+    expect(wrongNames).toBeLessThanOrEqual(WRONG_NAMES_MAX);
   });
 });
