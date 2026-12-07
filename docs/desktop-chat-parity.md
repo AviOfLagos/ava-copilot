@@ -69,3 +69,11 @@ closes each gap. ✅ done, 🟡 partly, ❌ missing.
 
 - Claude Code's file-edit diffs and shell tools: Ava has no file-writing or shell tool, so "accept edits" means her own
   notes, tasks and memory.
+
+## Type ahead while Ava works (#271)
+
+Claude Code lets you keep typing while it works; the app now does too. A message sent while Ava is answering waits
+above the box ("Sends when Ava is done"), where it can be changed (pencil, or ↑ in an empty box) or removed. When her
+answer ends, everything waiting goes as one message. **Send now** stops her and sends it at once; **Stop** alone puts
+the waiting words back in the box, so nothing goes without him seeing it. Voice typing (Talk) queues the same way.
+The queue lives in the window, per chat; it is not kept if the window is closed.
