@@ -20,3 +20,36 @@
   margin: 0;
   font-size: 13px;
 }
+/* Files and links he added (SourcesPanel) */
+.ks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ks h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.ks > p {
+  margin: 0;
+  font-size: 13px;
+}
+.ks-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ks-link {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 280px;
+}
+.ks-link .work-search {
+  flex: 1;
+}
+.ks-failed .work-meta,
+.ks-missing .work-meta {
+  color: rgb(var(--destructive-rgb));
+}

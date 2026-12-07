@@ -26,6 +26,8 @@ export interface Capability<I extends z.ZodType = z.ZodType> {
   status(): CapabilityStatus;
   tool: { name: string; description: string; input: I };
   run(input: z.infer<I>, context: { signal: AbortSignal; conversation: string }): Promise<CapabilityResult>;
+  // Asked for while not connected: the app can offer to connect it (the browser's "Open Brave")
+  refused?(conversation: string): void;
 }
 
 /** The capabilities Ava Brain has, each with how many of its tasks run now. */
@@ -58,8 +60,10 @@ export class Capabilities {
     const capability = this.items.get(id);
     if (!capability) return { ok: false, answer: `There is no ${id} capability.` };
     const status = capability.status();
-    if (!status.connected)
+    if (!status.connected) {
+      capability.refused?.(context.conversation);
       return { ok: false, answer: `${capitalise(capability.label)} is not connected: ${status.detail}` };
+    }
     const parsed = capability.tool.input.safeParse(input);
     if (!parsed.success) return { ok: false, answer: 'That task was not given in a form I can pass on.' };
     const now = this.running.get(id) ?? 0;

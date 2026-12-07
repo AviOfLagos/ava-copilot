@@ -5,9 +5,11 @@ import type {
   DesktopAgentsView,
   DesktopReply,
   KeysView,
+  ListenModelId,
   ModelStatusReply,
 } from '@protocol';
 import type { FolderId, ReadyView } from '../main/ready';
+import type { StartupView } from '../main/startup';
 import type { UpdateView } from '../main/update-rules';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
@@ -26,6 +28,11 @@ export type BrainView =
 
 /** What a feature view's call gives back: Ava Brain's reply, or why there is none, in plain words. */
 export type ViewReply = { ok: true; data: unknown } | { ok: false; message: string };
+
+/** What macOS lets Ava use. 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown'. */
+export type MacPermission = 'microphone' | 'calendars' | 'screen' | 'accessibility';
+export type MacPermissionState = 'granted' | 'denied' | 'not-determined' | 'restricted' | 'unknown';
+export type MacPermissions = Record<Exclude<MacPermission, 'calendars'>, MacPermissionState>;
 
 export interface AvaBridge {
   // A feature view's own Ava Brain route under /desktop/v1/ (docs/desktop-port.md)
@@ -68,7 +75,31 @@ export interface AvaBridge {
   // macOS's own microphone prompt; the answer it gave
   readyMicrophone: () => Promise<string>;
   readyShow: (id: FolderId) => Promise<void>;
+  // Settings › Permissions (docs/desktop-chat-parity.md, PR 2): what macOS lets Ava use, and his click to fix one
+  macPermissions: () => Promise<MacPermissions>;
+  macPermissionFix: (which: MacPermission) => Promise<MacPermissions>;
   readyDone: () => Promise<ReadyView>;
+  // Settings › Startup: open at login, and reopen if it stops without being quit
+  startup: () => Promise<StartupView>;
+  setStartup: (on: boolean) => Promise<StartupView>;
+  // His recorded words (16 kHz mono samples), written down by the local speech model in Ava Brain (V2)
+  transcribe: (
+    id: ListenModelId,
+    language: string,
+    samples: Float32Array,
+  ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+  // Opens his browser (Brave, or Chrome when Brave is not installed), so Ava can use web pages again
+  openBrowser: () => Promise<{ ok: boolean; message?: string }>;
+  // Files or one folder he picks to add to his knowledge; empty when he cancels
+  choosePaths: (kind: 'file' | 'folder') => Promise<string[]>;
+  // One sentence of Ava's voice rendered by the Mac's own voices to a WAV file, which the window plays itself so the
+  // echo canceller hears it (docs/desktop-voice.md). `voice` is the Mac voice's name, null for his language's default.
+  speak: (
+    text: string,
+    voice: string | null,
+    lang: string,
+    rate: number,
+  ) => Promise<{ ok: true; audio: Uint8Array } | { ok: false; message: string }>;
 }
 
 export const IPC = {
@@ -94,6 +125,14 @@ export const IPC = {
   updateAuto: 'ava:update-auto',
   ready: 'ava:ready',
   readyMicrophone: 'ava:ready-microphone',
+  macPermissions: 'ava:mac-permissions',
+  macPermissionFix: 'ava:mac-permission-fix',
   readyShow: 'ava:ready-show',
   readyDone: 'ava:ready-done',
+  transcribe: 'ava:transcribe',
+  speak: 'ava:speak',
+  startup: 'ava:startup',
+  setStartup: 'ava:set-startup',
+  openBrowser: 'ava:open-browser',
+  choosePaths: 'ava:choose-paths',
 } as const;

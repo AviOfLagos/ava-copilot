@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
 /**
@@ -18,8 +19,8 @@ export interface ViewProps {
 export interface DesktopView {
   id: string;
   title: string;
-  // An SVG path on a 24×24 box, filled (see rail.tsx for the built-ins' look)
-  icon: string;
+  // A Lucide outline icon, as the extension's (icons.tsx draws it)
+  icon: LucideIcon;
   // Lower first; the built-ins are Chat 0, Keys 80, Agents 90; Settings is always last
   order: number;
   Component: ComponentType<ViewProps>;
@@ -57,3 +58,6 @@ export function clearRegistry(): void {
   views.clear();
   sections.clear();
 }
+
+// A page asked to open from outside the window's own clicks (a Mac notification): its detail is the view's id
+export const OPEN_VIEW_EVENT = 'ava:open-view';

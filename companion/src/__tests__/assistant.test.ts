@@ -29,12 +29,31 @@ const call = (toolName: string, input: unknown): MockResult => ({
   warnings: [],
 });
 
+// The window's chats stream (docs/desktop-chat-parity.md): the same scripted step, as a stream
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const asStream = (result: MockResult): any => ({
+  stream: new ReadableStream({
+    start(controller) {
+      controller.enqueue({ type: 'stream-start', warnings: [] });
+      for (const part of result.content) {
+        if (part.type === 'text') {
+          controller.enqueue({ type: 'text-start', id: 't' });
+          controller.enqueue({ type: 'text-delta', id: 't', delta: part.text });
+          controller.enqueue({ type: 'text-end', id: 't' });
+        } else controller.enqueue(part);
+      }
+      controller.enqueue({ type: 'finish', finishReason: result.finishReason, usage: result.usage });
+      controller.close();
+    },
+  }),
+});
+
 const MODEL = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' };
 const CHAT = 'dc_abcdefgh12';
 
 // The text the model was given back for its last tool call
 function lastToolOutput(model: MockLanguageModelV4): string {
-  const prompt = model.doGenerateCalls.at(-1)!.prompt;
+  const prompt = (model.doGenerateCalls.length ? model.doGenerateCalls : model.doStreamCalls).at(-1)!.prompt;
   const tool = prompt.filter(message => message.role === 'tool').at(-1)!;
   return JSON.stringify(tool.content);
 }
@@ -171,7 +190,7 @@ describe('BrowserHands, when things go wrong', () => {
     expect(waited).toEqual(['dc_x: Waiting for your click']);
     stop.abort();
     expect((await answer).answer).toMatch(/stopped/);
-    expect(hands.pull()).toEqual({ tasks: [], cancelled: [task.id] });
+    expect(hands.pull()).toEqual({ tasks: [], cancelled: [task.id], commands: [] });
     // Again until a minute passed, in case that reply was lost
     expect(hands.pull().cancelled).toEqual([task.id]);
     now += 60_000;
@@ -234,6 +253,30 @@ describe('Assistant', () => {
     await assistant.setModel({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama' }, null);
     expect(assistant.ready()).toBe(true);
     await expect(assistant.setModel({ ...MODEL, baseUrl: 'http://example.com/v1' }, 'sk-x')).rejects.toThrow(/https/);
+  });
+
+  it('says where the model runs: an address on this Mac is local, unless the model is named a cloud one', async () => {
+    const assistant = new Assistant({
+      store: new AvaStore(':memory:'),
+      keys: memoryKeys(),
+      capabilities: new Capabilities(),
+      fetch,
+    });
+    expect(assistant.modelKind()).toBe('none');
+    await assistant.setModel(MODEL, null);
+    expect(assistant.modelKind()).toBe('none');
+    await assistant.setModel(MODEL, 'sk-test');
+    expect(assistant.modelKind()).toBe('cloud');
+    const ollama = { provider: 'ollama', baseUrl: 'http://127.0.0.1:11434/v1' };
+    await assistant.setModel({ ...ollama, model: 'llama3.2' }, null);
+    expect(assistant.modelKind()).toBe('local');
+    // Ollama serves these from the local address and runs them on its own servers
+    for (const model of ['gpt-oss:120b-cloud', 'glm-4.6:cloud', 'qwen3-coder:480b-Cloud']) {
+      await assistant.setModel({ ...ollama, model }, null);
+      expect(assistant.modelKind()).toBe('cloud');
+    }
+    await assistant.setModel({ ...ollama, model: 'cloudy-day:7b' }, null);
+    expect(assistant.modelKind()).toBe('local');
   });
 
   it('never sends a kept key to another address', async () => {
@@ -362,7 +405,9 @@ describe('Ava Brain answers the app with the browser closed', () => {
 
   it('answers from the model it was given, and says plainly when the browser is needed but closed', async () => {
     const model = new MockLanguageModelV4({
-      doGenerate: [call('use_browser', { task: 'Read my inbox' }), text('Your browser is closed: open Chrome.')],
+      doStream: [call('use_browser', { task: 'Read my inbox' }), text('Your browser is closed: open Chrome.')].map(
+        asStream,
+      ),
     });
     test = await startTestBrain({ assistantModelFor: () => model });
 
@@ -397,7 +442,7 @@ describe('Ava Brain answers the app with the browser closed', () => {
   it('marks an answer that failed on the model setting, so the window shows that setting in the chat', async () => {
     const refused = Object.assign(new Error('API key not valid'), { name: 'AI_APICallError', statusCode: 401 });
     const model = new MockLanguageModelV4({
-      doGenerate: async () => {
+      doStream: async () => {
         throw refused;
       },
     });
@@ -411,7 +456,7 @@ describe('Ava Brain answers the app with the browser closed', () => {
 
   it('hands a page task to the paired extension and gives its answer to the model', async () => {
     const model = new MockLanguageModelV4({
-      doGenerate: [call('use_browser', { task: 'Read the weather page' }), text('Rain tomorrow.')],
+      doStream: [call('use_browser', { task: 'Read the weather page' }), text('Rain tomorrow.')].map(asStream),
     });
     test = await startTestBrain({ assistantModelFor: () => model });
     await test.pair();

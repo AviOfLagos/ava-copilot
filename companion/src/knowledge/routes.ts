@@ -3,18 +3,25 @@ import {
   desktopKnowledgeForgetRequestSchema,
   desktopKnowledgeItemRequestSchema,
   desktopKnowledgeListRequestSchema,
+  desktopMemorySaveRequestSchema,
+  knowledgeAddSourceRequestSchema,
+  knowledgeSourceRequestSchema,
+  desktopMemoryLearnRequestSchema,
 } from '@protocol';
 import type { DesktopKnowledgeEntry, DesktopMemoryNote } from '@protocol';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { DataItem, DataStore } from '../data/store';
-import type { MemoryNote } from '../assistant/store';
+import type { ChatLearner } from '../memory/learn';
+import type { MemoryBook, Remembered } from '../memory/book';
+import type { KnowledgeSources } from './sources';
 
 /**
  * Knowledge and memory in the Ava window (docs/desktop-port.md §3, "knowledge"): his knowledge base as Ava Brain's copy
- * of it has it (read through DataStore; its sync is the "work" stage's), and the notes Ava keeps with `remember`.
- * Auth 'desktop'. Forgetting a note is his own click in his own window, as removing an item is in the extension.
+ * of it has it (read through DataStore; its sync is the "work" stage's), and what Ava remembers about him (MemoryBook:
+ * the memory shared with the extension). Auth 'desktop'. What he adds, changes, keeps or forgets here is his own click
+ * in his own window, as in the extension's Settings › Memory.
  */
 
 // Items in one list, and the characters of a snippet
@@ -22,10 +29,7 @@ export const KNOWLEDGE_SHOWN = 200;
 export const SNIPPET_CHARS = 240;
 export const MEMORY_SHOWN = 500;
 
-export interface MemorySource {
-  recall: (query: string, limit?: number) => MemoryNote[];
-  forget: (id: number) => boolean;
-}
+export type MemorySource = Pick<MemoryBook, 'shared' | 'recall' | 'all' | 'forget' | 'change' | 'remember'>;
 
 /** One line of the list: what it is, where it came from, and the start of its text. */
 export function knowledgeEntry(item: DataItem): DesktopKnowledgeEntry {
@@ -35,6 +39,7 @@ export function knowledgeEntry(item: DataItem): DesktopKnowledgeEntry {
     title: item.title,
     from: item.facts.from ?? null,
     url: item.facts.url ?? null,
+    path: item.facts.path ?? null,
     date: item.facts.date ?? null,
     snippet: text.length > SNIPPET_CHARS ? `${text.slice(0, SNIPPET_CHARS)}…` : text,
     updatedAt: item.updatedAt,
@@ -51,12 +56,7 @@ export function countsByFrom(items: readonly DataItem[]): Record<string, number>
   return counts;
 }
 
-export const memoryNote = (note: MemoryNote): DesktopMemoryNote => ({
-  id: note.id,
-  text: note.text,
-  at: note.at,
-  tainted: note.tainted,
-});
+export const memoryNote = (note: Remembered): DesktopMemoryNote => ({ ...note });
 
 function parse<T>(
   schema: { safeParse: (body: unknown) => { success: true; data: T } | { success: false } },
@@ -67,7 +67,16 @@ function parse<T>(
   return parsed.data;
 }
 
-export function knowledgeRoutes(deps: { data: DataStore; memory: MemorySource; now: () => number }): Route[] {
+export function knowledgeRoutes(deps: {
+  data: DataStore;
+  memory: MemorySource;
+  workspaces?: () => { id: string; name: string }[];
+  // What he added in the app; tests may leave it out
+  sources?: KnowledgeSources;
+  // Ava learning from quiet app chats, his switch; tests may leave it out
+  learner?: Pick<ChatLearner, 'enabled' | 'setEnabled'>;
+  now: () => number;
+}): Route[] {
   const { data, memory, now } = deps;
   const route = (path: string, name: string, handler: Route['handler']): Route => ({
     method: 'POST',
@@ -101,12 +110,58 @@ export function knowledgeRoutes(deps: { data: DataStore; memory: MemorySource; n
     }),
     route(DESKTOP_KNOWLEDGE_ROUTES.memory, 'desktop.memory', async ({ body }) => {
       const { query } = parse(desktopKnowledgeListRequestSchema, body);
-      return json({ ok: true, notes: memory.recall(query, MEMORY_SHOWN).map(memoryNote) });
+      const notes = query.trim() ? memory.recall(query, MEMORY_SHOWN) : memory.all().slice(0, MEMORY_SHOWN);
+      return json({
+        ok: true,
+        shared: memory.shared(),
+        notes: notes.map(memoryNote),
+        workspaces: deps.workspaces?.() ?? [],
+        learn: deps.learner?.enabled() ?? false,
+      });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.learn, 'desktop.memory.learn', async ({ body }) => {
+      const { on } = parse(desktopMemoryLearnRequestSchema, body);
+      if (!deps.learner) fail('not_found', 'This Ava Brain does not learn from chats.');
+      deps.learner.setEnabled(on);
+      return json({ ok: true, learn: deps.learner.enabled() });
     }),
     route(DESKTOP_KNOWLEDGE_ROUTES.forget, 'desktop.forget', async ({ body }) => {
       const { id } = parse(desktopKnowledgeForgetRequestSchema, body);
       if (!memory.forget(id)) fail('not_found', 'Ava had already forgotten that.');
       return json({ ok: true });
+    }),
+    // His own words in the Memory page: used at once, shared with the browser's Ava
+    route(DESKTOP_KNOWLEDGE_ROUTES.save, 'desktop.memorySave', async ({ body }) => {
+      const { id, text, category, workspaceId, keep } = parse(desktopMemorySaveRequestSchema, body);
+      if (!id) {
+        if (!text) fail('invalid', 'Write what Ava should remember.');
+        memory.remember(text, { tainted: false, typed: true, category, workspaceId, via: 'app' });
+        return json({ ok: true });
+      }
+      const changed = memory.change(id, { text, category, workspaceId, status: keep ? 'active' : undefined });
+      if (!changed) fail('not_found', 'That is no longer in Ava’s memory.');
+      return json({ ok: true });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.sources, 'desktop.knowledgeSources', async () =>
+      json({ ok: true, sources: deps.sources?.list() ?? [] }),
+    ),
+    route(DESKTOP_KNOWLEDGE_ROUTES.addSource, 'desktop.knowledgeAdd', async ({ body }) => {
+      const { kind, target } = parse(knowledgeAddSourceRequestSchema, body);
+      if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
+      await deps.sources.add(kind, target);
+      return json({ ok: true, sources: deps.sources.list() });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.removeSource, 'desktop.knowledgeRemove', async ({ body }) => {
+      const { id } = parse(knowledgeSourceRequestSchema, body);
+      if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
+      deps.sources.remove(id);
+      return json({ ok: true, sources: deps.sources.list() });
+    }),
+    route(DESKTOP_KNOWLEDGE_ROUTES.rereadSource, 'desktop.knowledgeReread', async ({ body }) => {
+      const { id } = parse(knowledgeSourceRequestSchema, body);
+      if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
+      void deps.sources.reread(id);
+      return json({ ok: true, sources: deps.sources.list() });
     }),
   ];
 }

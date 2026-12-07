@@ -88,3 +88,28 @@ jobs:
       - name: Build
         working-directory: desktop
         run: pnpm build
+
+  twin:
+    name: Twin (types, tests, evals)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      # The twin is its own package with no runtime dependency: it needs nothing from the app
+      - name: Install
+        working-directory: twin
+        run: pnpm install --frozen-lockfile
+      - name: Types
+        working-directory: twin
+        run: pnpm type-check
+      - name: Unit tests
+        working-directory: twin
+        run: pnpm test
+      # Every part scored on a made-up corpus; fails when a number is worse than twin/evals/baseline.json
+      - name: Evals
+        working-directory: twin
+        run: pnpm eval

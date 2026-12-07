@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react';
 import { DESKTOP_CONNECTIONS_ROUTES, desktopConnectionsReplySchema } from '@protocol';
 import { useEffect, useMemo, useState } from 'react';
 import type { BrainView } from '../../../shared/ipc';
@@ -6,6 +7,8 @@ import type { ViewProps } from '../registry';
 import { Page, Section, useView } from '../ui';
 import { ABOUT, BROWSER_ONLY, GO, SEARCH, SECTIONS, SHORTCUTS, TASKS, TOGETHER } from './help-content';
 import { matchTasks, shownTask, workingLines } from './help-status';
+import { appVersionLine, issueUrl } from './feedback';
+import { Icon } from '../../icons';
 import './help.css';
 
 const EVERY_MS = 5_000;
@@ -16,6 +19,14 @@ const EVERY_MS = 5_000;
  */
 export function HelpView({ active, go }: ViewProps) {
   const [brain, setBrain] = useState<BrainView | null>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  useEffect(() => {
+    void window.ava
+      .update()
+      .then(view => setAppVersion(view.version))
+      .catch(() => undefined);
+  }, []);
+  const version = appVersionLine(appVersion ?? 'unknown', brain?.state === 'on' ? brain.version : null);
   const [now, setNow] = useState(() => Date.now());
   const [query, setQuery] = useState('');
   const { loaded } = useView(DESKTOP_CONNECTIONS_ROUTES.read, desktopConnectionsReplySchema, {
@@ -107,7 +118,7 @@ export function HelpView({ active, go }: ViewProps) {
               {task.go ? (
                 <div className="row-control">
                   <button type="button" className="ghost" onClick={() => go(task.go!)} aria-label={`${GO}: ${task.q}`}>
-                    →
+                    <Icon icon={ArrowRight} />
                   </button>
                 </div>
               ) : task.browser ? (
@@ -140,6 +151,24 @@ export function HelpView({ active, go }: ViewProps) {
             </div>
           </div>
         ))}
+      </Section>
+
+      <Section
+        title="Report a problem"
+        hint="Something broken, or an idea? It becomes a GitHub issue that anyone can pick up and fix.">
+        <div className="help-feedback">
+          {/* The window opens no page itself: an https address goes to his default browser */}
+          <button type="button" className="ghost" onClick={() => window.open(issueUrl('bug', { version }), '_blank')}>
+            Report a problem
+          </button>
+          <button type="button" className="ghost" onClick={() => window.open(issueUrl('idea', { version }), '_blank')}>
+            Suggest an idea
+          </button>
+        </div>
+        <p className="muted">
+          Opens GitHub in your browser with this app’s version filled in. Nothing is sent until you submit it there; you
+          need a GitHub account.
+        </p>
       </Section>
 
       <Section title={SECTIONS.keys}>

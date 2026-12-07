@@ -25,8 +25,16 @@ const bridge: AvaBridge = {
   updateAuto: on => ipcRenderer.invoke(IPC.updateAuto, on),
   ready: () => ipcRenderer.invoke(IPC.ready),
   readyMicrophone: () => ipcRenderer.invoke(IPC.readyMicrophone),
+  macPermissions: () => ipcRenderer.invoke(IPC.macPermissions),
+  macPermissionFix: which => ipcRenderer.invoke(IPC.macPermissionFix, which),
   readyShow: id => ipcRenderer.invoke(IPC.readyShow, id),
   readyDone: () => ipcRenderer.invoke(IPC.readyDone),
+  startup: () => ipcRenderer.invoke(IPC.startup),
+  setStartup: on => ipcRenderer.invoke(IPC.setStartup, on),
+  transcribe: (id, language, samples) => ipcRenderer.invoke(IPC.transcribe, id, language, samples),
+  openBrowser: () => ipcRenderer.invoke(IPC.openBrowser),
+  choosePaths: kind => ipcRenderer.invoke(IPC.choosePaths, kind),
+  speak: (text, voice, lang, rate) => ipcRenderer.invoke(IPC.speak, text, voice, lang, rate),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);

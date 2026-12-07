@@ -1,0 +1,243 @@
+import { z } from 'zod';
+
+/**
+ * The Ava window's chats (docs/desktop-chat-parity.md): the list, one chat's messages with their tool steps and
+ * attachments, the turn as it streams, Stop, edit-and-resend, compaction and a model per chat. Routes are under
+ * /desktop/v1/chats/ (the window's view door). Re-exported by companion.ts; kept apart so parallel work on the protocol
+ * does not collide. Imports nothing from companion.ts (it re-exports this file).
+ */
+
+export const DESKTOP_CHATS_ROUTES = {
+  list: '/desktop/v1/chats/list',
+  get: '/desktop/v1/chats/get',
+  send: '/desktop/v1/chats/send',
+  live: '/desktop/v1/chats/live',
+  stop: '/desktop/v1/chats/stop',
+  rewind: '/desktop/v1/chats/rewind',
+  rename: '/desktop/v1/chats/rename',
+  pin: '/desktop/v1/chats/pin',
+  remove: '/desktop/v1/chats/delete',
+  compact: '/desktop/v1/chats/compact',
+  model: '/desktop/v1/chats/model',
+  branch: '/desktop/v1/chats/branch',
+} as const;
+
+const chatId = z.string().regex(/^dc_[a-z0-9]{8,40}$/);
+const requestId = z.string().min(8).max(100);
+
+export const CHAT_TEXT_MAX = 20_000;
+export const ATTACHMENTS_MAX = 4;
+// A text file's words; a picture after the window shrank it (base64). The view door takes 512 KB in all
+export const ATTACHMENT_TEXT_MAX = 100_000;
+export const ATTACHMENT_IMAGE_MAX = 400_000;
+export const ATTACHMENTS_TOTAL_MAX = 450_000;
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+
+export const chatAttachmentSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('text'),
+    name: z.string().trim().min(1).max(200),
+    mime: z.string().max(100),
+    size: z.number().int().nonnegative(),
+    content: z.string().max(ATTACHMENT_TEXT_MAX),
+  }),
+  z.object({
+    kind: z.literal('image'),
+    name: z.string().trim().min(1).max(200),
+    mime: z.enum(IMAGE_TYPES),
+    size: z.number().int().nonnegative(),
+    content: z
+      .string()
+      .max(ATTACHMENT_IMAGE_MAX)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'A picture is sent as base64.'),
+  }),
+]);
+export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+
+export const chatsSendRequestSchema = z
+  .object({
+    requestId,
+    chatId,
+    text: z.string().trim().max(CHAT_TEXT_MAX),
+    attachments: z.array(chatAttachmentSchema).max(ATTACHMENTS_MAX).default([]),
+  })
+  .refine(request => request.text.length > 0 || request.attachments.length > 0, 'Say something or attach a file.')
+  .refine(
+    request => request.attachments.reduce((sum, file) => sum + file.content.length, 0) <= ATTACHMENTS_TOTAL_MAX,
+    'The attachments are too big together. Attach fewer, or smaller ones.',
+  );
+
+export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const chatIdRequestSchema = z.object({ chatId });
+export const chatsLiveRequestSchema = z.object({ chatId, version: z.number().int().nonnegative().default(0) });
+// A new chat with this one's messages up to this one (Claude Code's fork)
+export const chatsBranchRequestSchema = z.object({ requestId, chatId, messageId: z.number().int().positive() });
+export const chatsBranchReplySchema = z.object({ ok: z.literal(true), chatId: z.string(), copied: z.number() });
+export const chatsRewindRequestSchema = z.object({ requestId, chatId, messageId: z.number().int().positive() });
+export const chatsRenameRequestSchema = z.object({ requestId, chatId, title: z.string().max(200) });
+export const chatsPinRequestSchema = z.object({ requestId, chatId, pinned: z.boolean() });
+export const chatsRemoveRequestSchema = z.object({ requestId, chatId });
+export const chatsCompactRequestSchema = z.object({ requestId, chatId });
+// null: the model set in Settings. Same provider and key as that one, so only the name is chosen
+export const chatsModelRequestSchema = z.object({
+  requestId,
+  chatId,
+  model: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^[\w.:/@+-]+$/)
+    .nullable(),
+});
+
+export const chatToolStepSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  input: z.string(),
+  output: z.string(),
+  ok: z.boolean(),
+});
+export type ChatToolStep = z.infer<typeof chatToolStepSchema>;
+
+export const chatListItemSchema = z.object({
+  id: chatId,
+  title: z.string(),
+  pinned: z.boolean(),
+  updatedAt: z.number(),
+  messages: z.number(),
+  model: z.string().nullable(),
+});
+export type ChatListItem = z.infer<typeof chatListItemSchema>;
+export const chatsListReplySchema = z.object({ ok: z.literal(true), chats: z.array(chatListItemSchema) });
+
+export const chatMessageSchema = z.object({
+  id: z.number().int().positive(),
+  role: z.enum(['user', 'assistant']),
+  text: z.string(),
+  at: z.number(),
+  tools: z.array(chatToolStepSchema),
+  attachments: z.array(
+    z.object({ name: z.string(), kind: z.enum(['text', 'image']), mime: z.string(), size: z.number() }),
+  ),
+});
+export type ChatMessage = z.infer<typeof chatMessageSchema>;
+
+export const chatLivePartSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('text'), text: z.string() }),
+  chatToolStepSchema.extend({ kind: z.literal('tool'), running: z.boolean() }),
+]);
+export type ChatLivePart = z.infer<typeof chatLivePartSchema>;
+export const chatLiveSchema = z.object({
+  version: z.number(),
+  startedAt: z.number(),
+  phase: z.enum(['thinking', 'compacting', 'answering']),
+  parts: z.array(chatLivePartSchema),
+});
+export type ChatLive = z.infer<typeof chatLiveSchema>;
+
+export const chatsGetReplySchema = z.object({
+  ok: z.literal(true),
+  chat: z.object({
+    id: chatId,
+    title: z.string(),
+    pinned: z.boolean(),
+    model: z.string().nullable(),
+    messages: z.array(chatMessageSchema),
+    // Older messages the model reads as this summary (all still shown)
+    summary: z.object({ upTo: z.number(), at: z.number() }).nullable(),
+    busy: z.boolean(),
+  }),
+});
+export type ChatView = z.infer<typeof chatsGetReplySchema>['chat'];
+
+export const chatsLiveReplySchema = z.object({
+  ok: z.literal(true),
+  busy: z.boolean(),
+  live: chatLiveSchema.nullable(),
+  // Asks waiting for his click (PR 2); an older Ava Brain sends none
+  asks: z
+    .array(z.object({ code: z.string(), action: z.string(), until: z.number(), canAlways: z.boolean() }))
+    .default([]),
+});
+export const chatsSendReplySchema = z.object({ ok: z.literal(true), browserOpen: z.boolean() });
+export const chatsOkReplySchema = z.object({ ok: z.literal(true) });
+// Rewind gives back the removed message's attachments (an older Ava Brain sends none)
+export const chatsRewindReplySchema = z.object({
+  ok: z.literal(true),
+  attachments: z.array(chatAttachmentSchema).default([]),
+});
+
+// Permissions (docs/desktop-chat-parity.md, PR 2): the mode, a rule per tool, the cards' clicks and the log
+
+export const DESKTOP_PERMISSIONS_ROUTES = {
+  read: '/desktop/v1/permissions/read',
+  mode: '/desktop/v1/permissions/mode',
+  tool: '/desktop/v1/permissions/tool',
+  reset: '/desktop/v1/permissions/reset',
+  log: '/desktop/v1/permissions/log',
+  clearLog: '/desktop/v1/permissions/clear-log',
+  decide: '/desktop/v1/permissions/decide',
+} as const;
+
+export const PERMISSION_MODES = ['ask', 'auto', 'read-only'] as const;
+export const TOOL_POLICIES = ['ask', 'always', 'off'] as const;
+export const permissionModeSchema = z.enum(PERMISSION_MODES);
+export const toolPolicyChoiceSchema = z.enum(TOOL_POLICIES);
+
+export const permissionsModeRequestSchema = z.object({ requestId, mode: permissionModeSchema });
+export const permissionsToolRequestSchema = z.object({
+  requestId,
+  tool: z.string().regex(/^[a-z_]{2,40}$/),
+  // null: back to how Ava came
+  policy: toolPolicyChoiceSchema.nullable(),
+});
+export const permissionsResetRequestSchema = z.object({ requestId });
+export const permissionsLogRequestSchema = z.object({
+  limit: z.number().int().min(1).max(500).default(200),
+  tool: z.string().max(40).optional(),
+});
+export const permissionsDecideRequestSchema = z.object({
+  requestId,
+  chatId,
+  code: z.string().regex(/^\d{4}$/),
+  decision: z.enum(['once', 'always', 'deny']),
+});
+
+export const permissionToolSchema = z.object({
+  name: z.string(),
+  label: z.string(),
+  kind: z.enum(['read', 'change', 'send', 'act']),
+  description: z.string(),
+  policy: toolPolicyChoiceSchema,
+  set: z.boolean(),
+  at: z.number().nullable(),
+  locked: z.boolean(),
+});
+export type PermissionTool = z.infer<typeof permissionToolSchema>;
+export const permissionsReadReplySchema = z.object({
+  ok: z.literal(true),
+  mode: permissionModeSchema,
+  tools: z.array(permissionToolSchema),
+});
+export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
+
+export const permissionLogEntrySchema = z.object({
+  id: z.number(),
+  at: z.number(),
+  conversation: z.string(),
+  tool: z.string(),
+  summary: z.string(),
+  outcome: z.string(),
+});
+export type PermissionLogEntry = z.infer<typeof permissionLogEntrySchema>;
+export const permissionsLogReplySchema = z.object({ ok: z.literal(true), entries: z.array(permissionLogEntrySchema) });
+
+export const pendingAskSchema = z.object({
+  code: z.string(),
+  action: z.string(),
+  until: z.number(),
+  canAlways: z.boolean(),
+});
+export type PendingAskView = z.infer<typeof pendingAskSchema>;
+export const permissionsDecideReplySchema = z.object({ ok: z.literal(true), settled: z.boolean() });

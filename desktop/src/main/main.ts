@@ -1,11 +1,15 @@
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { LISTEN_MODEL_IDS } from '@protocol';
+import type { ListenModelId } from '@protocol';
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -17,7 +21,7 @@ import {
 } from 'electron';
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
-import type { BrainView, ViewReply } from '../shared/ipc';
+import type { BrainView, MacPermission, MacPermissionState, MacPermissions, ViewReply } from '../shared/ipc';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
@@ -26,6 +30,12 @@ import type { FolderId, ReadyView } from './ready';
 import type { BrainCommand, ChildLike, HostState } from './host';
 import { checkAgentClick, checkModelSet, checkText, isAgentName, isChatId, isKeysAskId } from './validate';
 import { Updater } from './updater';
+import { allowPermission } from './permissions';
+import { appLog } from './applog';
+import { Startup } from './startup';
+import type { LoginItems } from './startup';
+import { RUNNING_MARK } from './watch';
+import { MacSpeech, SPEAK_TEXT_MAX } from './say';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -33,7 +43,10 @@ import { Updater } from './updater';
  */
 
 const location = brainLocation();
+// Ava's diary: when it opened, why it quit, when Ava Brain stopped (~/Library/Logs/Ava/app.log)
+const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
 const brain = new BrainClient({ location });
+const macSpeech = new MacSpeech();
 let tray: Tray | null = null;
 let host: BrainHost | null = null;
 
@@ -159,14 +172,27 @@ function startHost(): void {
         return false;
       }
     },
-    loginItem: open => app.setLoginItemSettings({ openAtLogin: open }),
-    onState: refreshTray,
+    // His choice in Settings › Startup decides; giving Ava Brain back to the LaunchAgent turns opening at login off
+    loginItem: open => {
+      // The host runs Ava Brain: his switch decides. He gave it back to the LaunchAgent: Ava does not need to
+      // open at login, and his switch says so
+      void (open ? startup.apply() : startup.set(false)).then(view =>
+        log('startup', { on: view.on, login: view.login, watcher: view.watcher }),
+      );
+    },
+    onState: state => {
+      if (state.kind === 'restarting' || state.kind === 'failed') {
+        log(`Ava Brain ${state.kind}`, state.kind === 'failed' ? { message: state.message } : { inMs: state.inMs });
+      }
+      refreshTray(state);
+    },
   });
   tray = new Tray(nativeImage.createEmpty());
   refreshTray(host.current());
   void host.start().catch(error => refreshTray({ kind: 'failed', message: (error as Error).message.slice(0, 200) }));
 }
 let appearance: AppearanceStore;
+let startup: Startup;
 let updater: Updater;
 let window: BrowserWindow | null = null;
 
@@ -320,6 +346,33 @@ function registerIpc(): void {
     await systemPreferences.askForMediaAccess('microphone').catch(() => false);
     return systemPreferences.getMediaAccessStatus('microphone');
   });
+  // Settings › Permissions: what macOS lets Ava use; a fix asks macOS where it still can, else opens its pane
+  const macState = (value: string): MacPermissionState =>
+    value === 'granted' || value === 'denied' || value === 'restricted' || value === 'not-determined'
+      ? value
+      : 'unknown';
+  const macPermissions = (): MacPermissions => ({
+    microphone: macState(systemPreferences.getMediaAccessStatus('microphone')),
+    screen: macState(systemPreferences.getMediaAccessStatus('screen')),
+    accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'denied',
+  });
+  const PRIVACY_PANES: Record<MacPermission, string> = {
+    microphone: 'Privacy_Microphone',
+    calendars: 'Privacy_Calendars',
+    screen: 'Privacy_ScreenCapture',
+    accessibility: 'Privacy_Accessibility',
+  };
+  ipcMain.handle(IPC.macPermissions, () => macPermissions());
+  ipcMain.handle(IPC.macPermissionFix, async (_event, which: unknown) => {
+    if (typeof which !== 'string' || !Object.hasOwn(PRIVACY_PANES, which)) return macPermissions();
+    const asked = which === 'microphone' && systemPreferences.getMediaAccessStatus('microphone') === 'not-determined';
+    if (asked) await systemPreferences.askForMediaAccess('microphone').catch(() => false);
+    else {
+      const pane = PRIVACY_PANES[which as MacPermission];
+      await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
+    }
+    return macPermissions();
+  });
   ipcMain.handle(IPC.readyShow, async (_event, id: unknown) => {
     const folder = avaFolders(homedir(), process.env).find(item => item.id === (id as FolderId));
     if (folder) await shell.openPath(folder.path);
@@ -329,8 +382,78 @@ function registerIpc(): void {
     await writeFile(readyFile(), JSON.stringify({ seen: true, at: Date.now() }), { mode: 0o600 });
     return { ...view, firstRun: false };
   });
+  ipcMain.handle(IPC.startup, async () => startup.view(await startup.wanted()));
+  ipcMain.handle(IPC.setStartup, async (_event, on: unknown) => {
+    if (typeof on !== 'boolean') return startup.view(await startup.wanted());
+    log('startup set', { on });
+    return startup.set(on);
+  });
+  ipcMain.handle(IPC.choosePaths, async (event, kind: unknown) => {
+    const folder = kind === 'folder';
+    const window = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      title: folder ? 'Add a folder to Ava’s knowledge' : 'Add files to Ava’s knowledge',
+      buttonLabel: 'Add',
+      properties: folder ? ['openDirectory'] : ['openFile', 'multiSelections'],
+    };
+    const chosen = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    return chosen.canceled ? [] : chosen.filePaths.slice(0, 50);
+  });
+  ipcMain.handle(IPC.transcribe, async (_event, id: unknown, language: unknown, samples: unknown) => {
+    if (!isListenModelId(id) || typeof language !== 'string' || language.length > 20) {
+      return { ok: false, message: 'That recording could not be sent.' };
+    }
+    if (!(samples instanceof Float32Array) || samples.length > TRANSCRIBE_SAMPLES_MAX) {
+      return { ok: false, message: 'That recording is longer than a minute.' };
+    }
+    try {
+      const reply = await brain.transcribe(id, language, samples);
+      return { ok: true, text: reply.text };
+    } catch (error) {
+      return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not write it down.' };
+    }
+  });
+  ipcMain.handle(IPC.openBrowser, async () => {
+    log('open browser');
+    return openBrowser();
+  });
+  ipcMain.handle(IPC.speak, async (_event, text: unknown, voice: unknown, lang: unknown, rate: unknown) => {
+    const valid =
+      typeof text === 'string' &&
+      text.length <= SPEAK_TEXT_MAX &&
+      (voice === null || (typeof voice === 'string' && voice.length <= 100)) &&
+      typeof lang === 'string' &&
+      lang.length <= 20 &&
+      typeof rate === 'number';
+    if (!valid) return { ok: false, message: 'That could not be read aloud.' };
+    try {
+      return { ok: true, audio: await macSpeech.render(text, voice, lang, rate) };
+    } catch {
+      return { ok: false, message: 'The Mac voice did not speak.' };
+    }
+  });
   nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
 }
+
+// His browser, by name: Brave first (the one he uses), Chrome when Brave is not there. Only these two, never a path
+const BROWSERS = ['Brave Browser', 'Google Chrome'] as const;
+function openBrowser(): Promise<{ ok: boolean; message?: string }> {
+  const tryOne = (index: number): Promise<{ ok: boolean; message?: string }> =>
+    new Promise(resolve => {
+      const name = BROWSERS[index];
+      if (!name) {
+        resolve({ ok: false, message: 'Neither Brave nor Chrome is installed on this Mac.' });
+        return;
+      }
+      execFile('/usr/bin/open', ['-a', name], { timeout: 15_000 }, error =>
+        error ? void tryOne(index + 1).then(resolve) : resolve({ ok: true }),
+      );
+    });
+  return tryOne(0);
+}
+
+const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;
+const isListenModelId = (id: unknown): id is ListenModelId => LISTEN_MODEL_IDS.includes(id as ListenModelId);
 
 function createWindow(): void {
   window = new BrowserWindow({
@@ -365,6 +488,14 @@ function createWindow(): void {
 }
 
 app.setName('Ava');
+// One Ava: a second copy (a double click, or opened again by its watcher) hands over to the first and leaves
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.exit(0);
+app.on('second-instance', () => {
+  if (!app.isReady()) return;
+  if (window) window.show();
+  else createWindow();
+});
 // ava:// opens Ava (the extension's "Open Ava" when Ava Brain does not answer). Nothing in the link is acted on
 app.setAsDefaultProtocolClient('ava');
 app.on('open-url', event => {
@@ -374,14 +505,37 @@ app.on('open-url', event => {
   else createWindow();
 });
 app.whenReady().then(() => {
+  if (!primary) return;
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
   updater = new Updater();
   void updater.start();
-  // No camera, microphone, notifications or anything else for the page until a feature asks for it on purpose
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  // Only the microphone, only for Ava's own page (docs/desktop-voice.md, V2); everything else is refused
+  const appPage = pathToFileURL(join(__dirname, 'renderer', 'index.html')).href;
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback, details) =>
+    callback(allowPermission(permission, details as { requestingUrl?: string; mediaTypes?: string[] }, appPage)),
+  );
+  const settings = app.getLoginItemSettings();
+  log('opened', { version: app.getVersion(), atLogin: settings.wasOpenedAtLogin, pid: process.pid });
+  // The mark the watcher reads: there while Ava runs, gone once he quits it
+  mark = join(app.getPath('userData'), RUNNING_MARK);
+  void writeFile(mark, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
+  app.on('will-quit', () => {
+    dropMark();
+    log('quit');
+  });
+  startup = new Startup({
+    file: join(app.getPath('userData'), 'startup.json'),
+    items: {
+      set: options => app.setLoginItemSettings(options),
+      get: options => app.getLoginItemSettings(options),
+    } as LoginItems,
+    packaged: app.isPackaged,
+  });
   registerIpc();
   startHost();
   createWindow();
+  // The Mac voice's first render after start-up is slow (the speech engine loads): done now, not on her first answer
+  setTimeout(() => void macSpeech.warm(), 3000);
   app.on('activate', () => {
     if (!window) createWindow();
   });
@@ -392,8 +546,29 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 let quitting = false;
+// The watcher's mark (watch.ts): there while Ava runs, gone as soon as he quits it
+let mark: string | null = null;
+function dropMark(): void {
+  if (!mark) return;
+  try {
+    unlinkSync(mark);
+  } catch {
+    // Already gone
+  }
+}
+for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    log('stopped by a signal', { signal });
+    app.quit();
+  });
+}
+app.on('child-process-gone', (_event, details) => log('helper ended', { type: details.type, reason: details.reason }));
+app.on('render-process-gone', (_event, _contents, details) => log('window ended', { reason: details.reason }));
 app.on('before-quit', event => {
+  // A quit he chose: even if stopping Ava Brain then hangs and he forces it, the watcher leaves Ava closed
+  dropMark();
   if (quitting || !host) return;
+  log('quitting');
   event.preventDefault();
   quitting = true;
   void host.close().finally(() => app.quit());

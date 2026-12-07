@@ -6,6 +6,9 @@ import {
   COMPANION_HOST,
   DESKTOP_ROUTES,
   DESKTOP_TOKEN_FILE,
+  DESKTOP_VOICE_ROUTES,
+  TWIN_SLOW_ROUTES,
+  desktopTranscribeReplySchema,
   desktopReplySchema,
   desktopStatusSchema,
   keysViewReplySchema,
@@ -13,7 +16,7 @@ import {
   desktopAgentCommandReplySchema,
   modelStatusReplySchema,
 } from '@protocol';
-import type { AssistantModel, DesktopAgentCommandRequest, DesktopReply, DesktopStatus } from '@protocol';
+import type { AssistantModel, DesktopAgentCommandRequest, DesktopReply, DesktopStatus, ListenModelId } from '@protocol';
 import { z } from 'zod';
 
 /**
@@ -137,10 +140,30 @@ export class BrainClient {
    */
   view(path: string, body: unknown): Promise<unknown> {
     if (!isViewPath(path)) return Promise.reject(new BrainError('refused', 'That is not a route of the Ava window.'));
-    return this.call(path, body ?? {}, z.unknown());
+    // A view's long work (reading a large export, a draft from a model on this Mac) is given the time it takes
+    return this.call(path, body ?? {}, z.unknown(), true, SLOW_VIEWS.has(path) ? SLOW_VIEW_TIMEOUT_MS : undefined);
   }
 
-  private async call<S extends z.ZodType>(path: string, body: unknown, schema: S, again = true): Promise<z.infer<S>> {
+  /** His recorded words, written down on this Mac by the local speech model (docs/desktop-voice.md, V2). */
+  transcribe(id: ListenModelId, language: string, samples: Float32Array) {
+    const audio = Buffer.from(samples.buffer, samples.byteOffset, samples.byteLength).toString('base64');
+    // The first use loads the model, and a minute of speech takes a few seconds to write down
+    return this.call(
+      DESKTOP_VOICE_ROUTES.transcribe,
+      { id, language, audio },
+      desktopTranscribeReplySchema,
+      true,
+      TRANSCRIBE_TIMEOUT_MS,
+    );
+  }
+
+  private async call<S extends z.ZodType>(
+    path: string,
+    body: unknown,
+    schema: S,
+    again = true,
+    timeoutMs = 8000,
+  ): Promise<z.infer<S>> {
     if (!this.token) {
       try {
         this.token = await this.readToken(this.deps.location.tokenPath);
@@ -155,7 +178,7 @@ export class BrainClient {
         // No Origin: Node's fetch sends none, and Ava Brain refuses one on these routes
         headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new BrainError('off', 'Ava Brain is not running on this Mac.');
@@ -163,7 +186,7 @@ export class BrainClient {
     if (response.status === 401 && again) {
       // Ava Brain started again since: its token is new
       this.token = null;
-      return this.call(path, body, schema, false);
+      return this.call(path, body, schema, false, timeoutMs);
     }
     if (response.status === 404) throw new BrainError('refused', 'This Ava Brain is older than the app. Update it.');
     if (!response.ok) {
@@ -180,6 +203,9 @@ export class BrainClient {
 // A view's route: under /desktop/v1/, lowercase words and slashes only (no dots, no query, no way out of the prefix)
 export const VIEW_PATH = /^\/desktop\/v1\/[a-z0-9-]+(?:\/[a-z0-9-]+){0,4}$/;
 export const VIEW_BODY_MAX = 512_000;
+const TRANSCRIBE_TIMEOUT_MS = 90_000;
+const SLOW_VIEWS = new Set<string>(TWIN_SLOW_ROUTES);
+const SLOW_VIEW_TIMEOUT_MS = 5 * 60_000;
 
 // The window's own routes have their own IPC, each with its own checks (checkModelSet, isAgentName…): not through here
 const BUILT_IN = Object.values(DESKTOP_ROUTES).filter(route => route.startsWith('/desktop/v1/'));

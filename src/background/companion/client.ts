@@ -77,6 +77,7 @@ import {
   brainMeetingsChangesReplySchema,
   brainDataChangesReplySchema,
   brainDataEditsReplySchema,
+  brainOwnKnowledgeReplySchema,
   brainDataImportReplySchema,
   desktopInboxReplySchema,
   desktopAgentsPushReplySchema,
@@ -97,6 +98,7 @@ import {
   whatsappGroupAdminReplySchema,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  BrowserProgressRequest,
   AvaConnectorCallRequest,
   BrowserDoneRequest,
   BrainAgent,
@@ -148,6 +150,14 @@ import type {
   ConnectionsPushRequest,
   WorkspacesPushRequest,
 } from '@src/shared/lib/protocol/companion';
+import {
+  TWIN_API_ROUTES,
+  twinGuidanceReplySchema,
+  twinObserveReplySchema,
+  twinRecordReplySchema,
+  twinStatusReplySchema,
+} from '@src/shared/lib/protocol/twin';
+import type { TwinGuidanceRequest, TwinObserveRequest, TwinRecordRequest } from '@src/shared/lib/protocol/twin';
 import { BRAIN_TOKEN_REF, brainSettingsStore } from './state';
 
 /**
@@ -910,6 +920,17 @@ export class CompanionClient {
     });
   }
 
+  /** How the running page tasks go, for the Ava app's live card. */
+  browserProgress(request: BrowserProgressRequest) {
+    return this.call({
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserProgress,
+      body: request,
+      schema: okReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
   /** The answer to one page task. */
   browserDone(request: BrowserDoneRequest) {
     return this.call({
@@ -1048,6 +1069,18 @@ export class CompanionClient {
       schema: brainDataEditsReplySchema,
       idempotent: true,
       timeoutMs: 8000,
+    });
+  }
+
+  /** The files and links he added in the Ava app, and the words of the few asked for. Read-only. */
+  ownKnowledge(keys: string[]) {
+    return this.call({
+      method: 'POST',
+      path: BRAIN_DATA_SYNC_ROUTES.own,
+      body: { keys },
+      schema: brainOwnKnowledgeReplySchema,
+      idempotent: true,
+      timeoutMs: 30_000,
     });
   }
 
@@ -1332,6 +1365,52 @@ export class CompanionClient {
       body: request,
       schema: whatsappSendReplySchema,
       timeoutMs: 15_000,
+    });
+  }
+
+  // ── The twin (src/background/twin, docs/twin) ──
+
+  /** Whether the user has the twin on. Carries nothing of any chat. */
+  twinStatus() {
+    return this.call({
+      method: 'POST',
+      path: TWIN_API_ROUTES.status,
+      body: {},
+      schema: twinStatusReplySchema,
+      timeoutMs: 3000,
+    });
+  }
+
+  /** Hands the twin a chat Ava read on a page the user has open. Kept only while the twin is on. */
+  twinObserve(request: TwinObserveRequest) {
+    return this.call({
+      method: 'POST',
+      path: TWIN_API_ROUTES.observe,
+      body: request,
+      schema: twinObserveReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** How the user writes to the person in a chat, for the agent's own prompt. */
+  twinGuidance(request: TwinGuidanceRequest) {
+    return this.call({
+      method: 'POST',
+      path: TWIN_API_ROUTES.guidance,
+      body: request,
+      schema: twinGuidanceReplySchema,
+      timeoutMs: 3000,
+    });
+  }
+
+  /** What became of a reply the agent drafted (sent as it was, edited, dropped). */
+  twinRecord(request: TwinRecordRequest) {
+    return this.call({
+      method: 'POST',
+      path: TWIN_API_ROUTES.feedback,
+      body: request,
+      schema: twinRecordReplySchema,
+      timeoutMs: 8000,
     });
   }
 

@@ -24,9 +24,11 @@ import { avaConnectorsTick, avaConnectorsUnpaired } from './ava-connectors-wire'
 import { workspacesSync } from './workspaces-wire';
 import { skillsViewSync, workflowsViewSync } from './workflows-wire';
 import { brainDataSync } from './brain-data';
+import { brainKnowledgeSync } from './brain-knowledge-wire';
 import { meetingsSync } from './meetings-wire';
 import { settingsSync } from './settings-sync-stores';
 import type { HandsState } from './hands';
+import { captureSmall, LiveDescriber, showTab } from './live';
 
 const logger = createLogger('DesktopRemote');
 
@@ -70,11 +72,35 @@ const handsStorage = createStorage<HandsState>('browser-hands-state', DEFAULT_HA
   liveUpdate: false,
 });
 
+// The app's live card (docs/desktop-tasks-browser.md, part 1)
+const live = new LiveDescriber({
+  getThread: id => threadStore.get(id),
+  messages: id => threadStore.messages(id),
+  isPaused: id => services().threads.isPausedRun(id),
+  currentTab: id => services().threads.currentTabOf(id),
+  tab: id => chrome.tabs.get(id).catch(() => undefined),
+  capture: (windowId, tabId) => captureSmall(windowId, tabId),
+  now: Date.now,
+});
+
 export const browserHands = new BrowserHandsWorker({
   pull: async () => {
     const reply = await companionClient.browserPull();
-    return { tasks: reply.tasks, cancelled: reply.cancelled };
+    return { tasks: reply.tasks, cancelled: reply.cancelled, commands: reply.commands };
   },
+  command: async (threadId, command) => {
+    const thread = await threadStore.get(threadId);
+    // Only a chat Ava Brain started: his clicks in the app never reach his own chats
+    if (thread?.origin !== 'brain') return;
+    if (command === 'show') {
+      const tabId = services().threads.currentTabOf(threadId) ?? thread.boundTabIds[0];
+      if (tabId !== undefined) await showTab(tabId);
+      return;
+    }
+    services().threads.pauseRun(threadId, command === 'pause');
+  },
+  describe: id => live.describe(id),
+  progress: items => companionClient.browserProgress({ items }),
   done: request => companionClient.browserDone(request),
   startTask: text => services().threads.send({ threadId: null, text, origin: 'brain' }),
   stopTask: threadId => services().threads.cancel(threadId),
@@ -232,6 +258,13 @@ async function tick(): Promise<void> {
     const appError = toAppError(error);
     if (appError.kind !== 'network' && appError.kind !== 'not_found') {
       logger.warning(`His data not kept current in Ava Brain (${appError.kind})`);
+    }
+  });
+  // The files and links he added in the Ava app, into this knowledge base; an older Ava Brain answers not_found
+  await brainKnowledgeSync.tick().catch(error => {
+    const appError = toAppError(error);
+    if (appError.kind !== 'network' && appError.kind !== 'not_found') {
+      logger.warning(`Files from the Ava app not taken (${appError.kind})`);
     }
   });
   // His finished meetings, to read and search in the Ava app, once he imported his data; an older Ava Brain answers not_found

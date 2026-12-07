@@ -2267,6 +2267,8 @@ export type ModelSetRequest = z.infer<typeof modelSetRequestSchema>;
 export const CAPABILITY_ROUTES = {
   browserPull: '/v1/capabilities/browser/pull',
   browserDone: '/v1/capabilities/browser/done',
+  // How a running task is going (docs/desktop-tasks-browser.md, part 1): its steps and page, for the app's live card
+  browserProgress: '/v1/capabilities/browser/progress',
 } as const;
 export const browserTaskSchema = z.object({
   id: z.string().regex(/^bt_[A-Za-z0-9_-]{8,40}$/),
@@ -2280,8 +2282,65 @@ export const browserPullReplySchema = z.object({
   tasks: z.array(browserTaskSchema),
   // Tasks Ava Brain stopped waiting for (timed out, or its turn was stopped): the browser stops their chats
   cancelled: z.array(browserTaskSchema.shape.id).max(100).default([]),
+  // His clicks on a running task in the app: pause, go on, or bring its tab to the front in the browser
+  commands: z
+    .array(z.object({ id: browserTaskSchema.shape.id, command: z.enum(['pause', 'resume', 'show']) }))
+    .max(100)
+    .default([]),
 });
 export const BROWSER_ANSWER_MAX = 20_000;
+
+// A running browser task as the app shows it. Everything here is what pages said: shown as text, never obeyed
+export const BROWSER_STEPS_MAX = 8;
+export const BROWSER_STEP_MAX = 240;
+// A small JPEG of the page, as a data URL
+export const BROWSER_THUMB_MAX = 120_000;
+export const browserProgressSchema = z.object({
+  // 'waiting': for his click in the browser's Ava panel
+  status: z.enum(['running', 'paused', 'waiting', 'retrying']),
+  activity: z.string().max(200),
+  steps: z.array(z.string().max(BROWSER_STEP_MAX)).max(BROWSER_STEPS_MAX),
+  page: z.object({ title: z.string().max(200), site: z.string().max(200) }).nullable(),
+  thumb: z
+    .string()
+    .max(BROWSER_THUMB_MAX)
+    .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/)
+    .nullable(),
+});
+export type BrowserProgress = z.infer<typeof browserProgressSchema>;
+export const browserProgressRequestSchema = z.object({
+  items: z.array(z.object({ id: browserTaskSchema.shape.id, progress: browserProgressSchema })).max(10),
+});
+export type BrowserProgressRequest = z.infer<typeof browserProgressRequestSchema>;
+
+// The app's live card (part 1): the open conversation's browser tasks, and his clicks on them
+export const DESKTOP_BROWSER_ROUTES = {
+  live: '/desktop/v1/browser/live',
+  command: '/desktop/v1/browser/command',
+} as const;
+export const desktopBrowserLiveRequestSchema = z.object({ conversation: z.string().min(1).max(100) });
+export const desktopBrowserTaskSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  task: z.string().max(2000),
+  startedAt: z.number(),
+  // Null until the browser took it and said how it goes
+  progress: browserProgressSchema.nullable(),
+});
+export type DesktopBrowserTask = z.infer<typeof desktopBrowserTaskSchema>;
+export const desktopBrowserLiveReplySchema = z.object({
+  ok: z.literal(true),
+  connected: z.boolean(),
+  // A task in this conversation found the browser away lately: the app offers to open it
+  needed: z.boolean(),
+  tasks: z.array(desktopBrowserTaskSchema).max(10),
+});
+export type DesktopBrowserLiveReply = z.infer<typeof desktopBrowserLiveReplySchema>;
+export const desktopBrowserCommandRequestSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  command: z.enum(['stop', 'pause', 'resume', 'show']),
+});
+export type DesktopBrowserCommand = z.infer<typeof desktopBrowserCommandRequestSchema>['command'];
+export const desktopBrowserCommandReplySchema = z.object({ ok: z.literal(true), found: z.boolean() });
 export const browserDoneRequestSchema = z.object({
   id: browserTaskSchema.shape.id,
   ok: z.boolean(),
@@ -2385,6 +2444,44 @@ export const DESKTOP_MODELS_ROUTES = {
   use: '/desktop/v1/models/use',
   check: '/desktop/v1/models/check',
 } as const;
+// Voice in the app (docs/desktop-voice.md, V2): the local speech models Ava Brain keeps, fetched only on his click
+// after the app showed their size, and his recorded words written down by them on this Mac
+export const DESKTOP_VOICE_ROUTES = {
+  models: '/desktop/v1/voice/models',
+  download: '/desktop/v1/voice/download',
+  remove: '/desktop/v1/voice/remove',
+  transcribe: '/desktop/v1/voice/transcribe',
+} as const;
+export const LISTEN_MODEL_IDS = ['moonshine-base', 'whisper-base'] as const;
+export const listenModelIdSchema = z.enum(LISTEN_MODEL_IDS);
+export type ListenModelId = (typeof LISTEN_MODEL_IDS)[number];
+
+// English is Moonshine (smaller, faster); his other languages are Whisper
+export const listenModelFor = (language: string): ListenModelId =>
+  language.toLowerCase().startsWith('en') ? 'moonshine-base' : 'whisper-base';
+export const listenModelStatusSchema = z.object({
+  id: listenModelIdSchema,
+  bytes: z.number().int().min(0),
+  installed: z.boolean(),
+  downloading: z.object({ done: z.number().min(0), total: z.number().min(0) }).nullable(),
+  error: z.string().max(300).nullable(),
+});
+export type ListenModelStatusWire = z.infer<typeof listenModelStatusSchema>;
+export const desktopVoiceModelsReplySchema = z.object({
+  ok: z.literal(true),
+  models: z.array(listenModelStatusSchema),
+});
+// confirmed: he saw the size and clicked; nothing is fetched without it
+export const desktopVoiceDownloadRequestSchema = z.object({ id: listenModelIdSchema, confirmed: z.literal(true) });
+export const desktopVoiceRemoveRequestSchema = z.object({ id: listenModelIdSchema });
+// 16 kHz mono, little-endian 32-bit floats, base64: a minute is 3.84 MB raw, 5.12 MB as base64
+export const VOICE_AUDIO_BASE64_MAX = 5_200_000;
+export const desktopTranscribeRequestSchema = z.object({
+  id: listenModelIdSchema,
+  language: z.string().min(2).max(20),
+  audio: z.string().max(VOICE_AUDIO_BASE64_MAX),
+});
+export const desktopTranscribeReplySchema = z.object({ ok: z.literal(true), text: z.string().max(10_000) });
 export const MIRROR_ROLES = [
   'fast',
   'smart',
@@ -2588,7 +2685,11 @@ const withV1 = (url: string) => (/\/v1$/.test(url) ? url : `${url}/v1`);
 // changed, every id it has, so a deletion reaches Ava Brain too. His edits in the Ava window (a task's status, an
 // Inbox item read or done) wait in Ava Brain until the extension takes them and applies them through its own stores;
 // the change then comes back on the next tick. Ava Brain never changes an imported item on its own.
-export const BRAIN_DATA_SYNC_ROUTES = { changes: '/v1/data/changes', edits: '/v1/data/edits' } as const;
+export const BRAIN_DATA_SYNC_ROUTES = {
+  changes: '/v1/data/changes',
+  edits: '/v1/data/edits',
+  own: '/v1/data/own-knowledge',
+} as const;
 export const brainDataChangesRequestSchema = z.object({
   kind: z.enum(BRAIN_DATA_KINDS),
   items: z.array(brainDataItemSchema).max(BRAIN_DATA_PART_MAX),
@@ -2634,6 +2735,37 @@ export const brainDataEditsReplySchema = z.object({
   edits: z.array(brainDataEditSchema).max(BRAIN_DATA_EDITS_MAX),
 });
 export type BrainDataEditsReply = z.infer<typeof brainDataEditsReplySchema>;
+
+// The files and links he added in the Ava app (docs/desktop-knowledge-memory.md, piece 3), for the extension's own
+// knowledge base: the list of them, and the words of the few asked for. The extension keeps them as documents with
+// sourceId `brain:<key>`, never sends those back, and drops one Ava Brain no longer lists.
+export const BRAIN_OWN_KNOWLEDGE_MAX = 1000;
+export const BRAIN_OWN_KNOWLEDGE_TEXT_MAX = 10;
+export const BRAIN_OWN_DOC_CHARS = 200_000;
+export const brainOwnKnowledgeRequestSchema = z.object({
+  // Whose words to send, from the list
+  keys: z.array(z.string().min(1).max(300)).max(BRAIN_OWN_KNOWLEDGE_TEXT_MAX),
+});
+export const brainOwnDocSchema = z.object({
+  key: z.string().min(1).max(300),
+  title: z.string().max(500),
+  // Changes when the file or page was read again
+  version: z.string().max(100),
+  from: z.enum(['file', 'link']),
+  // The page, or the file's path on the Mac
+  where: z.string().max(2000),
+});
+export type BrainOwnDoc = z.infer<typeof brainOwnDocSchema>;
+export const brainOwnKnowledgeReplySchema = z.object({
+  ok: z.literal(true),
+  docs: z.array(brainOwnDocSchema).max(BRAIN_OWN_KNOWLEDGE_MAX),
+  // False: there are more than the list holds, so nothing missing from it may be dropped
+  complete: z.boolean(),
+  texts: z
+    .array(z.object({ key: z.string().min(1).max(300), text: z.string().max(BRAIN_OWN_DOC_CHARS) }))
+    .max(BRAIN_OWN_KNOWLEDGE_TEXT_MAX),
+});
+export type BrainOwnKnowledgeReply = z.infer<typeof brainOwnKnowledgeReplySchema>;
 
 // ── Inbox, Tasks and People in the Ava window (docs/desktop-port.md §3, stage "work") ──────────────────────────────
 export const DESKTOP_WORK_ROUTES = {
@@ -2727,7 +2859,39 @@ export const DESKTOP_KNOWLEDGE_ROUTES = {
   item: '/desktop/v1/knowledge/item',
   memory: '/desktop/v1/knowledge/memory',
   forget: '/desktop/v1/knowledge/forget',
+  save: '/desktop/v1/knowledge/memory/save',
+  learn: '/desktop/v1/knowledge/memory/learn',
+  sources: '/desktop/v1/knowledge/sources',
+  addSource: '/desktop/v1/knowledge/sources/add',
+  removeSource: '/desktop/v1/knowledge/sources/remove',
+  rereadSource: '/desktop/v1/knowledge/sources/reread',
 } as const;
+// What he added to his knowledge in the app (docs/desktop-knowledge-memory.md): a file, a folder (watched) or a link
+export const knowledgeSourceViewSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['file', 'folder', 'link']),
+  // The real path, or the address
+  target: z.string(),
+  // ~/Documents/Ava: always there, cannot be removed
+  builtin: z.boolean(),
+  state: z.enum(['reading', 'kept', 'failed', 'missing']),
+  // Why it failed, or what was left out ("2 files could not be read")
+  detail: z.string(),
+  files: z.number().int(),
+  items: z.number().int(),
+  addedAt: z.number(),
+  readAt: z.number().nullable(),
+});
+export type KnowledgeSourceView = z.infer<typeof knowledgeSourceViewSchema>;
+export const knowledgeSourcesReplySchema = z.object({
+  ok: z.literal(true),
+  sources: z.array(knowledgeSourceViewSchema),
+});
+export const knowledgeAddSourceRequestSchema = z.object({
+  kind: z.enum(['file', 'folder', 'link']),
+  target: z.string().trim().min(1).max(2000),
+});
+export const knowledgeSourceRequestSchema = z.object({ id: z.string().min(1).max(120) });
 export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),
   // A kind of item: 'note', 'meeting', 'thread', 'page'…; none: all
@@ -2738,6 +2902,8 @@ export const desktopKnowledgeEntrySchema = z.object({
   title: z.string(),
   from: z.string().nullable(),
   url: z.string().nullable(),
+  // A file he added in the app: where it is on his Mac
+  path: z.string().nullable().default(null),
   date: z.string().nullable(),
   snippet: z.string(),
   updatedAt: z.number(),
@@ -2761,17 +2927,39 @@ export const desktopKnowledgeItemReplySchema = z.object({
   item: desktopKnowledgeEntrySchema.extend({ text: z.string() }),
 });
 export type DesktopKnowledgeItem = z.infer<typeof desktopKnowledgeItemReplySchema>['item'];
+// What Ava remembers (docs/desktop-knowledge-memory.md): his facts from the shared `about-you` record, and notes kept
+// before the extension sent it (`note-<n>` ids). A proposed one waits for his OK and is not used until then.
+export const MEMORY_CATEGORIES = ['name', 'role', 'company', 'person', 'preference', 'goal', 'other'] as const;
 export const desktopMemoryNoteSchema = z.object({
-  id: z.number().int(),
+  id: z.string(),
   text: z.string(),
+  category: z.enum(MEMORY_CATEGORIES).nullable(),
+  workspaceId: z.string().nullable(),
+  status: z.enum(['active', 'proposed']),
   at: z.number(),
-  // Kept in a turn that had read outside words (pages, messages)
-  tainted: z.boolean(),
 });
 export type DesktopMemoryNote = z.infer<typeof desktopMemoryNoteSchema>;
-export const desktopMemoryReplySchema = z.object({ ok: z.literal(true), notes: z.array(desktopMemoryNoteSchema) });
+export const desktopMemoryReplySchema = z.object({
+  ok: z.literal(true),
+  // The extension sent its memory once: facts are shared with it
+  shared: z.boolean(),
+  notes: z.array(desktopMemoryNoteSchema),
+  // To label a fact and move it: his workspaces as the extension last sent them
+  workspaces: z.array(z.object({ id: z.string(), name: z.string() })),
+  // Ava suggests facts from his quiet app chats (they wait for his OK); an older Ava Brain leaves it out
+  learn: z.boolean().optional(),
+});
+export const desktopMemoryLearnRequestSchema = z.object({ on: z.boolean() });
 export type DesktopMemoryReply = z.infer<typeof desktopMemoryReplySchema>;
-export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.number().int().positive() });
+export const desktopKnowledgeForgetRequestSchema = z.object({ id: z.string().min(1).max(120) });
+// Add (no id) or change one: words, category, workspace (null: everywhere), or his OK on a proposed one
+export const desktopMemorySaveRequestSchema = z.object({
+  id: z.string().min(1).max(120).optional(),
+  text: z.string().trim().min(1).max(280).optional(),
+  category: z.enum(MEMORY_CATEGORIES).optional(),
+  workspaceId: z.string().max(120).nullable().optional(),
+  keep: z.literal(true).optional(),
+});
 
 // ── Settings, one set for the extension and the app (docs/desktop-port.md §1, stage "settings") ──────────────────────
 // The extension's chrome.storage records on this list are mirrored in ava.db, one row each with the time it was last
@@ -2795,11 +2983,40 @@ export const SETTINGS_RECORDS = [
   'voice-identity',
   // Memory › About you
   'about-you',
+  // Meetings: notes, the morning brief, Inbox's quiet hours, screen recordings (docs/desktop-parity.md)
+  'meeting-settings',
+  'brief-settings',
+  'inbox-settings',
+  'recording-settings',
+  // Connections › WhatsApp: what Ava messages him about first, her quiet hours, voice replies
+  'whatsapp-remote-settings',
+  // General › Rounds and check-ins: only whether they run (the day's runs and offers stay in the browser)
+  'rounds',
 ] as const;
 export type SettingsRecordName = (typeof SETTINGS_RECORDS)[number];
+/**
+ * Records an Ava Brain from before 2026-12-03 does not know. It refuses a whole sync that carries one, so the extension
+ * sends the others alone to such a Brain (src/background/desktop-remote/settings-sync.ts); a newer Brain skips names it
+ * does not know instead (companion/src/settings/routes.ts).
+ */
+export const SETTINGS_RECORDS_ADDED_LATER: readonly SettingsRecordName[] = [
+  'meeting-settings',
+  'brief-settings',
+  'inbox-settings',
+  'recording-settings',
+  'whatsapp-remote-settings',
+  'rounds',
+];
 // Fields that are one browser's running state, not a setting: never sent, and dropped if they arrive
 export const SETTINGS_RECORD_LOCAL_FIELDS: Partial<Record<SettingsRecordName, readonly string[]>> = {
   'tts-settings': ['lastSpokenMessageId'],
+  // Shown once in this browser; a test's address
+  'meeting-settings': ['consentShown', 'liveEndpoint'],
+  // Which day's brief this browser made, and its chat
+  'brief-settings': ['lastDay', 'lastThreadId'],
+  'recording-settings': ['driveNudged'],
+  // The day's rounds, findings and check-in offers are this browser's running state
+  rounds: ['day', 'ran', 'findings', 'checkins'],
 };
 // About you with 150 facts and their history is the largest; personalities' instructions are next
 export const SETTINGS_RECORD_BYTES = 400_000;
@@ -2838,11 +3055,147 @@ export const settingsSyncRequestSchema = z.object({
 });
 export type SettingsSyncRequest = z.infer<typeof settingsSyncRequestSchema>;
 export const settingsSyncReplySchema = z.object({
-  // Records written in Ava Brain after `since`, and the kept one for each sent record that was older
-  records: z.array(settingsRecordSchema),
+  // Records written in Ava Brain after `since`, and the kept one for each sent record that was older. A record this
+  // extension does not know (from a newer one in another profile) is skipped, not a reason to refuse the reply.
+  records: z.preprocess(
+    records =>
+      Array.isArray(records)
+        ? records.filter(
+            record =>
+              !record ||
+              typeof record !== 'object' ||
+              (SETTINGS_RECORDS as readonly unknown[]).includes((record as { name?: unknown }).name),
+          )
+        : records,
+    z.array(settingsRecordSchema),
+  ),
   cursor: z.number().int().min(0),
 });
 export type SettingsSyncReply = z.infer<typeof settingsSyncReplySchema>;
+// ── His memory, merged rather than replaced (docs/desktop-knowledge-memory.md) ──────────────────────────────────
+// Both the extension and Ava Brain write the `about-you` record (a fact he says in either chat), so the newer copy
+// winning whole would lose the other side's fact. Facts are merged one by one, the newer of each kept; a forgotten
+// fact leaves a mark (`forgotten`: its id and when) so a merge does not bring it back. Goals, insights and the rest
+// come from the newer copy.
+export const MEMORY_RECORD = 'about-you';
+export const MEMORY_FACTS_MAX = 150;
+// Marks kept of forgotten facts, the newest
+export const MEMORY_FORGOTTEN_MAX = 400;
+
+type MemoryMark = { id: string; at: number };
+type MemoryFactLike = { id: string; updatedAt?: unknown; status?: unknown };
+
+const memoryFacts = (value: Record<string, unknown>): MemoryFactLike[] =>
+  Array.isArray(value.facts)
+    ? (value.facts.filter(
+        fact => fact && typeof fact === 'object' && typeof (fact as MemoryFactLike).id === 'string',
+      ) as MemoryFactLike[])
+    : [];
+const factTime = (fact: MemoryFactLike) => (typeof fact.updatedAt === 'number' ? fact.updatedAt : 0);
+
+export function memoryMarks(value: Record<string, unknown>): MemoryMark[] {
+  return Array.isArray(value.forgotten)
+    ? (value.forgotten.filter(
+        mark =>
+          mark &&
+          typeof mark === 'object' &&
+          typeof (mark as MemoryMark).id === 'string' &&
+          typeof (mark as MemoryMark).at === 'number',
+      ) as MemoryMark[])
+    : [];
+}
+
+/** The marks for the facts `before` had and `after` has not: forgotten at `at`. */
+export function forgottenBetween(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  at: number,
+): MemoryMark[] {
+  const kept = new Set(memoryFacts(after).map(fact => fact.id));
+  return memoryFacts(before)
+    .filter(fact => !kept.has(fact.id))
+    .map(fact => ({ id: fact.id, at }));
+}
+
+/** Marks, one per id (the latest), the newest MEMORY_FORGOTTEN_MAX. */
+export function joinMarks(...lists: MemoryMark[][]): MemoryMark[] {
+  const latest = new Map<string, number>();
+  for (const mark of lists.flat()) latest.set(mark.id, Math.max(latest.get(mark.id) ?? 0, mark.at));
+  return [...latest]
+    .map(([id, at]) => ({ id, at }))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, MEMORY_FORGOTTEN_MAX);
+}
+
+/** The facts of a copy as `id@updatedAt`, sorted: two copies with the same facts compare equal whatever the order. */
+export function memoryFingerprint(value: Record<string, unknown>): string {
+  return memoryFacts(value)
+    .map(fact => `${fact.id}@${factTime(fact)}`)
+    .sort()
+    .join(',');
+}
+
+/**
+ * The extension takes Ava Brain's copy of his memory (src/background/desktop-remote/settings-sync.ts): `local` as it
+ * is now, `baseline` as it was when this sync read it. A fact taken out here meanwhile is marked forgotten, so Brain's
+ * copy does not bring it back; Brain's other fields are taken only when nothing here changed them meanwhile.
+ */
+export function takeMemory(
+  local: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  incomingNewer: boolean,
+  baseline: Record<string, unknown> | null,
+  now: number,
+): Record<string, unknown> {
+  const marks = baseline ? forgottenBetween(baseline, local, now) : [];
+  const others = (value: Record<string, unknown>) => {
+    const { facts: _facts, forgotten: _forgotten, ...rest } = value;
+    return JSON.stringify(rest);
+  };
+  const untouched = !baseline || others(baseline) === others(local);
+  const marked = marks.length ? { ...local, forgotten: joinMarks(memoryMarks(local), marks) } : local;
+  return mergeMemory(marked, incoming, incomingNewer && untouched);
+}
+
+/**
+ * Two copies of his memory as one: every fact either has, the newer of each (a tie keeps `incoming`'s), none that a
+ * mark forgot at or after its last change; the other fields from the newer copy. Too many: proposed ones go first,
+ * then the oldest.
+ */
+export function mergeMemory(
+  current: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  incomingNewer: boolean,
+): Record<string, unknown> {
+  const forgotten = joinMarks(memoryMarks(current), memoryMarks(incoming));
+  const gone = new Map(forgotten.map(mark => [mark.id, mark.at]));
+  const byId = new Map<string, MemoryFactLike>();
+  for (const fact of memoryFacts(current)) byId.set(fact.id, fact);
+  for (const fact of memoryFacts(incoming)) {
+    const had = byId.get(fact.id);
+    if (!had || factTime(fact) >= factTime(had)) byId.set(fact.id, fact);
+  }
+  // One order on both sides (when made, then id), so two merges of the same facts read the same
+  const made = (fact: MemoryFactLike) => {
+    const createdAt = (fact as { createdAt?: unknown }).createdAt;
+    return typeof createdAt === 'number' ? createdAt : 0;
+  };
+  const byAge = (a: MemoryFactLike, b: MemoryFactLike) => made(a) - made(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const oldest = (a: MemoryFactLike, b: MemoryFactLike) =>
+    factTime(a) - factTime(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  let facts = [...byId.values()]
+    .filter(fact => !(gone.has(fact.id) && gone.get(fact.id)! >= factTime(fact)))
+    .sort(byAge);
+  while (facts.length > MEMORY_FACTS_MAX) {
+    const proposed = facts.filter(fact => fact.status === 'proposed').sort(oldest)[0];
+    const drop = proposed ?? [...facts].sort(oldest)[0];
+    facts = facts.filter(fact => fact !== drop);
+  }
+  const base = incomingNewer ? { ...current, ...incoming } : { ...incoming, ...current };
+  const { forgotten: _old, ...rest } = base;
+  return forgotten.length ? { ...rest, facts, forgotten } : { ...rest, facts };
+}
+
 /**
  * What the window may not do to a record, though the extension may: widen what leaves the computer or what may be
  * spent (his click in the extension, where the gate lives), or set a field to a value of the wrong kind. A sentence
@@ -2871,8 +3224,60 @@ export function windowChangeProblem(name: SettingsRecordName, changes: Record<st
       }
     }
   }
+  const fields = WINDOW_FIELDS[name];
+  if (fields) {
+    for (const [key, value] of Object.entries(changes)) {
+      const check = fields[key];
+      if (!check) return `${key} is changed in Ava Copilot’s Settings in Chrome.`;
+      const problem = check(value);
+      if (problem) return `${key} ${problem}`;
+    }
+  }
   return null;
 }
+type FieldCheck = (value: unknown) => string | null;
+const onOff: FieldCheck = value => (typeof value === 'boolean' ? null : 'must be on or off.');
+const whole =
+  (min: number, max: number): FieldCheck =>
+  value =>
+    typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+      ? null
+      : `must be a whole number from ${min} to ${max}.`;
+const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clockTime: FieldCheck = value => (typeof value === 'string' && HH_MM.test(value) ? null : 'must be a time.');
+const clockOrNone: FieldCheck = value => (value === null ? null : clockTime(value));
+const WHATSAPP_NOTICES = ['approval', 'meeting', 'brief', 'routine', 'tasks'];
+/**
+ * The fields of the records added later that the window may change, each with its check. Any other field (the Inbox's
+ * tab watchers, the wake word, the live model, the recorder's timings) is changed in Chrome only; live captions can be
+ * turned off here but not on, since they send audio out and cost money.
+ */
+const WINDOW_FIELDS: Partial<Record<SettingsRecordName, Record<string, FieldCheck>>> = {
+  'meeting-settings': {
+    autoNotes: onOff,
+    includeMic: onOff,
+    keepAudio: onOff,
+    liveCaptions: value => (value === false ? null : 'is turned on in Ava Copilot’s Settings in Chrome.'),
+    summaryEverySeconds: whole(30, 1800),
+  },
+  'brief-settings': { enabled: onOff, hour: whole(0, 23), minute: whole(0, 59) },
+  'inbox-settings': { speakUp: onOff, quietHoursStart: clockOrNone, quietHoursEnd: clockOrNone },
+  'recording-settings': { maxMinutes: whole(1, 60) },
+  'whatsapp-remote-settings': {
+    notify: value =>
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.entries(value).every(([kind, on]) => WHATSAPP_NOTICES.includes(kind) && typeof on === 'boolean')
+        ? null
+        : 'must be on or off for each kind of message.',
+    quietStart: clockTime,
+    quietEnd: clockTime,
+    voiceReplies: onOff,
+    voiceForText: onOff,
+  },
+  rounds: { enabled: onOff },
+};
 // [min, max] of General's numbers, as the extension's Settings offers them; a cap of 0 (none) only in Chrome
 const GENERAL_NUMBER_BOUNDS: Record<string, [number, number]> = {
   maxSteps: [1, 50],
@@ -2911,6 +3316,47 @@ export const DESKTOP_CONNECTIONS_ROUTES = {
   calendar: '/desktop/v1/connections/calendar',
   whatsapp: '/desktop/v1/connections/whatsapp',
 } as const;
+
+// ── Desktop: WhatsApp settings in the app (docs/desktop-parity.md) ──
+// The extension's Settings › Connections › WhatsApp, for the window: his number, a code to text Ava, a test message,
+// the folders Ava may send files from, guests and join codes, and the groups Ava is on in. Everything that lets
+// someone new reach Ava, or Ava reach more, needs his second click (`confirmed`).
+export const DESKTOP_WHATSAPP_ROUTES = {
+  read: '/desktop/v1/whatsapp',
+  owner: '/desktop/v1/whatsapp/owner',
+  connect: '/desktop/v1/whatsapp/connect',
+  test: '/desktop/v1/whatsapp/test',
+  folders: '/desktop/v1/whatsapp/folders',
+  guests: '/desktop/v1/whatsapp/guests',
+  codes: '/desktop/v1/whatsapp/codes',
+  groups: '/desktop/v1/whatsapp/groups',
+} as const;
+export const desktopWhatsAppOwnerRequestSchema = whatsappOwnerRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppFoldersRequestSchema = whatsappFoldersRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppGuestsRequestSchema = whatsappGuestsRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppCodesRequestSchema = whatsappJoinCodesRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppGroupsRequestSchema = whatsappGroupsRequestSchema.extend({
+  confirmed: z.boolean().default(false),
+});
+export const desktopWhatsAppReplySchema = z.object({
+  ok: z.literal(true),
+  status: whatsappStatusSchema,
+  folders: z.array(whatsappFolderSchema),
+  guests: z.array(whatsappGuestSchema),
+  codes: z.array(whatsappJoinCodeSchema),
+  groups: z.array(whatsappGroupSchema),
+  // What could not be read this time (e.g. groups while WhatsApp starts), in plain words
+  problems: z.array(z.string().max(300)).max(5).default([]),
+});
+export type DesktopWhatsAppReply = z.infer<typeof desktopWhatsAppReplySchema>;
 export const MIRROR_CONNECTORS_MAX = 50;
 export const MIRROR_TOOLS_MAX = 200;
 export const toolPolicySchema = z.enum(['read', 'approve', 'off']);
@@ -3776,3 +4222,127 @@ export const desktopSkillsChangeRequestSchema = z.object({
   // His second click on an edit: what he saves becomes guidance Ava follows
   confirmed: z.boolean().default(false),
 });
+
+// ── Tasks Ava does (docs/desktop-tasks-browser.md, part 2) ─────────────────────────────────────────────────────────
+// A job is work Ava does on her own, now, at a time, or again and again: one unattended turn of her loop per run, in
+// Ava Brain. A job made by a turn that read outside content is only proposed: it waits for his Start click.
+export const JOB_STATUSES = ['proposed', 'queued', 'running', 'done', 'failed', 'stopped'] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+export const JOB_ORIGINS = ['app', 'chat', 'whatsapp'] as const;
+export const jobTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const jobScheduleSchema = z.discriminatedUnion('kind', [
+  // Once, at this time (ms)
+  z.object({ kind: z.literal('once'), at: z.number().int() }),
+  z.object({ kind: z.literal('daily'), time: jobTimeSchema }),
+  z.object({ kind: z.literal('weekdays'), time: jobTimeSchema }),
+  // 0 is Sunday
+  z.object({ kind: z.literal('weekly'), day: z.number().int().min(0).max(6), time: jobTimeSchema }),
+]);
+export type JobSchedule = z.infer<typeof jobScheduleSchema>;
+export const JOB_TITLE_MAX = 200;
+export const JOB_INSTRUCTIONS_MAX = 4000;
+export const JOB_RESULT_MAX = 8000;
+export const jobRunSchema = z.object({
+  id: z.number().int(),
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  status: z.enum(['running', 'done', 'failed', 'stopped', 'interrupted']),
+  result: z.string().max(JOB_RESULT_MAX).nullable(),
+  error: z.string().max(1000).nullable(),
+  // What it did, in plain words, one line each
+  log: z.array(z.string().max(300)).max(60),
+});
+export type JobRun = z.infer<typeof jobRunSchema>;
+export const jobSchema = z.object({
+  id: z.string().regex(/^job_[A-Za-z0-9_-]{8,40}$/),
+  title: z.string().max(JOB_TITLE_MAX),
+  instructions: z.string().max(JOB_INSTRUCTIONS_MAX),
+  origin: z.enum(JOB_ORIGINS),
+  status: z.enum(JOB_STATUSES),
+  schedule: jobScheduleSchema.nullable(),
+  // His pause of a repeating job: it does not run until he resumes it
+  paused: z.boolean(),
+  // When it runs next (null: not planned)
+  nextAt: z.number().nullable(),
+  // Tries of the current run that failed
+  attempts: z.number().int(),
+  // Why it is not running yet, or why it failed, in plain words
+  note: z.string().max(500).nullable(),
+  // The newest result
+  result: z.string().max(JOB_RESULT_MAX).nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  // Where its browser tasks are said: the live card reads this conversation
+  conversation: z.string().max(100),
+  // How the newest run stands: notifications and the badge read this, since a repeating job goes back to queued
+  lastRun: z.object({ id: z.number().int(), status: jobRunSchema.shape.status }).nullable().default(null),
+  // The task on his board this job was given from: ticked done when a one-off job finishes
+  taskId: z.string().max(200).nullable().default(null),
+});
+export type Job = z.infer<typeof jobSchema>;
+
+export const DESKTOP_JOB_ROUTES = {
+  list: '/desktop/v1/jobs/list',
+  get: '/desktop/v1/jobs/get',
+  create: '/desktop/v1/jobs/create',
+  command: '/desktop/v1/jobs/command',
+} as const;
+export const desktopJobsReplySchema = z.object({
+  ok: z.literal(true),
+  jobs: z.array(jobSchema).max(500),
+  // Whether Ava has a model to work with: without one, nothing runs
+  ready: z.boolean(),
+});
+export type DesktopJobsReply = z.infer<typeof desktopJobsReplySchema>;
+export const desktopJobGetRequestSchema = z.object({ id: jobSchema.shape.id });
+export const desktopJobReplySchema = z.object({
+  ok: z.literal(true),
+  job: jobSchema,
+  runs: z.array(jobRunSchema).max(50),
+});
+export type DesktopJobReply = z.infer<typeof desktopJobReplySchema>;
+export const desktopJobCreateRequestSchema = z.object({
+  requestId: requestIdSchema,
+  title: z.string().trim().min(2).max(JOB_TITLE_MAX),
+  instructions: z.string().trim().max(JOB_INSTRUCTIONS_MAX).default(''),
+  // Null: now
+  schedule: jobScheduleSchema.nullable(),
+  // "Ava, do this" on a task of his board
+  taskId: z.string().min(1).max(200).optional(),
+});
+export const JOB_COMMANDS = ['start', 'run', 'stop', 'retry', 'pause', 'resume', 'delete'] as const;
+export const desktopJobCommandRequestSchema = z.object({
+  id: jobSchema.shape.id,
+  command: z.enum(JOB_COMMANDS),
+});
+
+// The Ava window's chats (docs/desktop-chat-parity.md)
+export * from './chats';
+
+// The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
+export * from './twin';
+
+// ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
+// The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her
+// own tasks' runs, calls, and what waits on him now. Cost is not counted in Ava Brain, so it is not shown as a number.
+export const DESKTOP_TODAY_ROUTES = { read: '/desktop/v1/today' } as const;
+export const desktopTodayRequestSchema = z.object({
+  // Midnight where the window is, in ms; within the last 36 hours
+  dayStart: z.number().int().min(0),
+});
+export type DesktopTodayRequest = z.infer<typeof desktopTodayRequestSchema>;
+export const desktopTodayReplySchema = z.object({
+  ok: z.literal(true),
+  // 24 hours: what he asked, Ava's steps, and whether a call ran
+  hours: z.array(z.object({ asks: z.number().int(), steps: z.number().int(), call: z.boolean() })).length(24),
+  asks: z.object({ app: z.number().int(), whatsapp: z.number().int() }),
+  answers: z.number().int(),
+  steps: z.number().int(),
+  // Tools Ava used most, largest first, as shares of all steps
+  tools: z.array(z.object({ name: z.string(), share: z.number() })).max(8),
+  runs: z.object({ done: z.number().int(), failed: z.number().int(), other: z.number().int() }),
+  calls: z.number().int(),
+  callMinutes: z.number().int(),
+  waiting: z.object({ approvals: z.number().int(), tasks: z.number().int() }),
+});
+export type DesktopTodayReply = z.infer<typeof desktopTodayReplySchema>;

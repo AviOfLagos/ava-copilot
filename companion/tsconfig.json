@@ -18,7 +18,9 @@
     "noImplicitReturns": true,
     "paths": {
       "@protocol": ["../src/shared/lib/protocol/companion.ts"],
+      "@twin": ["../twin/src/index.ts"],
       "@engine/*": ["../src/background/workflows/*"],
+      "@voice-catalog": ["../src/shared/lib/voice-models/catalog.ts"],
       "@extension/shared": ["./src/engine/shared.ts"],
       "@extension/storage": ["./src/engine/storage-types.ts"]
     }

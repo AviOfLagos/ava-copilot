@@ -1,12 +1,4 @@
 /* Inbox, Tasks and People (docs/desktop-port.md §3, "work"): a list of items, a filter row, one item open */
-.work-head h1 {
-  font-size: 1.15em;
-  margin: 0 0 2px;
-}
-.work-head p {
-  margin: 0;
-  font-size: 13px;
-}
 .note-wide {
   align-self: stretch;
   max-width: none;
@@ -26,13 +18,14 @@ button.chip {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
   overflow: hidden;
 }
 .work-list > li + li {
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--line-soft);
 }
 .work-item {
   display: flex;
@@ -148,4 +141,85 @@ button.work-item:hover {
 .work-contacts {
   margin: 0;
   padding-left: 18px;
+}
+
+/* "Ava is doing" on the Tasks page (docs/desktop-tasks-browser.md, part 2) */
+.jobs {
+  display: grid;
+  gap: calc(var(--s) * 1);
+  margin-bottom: calc(var(--s) * 3);
+}
+.jobs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--s) * 1);
+}
+.jobs-head h2 {
+  margin: 0;
+}
+.job-open {
+  all: unset;
+  cursor: pointer;
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.job-open:focus-visible {
+  outline: 2px solid rgb(var(--primary-rgb));
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.chip-live {
+  border-color: rgb(var(--primary-rgb) / 0.5);
+  color: rgb(var(--primary-rgb));
+}
+.chip-hold {
+  border-color: rgb(var(--hold-rgb) / 0.5);
+  background: rgb(var(--hold-rgb) / 0.12);
+  color: var(--color-hold-foreground);
+}
+.chip-error {
+  border-color: rgb(var(--destructive-rgb) / 0.5);
+  color: rgb(var(--destructive-rgb));
+}
+.job-detail,
+.job-new {
+  display: grid;
+  gap: calc(var(--s) * 1);
+}
+.job-detail h3,
+.job-detail h4 {
+  margin: 0;
+}
+.job-instructions,
+.job-result {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.job-runs {
+  margin: 0;
+  padding-left: calc(var(--s) * 2.5);
+  display: grid;
+  gap: calc(var(--s) * 1.5);
+}
+.job-log {
+  margin: 4px 0;
+  padding-left: calc(var(--s) * 2);
+  color: var(--color-muted-foreground);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.job-new label {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+}
+.job-new input,
+.job-new textarea,
+.job-new select {
+  font: inherit;
+  font-weight: 400;
 }

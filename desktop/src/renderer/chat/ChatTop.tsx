@@ -1,0 +1,156 @@
+import { Keyboard } from 'lucide-react';
+import { useState } from 'react';
+import { Icon } from '../icons';
+import type { ModelStatusReply } from '@protocol';
+import { modelChoices, presetFor } from '../model-presets';
+import type { Chats } from './useChats';
+
+/**
+ * Above the chat (docs/desktop-chat-parity.md): its name (click to rename), the model this chat uses (Settings'
+ * model, or another of the same provider), "Compact now", the chats list's switch and the keyboard shortcuts.
+ */
+
+export const SHORTCUTS: [string, string][] = [
+  ['Enter', 'Send'],
+  ['Shift + Enter', 'New line'],
+  ['Escape', 'Stop Ava, or stop her reading'],
+  ['↑ in an empty box', 'Edit your last message'],
+  ['⌘N', 'New chat'],
+  ['⌘K', 'Search chats'],
+  ['⌘⇧S', 'Show or hide the chats list'],
+  ['⌘V', 'Paste a picture or file to attach'],
+];
+
+export function ChatTop({
+  chatId,
+  chats,
+  model,
+  listOpen,
+  onToggleList,
+  hasMessages,
+  busy,
+}: {
+  chatId: string;
+  chats: Chats;
+  model: ModelStatusReply | null;
+  listOpen: boolean;
+  onToggleList: () => void;
+  hasMessages: boolean;
+  busy: boolean;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState('');
+  const [keysOpen, setKeysOpen] = useState(false);
+  const title = chats.meta?.title ?? 'New chat';
+  const set = model?.model ?? null;
+  const choices = set ? modelChoices(presetFor(set.provider)) : [];
+  const own = chats.meta?.model ?? null;
+  if (own && !choices.some(choice => choice.id === own)) choices.push({ id: own, label: own });
+  return (
+    <div className="chat-top">
+      <button
+        type="button"
+        className="ghost small"
+        aria-pressed={listOpen}
+        title="Show or hide your chats (⌘⇧S)"
+        onClick={onToggleList}>
+        {listOpen ? 'Hide chats' : 'Chats'}
+      </button>
+      {renaming ? (
+        <form
+          className="chat-top-title"
+          onSubmit={event => {
+            event.preventDefault();
+            setRenaming(false);
+            void chats.rename(chatId, name);
+          }}>
+          <input
+            aria-label="Chat name"
+            ref={focusOnce}
+            value={name}
+            maxLength={80}
+            onChange={event => setName(event.target.value)}
+            onBlur={() => setRenaming(false)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                setRenaming(false);
+              }
+            }}
+          />
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="chat-top-title ghost"
+          title={hasMessages ? 'Rename this chat' : undefined}
+          disabled={!hasMessages}
+          onClick={() => {
+            setName(title);
+            setRenaming(true);
+          }}>
+          {title}
+        </button>
+      )}
+      <span className="chat-top-tools">
+        {set ? (
+          <label className="chat-model">
+            <span className="muted">Model</span>
+            <select
+              aria-label="Model for this chat"
+              value={own ?? ''}
+              onChange={event => void chats.setModel(event.target.value || null)}>
+              <option value="">{`${set.model} (from Settings)`}</option>
+              {choices
+                .filter(choice => choice.id !== set.model)
+                .map(choice => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.label}
+                  </option>
+                ))}
+            </select>
+          </label>
+        ) : null}
+        {hasMessages ? (
+          <button
+            type="button"
+            className="ghost small"
+            disabled={busy || chats.compacting}
+            title="Summarise older messages so Ava reads less (she still shows them all)"
+            onClick={() => void chats.compact()}>
+            {chats.compacting ? 'Compacting…' : 'Compact'}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="ghost small"
+          aria-expanded={keysOpen}
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts"
+          onClick={() => setKeysOpen(open => !open)}>
+          <Icon icon={Keyboard} size={15} />
+        </button>
+      </span>
+      {keysOpen ? (
+        <div className="card chat-keys" role="dialog" aria-label="Keyboard shortcuts">
+          <dl>
+            {SHORTCUTS.map(([keys, what]) => (
+              <div key={keys}>
+                <dt>
+                  <kbd>{keys}</kbd>
+                </dt>
+                <dd>{what}</dd>
+              </div>
+            ))}
+          </dl>
+          <button type="button" className="ghost small" onClick={() => setKeysOpen(false)}>
+            Close
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// Focus the box he just opened (a rename or an edit), once
+const focusOnce = (element: HTMLInputElement | HTMLTextAreaElement | null) => element?.focus();

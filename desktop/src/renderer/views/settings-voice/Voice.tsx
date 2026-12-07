@@ -1,7 +1,17 @@
 import { useState } from 'react';
-import { Row, Section } from '../ui';
+import { callView, Row, Section } from '../ui';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
+import { voiceFor, voicesFor } from '../../voice/speaker';
+import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
+import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
+import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices';
+import type { AudioDevice, DeviceKind } from '../../voice/devices';
+import { WebAudioOut } from '../../voice/player';
+import { checkVoice } from '../../voice/check';
+import type { CheckLine } from '../../voice/check';
+import { openMic } from '../../voice/devices';
+import { DESKTOP_VOICE_ROUTES, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
 
 const READ_ALOUD = [
   { value: 'off', label: 'Off' },
@@ -12,7 +22,7 @@ type ReadAloud = (typeof READ_ALOUD)[number]['value'];
 
 /**
  * Settings › Voice, the parts that are settings: Voice and language, then Voice output. The engines, their models,
- * devices, the wake word and the health check are about the browser's computer and stay in the extension.
+ * the wake word, the voice presets and the vocabulary are about the browser's computer and stay in the extension.
  */
 export function VoiceSettings() {
   const general = useSettingsRecord('general-settings');
@@ -48,6 +58,14 @@ export function VoiceSettings() {
           </Section>
         )}
       </RecordStatus>
+      <HandsFreeSection
+        lang={
+          identity.loaded.state === 'ok' && identity.loaded.data
+            ? text(identity.loaded.data, 'language', DEFAULT_VOICE_LANGUAGE)
+            : DEFAULT_VOICE_LANGUAGE
+        }
+      />
+      <ListeningSection />
       <RecordStatus loaded={tts.loaded} note={tts.note}>
         {value => {
           return (
@@ -61,11 +79,270 @@ export function VoiceSettings() {
                 />
               </Row>
               <RateRow rate={num(value, 'rate', 1)} onSave={rate => void tts.save({ rate })} />
+              <MacVoiceRow
+                lang={
+                  identity.loaded.state === 'ok' && identity.loaded.data
+                    ? text(identity.loaded.data, 'language', DEFAULT_VOICE_LANGUAGE)
+                    : DEFAULT_VOICE_LANGUAGE
+                }
+                rate={num(value, 'rate', 1)}
+              />
+              <DevicesRows />
             </Section>
           );
         }}
       </RecordStatus>
     </div>
+  );
+}
+
+const PATIENCE = [
+  { value: 'quick', label: 'Quick' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'patient', label: 'Let me think' },
+] as const;
+type Patience = (typeof PATIENCE)[number]['value'];
+
+/**
+ * Talking with Ava hands-free (docs/desktop-voice.md, V3): how long a pause ends his turn (the same setting as the
+ * extension's live voice), and "Check voice", which tests the whole loop on this Mac without his voice.
+ */
+function HandsFreeSection({ lang }: { lang: string }) {
+  const meeting = useSettingsRecord('meeting-settings');
+  // The check speaks as the chat does: his Mac voice (or the language's), his rate
+  const voices = useMacVoices();
+  const tts = useSettingsRecord('tts-settings');
+  const rate = tts.loaded.state === 'ok' && tts.loaded.data ? num(tts.loaded.data, 'rate', 1) : 1;
+  const [lines, setLines] = useState<CheckLine[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    setLines(null);
+    try {
+      setLines(await checkVoice(voiceCheckDeps(lang, voiceFor(voices, chosenMacVoice(), lang), rate)));
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <Section title="Hands-free" hint="Talking with Ava: she answers aloud and listens again.">
+      <RecordStatus loaded={meeting.loaded} note={meeting.note}>
+        {value => (
+          <Row
+            label="How long Ava waits for you to finish"
+            hint="How long a pause may be before Ava takes it as the end of what you said. “Let me think” suits slow, thoughtful speech. The extension’s live voice uses the same setting.">
+            <Choice<Patience>
+              label="How long Ava waits for you to finish"
+              value={text(value, 'turnPatience', 'normal') as Patience}
+              options={PATIENCE}
+              onChange={turnPatience => void meeting.save({ turnPatience })}
+            />
+          </Row>
+        )}
+      </RecordStatus>
+      <Row
+        label="Check voice"
+        hint="Tests the microphone, Ava’s voice and writing down on this Mac. You don’t need to talk, and nothing is played aloud.">
+        <button type="button" className="ghost" disabled={checking} onClick={() => void check()}>
+          {checking ? 'Checking…' : 'Check voice'}
+        </button>
+      </Row>
+      {lines ? (
+        <ul className="voice-check" aria-label="Voice check">
+          {lines.map(line => (
+            <li key={line.id} className={line.ok ? 'note' : 'note note-error'}>
+              {line.ok ? '✓ ' : '! '}
+              {line.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </Section>
+  );
+}
+
+/** The real microphone, Mac voice and speech model for "Check voice". */
+function voiceCheckDeps(lang: string, voice: SpeechSynthesisVoice | null, rate: number) {
+  return {
+    microphone: async () => {
+      const stream = await openMic();
+      const track = stream.getAudioTracks()[0];
+      const result = { label: track?.label ?? '', echoCancellation: track?.getSettings().echoCancellation === true };
+      stream.getTracks().forEach(item => item.stop());
+      return result;
+    },
+    speak: async (words: string) => {
+      const reply = await window.ava.speak(words, voice?.name ?? null, lang, rate);
+      if (!reply.ok) throw new Error(reply.message);
+      // Decoded at the speech model's rate: the context resamples it
+      const context = new AudioContext({ sampleRate: 16_000 });
+      try {
+        const buffer = await context.decodeAudioData(reply.audio.slice().buffer);
+        return { samples16k: new Float32Array(buffer.getChannelData(0)), seconds: buffer.duration };
+      } finally {
+        void context.close();
+      }
+    },
+    listenInstalled: async () => {
+      const reply = await callView(DESKTOP_VOICE_ROUTES.models, {}, desktopVoiceModelsReplySchema);
+      return reply.models.some(model => model.id === listenModelFor(lang) && model.installed);
+    },
+    transcribe: async (samples: Float32Array) => {
+      const reply = await window.ava.transcribe(listenModelFor(lang), lang, samples);
+      if (!reply.ok) throw new Error(reply.message);
+      return reply.text;
+    },
+    now: () => performance.now(),
+  };
+}
+
+/**
+ * Voice input in the app (docs/desktop-voice.md, V2): the speech models that write down what he says on this Mac.
+ * Fetched only on his click on a button that shows the size; removing one frees the space.
+ */
+function ListeningSection() {
+  const listen = useListenModels(true);
+  return (
+    <Section
+      title="Voice input"
+      hint="The Talk button in the chat writes down what you say with a model on this Mac. Your voice never leaves it.">
+      {listen.error ? <p className="note note-error">{listen.error}</p> : null}
+      {(listen.models ?? []).map(model => (
+        <Row
+          key={model.id}
+          label={MODEL_NAMES[model.id]}
+          hint={
+            model.downloading
+              ? `Downloading: ${megabytes(model.downloading.done)} of ${megabytes(model.downloading.total)}…`
+              : (model.error ??
+                (model.installed
+                  ? `On this Mac (${megabytes(model.bytes)}).`
+                  : `Not downloaded. ${megabytes(model.bytes)} from Hugging Face, once.`))
+          }>
+          {model.downloading ? null : model.installed ? (
+            <button type="button" className="ghost" onClick={() => void listen.remove(model.id)}>
+              Remove
+            </button>
+          ) : (
+            <button type="button" className="ghost" onClick={() => void listen.download(model.id)}>
+              Download {megabytes(model.bytes)}
+            </button>
+          )}
+        </Row>
+      ))}
+    </Section>
+  );
+}
+
+/**
+ * The voice the app speaks with on this Mac (docs/desktop-voice.md, V1): one of the Mac's own, offline voices. Kept
+ * in the window, not shared with Chrome, which has its own voices.
+ */
+function MacVoiceRow({ lang, rate }: { lang: string; rate: number }) {
+  const voices = voicesFor(useMacVoices(), lang);
+  const [chosen, setChosen] = useState(chosenMacVoice() ?? '');
+  const hear = () => {
+    const voice = voices.find(item => item.voiceURI === chosen);
+    const words = 'Hello, this is how I sound on this Mac.';
+    window.dispatchEvent(new Event(VOICE_STOP_EVENT));
+    // As the chat plays her: the Mac voice rendered to sound, on the speaker he chose
+    void sample(words, voice?.name ?? null, voice?.lang ?? lang, rate).catch(() => {
+      const utterance = new SpeechSynthesisUtterance(words);
+      utterance.rate = rate;
+      utterance.lang = voice?.lang ?? lang;
+      if (voice) utterance.voice = voice;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utterance);
+    });
+  };
+  return (
+    <Row
+      label="Voice in this app"
+      hint="The Mac’s own voices, offline and free. Add better ones in System Settings › Accessibility › Spoken Content › System voice › Manage voices.">
+      <select
+        aria-label="Voice in this app"
+        value={chosen}
+        onChange={event => {
+          setChosen(event.target.value);
+          chooseMacVoice(event.target.value || null);
+        }}>
+        <option value="">The Mac’s default for the language</option>
+        {voices.map(voice => (
+          <option key={voice.voiceURI} value={voice.voiceURI}>
+            {`${voice.name} · ${voice.lang}`}
+          </option>
+        ))}
+      </select>
+      <button type="button" className="ghost" onClick={hear}>
+        Hear it
+      </button>
+    </Row>
+  );
+}
+
+// One player for the samples in Settings, so a second "Hear it" replaces the first
+let samplePlayer: WebAudioOut | null = null;
+async function sample(words: string, voice: string | null, lang: string, rate: number): Promise<void> {
+  const reply = await window.ava.speak(words, voice, lang, rate);
+  if (!reply.ok) throw new Error(reply.message);
+  if (!samplePlayer) {
+    const player = new WebAudioOut();
+    window.addEventListener(VOICE_STOP_EVENT, () => player.stop());
+    samplePlayer = player;
+  }
+  samplePlayer.play(await samplePlayer.decode(reply.audio), () => undefined);
+}
+
+/**
+ * The microphone and speaker for voice in the app (docs/desktop-voice.md): the Mac's default unless he picks one, and
+ * the default again whenever the one he picked is unplugged.
+ */
+function DevicesRows() {
+  const { inputs, outputs } = useAudioDevices();
+  return (
+    <>
+      <DeviceRow
+        kind="audioinput"
+        label="Microphone"
+        hint="What Talk and Hands-free listen with. Headphones with a mic keep Ava’s voice out of what you say."
+        devices={inputs}
+      />
+      <DeviceRow
+        kind="audiooutput"
+        label="Speaker"
+        hint="Where Ava’s voice plays. Hear it above plays here too."
+        devices={outputs}
+      />
+    </>
+  );
+}
+
+function DeviceRow(props: { kind: DeviceKind; label: string; hint: string; devices: AudioDevice[] }) {
+  const [chosen, setChosen] = useState(chosenDevice(props.kind) ?? '');
+  const listed = props.devices.some(device => device.id === chosen);
+  const gone = chosen !== '' && props.devices.length > 0 && !listed;
+  // The names are hidden until the microphone was allowed: his choice still holds, shown as such
+  const unknown = chosen !== '' && props.devices.length === 0;
+  return (
+    <Row
+      label={props.label}
+      hint={gone ? 'The one you chose is not connected: the Mac’s default is used until it is.' : props.hint}>
+      <select
+        aria-label={props.label}
+        value={gone ? '' : chosen}
+        onChange={event => {
+          setChosen(event.target.value);
+          chooseDevice(props.kind, event.target.value || null);
+        }}>
+        <option value="">The Mac’s default</option>
+        {unknown ? <option value={chosen}>The one you chose</option> : null}
+        {props.devices.map(device => (
+          <option key={device.id} value={device.id}>
+            {device.label}
+          </option>
+        ))}
+      </select>
+    </Row>
   );
 }
 

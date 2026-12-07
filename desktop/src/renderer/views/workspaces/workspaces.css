@@ -1,7 +1,4 @@
 /* Workspaces, Product and Numbers views (docs/desktop-port.md §3, wave 2); tokens from src/ui/lib/theme.css */
-.ws-head h1 {
-  margin: 0 0 4px;
-}
 .ws-head p {
   margin: 0;
 }

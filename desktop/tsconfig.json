@@ -19,7 +19,9 @@
     "noImplicitReturns": true,
     "paths": {
       "@protocol": ["../src/shared/lib/protocol/companion.ts"],
-      "@appearance": ["../src/storage/lib/settings/appearance.ts"]
+      "@appearance": ["../src/storage/lib/settings/appearance.ts"],
+      "@voice-text": ["../src/offscreen/tts-local/text.ts"],
+      "@voice-gate": ["../src/offscreen/vad.ts"]
     }
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts"]

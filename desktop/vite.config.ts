@@ -13,6 +13,9 @@ export default defineConfig({
     alias: {
       '@protocol': resolve(repo, 'src/shared/lib/protocol/companion.ts'),
       '@appearance': resolve(repo, 'src/storage/lib/settings/appearance.ts'),
+      // Sentence chunks, shared with the extension's local voice (plain functions, no imports)
+      '@voice-text': resolve(repo, 'src/offscreen/tts-local/text.ts'),
+      '@voice-gate': resolve(repo, 'src/offscreen/vad.ts'),
       // The shared files sit outside this package: they use this package's copies
       zod: resolve(import.meta.dirname, 'node_modules/zod'),
     },

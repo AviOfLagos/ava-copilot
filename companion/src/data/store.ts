@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BRAIN_DATA_EDITS_MAX, BRAIN_DATA_KIND_MAX } from '@protocol';
 import type { BRAIN_INBOX_EDIT_STATUSES, BRAIN_TASK_EDIT_STATUSES } from '@protocol';
-import type { BrainDataChangesRequest, BrainDataEdit, BrainDataItem, BrainDataKind } from '@protocol';
+import type { BrainDataChangesRequest, BrainDataEdit, BrainDataItem, BrainDataKind, BrainOwnDoc } from '@protocol';
 import { fail } from '../errors';
 
 /**
@@ -217,6 +217,127 @@ export class DataStore {
   get(kind: BrainDataKind, id: string): DataItem | null {
     const row = this.db.prepare('SELECT * FROM data_items WHERE kind = ? AND id = ?').get(kind, id) as Row | undefined;
     return row ? toItem(row) : null;
+  }
+
+  /**
+   * Knowledge Ava Brain read itself (files, folders, links he added in the app): hers, so an import or the
+   * extension's tick never touches it. Written or replaced by id.
+   */
+  putOwnKnowledge(items: readonly BrainDataItem[]): void {
+    const put = this.db.prepare(
+      `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
+       VALUES ('knowledge', ?, 'ava', ?, ?, ?, ?, ?)
+       ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
+         aliases = excluded.aliases, updated_at = excluded.updated_at
+       WHERE data_items.source = 'ava'`,
+    );
+    this.db.exec('BEGIN');
+    try {
+      for (const item of items) {
+        put.run(
+          item.id,
+          item.title,
+          item.text,
+          JSON.stringify(item.facts),
+          JSON.stringify(item.aliases),
+          item.updatedAt,
+        );
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Removes Ava's own knowledge items whose ids start with `prefix`. Returns how many. */
+  /**
+   * Ava's own knowledge as documents (a file or page, its parts joined), for the extension: the newest
+   * `max`, and whether that is all of them.
+   */
+  ownKnowledgeDocs(max: number): { docs: BrainOwnDoc[]; complete: boolean } {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, facts, aliases, updated_at, length(text) AS size FROM data_items
+         WHERE kind = 'knowledge' AND source = 'ava' ORDER BY id`,
+      )
+      .all() as unknown as {
+      id: string;
+      title: string;
+      facts: string;
+      aliases: string;
+      updated_at: number;
+      size: number;
+    }[];
+    const byKey = new Map<string, Omit<BrainOwnDoc, 'version'> & { at: number; parts: number; size: number }>();
+    for (const row of rows) {
+      const key = ownDocKey(row.id);
+      const seen = byKey.get(key);
+      if (seen) {
+        seen.parts += 1;
+        seen.size += row.size;
+        seen.at = Math.max(seen.at, row.updated_at);
+        continue;
+      }
+      const facts = JSON.parse(row.facts) as Record<string, string>;
+      const from = facts.from === 'link' ? 'link' : 'file';
+      byKey.set(key, {
+        key,
+        title: ((JSON.parse(row.aliases) as string[])[0] ?? row.title).slice(0, 500),
+        from,
+        where: ((from === 'link' ? facts.url : facts.path) ?? '').slice(0, 2000),
+        at: row.updated_at,
+        parts: 1,
+        size: row.size,
+      });
+    }
+    const all = [...byKey.values()].sort((a, b) => b.at - a.at);
+    return {
+      docs: all.slice(0, max).map(({ key, title, from, where, at, parts, size }) => ({
+        key,
+        title,
+        from,
+        where,
+        // A file changes with its time or its words; a page is read at every start, so only its words count
+        version: from === 'link' ? `${parts}:${size}` : `${at}:${parts}:${size}`,
+      })),
+      complete: all.length <= max,
+    };
+  }
+
+  /** One document's words: its parts in order, joined. */
+  ownKnowledgeText(key: string, maxChars: number): string | null {
+    const rows = this.db
+      .prepare(`SELECT id, text FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`)
+      .all(key.length + 1, `${key}:`) as unknown as { id: string; text: string }[];
+    if (!rows.length) return null;
+    const part = (id: string) => Number(id.slice(id.lastIndexOf(':') + 1)) || 0;
+    return rows
+      .sort((a, b) => part(a.id) - part(b.id))
+      .map(row => row.text)
+      .join('\n\n')
+      .slice(0, maxChars);
+  }
+
+  /** How many of Ava's own knowledge items start with the prefix (a source's). */
+  countOwnKnowledge(prefix: string): number {
+    return Number(
+      (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`,
+          )
+          .get(prefix.length, prefix) as { n: number }
+      ).n,
+    );
+  }
+
+  removeOwnKnowledge(prefix: string): number {
+    return Number(
+      this.db
+        .prepare(`DELETE FROM data_items WHERE kind = 'knowledge' AND source = 'ava' AND substr(id, 1, ?) = ?`)
+        .run(prefix.length, prefix).changes,
+    );
   }
 
   /** A task Ava adds for him, kept here as hers. */
@@ -488,3 +609,6 @@ function toItem(row: Row): DataItem {
     updatedAt: Number(row.updated_at),
   };
 }
+
+/** A document's key: an own item's id without its part number (`kf:<source>:<file>:<n>` → `kf:<source>:<file>`). */
+export const ownDocKey = (id: string) => id.slice(0, id.lastIndexOf(':'));

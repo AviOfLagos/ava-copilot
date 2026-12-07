@@ -1,0 +1,149 @@
+# Voice in the Ava app
+
+Avi's words: "voice to text and text to voice, and then voice to voice". The extension has had all three for a long
+time (offscreen recorder, local models, Gemini Live). The Ava app on the Mac has none: its chat is typed only. This is
+the plan for giving the app its own voice. It works with Chrome closed, and it does not change the extension.
+
+## Rules for every phase
+
+- **Free and local by default.** Speaking uses the Mac's own voices, and listening uses a local model. No audio leaves
+  the Mac unless Avi turns on a model that runs elsewhere. Nothing new is paid for without his OK.
+- **It stays on this Mac.** Audio is caught and played in the app's window, which is Chromium. To be written down, a
+  recording goes to Ava Brain on this Mac (V2) and is dropped once the words are out. Nothing is kept or sent on.
+- **One conversation.** What he says goes into the chat on screen as an ordinary message, and what Ava answers is the
+  ordinary answer. Spoken and typed Ava are the same Ava with the same history (as in the extension,
+  `docs/voice-per-chat.md`).
+- **His settings carry over.** "Read answers aloud" (off, when I used voice, always), the speaking rate and the
+  language are the records Settings › Voice already shares with the extension (`tts-settings`, `voice-identity`).
+- **The microphone is asked for on purpose.** The window's permission handler grants the microphone, and only to the
+  app's own page. macOS asks once. Until the D8 signing step is done (`pnpm signing:setup`, docs/desktop-app.md
+  §7.10), every new build is a new program to macOS, so it asks again after each update. The Ready screen shows when.
+
+## V1: Ava speaks (text to voice)
+
+- Each answer gets a speaker button. With "Read answers aloud" set to Always, an answer is read as it arrives. With
+  "When I used voice", it is read only after a spoken message.
+- Engine: the Mac's own voices (`speechSynthesis` in the window). They are free, offline and instant, and Avi can add
+  better ones in System Settings › Accessibility › Spoken Content. Settings › Voice in the app gets a voice picker
+  listing the Mac's voices for his language.
+- Text is split into sentences (`splitSentences`, shared with the extension's local voice). Links, code and markdown
+  marks are not read out.
+- A player bar while it speaks, as in the extension (#241): pause/resume, skip to the next sentence, stop. Escape stops.
+  Starting to talk or type stops it.
+- Later, if the Mac voices are not good enough: Kokoro, the extension's local voice, runs in the window from the same
+  pinned model catalog. That needs the model library (see V2), so it waits.
+
+## V2: Ava listens (voice to text)
+
+- A Talk button in the chat box. Click to start, click Stop (or press Enter to send at once), and the words land in
+  the box to read over before sending. Escape drops the recording. It stops by itself just before a minute.
+- Engine: a local speech model in Ava Brain (`companion/src/voice`), through transformers.js on onnxruntime-node:
+  Moonshine base for English, Whisper base for his other languages. These are the extension's own pinned models
+  (`src/shared/lib/voice-models/catalog.ts`): exact revisions and sha256 sums. It runs in Ava Brain, not the window,
+  because the window's strict CSP (`connect-src 'none'`, no wasm from file://) stays as it is, and native code is
+  several times faster. Measured: a 4-second sentence is written down in under a second, model load included.
+- The window records with MediaRecorder, decodes at 16 kHz mono, and sends the samples over its own IPC
+  (`ava.transcribe`, a minute at most) to `/desktop/v1/voice/transcribe`. The window's permission handler grants
+  `media` for sound only, and only to the app's own page.
+- The models are fetched once, after he clicks a button that shows the size (in the chat on the first click of Talk,
+  or Settings › Voice › Voice input). The route refuses a download without `confirmed: true`. Ava Brain fetches only
+  the catalog's addresses, checks each file's size and sum as it streams, and keeps them in
+  `<data folder>/voice-models/<model>/`. A file that does not match is deleted with the rest of that model.
+  transformers.js is set to never fetch anything itself.
+- `@huggingface/transformers` 4.3.1 in companion/, the same version the extension pins (OK'd 2026-12-02). The app
+  ships only this Mac's onnxruntime library (`package-mac.mjs` drops the others: 287 MB → about 85 MB), signed with
+  Ava Brain's other native modules.
+- "Read answers aloud: when I used voice" now reads the answer to a message he spoke.
+- Fallback with no model: Gemini transcription, opt-in and off by default, labelled "audio goes to Google", on his
+  own key. Not built yet: the local model is the default and works offline.
+
+## V3: talking with Ava (voice to voice)
+
+- A **Hands-free** button next to Talk. One click and it carries on: it listens, finds the end of what he said (a
+  one-second pause), writes it down on this Mac (V2), sends it, reads Ava's answer aloud (V1, whatever "Read answers
+  aloud" says), and listens again. A strip above the box says where the turn is (listening, hearing you, writing it
+  down, thinking, speaking) and has **Stop**.
+- The end of each turn is found by the extension's speech gate (`src/offscreen/vad.ts`, shared through the
+  `@voice-gate` alias, unchanged). The loop is plain code, `desktop/src/renderer/voice/talk.ts` (`TalkLoop`), tested
+  with synthetic audio and checked with a real spoken clip; `useTalk.ts` gives it the microphone (`LiveMic`, 16 kHz
+  frames from a ScriptProcessor, since an AudioWorklet module is not served under the window's CSP), the chat and the
+  voice.
+- Talking over Ava pauses her. If what he said turns out to be nothing, or her own words heard back, she carries on;
+  otherwise she stops and his words are sent. See "Her voice is never his" below.
+- A cough or a knock is not a turn: under 300 ms of loud audio is dropped. Nothing he says while Ava thinks is taken.
+  An answer that is not read (an error) gives the turn back after two seconds.
+- **Stop**, **Escape**, or leaving the chat ends it, and the microphone is let go (macOS's orange dot goes).
+- Anything said that would send, post, buy or delete still waits for his click, exactly as typed. Spoken words can
+  come from a speaker in the room.
+- Later, optionally: Gemini Live, the extension's live voice, for faster talk. It bills per second on his key, so it is
+  his choice and off by default. Not built.
+
+## Her voice is never his (fixed 2026-12-02)
+
+Avi saw Hands-free write Ava's own voice down as his. The cause: `speechSynthesis` hands the words to macOS, which
+plays them outside Chromium. Chromium's echo canceller (asked for on every microphone) only removes sound Chromium
+itself played, so her voice reached the microphone whole. Measured on the MacBook Air's speakers at volume 88, the same
+sentence: played by macOS, the microphone heard her at a median RMS of 0.047 and peaks of 0.48 (39 of 83 frames over
+the old 0.05 bar for talking over her); played by the window, a median of 0.0002 and a peak of 0.009, about 45 dB less.
+Fed back into the loop, the old code sent her sentence as his message; the new one does not even write it down.
+
+Three layers, each enough on its own most of the time:
+
+1. **She is played by the window.** `src/main/say.ts` renders each sentence with the Mac's own voices
+   (`/usr/bin/say -o … --data-format=LEI16@22050`, the words on stdin, his chosen voice or his language's), and
+   `voice/player.ts` plays it through Web Audio, two sentences rendered ahead so there is no gap (about 0.7 s before
+   the first word). Same voices, same controls, free and offline. If a line cannot be rendered, the rest of it goes to
+   the system voice as before.
+2. **A double-talk guard** (`voice/echo.ts`, Geigel's rule from phone echo cancellers). The window knows how loud she
+   is playing at every moment, so while she plays the microphone counts as him only when it is three times (about
+   10 dB) above what her voice has been reaching it. It starts cautious and learns that share as she speaks, never
+   from moments he may be talking, so loud speakers raise the bar and headphones lower it. His voice must fill 300 ms
+   of a 700 ms window (speech dips between syllables), and the 400 ms before is kept so his first word is not cut.
+   Her echo lingers 300 ms after she stops (the extension's `ECHO_TAIL_MS`, `src/offscreen/voice.ts`).
+3. **Her words heard back are dropped.** Whatever is written down is compared, word pair by word pair, with what she
+   said in the last 30 s; mostly hers means not his (short commands like "stop" and "wait" always count as his).
+
+Talking over her pauses rather than stops her, and she resumes when it was not him: LiveKit Agents' "false
+interruption" handling (`resume_false_interruption`) and Pipecat's interruption strategies. Considered and not taken:
+Silero VAD through `@ricky0123/vad-web` (onnxruntime-web needs wasm and an AudioWorklet module, which the window's
+CSP does not serve from file://; the extension's speech gate plus the guard above is enough once the echo is
+cancelled), and a realtime speech model (OpenAI Realtime, Gemini Live) for turn-taking, which bills per second.
+
+Checked with real audio through this Mac's speakers: an Electron page played her sentence both ways while recording
+the microphone, and a second voice played by macOS (a person in the room, as far as the canceller knows) talked over
+her. Fed into `TalkLoop`: her voice alone is never written down; the second voice paused her 0.4 s after it began and
+was sent. Tests: `desktop/src/renderer/__tests__/voice-{talk,echo,player}.test.ts`, `desktop/src/main/__tests__/say.test.ts`.
+
+## Microphone and speaker
+
+Settings › Voice › Voice output has **Microphone** and **Speaker** (`voice/devices.ts`), kept in the window like the Mac
+voice. Nothing chosen means the Mac's default; a chosen device that is unplugged falls back to the default, and the row
+says so. Every microphone in the app asks for the echo canceller. Her voice plays on the chosen speaker
+(`AudioContext.setSinkId`), and "Hear it" now plays the way the chat does (rendered Mac voice, chosen speaker).
+
+## Hands-free settings and Check voice
+
+Settings › Voice › Hands-free:
+
+- **How long Ava waits for you to finish** is the extension's `turnPatience` (meeting-settings, shared with Chrome). In
+  the app it sets the pause that ends his turn in Hands-free: Quick 0.7 s, Normal 1 s, Let me think 1.8 s.
+- **Check voice** is the app's "Check this computer" (`voice/check.ts`). It needs no talking and plays nothing aloud:
+  the microphone is opened once (which one, echo cancelling on), Ava's voice renders a sentence (how fast against its
+  length), and the local speech model writes that sound down (share of the words right, and how long it took). Each
+  line says what to do when something is off.
+
+Not in the app yet: the extension's vocabulary (its words live in the extension's own database, not in Ava Brain) and
+its voice presets (they choose between engines the app does not have).
+
+## Order
+
+1. V1 alone: no new dependency, small, and useful at once.
+2. V2: the model store and transcription in Ava Brain, the Talk button, and Settings › Voice › Voice input.
+3. V3: the Hands-free loop on top of V1 and V2, nothing new to install.
+
+Each is its own PR: a review subagent, green CI, merge, install, then a check on the installed app.
+
+## Not in the app
+
+The wake word, the meeting recorder, ambient listening and the voice health check stay in the extension. They are
+about the browser's computer, tabs and calls.

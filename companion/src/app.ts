@@ -50,6 +50,13 @@ import { TraceStore } from './traces/store';
 import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
+import { chatsRoutes } from './chats/routes';
+import { PermissionsStore } from './permissions/store';
+import { permissionsRoutes } from './permissions/routes';
+import { ChatsStore } from './chats/store';
+import { ListenModels } from './voice/models';
+import { voiceRoutes } from './voice/routes';
+import { Transcriber } from './voice/transcribe';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
 import { keysRoutes } from './keys/routes';
@@ -58,12 +65,16 @@ import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
 import { BrowserHands } from './assistant/capabilities/browser';
 import { Capabilities } from './assistant/capabilities/capability';
-import { Assistant, plainTurnError } from './assistant/loop';
+import { Assistant, plainTurnError, turnErrorFix } from './assistant/loop';
 import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
 import { assistantRoutes } from './assistant/routes';
 import { AgentStore } from './agents/store';
 import { AgentRunner } from './agents/runner';
+import { JobRunner } from './jobs/runner';
+import { jobRoutes } from './jobs/routes';
+import { JobStore, jobIdOf } from './jobs/store';
+import { todayRoutes } from './today/routes';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -71,15 +82,21 @@ import { ModelsStore } from './models/store';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
+import { ChatLearner, LEARN_TICK_MS } from './memory/learn';
+import { MemoryBook } from './memory/book';
+import { KnowledgeSources } from './knowledge/sources';
 import { meetingRoutes } from './meetings/routes';
 import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
 import { settingsRoutes } from './settings/routes';
 import { connectionsRoutes } from './connections/routes';
+import { whatsappViewRoutes } from './whatsapp-view/routes';
 import { ConnectionsStore } from './connections/store';
 import { workspacesRoutes } from './workspaces/routes';
 import { WorkspacesStore } from './workspaces/store';
 import { skillsStore, workflowsStore, workflowsViewRoutes } from './workflows-view/routes';
+import { twinRoutes } from './twin/routes';
+import { hostPerson, TwinService } from './twin/service';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
@@ -155,6 +172,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     log: log.child({ part: 'whatsapp' }),
     driver: deps.whatsappDriver ?? baileysDriver(log.child({ part: 'whatsapp' })),
     findBrowser: () => findBrowser(),
+    // The folders he shares must be inside it (tests give their own)
+    home: deps.home,
     now,
   });
   const engine =
@@ -226,7 +245,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     else if (/^ag:/.test(conversation)) await whatsapp.sendToOwner(text).catch(() => undefined);
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
+  // Set below, once the loop exists: a job's browser task waiting for his click is said on the job
+  let jobRunner: JobRunner | null = null;
   const browserHands = new BrowserHands(now, (conversation, what) => {
+    const jobId = jobIdOf(conversation);
+    if (jobId) {
+      jobRunner?.waiting(jobId, what);
+      return;
+    }
     // The window frames it itself; on WhatsApp it is said in full
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
     else
@@ -253,7 +279,25 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const approvals = new Approvals({ tell, now });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);
+  // What Ava remembers about him: one memory with the extension's (docs/desktop-knowledge-memory.md)
+  const settingsStore = new SettingsStore(avaStore.database);
+  const workspacesStore = new WorkspacesStore(avaStore.database);
+  const workspaceList = () =>
+    (workspacesStore.mirror()?.mirror.workspaces ?? []).map(workspace => ({ id: workspace.id, name: workspace.name }));
+  const memoryBook = new MemoryBook({
+    settings: settingsStore,
+    notes: avaStore,
+    workspaceNames: () => Object.fromEntries(workspaceList().map(workspace => [workspace.id, workspace.name])),
+    now,
+  });
+  // The window's chats: list, names, a model each, summaries (docs/desktop-chat-parity.md)
+  const chatsStore = new ChatsStore(avaStore.database);
+  // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
+  const permissionsStore = new PermissionsStore(avaStore.database, now);
   const assistant = new Assistant({
+    memory: memoryBook,
+    chats: chatsStore,
+    permissions: permissionsStore,
     store: avaStore,
     data: dataStore,
     keys,
@@ -278,6 +322,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
+  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, now }));
+  server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
   const agentRunner = new AgentRunner({
@@ -288,6 +334,29 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     now,
   });
   server.add(...agentRoutes({ runner: agentRunner }));
+  // Tasks Ava does on her own (docs/desktop-tasks-browser.md, part 2)
+  const jobStore = new JobStore(avaStore.database);
+  jobRunner = new JobRunner({
+    store: jobStore,
+    assistant,
+    browserNeeded: conversation => browserHands.needed(conversation),
+    closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
+    plainError: plainTurnError,
+    needsFix: error => turnErrorFix(error) === 'model',
+    // A job he gave on WhatsApp is answered there; the app shows its own notifications
+    tell: (job, _event, text) => {
+      if (job.origin === 'whatsapp') void whatsapp.sendToOwner(text.slice(0, 1500)).catch(() => undefined);
+    },
+    log: log.child({ part: 'jobs' }),
+    now,
+  });
+  const jobs = jobRunner;
+  assistant.setJobs({
+    create: input => jobs.create(input),
+    list: () => jobStore.list(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  server.add(...jobRoutes({ runner: jobs, store: jobStore }));
   server.add(...dataRoutes({ store: dataStore, now }));
   // Models in the app (docs/desktop-port.md §3): the extension's picture, his changes, Ava's model here
   server.add(
@@ -299,7 +368,50 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
-  server.add(...knowledgeRoutes({ data: dataStore, memory: avaStore, now }));
+  server.add(...todayRoutes({ db: avaStore.database, data: dataStore, jobs: jobStore, now }));
+  // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page
+  const learner = new ChatLearner({
+    chats: chatsStore,
+    settings: avaStore,
+    memory: memoryBook,
+    ready: () => assistant.ready(),
+    generate: (system, prompt) => assistant.quickAnswer(system, prompt),
+    now,
+    warn: message => log.warn(message),
+  });
+  let learnTimer: ReturnType<typeof setInterval> | null = null;
+  // What he adds to his knowledge in the app: files, folders, links, and ~/Documents/Ava, watched
+  const knowledgeSources = new KnowledgeSources({
+    db: avaStore.database,
+    data: dataStore,
+    run,
+    fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
+    now,
+    home: deps.home,
+    systemRoots: deps.obsidianSystemRoots,
+    warn: message => log.warn(message),
+  });
+  server.add(
+    ...knowledgeRoutes({
+      data: dataStore,
+      memory: memoryBook,
+      workspaces: workspaceList,
+      sources: knowledgeSources,
+      learner,
+      now,
+    }),
+  );
+  // The twin (docs/twin): its own package and database; here only its place, Ava's model and Ava's People
+  const twinService = new TwinService({
+    dir: config.dataDir,
+    home: deps.home,
+    systemRoots: deps.obsidianSystemRoots,
+    now,
+    writer: { kind: () => assistant.modelKind(), write: (prompt, signal) => assistant.complete(prompt, signal) },
+    people: () => dataStore.list('people').map(hostPerson),
+    warn: message => log.warn(message),
+  });
+  server.add(...twinRoutes({ service: twinService }));
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
@@ -308,7 +420,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
-  server.add(...settingsRoutes({ store: new SettingsStore(avaStore.database), now }));
+  server.add(...settingsRoutes({ store: settingsStore, now }));
   // Connections in the app (docs/desktop-port.md §3): the extension's connectors and choices, and what runs here
   server.add(
     ...connectionsRoutes({
@@ -320,8 +432,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
+  // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
+  server.add(...whatsappViewRoutes({ whatsapp }));
   // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
-  server.add(...workspacesRoutes({ store: new WorkspacesStore(avaStore.database), now }));
+  server.add(...workspacesRoutes({ store: workspacesStore, now }));
   // Workflows and Skills in the app (docs/desktop-port.md §3): the extension's, mirrored here on its paired tick
   server.add(
     ...workflowsViewRoutes({
@@ -330,6 +444,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
+  // Voice in the app (docs/desktop-voice.md, V2): local speech models, fetched only from the pinned catalog on his click
+  const listenModels = new ListenModels({
+    dir: join(config.dataDir, 'voice-models'),
+    fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+  });
+  server.add(...voiceRoutes({ models: listenModels, transcriber: new Transcriber({ models: listenModels }) }));
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));
   server.add(...keysRoutes({ desk: keysDesk, home: deps.home ?? homedir(), runner: run, now }));
   server.add(
@@ -378,6 +498,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       const port = await server.listen();
       await workflows.start();
       agentRunner.start();
+      jobs.start();
+      // Tests read no one's real Documents folder: only one they give
+      if (deps.home !== undefined || !process.env.VITEST) void knowledgeSources.start();
+      if (deps.home !== undefined || !process.env.VITEST) twinService.start();
+      if (!process.env.VITEST) {
+        learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
+        learnTimer.unref?.();
+      }
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
       void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
@@ -392,6 +520,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     async stop(): Promise<void> {
       workflows.stop();
+      knowledgeSources.stop();
+      twinService.stop();
+      if (learnTimer) clearInterval(learnTimer);
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();
@@ -400,6 +531,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       await server.close();
       // After the server: no sync or click can start a run on a closed database
       await agentRunner.stop();
+      await jobs.stop();
       avaStore.close();
     },
   };

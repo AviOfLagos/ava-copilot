@@ -36,12 +36,16 @@ async function main(): Promise<void> {
           'Not paired yet. In Ava Copilot, choose Pair with Ava Brain on this Mac (or run `ava-brain pair` for a code).\n',
         );
       }
-      const stop = async () => {
+      // Why it stopped, in its log: without this line a quit and a kill look the same
+      const stop = async (signal: string) => {
+        process.stdout.write(
+          `${JSON.stringify({ t: new Date().toISOString(), level: 'info', msg: 'Ava Brain stopping', signal })}\n`,
+        );
         await brain.stop();
         process.exit(0);
       };
-      process.on('SIGTERM', () => void stop());
-      process.on('SIGINT', () => void stop());
+      process.on('SIGTERM', () => void stop('SIGTERM'));
+      process.on('SIGINT', () => void stop('SIGINT'));
       return;
     }
     case 'pair': {

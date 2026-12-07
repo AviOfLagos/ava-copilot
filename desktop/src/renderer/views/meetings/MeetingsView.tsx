@@ -1,3 +1,4 @@
+import { ArrowLeft } from 'lucide-react';
 import { DESKTOP_MEETINGS_ROUTES, desktopMeetingItemReplySchema, desktopMeetingsListReplySchema } from '@protocol';
 import type { BrainMeeting, DesktopMeetingEntry } from '@protocol';
 import { useEffect, useState } from 'react';
@@ -16,6 +17,7 @@ import {
   taskStatusLabel,
   transcriptCut,
 } from './meetings-text';
+import { Icon } from '../../icons';
 
 type Tab = 'summary' | 'transcript' | 'ask';
 
@@ -138,7 +140,8 @@ function MeetingDetail({ id, onBack, ask }: { id: string; onBack: () => void; as
   return (
     <article className="work-detail">
       <button type="button" className="ghost" onClick={onBack}>
-        ← Meetings
+        <Icon icon={ArrowLeft} size={14} />
+        Meetings
       </button>
       <Status loaded={loaded}>
         {({ meeting }) => (

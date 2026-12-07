@@ -1,0 +1,360 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import {
+  chatsGetReplySchema,
+  chatsListReplySchema,
+  chatsLiveReplySchema,
+  chatsBranchReplySchema,
+  chatsOkReplySchema,
+  chatsRewindReplySchema,
+  DESKTOP_PERMISSIONS_ROUTES,
+  permissionsDecideReplySchema,
+  chatsSendReplySchema,
+  DESKTOP_CHATS_ROUTES,
+} from '@protocol';
+import type { ChatAttachment, ChatListItem, ChatLive, ChatView, PendingAskView } from '@protocol';
+import { callView } from '../views/ui';
+import { emptyChat, fromStored, newChatId } from '../chat';
+import type { ChatState } from '../chat';
+
+/**
+ * The window's side of its chats (docs/desktop-chat-parity.md): the list, opening one, the turn as it streams, Stop,
+ * edit and ask again, names, pins, deleting, compacting and a model per chat. The chat's lines stay in App's state, as
+ * before; this keeps them in step with what Ava Brain keeps.
+ */
+
+// While a turn runs, how often its words are read
+const LIVE_MS = 300;
+const LIST_MS = 15_000;
+
+export const requestId = () => `rq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary'>;
+
+export interface Chats {
+  list: ChatListItem[];
+  query: string;
+  setQuery: (query: string) => void;
+  meta: ChatMeta | null;
+  live: ChatLive | null;
+  asks: PendingAskView[] | null;
+  // His click on an ask's card; false when it had closed
+  decide: (code: string, decision: 'once' | 'always' | 'deny') => Promise<boolean>;
+  // A plain sentence when something he clicked did not work
+  problem: string | null;
+  clearProblem: () => void;
+  compacting: boolean;
+  refresh: () => Promise<void>;
+  refreshList: () => void;
+  open: (chatId: string) => Promise<void>;
+  startNew: () => void;
+  send: (text: string, attachments: ChatAttachment[]) => Promise<{ ok: boolean; message?: string }>;
+  stop: () => void;
+  // The removed message's attachments, to send again with the edit; null when it could not rewind
+  rewind: (messageId: number) => Promise<ChatAttachment[] | null>;
+  rename: (chatId: string, title: string) => Promise<void>;
+  pin: (chatId: string, pinned: boolean) => Promise<void>;
+  remove: (chatId: string) => Promise<boolean>;
+  // A new chat with this chat's messages up to this one, opened
+  branch: (messageId: number) => Promise<void>;
+  compact: () => Promise<void>;
+  setModel: (model: string | null) => Promise<void>;
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
+
+export function useChats(args: {
+  chat: ChatState;
+  setChat: Dispatch<SetStateAction<ChatState>>;
+  // The chat is shown and Ava Brain is on
+  active: boolean;
+}): Chats {
+  const { chat, setChat, active } = args;
+  const [list, setList] = useState<ChatListItem[]>([]);
+  const [query, setQuery] = useState('');
+  const [meta, setMeta] = useState<ChatMeta | null>(null);
+  const [live, setLive] = useState<ChatLive | null>(null);
+  // Asks waiting for his click in the open chat, as last read; null before the first read
+  const [asks, setAsks] = useState<PendingAskView[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [compacting, setCompacting] = useState(false);
+  const chatRef = useRef(chat);
+  const shown = useRef(new Map<string, ChatState['lines']>());
+  chatRef.current = chat;
+
+  const refreshList = useCallback(() => {
+    void callView(DESKTOP_CHATS_ROUTES.list, { query }, chatsListReplySchema)
+      .then(reply => setList(reply.chats))
+      .catch(() => undefined);
+  }, [query]);
+
+  const load = useCallback(
+    async (chatId: string) => {
+      const reply = await callView(DESKTOP_CHATS_ROUTES.get, { chatId }, chatsGetReplySchema);
+      // He moved to another chat while this was read
+      if (chatRef.current.chatId !== chatId) return;
+      setMeta({
+        title: reply.chat.title,
+        pinned: reply.chat.pinned,
+        model: reply.chat.model,
+        summary: reply.chat.summary,
+      });
+      setChat(current => (current.chatId === chatId ? fromStored(current, reply.chat) : current));
+      return reply.chat;
+    },
+    [setChat],
+  );
+
+  const refresh = useCallback(async () => {
+    await load(chatRef.current.chatId).catch(() => undefined);
+  }, [load]);
+
+  // The list: when shown, as he searches, and now and then
+  useEffect(() => {
+    if (!active) return;
+    refreshList();
+    const timer = setInterval(refreshList, LIST_MS);
+    return () => clearInterval(timer);
+  }, [active, refreshList]);
+
+  // The open chat, read from Ava Brain when it opens or Ava Brain comes back
+  useEffect(() => {
+    if (!active) return;
+    void refresh();
+  }, [active, chat.chatId, refresh]);
+
+  // A turn ended (answer, error or Stop): read the chat as kept, with its tool steps, and the list again
+  const wasWorking = useRef(chat.working);
+  useEffect(() => {
+    if (wasWorking.current && !chat.working) {
+      setLive(null);
+      setAsks([]);
+      void refresh();
+      refreshList();
+    }
+    wasWorking.current = chat.working;
+  }, [chat.working, refresh, refreshList]);
+
+  // The turn as it streams
+  useEffect(() => {
+    if (!chat.working || !active) return;
+    let version = 0;
+    let stopped = false;
+    const chatId = chat.chatId;
+    const read = async () => {
+      try {
+        const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version }, chatsLiveReplySchema);
+        if (stopped || chatRef.current.chatId !== chatId) return;
+        setAsks(reply.asks);
+        // Ava Brain finished work the window did not send (a compact, a turn from before it opened)
+        if (!reply.busy && !chatRef.current.sent) {
+          setChat(current => (current.chatId === chatId && !current.sent ? { ...current, working: false } : current));
+          return;
+        }
+        if (!reply.live) return;
+        if (reply.live.version !== version) {
+          version = reply.live.version;
+          setLive(reply.live);
+        }
+      } catch {
+        // The final answer still comes on the reply list
+      }
+    };
+    void read();
+    const timer = setInterval(read, LIVE_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [chat.working, chat.chatId, active, setChat]);
+
+  const open = useCallback(
+    async (chatId: string) => {
+      if (chatId === chatRef.current.chatId) return;
+      setLive(null);
+      setAsks(null);
+      setMeta(null);
+      setChat(current => {
+        // Lines Ava Brain does not keep (answers from the browser, notes) wait here for when he comes back
+        shown.current.set(current.chatId, current.lines);
+        const lines = shown.current.get(chatId) ?? [];
+        return { ...emptyChat(chatId, current.seq), lines };
+      });
+      await load(chatId).catch(error => setProblem(message(error)));
+    },
+    [load, setChat],
+  );
+
+  const startNew = useCallback(() => {
+    setLive(null);
+    setAsks(null);
+    setMeta(null);
+    setChat(current => {
+      shown.current.set(current.chatId, current.lines);
+      return emptyChat(newChatId(), current.seq);
+    });
+  }, [setChat]);
+
+  const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
+    try {
+      await callView(
+        DESKTOP_CHATS_ROUTES.send,
+        { requestId: requestId(), chatId: chatRef.current.chatId, text, attachments },
+        chatsSendReplySchema,
+      );
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: message(error) };
+    }
+  }, []);
+
+  const stop = useCallback(() => {
+    void callView(DESKTOP_CHATS_ROUTES.stop, { chatId: chatRef.current.chatId }, chatsOkReplySchema).catch(error =>
+      setProblem(message(error)),
+    );
+  }, []);
+
+  const rewind = useCallback(
+    async (messageId: number) => {
+      try {
+        const reply = await callView(
+          DESKTOP_CHATS_ROUTES.rewind,
+          { requestId: requestId(), chatId: chatRef.current.chatId, messageId },
+          chatsRewindReplySchema,
+        );
+        // What was removed goes from the window too
+        setChat(current => ({
+          ...current,
+          lines: current.lines.filter(line => line.mid === undefined || line.mid < messageId),
+        }));
+        await refresh();
+        return reply.attachments;
+      } catch (error) {
+        setProblem(message(error));
+        return null;
+      }
+    },
+    [refresh, setChat],
+  );
+
+  const rename = useCallback(
+    async (chatId: string, title: string) => {
+      await callView(DESKTOP_CHATS_ROUTES.rename, { requestId: requestId(), chatId, title }, chatsOkReplySchema).catch(
+        error => setProblem(message(error)),
+      );
+      refreshList();
+      if (chatId === chatRef.current.chatId) void refresh();
+    },
+    [refresh, refreshList],
+  );
+
+  const pin = useCallback(
+    async (chatId: string, pinned: boolean) => {
+      await callView(DESKTOP_CHATS_ROUTES.pin, { requestId: requestId(), chatId, pinned }, chatsOkReplySchema).catch(
+        error => setProblem(message(error)),
+      );
+      refreshList();
+      if (chatId === chatRef.current.chatId) void refresh();
+    },
+    [refresh, refreshList],
+  );
+
+  const branch = useCallback(
+    async (messageId: number) => {
+      try {
+        const reply = await callView(
+          DESKTOP_CHATS_ROUTES.branch,
+          { requestId: requestId(), chatId: chatRef.current.chatId, messageId },
+          chatsBranchReplySchema,
+        );
+        refreshList();
+        await open(reply.chatId);
+      } catch (error) {
+        setProblem(message(error));
+      }
+    },
+    [open, refreshList],
+  );
+
+  const remove = useCallback(
+    async (chatId: string) => {
+      try {
+        await callView(DESKTOP_CHATS_ROUTES.remove, { requestId: requestId(), chatId }, chatsOkReplySchema);
+      } catch (error) {
+        setProblem(message(error));
+        return false;
+      }
+      if (chatId === chatRef.current.chatId) startNew();
+      refreshList();
+      return true;
+    },
+    [refreshList, startNew],
+  );
+
+  const compact = useCallback(async () => {
+    const chatId = chatRef.current.chatId;
+    const before = meta?.summary?.at ?? 0;
+    setCompacting(true);
+    try {
+      await callView(DESKTOP_CHATS_ROUTES.compact, { requestId: requestId(), chatId }, chatsOkReplySchema);
+      // The summary is written in Ava Brain; read until it is there (a failure comes as a note in the chat)
+      for (let i = 0; i < 60; i++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        if (chatRef.current.chatId !== chatId) break;
+        const view = await load(chatId).catch(() => undefined);
+        if (view && !view.busy && (view.summary?.at ?? 0) !== before) break;
+        if (view && !view.busy && i > 1) break;
+      }
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setCompacting(false);
+    }
+  }, [load, meta?.summary?.at]);
+
+  const setModel = useCallback(async (model: string | null) => {
+    await callView(
+      DESKTOP_CHATS_ROUTES.model,
+      { requestId: requestId(), chatId: chatRef.current.chatId, model },
+      chatsOkReplySchema,
+    ).catch(error => setProblem(message(error)));
+    setMeta(current => (current ? { ...current, model } : { title: 'New chat', pinned: false, summary: null, model }));
+  }, []);
+
+  const decide = useCallback(async (code: string, decision: 'once' | 'always' | 'deny') => {
+    const chatId = chatRef.current.chatId;
+    const reply = await callView(
+      DESKTOP_PERMISSIONS_ROUTES.decide,
+      { requestId: requestId(), chatId, code, decision },
+      permissionsDecideReplySchema,
+    );
+    setAsks(current => current?.filter(ask => ask.code !== code) ?? current);
+    return reply.settled;
+  }, []);
+
+  return {
+    branch,
+    asks,
+    decide,
+    list,
+    query,
+    setQuery,
+    meta,
+    live,
+    problem,
+    clearProblem: () => setProblem(null),
+    compacting,
+    refresh,
+    refreshList,
+    open,
+    startNew,
+    send,
+    stop,
+    rewind,
+    rename,
+    pin,
+    remove,
+    compact,
+    setModel,
+  };
+}
