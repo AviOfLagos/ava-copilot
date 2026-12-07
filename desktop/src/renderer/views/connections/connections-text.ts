@@ -170,12 +170,12 @@ export const STALE_MS = 3 * 60_000;
 
 export function freshness(reply: Pick<DesktopConnectionsReply, 'receivedAt'>, now: number): string | null {
   if (reply.receivedAt === null) {
-    return 'The browser has not sent its connections yet. Open Chrome with Ava Copilot paired to Ava Brain.';
+    return 'Your connections are kept by Ava in Chrome. Open Chrome and they show up here.';
   }
   const minutes = Math.round((now - reply.receivedAt) / 60_000);
   if (now - reply.receivedAt < STALE_MS) return null;
   const when = minutes < 90 ? `${minutes} minutes ago` : `${Math.round(minutes / 60)} hours ago`;
-  return `The browser last sent these ${when}. Changes here wait until Chrome is open.`;
+  return `This is how it looked ${when}, when Chrome was last open. What you change here is done once Chrome opens.`;
 }
 
 /** "Up 3 h" for Ava Brain's own line. */

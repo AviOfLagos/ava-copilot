@@ -55,7 +55,7 @@ export function useWorkspaces(active: boolean) {
     const failure = recentFailure(reply, Date.now());
     return (
       <>
-        {stale ? <div className="note note-hold">{stale}</div> : null}
+        {stale ? <div className="note note-browser">{stale}</div> : null}
         {failure ? <div className="note note-error">The browser could not make a change: {failure.message}</div> : null}
         {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
         {asking ? (

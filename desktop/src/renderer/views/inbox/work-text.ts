@@ -19,7 +19,7 @@ export function ago(at: number, now: number): string {
 /** Where Ava Brain's copy came from, and whether the browser keeps it current; null when all is well. */
 export function freshness(view: { importedAt: number | null; live: boolean }, editable = true): string | null {
   if (view.importedAt === null) {
-    return 'Nothing from the browser yet. In the extension, open Settings › Ava Brain and click Import into Ava Brain once; after that it stays up to date.';
+    return 'Nothing here from Chrome yet. In Chrome, click the Ava icon, open Settings › Ava Brain and click Import into Ava Brain. You do this once; it stays up to date after that.';
   }
   if (!view.live) {
     return editable

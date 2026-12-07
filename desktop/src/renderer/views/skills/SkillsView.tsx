@@ -59,7 +59,7 @@ export function SkillsView({ active }: ViewProps) {
           const failure = recentFailure(reply, now);
           const notes = (
             <>
-              {stale ? <div className="note note-hold note-wide">{stale}</div> : null}
+              {stale ? <div className="note note-browser note-wide">{stale}</div> : null}
               {failure ? (
                 <div className="note note-error note-wide">The browser could not make a change: {failure}</div>
               ) : null}

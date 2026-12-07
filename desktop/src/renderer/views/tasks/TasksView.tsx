@@ -50,6 +50,10 @@ export function TasksView({ active }: ViewProps) {
 
   return (
     <Page>
+      <header className="page-head">
+        <h1>Tasks</h1>
+        <p className="page-lead">What Ava is working on for you, and the to-dos you gave her.</p>
+      </header>
       <AvaJobs active={active} draft={draft} onDraftUsed={() => setDraft(null)} />
       <Status loaded={loaded}>
         {data => {

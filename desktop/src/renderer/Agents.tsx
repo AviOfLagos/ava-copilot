@@ -399,13 +399,17 @@ export function Agents({ view, now, onChanged, onDescribe }: Props) {
 
   return (
     <main className="agents">
+      <header className="page-head">
+        <h1>Agents</h1>
+        <p className="page-lead">Helpers that do one job for you on their own, like checking a page every morning.</p>
+      </header>
       {old ? (
-        <div className="note note-hold">
+        <div className="note note-browser">
           {view.brainHeld?.length
             ? 'Chrome is closed. Scheduled agents still run from Ava Brain, and Run now works; other changes wait for the browser.'
             : view.at
-              ? `Open your browser: the agents live in Ava there. This is how they stood ${when(view.at, now)}.`
-              : 'Open your browser: the agents live in Ava there, and show here once it is open.'}
+              ? `Your agents are kept by Ava in Chrome. This is how they looked ${when(view.at, now)}; open Chrome to change them.`
+              : 'Your agents are kept by Ava in Chrome. Open Chrome and they show up here.'}
         </div>
       ) : null}
       {error ? <div className="note note-error">{error}</div> : null}
