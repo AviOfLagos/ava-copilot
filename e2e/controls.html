@@ -97,6 +97,11 @@
       <div id="veil">Loading…</div>
     </section>
 
+    <!-- A button that the page turns on a moment later, and one that stays off -->
+    <section aria-label="Publishing">
+      <button id="publish" onclick="setStatus('Ready')">Mark ready</button>
+    </section>
+
     <!-- Scrolling sideways and inside a box -->
     <section aria-label="Carousel">
       <div id="carousel" role="region" aria-label="Photo carousel">
@@ -170,6 +175,11 @@
         // A new button comes first: every index after it moves up by one
         wrap.querySelector('#dismiss').onclick = () => setStatus('Update dismissed');
         wrap.querySelector('#report-2').onclick = () => setStatus('Report opened');
+      };
+      window.disableFor = (ms, id = 'publish') => {
+        const button = document.getElementById(id);
+        button.disabled = true;
+        setTimeout(() => (button.disabled = false), ms);
       };
       window.veilSave = ms => {
         const veil = document.getElementById('veil');

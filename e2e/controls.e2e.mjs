@@ -61,6 +61,22 @@ const scenarios = {
     () => [{ scroll: { intent: 'Read on', direction: 'down', amount: 2, text: 'Item 1' } }],
     done,
   ],
+  // #270: a button the page turns on 6.5 s later. One wait (5 s) is not enough; the retry is.
+  'late-enable': [
+    async page => {
+      const index = page.find('button', 'Mark ready');
+      await web.evaluate(() => window.disableFor(6500));
+      return [{ click_element: { intent: 'Mark it ready', index } }];
+    },
+    done,
+  ],
+  // #270: the model keeps naming an element that is not there. The third identical failure tells it to change course.
+  'missing-element': [
+    () => [{ click_element: { intent: 'Unlock', index: 999 } }],
+    () => [{ click_element: { intent: 'Unlock', index: 999 } }],
+    () => [{ click_element: { intent: 'Unlock', index: 999 } }],
+    done,
+  ],
   'confirm-dialog': [
     page => [{ click_element: { intent: 'Clear the filters', index: page.find('button', 'Clear filters') } }],
     () => [{ handle_dialog: { intent: 'Agree to clear them', accept: true } }],
@@ -91,7 +107,7 @@ async function run(name) {
   const session = await openSession(extension, mock);
   web = session.web;
   await session.send(`Run the scripted scenario ${name}.`);
-  await session.waitForEnd(60000);
+  await session.waitForEnd(150000);
   return session;
 }
 
@@ -139,3 +155,17 @@ test('scroll moves a carousel sideways and a box down', () =>
 
 test('a confirm dialog is reported and answered', () =>
   check('confirm-dialog', async session => assert.equal(await status(session), 'Filters cleared')));
+
+test('a button the page turns on late is clicked by one automatic retry', () =>
+  check('late-enable', async session => {
+    assert.equal(await status(session), 'Ready');
+    // The model never saw a failure: one step, then done
+    assert.equal(mock.run.navigatorCalls.length, 2);
+  }));
+
+test('the third identical failure tells the model to stop retrying', () =>
+  check('missing-element', async () => {
+    const afterThird = mock.run.navigatorCalls[3] ?? '';
+    assert.match(afterThird, /\[element_not_found\]/);
+    assert.match(afterThird, /failed 3 times the same way/);
+  }));

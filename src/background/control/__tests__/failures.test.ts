@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { NotActionableError } from '../actionable';
+import { BREAKER_LIMIT, FailureBreaker, classifyFailure, failureLine } from '../failures';
+
+class Named extends Error {
+  constructor(name: string, message = '') {
+    super(message);
+    this.name = name;
+  }
+}
+
+describe('classifying a failed browser action', () => {
+  it.each([
+    [new NotActionableError('covered', 'The element stayed covered by <div> for 5.0 s.'), 'element_not_ready'],
+    [new NotActionableError('detached', 'The element was removed from the page.'), 'element_not_found'],
+    [new Named('InvalidInputError', 'index: Expected number, received string'), 'malformed_args'],
+    [new Named('URLNotAllowedError', 'x'), 'not_allowed'],
+    [new Named('TimeoutError', 'Waiting failed'), 'timeout'],
+    ['Element with index 7 does not exist - retry or use alternative actions', 'element_not_found'],
+    ['Element no longer available with index 7 - most likely the page changed', 'element_not_found'],
+    ['Failed to click element: <button>. Error: Execution context was destroyed', 'navigated_away'],
+    ['Failed to click element: <button>. Error: Click timeout', 'timeout'],
+    ['The click may or may not have gone through (Click timeout). It was not tried a second time.', 'uncertain'],
+    ['A JavaScript dialog is open on the page: answer it with handle_dialog first.', 'dialog_open'],
+    ['Action frobnicate not exists', 'malformed_args'],
+    ['Something odd', 'unknown'],
+  ])('%s → %s', (error, reason) => {
+    expect(classifyFailure(error)).toBe(reason);
+  });
+});
+
+describe('the per-task breaker', () => {
+  it('trips on the third identical failure and says to change course', () => {
+    const breaker = new FailureBreaker();
+    expect(breaker.record('click_element', 'element_not_ready')).toBe(1);
+    expect(breaker.record('click_element', 'timeout')).toBe(1);
+    expect(breaker.record('click_element', 'element_not_ready')).toBe(2);
+    const third = breaker.record('click_element', 'element_not_ready');
+    expect(third).toBe(BREAKER_LIMIT);
+    expect(failureLine('element_not_ready', 'covered', third)).toMatch(
+      /failed 3 times the same way.*different approach/,
+    );
+  });
+
+  it('forgets an action that then succeeds', () => {
+    const breaker = new FailureBreaker();
+    breaker.record('input_text', 'element_not_found');
+    breaker.record('input_text', 'element_not_found');
+    breaker.succeeded('input_text');
+    expect(breaker.record('input_text', 'element_not_found')).toBe(1);
+  });
+
+  it('keeps a short line with the reason first', () => {
+    const line = failureLine('timeout', `stack\nFailed to click: ${'x'.repeat(400)}`, 1);
+    expect(line.startsWith('[timeout] the page did not answer in time. Failed to click:')).toBe(true);
+    expect(line.length).toBeLessThan(300);
+  });
+});
