@@ -720,7 +720,8 @@ export function plainTurnError(error: unknown): string {
   if (status === 400 || status === 422) {
     return 'The model refused the request: it may not take tools or this kind of chat. Choose another in Settings › Model.';
   }
-  if (status === 429) return 'The model’s provider says too many requests. Try again in a minute.';
+  if (status === 429)
+    return 'The model’s provider is limiting requests. Ava tried again and it still said no; ask again in a minute.';
   if (status && status >= 500) return 'The model’s provider had a problem. Try again soon.';
   if (unreachable(inner))
     return 'Ava could not reach the model. Check the connection, or the address in Settings › Model.';

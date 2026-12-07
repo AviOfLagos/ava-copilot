@@ -24,6 +24,9 @@ describe('trying the model again (#212)', () => {
 
   it('tries again when the model cannot be reached', () => {
     expect(retryPlan(new TypeError('fetch failed'), 1, 0)).toEqual({ why: 'unreachable', waitMs: 2000 });
+    // A wrong address shows its fix at once instead of counting down
+    expect(retryPlan(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }), 1, 0)).toBeNull();
+    expect(retryPlan(new Error('connect ECONNREFUSED 127.0.0.1:11434'), 1, 0)).toBeNull();
   });
 
   it('does not try again what another try will not fix, or past the last try', () => {

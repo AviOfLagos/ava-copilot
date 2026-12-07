@@ -65,7 +65,9 @@ export function retryPlan(error: unknown, tries: number, now: number): RetryPlan
   }
   if (status !== undefined) return null;
   const words = `${err.message ?? ''} ${String((err.cause as { code?: string } | undefined)?.code ?? '')}`;
-  if (/fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|network/i.test(words)) {
+  // A wrong address or a local model that is off: another try will not fix it, his model setting will
+  if (/ECONNREFUSED|ENOTFOUND/i.test(words)) return null;
+  if (/fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|network/i.test(words)) {
     return { why: 'unreachable', waitMs: BACKOFF_MS[index] };
   }
   if (err.isRetryable === true) return { why: 'busy', waitMs: BACKOFF_MS[index] };
