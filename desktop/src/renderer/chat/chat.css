@@ -551,3 +551,38 @@ button.starter:hover:not(:disabled) {
   margin-left: auto;
   font-size: 12px;
 }
+
+/* Messages waiting for Ava to finish (#271): above the box, each can be changed or removed */
+.queued {
+  margin-bottom: calc(var(--s) * 0.5);
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  padding: calc(var(--s) * 0.5) calc(var(--s) * 0.9);
+  font-size: 13px;
+}
+.queued-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted-foreground);
+  font-size: 12px;
+}
+.queued ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.queued-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+}
+.queued-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
