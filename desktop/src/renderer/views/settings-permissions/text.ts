@@ -34,6 +34,7 @@ const OUTCOMES: Record<string, string> = {
   ran: 'Done',
   'allowed-once': 'You allowed it once',
   'allowed-always': 'You allowed it, always',
+  'auto-approved': 'Done without asking: Auto was on',
   denied: 'You said no',
   off: 'Not done: turned off',
   'read-only': 'Not done: Read-only',
@@ -43,7 +44,11 @@ const OUTCOMES: Record<string, string> = {
 };
 export const outcomeLabel = (entry: PermissionLogEntry) => OUTCOMES[entry.outcome] ?? entry.outcome;
 export const outcomeTone = (entry: PermissionLogEntry): 'ok' | 'muted' | 'warn' =>
-  entry.outcome === 'ran' || entry.outcome.startsWith('allowed') ? 'ok' : entry.outcome === 'denied' ? 'muted' : 'warn';
+  entry.outcome === 'ran' || entry.outcome.startsWith('allowed') || entry.outcome === 'auto-approved'
+    ? 'ok'
+    : entry.outcome === 'denied'
+      ? 'muted'
+      : 'warn';
 
 /** Where a log entry came from, in his words. */
 export function placeLabel(conversation: string): string {

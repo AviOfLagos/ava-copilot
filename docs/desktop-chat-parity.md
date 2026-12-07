@@ -77,3 +77,17 @@ above the box ("Sends when Ava is done"), where it can be changed (pencil, or �
 answer ends, everything waiting goes as one message. **Send now** stops her and sends it at once; **Stop** alone puts
 the waiting words back in the box, so nothing goes without him seeing it. Voice typing (Talk) queues the same way.
 The queue lives in the window, per chat; it is not kept if the window is closed.
+
+## Auto mode in the window (#211)
+
+The extension's Auto mode (#188), per chat in the app. **Auto** above the chat turns it on for that chat only; a chip
+over the box says it is on, what still asks, and has **Turn off**. While on, a step that would ask him (a tool he set to
+Ask first, a connected service's tool set to Ask first) goes ahead, is marked "went ahead (Auto)" on its step in the
+chat, and is logged in Settings › Permissions › What Ava did as "Done without asking: Auto was on".
+
+Still asks, Auto or not: a WhatsApp send (its own code); every step in a turn that read outside content (a page,
+a file, a service's answer); and any service tool unless its name plainly says it looks or makes something (get,
+list, search, create, update…) and says nothing about sending, replying, posting, deleting, paying, ordering or
+access (`companion/src/permissions/auto.ts`: plain word lists, unknown names ask). Read-only mode, tools turned off and the outside-content refusals are unchanged: Auto only removes asks, never a
+refusal. The switch is written only by the window's `chats/auto` route; a branch starts with it off; runs nobody
+watches (agents, routines, WhatsApp) never use it.

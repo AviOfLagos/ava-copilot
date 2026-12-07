@@ -87,6 +87,8 @@ export type Outcome =
   | 'ran'
   | 'allowed-once'
   | 'allowed-always'
+  // Went ahead without asking: the chat is in Auto mode (#211)
+  | 'auto-approved'
   | 'denied'
   | 'off'
   | 'read-only'

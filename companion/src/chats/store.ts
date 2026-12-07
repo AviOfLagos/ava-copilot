@@ -22,6 +22,8 @@ export interface ToolStep {
   input: string;
   output: string;
   ok: boolean;
+  // It went ahead without asking because the chat is in Auto mode (#211)
+  auto?: boolean;
 }
 
 export interface Attachment {
@@ -74,6 +76,11 @@ export class ChatsStore {
         summary_at INTEGER
       );
     `);
+    // Auto mode (#211): his click in the window only; a branch does not carry it
+    const chatColumns = db.prepare('PRAGMA table_info(chats)').all() as { name: string }[];
+    if (!chatColumns.some(existing => existing.name === 'auto')) {
+      db.exec('ALTER TABLE chats ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
+    }
     const columns = db.prepare('PRAGMA table_info(messages)').all() as { name: string }[];
     for (const column of ['tools', 'attachments']) {
       if (!columns.some(existing => existing.name === column)) {
@@ -201,6 +208,18 @@ export class ChatsStore {
   setModel(chatId: string, model: string | null): void {
     this.ensure(chatId);
     this.db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, chatId);
+  }
+
+  /** Whether the chat is in Auto mode: what would ask him goes ahead, except what always asks (permissions/auto.ts). */
+  auto(chatId: string): boolean {
+    const row = this.db.prepare('SELECT auto FROM chats WHERE id = ?').get(chatId) as { auto: number } | undefined;
+    return row?.auto === 1;
+  }
+
+  /** His switch in the window. Nothing else writes it: not a tool, not the model, not a message. */
+  setAuto(chatId: string, on: boolean): void {
+    this.ensure(chatId);
+    this.db.prepare('UPDATE chats SET auto = ? WHERE id = ?').run(on ? 1 : 0, chatId);
   }
 
   /** The chat and everything in it, gone. */

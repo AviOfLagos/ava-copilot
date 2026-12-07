@@ -14,6 +14,9 @@ import type { Outcome, PermissionsStore } from './store';
 
 export interface GateTurn {
   conversation: string;
+  // His Auto mode for this chat (permissions/auto.ts) and the calls it let through, by call id
+  auto?: boolean;
+  autoApproved?: Set<string>;
   signal: AbortSignal;
   deadline: number;
   // The turn's outside-content flags (TurnState): a tool that refuses on them is not asked about first
@@ -101,7 +104,13 @@ export function gateTools(
         // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead
         const asks = policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change');
         let outcome: Outcome = 'ran';
-        if (asks) {
+        // Auto mode: what would ask goes ahead in a chat he watches, logged and marked in the chat (sends never get here)
+        // Not in a turn that read outside content: its words may not widen what goes ahead
+        if (asks && turn.auto === true && !turn.tainted && !deps.unattended && deps.approvals) {
+          outcome = 'auto-approved';
+          const callId = (options as { toolCallId?: string } | undefined)?.toolCallId;
+          if (callId) turn.autoApproved?.add(callId);
+        } else if (asks) {
           if (!deps.approvals || deps.unattended) {
             log('could-not-ask');
             return {

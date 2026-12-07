@@ -8,6 +8,7 @@ const view = (messages: { id: number; role: 'user' | 'assistant'; text: string; 
   title: 'T',
   pinned: false,
   model: null,
+  auto: false,
   busy: false,
   summary: upTo ? { upTo, at: 5 } : null,
   messages: messages.map(message => ({ ...message, tools: [], attachments: [] })),
@@ -93,5 +94,22 @@ describe('Working, as Ava Brain says', () => {
       ]),
     );
     expect(next.lines.map(line => line.role)).toEqual(['you', 'ava']);
+  });
+});
+
+describe('Auto mode (#211)', () => {
+  it('reads an older Ava Brain without the switch as off', async () => {
+    const { chatsGetReplySchema } = await import('@protocol');
+    const reply = chatsGetReplySchema.parse({
+      ok: true,
+      chat: { id: 'dc_abcdefgh12', title: 'x', pinned: false, model: null, messages: [], summary: null, busy: false },
+    });
+    expect(reply.chat.auto).toBe(false);
+  });
+
+  it('says plainly what still asks', async () => {
+    const { AUTO_STILL_ASKS, AUTO_TIP } = await import('../chat/ChatTop');
+    expect(AUTO_STILL_ASKS).toMatch(/Sending to someone.*deleting, paying/);
+    expect(AUTO_TIP).toContain('without asking');
   });
 });

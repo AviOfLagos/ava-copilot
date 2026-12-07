@@ -11,6 +11,7 @@ import {
   Play,
   SkipForward,
   Square,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
@@ -36,7 +37,7 @@ import {
 import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
-import { ChatTop } from './chat/ChatTop';
+import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
 
@@ -989,6 +990,18 @@ export function App() {
                 onRemove={item => setQueue(chat.chatId, items => removeQueued(items, item.id))}
                 onSendNow={sendNow}
               />
+              {chats.meta?.auto ? (
+                <div className="auto-chip" role="status">
+                  <Icon icon={Zap} size={13} />
+                  <span>
+                    <strong>Auto on</strong>: Ava won’t ask before steps in this chat. {AUTO_STILL_ASKS}
+                  </span>
+                  <span className="composer-gap" />
+                  <button type="button" className="ghost small" onClick={() => void chats.setAuto(false)}>
+                    Turn off
+                  </button>
+                </div>
+              ) : null}
               {attachments.length ? (
                 <div className="attach-row">
                   {attachments.map((file, index) => (
