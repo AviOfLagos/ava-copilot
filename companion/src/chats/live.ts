@@ -16,6 +16,15 @@ export interface LiveTurn {
   startedAt: number;
   phase: 'thinking' | 'compacting' | 'answering';
   parts: LivePart[];
+  // Waiting to try the model again (#212): which try is next, of how many, until when, and why
+  retry?: LiveRetry | null;
+}
+
+export interface LiveRetry {
+  attempt: number;
+  of: number;
+  until: number;
+  why: 'rate-limit' | 'busy' | 'unreachable';
 }
 
 // The most text one live turn holds (the stored answer is capped elsewhere)
@@ -38,6 +47,11 @@ export class LiveTurns {
   end(conversation: string, turn: LiveTurn): void {
     if (this.turns.get(conversation) === turn) this.turns.delete(conversation);
   }
+}
+
+export function setRetry(turn: LiveTurn, retry: LiveRetry | null) {
+  turn.retry = retry;
+  turn.version += 1;
 }
 
 export function setPhase(turn: LiveTurn, phase: LiveTurn['phase']) {

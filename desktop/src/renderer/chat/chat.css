@@ -611,3 +611,8 @@ button.starter:hover:not(:disabled) {
 .auto-chip button {
   white-space: nowrap;
 }
+
+/* Waiting to try the model again (#212): calm, not an error */
+.live-retry {
+  color: var(--color-muted-foreground);
+}

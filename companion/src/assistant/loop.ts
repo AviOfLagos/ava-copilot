@@ -17,7 +17,8 @@ import { SettingsStore } from '../settings/store';
 import { assistantTools } from './tools';
 import { compactChat, needsCompact } from '../chats/compact';
 import type { HistoryRow } from '../chats/compact';
-import { addText, LiveTurns, setPhase, stepsOf, textOf, toolEnded, toolStarted } from '../chats/live';
+import { addText, LiveTurns, setPhase, setRetry, stepsOf, textOf, toolEnded, toolStarted } from '../chats/live';
+import { retryPlan, TRIES_MAX, waitFor } from './retry';
 import type { LiveTurn } from '../chats/live';
 import { CHAT_ID } from '../chats/store';
 import type { Attachment, ChatsStore } from '../chats/store';
@@ -567,65 +568,81 @@ export class Assistant {
     ].join('\n');
     let finalText = '';
     let failure: unknown = null;
-    try {
-      const result = streamText({
-        model,
-        system,
-        messages,
-        tools: assistantTools({
-          store: this.deps.store,
-          memory: this.memory,
-          data: this.deps.data,
-          approvals: this.deps.approvals,
-          people: this.deps.people,
-          capabilities: this.deps.capabilities,
-          connectors: this.deps.connectors,
-          fetch: this.deps.fetch,
-          now: this.now,
-          timeZone: this.timeZone,
-          turn: state,
-          permissions: this.deps.permissions,
-        }),
-        stopWhen: stepCountIs(TURN_STEPS),
-        abortSignal: signal,
-      });
-      let stepText = '';
-      for await (const part of result.fullStream) {
-        switch (part.type) {
-          case 'start-step':
-            stepText = '';
-            break;
-          case 'text-delta':
-            stepText += part.text;
-            addText(live, part.text);
-            break;
-          case 'tool-call':
-            toolStarted(live, part.toolCallId, part.toolName, part.input);
-            break;
-          case 'tool-result':
-            toolEnded(live, part.toolCallId, true, part.output, state.autoApproved?.has(part.toolCallId));
-            break;
-          case 'tool-error':
-            toolEnded(
-              live,
-              part.toolCallId,
-              false,
-              plainTurnError(part.error),
-              state.autoApproved?.has(part.toolCallId),
-            );
-            break;
-          case 'error':
-            failure = part.error;
-            break;
-          default:
-            break;
+    // A busy, limiting or unreachable provider is tried again here, with the wait shown live (#212)
+    for (let tries = 1; ; tries++) {
+      failure = null;
+      const partsBefore = live.parts.length;
+      const sentBefore = state.sent.length;
+      try {
+        const result = streamText({
+          model,
+          system,
+          messages,
+          tools: assistantTools({
+            store: this.deps.store,
+            memory: this.memory,
+            data: this.deps.data,
+            approvals: this.deps.approvals,
+            people: this.deps.people,
+            capabilities: this.deps.capabilities,
+            connectors: this.deps.connectors,
+            fetch: this.deps.fetch,
+            now: this.now,
+            timeZone: this.timeZone,
+            turn: state,
+            permissions: this.deps.permissions,
+          }),
+          stopWhen: stepCountIs(TURN_STEPS),
+          abortSignal: signal,
+          // Tried again below, where the window can see the wait
+          maxRetries: 0,
+        });
+        let stepText = '';
+        for await (const part of result.fullStream) {
+          switch (part.type) {
+            case 'start-step':
+              stepText = '';
+              break;
+            case 'text-delta':
+              stepText += part.text;
+              addText(live, part.text);
+              break;
+            case 'tool-call':
+              toolStarted(live, part.toolCallId, part.toolName, part.input);
+              break;
+            case 'tool-result':
+              toolEnded(live, part.toolCallId, true, part.output, state.autoApproved?.has(part.toolCallId));
+              break;
+            case 'tool-error':
+              toolEnded(
+                live,
+                part.toolCallId,
+                false,
+                plainTurnError(part.error),
+                state.autoApproved?.has(part.toolCallId),
+              );
+              break;
+            case 'error':
+              failure = part.error;
+              break;
+            default:
+              break;
+          }
+          if (failure) break;
         }
-        if (failure) break;
+        // The answer is the last step's words, as generateText gives it
+        finalText = stepText;
+      } catch (error) {
+        failure = error;
       }
-      // The answer is the last step's words, as generateText gives it
-      finalText = stepText;
-    } catch (error) {
-      failure = error;
+      // Only when nothing was said or done yet in this try: a step that ran is never run twice
+      if (!failure || signal.aborted || live.parts.length !== partsBefore || state.sent.length !== sentBefore) break;
+      const plan = retryPlan(failure, tries, this.now());
+      if (!plan || this.now() + plan.waitMs > deadline - 5_000) break;
+      setRetry(live, { attempt: tries + 1, of: TRIES_MAX, until: this.now() + plan.waitMs, why: plan.why });
+      const waited = await waitFor(plan.waitMs, signal);
+      setRetry(live, null);
+      if (!waited) break;
     }
     const steps = stepsOf(live);
     const keep = (answer: string) => {
