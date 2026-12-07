@@ -56,6 +56,7 @@ describe('ChatLearner', () => {
             updatedAt: opts.updatedAt ?? 0,
             messages: messages.length,
             model: null,
+            sites: [],
           },
         ],
         messages: () => messages,

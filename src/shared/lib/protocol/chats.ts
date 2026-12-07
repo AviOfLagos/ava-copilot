@@ -113,6 +113,8 @@ export const chatListItemSchema = z.object({
   updatedAt: z.number(),
   messages: z.number(),
   model: z.string().nullable(),
+  // The sites the chat is about, newest first (#213); an older Ava Brain sends none
+  sites: z.array(z.string()).default([]),
 });
 export type ChatListItem = z.infer<typeof chatListItemSchema>;
 export const chatsListReplySchema = z.object({ ok: z.literal(true), chats: z.array(chatListItemSchema) });

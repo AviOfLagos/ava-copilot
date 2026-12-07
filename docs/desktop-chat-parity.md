@@ -99,3 +99,14 @@ off for window chats) and the live turn says so, counting down: "The model's pro
 (try 2 of 3)." A provider's retry-after is followed (at most 60 s); three tries in all; a wait never runs past the
 turn's time limit, and Stop ends it. A try is repeated only when nothing was said or done in it yet, so a step never
 runs twice. Wrong keys, refused requests and missing models are not retried: their plain error shows as before.
+
+## Chats per window and site (#213)
+
+The panel's per-tab chats (#195), in the app's terms. **Per window:** each chat in the list has **New window**, which
+opens that chat in a window of its own (one window per chat; asking again brings it to the front). A chat window keeps
+its own copy (`ava-desktop-chat:<id>`) and only ever shows that chat: another chat opens in its own window, and the
+main window brings a chat's window to the front instead of showing it too (two windows would read each answer aloud
+twice). Deleting a chat closes its window. **Per site:** under each chat's name
+the list says which sites it is about ("on example.com"), read from the addresses in his messages and in Ava's tool
+steps (pages she read, browser tasks), newest first, at most three (`companion/src/chats/sites.ts`). Searching a
+site's name finds its chats. Hover actions (#190) stay in the extension's navigator.

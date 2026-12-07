@@ -31,9 +31,12 @@ import {
   lineKey,
   lastSent,
   markFailed,
+  CHAT_KEY,
+  chatStorageKey,
   newChatId,
   pendingFix,
-  restoreChat,
+  startingChat,
+  windowChatId,
 } from './chat';
 import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
@@ -77,7 +80,6 @@ declare global {
   }
 }
 
-const CHAT_KEY = 'ava-desktop-chat';
 const CHATS_LIST_KEY = 'ava-desktop-chats-list';
 const READ_MS = 1500;
 const STATUS_MS = 5000;
@@ -99,11 +101,16 @@ const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
 };
 const DENSITY_LABEL: Record<Density, string> = { compact: 'Compact', comfortable: 'Comfortable', roomy: 'Roomy' };
 
+// A chat in a window of its own (#213): that window starts on it and keeps its own copy
+const WINDOW_CHAT = windowChatId(location.search);
+const CHAT_STORE = chatStorageKey(CHAT_KEY, WINDOW_CHAT);
+
 function loadChat(): ChatState {
+  const fallback = WINDOW_CHAT ?? newChatId();
   try {
-    return restoreChat(JSON.parse(localStorage.getItem(CHAT_KEY) ?? 'null'), newChatId());
+    return startingChat(JSON.parse(localStorage.getItem(CHAT_STORE) ?? 'null'), fallback, WINDOW_CHAT);
   } catch {
-    return emptyChat(newChatId());
+    return emptyChat(fallback);
   }
 }
 
@@ -391,7 +398,7 @@ export function App() {
   const bottom = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
   // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
-  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on' });
+  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on', windowChat: WINDOW_CHAT });
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
   const toggleList = useCallback(() => {
     setListOpen(open => {
@@ -493,7 +500,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(CHAT_KEY, JSON.stringify({ chatId: chat.chatId, lines: chat.lines }));
+    localStorage.setItem(CHAT_STORE, JSON.stringify({ chatId: chat.chatId, lines: chat.lines }));
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [chat.chatId, chat.lines]);
 
