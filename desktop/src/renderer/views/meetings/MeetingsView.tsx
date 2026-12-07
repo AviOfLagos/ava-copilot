@@ -1,9 +1,9 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Video } from 'lucide-react';
 import { DESKTOP_MEETINGS_ROUTES, desktopMeetingItemReplySchema, desktopMeetingsListReplySchema } from '@protocol';
 import type { BrainMeeting, DesktopMeetingEntry } from '@protocol';
 import { useEffect, useState } from 'react';
 import type { ViewProps } from '../registry';
-import { Page, Status, useView } from '../ui';
+import { Empty, Page, Status, useView } from '../ui';
 import '../inbox/work.css';
 import '../knowledge/knowledge.css';
 import './meetings.css';
@@ -79,11 +79,11 @@ export function MeetingsView({ active, ask }: ViewProps) {
               {note ? <div className="note note-wide">{note}</div> : null}
               {data.meetings.length === 0 ? (
                 data.imported ? (
-                  <div className="empty-line">
+                  <Empty icon={Video} title={query ? `No meeting mentions “${query}”` : 'No meetings yet'}>
                     {query
-                      ? `No meeting mentions “${query}”.`
-                      : 'No meetings yet. Notes start on their own when you join a call in the browser.'}
-                  </div>
+                      ? 'Try another word from the call.'
+                      : 'Join a call in Chrome and click the Ava icon: she takes the notes, and they show up here when it ends.'}
+                  </Empty>
                 ) : null
               ) : (
                 <>

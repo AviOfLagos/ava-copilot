@@ -1,10 +1,10 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Inbox } from 'lucide-react';
 import { DESKTOP_WORK_ROUTES, desktopInboxViewReplySchema } from '@protocol';
 import type { DesktopInboxItem } from '@protocol';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
-import { Page, Status, callView, useView } from '../ui';
+import { callView, Empty, Page, Status, useView } from '../ui';
 import './work.css';
 import { PENDING, ago, filterInbox, freshness, inboxWaiting, sourceLabel, waitsForAnswer } from './work-text';
 import type { InboxFilter } from './work-text';
@@ -93,12 +93,9 @@ export function InboxView({ active }: ViewProps) {
                 ))}
               </div>
               {shown.length === 0 ? (
-                <div className="empty-line">
-                  <strong>Nothing here</strong>
-                  <span className="muted">
-                    Agents, routines and connectors leave what needs you here: messages, approvals, results and alerts.
-                  </span>
-                </div>
+                <Empty icon={Inbox} title="All clear">
+                  When Ava or one of her helpers needs you, it waits here: messages, approvals, results and alerts.
+                </Empty>
               ) : (
                 <ul className="work-list" aria-label="Inbox">
                   {shown.map(item => (
