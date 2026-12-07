@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, unlinkSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,6 +14,8 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  Notification,
+  powerMonitor,
   session,
   shell,
   systemPreferences,
@@ -34,7 +36,10 @@ import { allowPermission } from './permissions';
 import { appLog } from './applog';
 import { Startup } from './startup';
 import type { LoginItems } from './startup';
-import { RUNNING_MARK } from './watch';
+import { RUNNING_MARK, WATCHER_BEAT, writeMarkText } from './watch';
+import type { MarkState } from './watch';
+import { buildStamp, newBuildInstalled, restartNow, shouldRepairWatcher, watcherHealth } from './keep-running';
+import { bundleOf } from './update-rules';
 import { MacSpeech, SPEAK_TEXT_MAX } from './say';
 
 /**
@@ -96,7 +101,9 @@ function spawnBrain(command: BrainCommand) {
   }
 }
 
+let trayState: HostState | null = null;
 function refreshTray(state: HostState): void {
+  trayState = state;
   if (!tray) return;
   const record = host;
   tray.setTitle(
@@ -107,6 +114,7 @@ function refreshTray(state: HostState): void {
     Menu.buildFromTemplate([
       { label: hostLine(state), enabled: false },
       ...(state.kind === 'failed' || state.kind === 'missing' ? [{ label: state.message, enabled: false }] : []),
+      ...(newBuild ? [{ label: 'Restart to update', click: () => restartAva('new build') }] : []),
       { type: 'separator' },
       { label: 'Open Ava', click: () => (window ? window.show() : createWindow()) },
       ...(state.kind === 'launchagent'
@@ -118,7 +126,8 @@ function refreshTray(state: HostState): void {
               { label: 'Give Ava Brain back to the LaunchAgent', click: () => void record?.giveBack() },
             ]),
       { type: 'separator' },
-      { label: 'Quit Ava (stops Ava Brain)', click: () => app.quit() },
+      { label: 'Restart Ava', click: () => restartAva('menu') },
+      { label: 'Turn Ava off…', click: () => void turnOff() },
     ]),
   );
 }
@@ -383,6 +392,8 @@ function registerIpc(): void {
     return { ...view, firstRun: false };
   });
   ipcMain.handle(IPC.startup, async () => startup.view(await startup.wanted()));
+  ipcMain.handle(IPC.keepRunning, async () => ({ newBuild, watcher: await watcherView() }));
+  ipcMain.handle(IPC.restart, () => restartAva('window'));
   ipcMain.handle(IPC.setStartup, async (_event, on: unknown) => {
     if (typeof on !== 'boolean') return startup.view(await startup.wanted());
     log('startup set', { on });
@@ -516,12 +527,19 @@ app.whenReady().then(() => {
   );
   const settings = app.getLoginItemSettings();
   log('opened', { version: app.getVersion(), atLogin: settings.wasOpenedAtLogin, pid: process.pid });
-  // The mark the watcher reads: there while Ava runs, gone once he quits it
-  mark = join(app.getPath('userData'), RUNNING_MARK);
-  void writeFile(mark, JSON.stringify({ pid: process.pid, at: Date.now() }), { mode: 0o600 });
+  // The mark the watcher reads (watch.ts): 'running' while Ava runs, and on the way out why it went. Only the
+  // installed Ava writes it: one run from source must not make the watcher open /Applications/Ava.app
+  if (app.isPackaged) {
+    mark = join(app.getPath('userData'), RUNNING_MARK);
+    writeMark('running');
+  }
+  // The Mac is shutting down or logging out: the watcher waits, so it never holds that up
+  powerMonitor.on('shutdown', () => {
+    if (quitReason === 'quit') quitReason = 'shutdown';
+  });
   app.on('will-quit', () => {
-    dropMark();
-    log('quit');
+    writeMark(quitReason);
+    log('quit', { why: quitReason });
   });
   startup = new Startup({
     file: join(app.getPath('userData'), 'startup.json'),
@@ -534,6 +552,7 @@ app.whenReady().then(() => {
   registerIpc();
   startHost();
   createWindow();
+  keepRunning();
   // The Mac voice's first render after start-up is slow (the speech engine loads): done now, not on her first answer
   setTimeout(() => void macSpeech.warm(), 3000);
   app.on('activate', () => {
@@ -541,21 +560,146 @@ app.whenReady().then(() => {
   });
 });
 
+// Keeping Ava on (keep-running.ts): a newer Ava.app installed beside this one, and the watcher macOS should be running
+let newBuild = false;
+let startedStamp: string | null = null;
+let watcherRepairedAt: number | null = null;
+const NEW_BUILD_EVERY_MS = 60_000;
+const WATCHER_CHECK_EVERY_MS = 5 * 60_000;
+
+function bundlePath(): string | null {
+  return app.isPackaged ? bundleOf(app.getAppPath()) : null;
+}
+
+function stampOnDisk(): string | null {
+  const bundle = bundlePath();
+  if (!bundle) return null;
+  try {
+    return buildStamp(statSync(join(bundle, 'Contents', 'Info.plist')));
+  } catch {
+    return null;
+  }
+}
+
+async function watcherView() {
+  const expected = app.isPackaged && (await startup.wanted());
+  const text = await readFile(join(app.getPath('userData'), WATCHER_BEAT), 'utf8').catch(() => null);
+  return watcherHealth(text, Date.now(), expected);
+}
+
+async function checkWatcher(why: 'new build' | 'quiet'): Promise<void> {
+  const health = await watcherView();
+  const now = Date.now();
+  if (why === 'quiet' && !shouldRepairWatcher({ health, repairedAt: watcherRepairedAt, now })) return;
+  if (await startup.repairWatcher()) {
+    watcherRepairedAt = now;
+    log('watcher registered again', { why, seenAt: health.seenAt });
+  }
+}
+
+async function brainBusy(): Promise<boolean> {
+  try {
+    return (await brain.status()).queued > 0;
+  } catch {
+    // Ava Brain does not answer: a restart starts it again, so it is no reason to wait
+    return false;
+  }
+}
+
+function keepRunning(): void {
+  if (!app.isPackaged) return;
+  startedStamp = stampOnDisk();
+  // A new build: macOS's registration of the watcher belongs to the old Ava.app and no longer starts it
+  const stampFile = join(app.getPath('userData'), 'watcher-build.json');
+  void readFile(stampFile, 'utf8')
+    .catch(() => null)
+    .then(async text => {
+      if (startedStamp && text !== startedStamp) {
+        await checkWatcher('new build');
+        await writeFile(stampFile, startedStamp, { mode: 0o600 });
+      }
+    });
+  // Two minutes in, then now and then: a watcher whose heartbeat has gone quiet is registered again
+  setTimeout(() => void checkWatcher('quiet'), 2 * 60_000);
+  setInterval(() => void checkWatcher('quiet'), WATCHER_CHECK_EVERY_MS);
+  setInterval(() => {
+    if (!newBuild && newBuildInstalled(startedStamp, stampOnDisk())) {
+      newBuild = true;
+      log('new build installed');
+      if (trayState) refreshTray(trayState);
+      if (Notification.isSupported()) {
+        const notice = new Notification({
+          title: 'A new Ava is installed',
+          body: 'Click to restart now. If you step away for 5 minutes, Ava restarts by itself.',
+        });
+        notice.on('click', () => restartAva('new build'));
+        notice.show();
+      }
+    }
+    if (newBuild) {
+      void brainBusy().then(busy => {
+        if (restartNow({ newBuild, busy, idleSeconds: powerMonitor.getSystemIdleTime() }))
+          restartAva('new build, idle');
+      });
+    }
+  }, NEW_BUILD_EVERY_MS);
+}
+
+/** Restarts Ava: this one quits the usual way (Ava Brain stops cleanly), then the Ava.app on disk opens. */
+let restarting = false;
+function restartAva(why: string): void {
+  if (restarting) return;
+  restarting = true;
+  quitReason = 'restart';
+  log('restarting', { why });
+  const bundle = bundlePath();
+  if (!bundle) {
+    app.relaunch();
+    app.quit();
+    return;
+  }
+  spawn(
+    '/bin/sh',
+    ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done; open "$2"', 'ava-restart', String(process.pid), bundle],
+    { detached: true, stdio: 'ignore' },
+  ).unref();
+  app.quit();
+}
+
+/** "Turn Ava off": the one way to close Ava that its watcher respects, until he opens Ava himself. */
+async function turnOff(): Promise<void> {
+  const { response } = await dialog.showMessageBox({
+    type: 'question',
+    buttons: ['Turn Ava off', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: 'Turn Ava off?',
+    detail:
+      'Ava and Ava Brain stop, and nothing opens them again until you open Ava yourself. WhatsApp is not answered while Ava is off. To restart Ava instead, choose Restart Ava.',
+  });
+  if (response !== 0) return;
+  quitReason = 'off';
+  log('turned off');
+  app.quit();
+}
+
 // The window closing leaves Ava in the tray, with Ava Brain running; Quit stops both
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 let quitting = false;
-// The watcher's mark (watch.ts): there while Ava runs, gone as soon as he quits it
+// The watcher's mark (watch.ts): 'running' while Ava runs, then why it went. A plain quit comes back
 let mark: string | null = null;
-function dropMark(): void {
+let quitReason: MarkState = 'quit';
+function writeMark(state: MarkState): void {
   if (!mark) return;
   try {
-    unlinkSync(mark);
+    writeFileSync(mark, writeMarkText(state, state === 'running' ? process.pid : null, Date.now()), { mode: 0o600 });
   } catch {
-    // Already gone
+    // The watcher then reads the last mark
   }
 }
+
 for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
   process.on(signal, () => {
     log('stopped by a signal', { signal });
@@ -565,8 +709,8 @@ for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
 app.on('child-process-gone', (_event, details) => log('helper ended', { type: details.type, reason: details.reason }));
 app.on('render-process-gone', (_event, _contents, details) => log('window ended', { reason: details.reason }));
 app.on('before-quit', event => {
-  // A quit he chose: even if stopping Ava Brain then hangs and he forces it, the watcher leaves Ava closed
-  dropMark();
+  // Written first: even if stopping Ava Brain then hangs and he forces it, the watcher knows why Ava went
+  writeMark(quitReason);
   if (quitting || !host) return;
   log('quitting');
   event.preventDefault();
