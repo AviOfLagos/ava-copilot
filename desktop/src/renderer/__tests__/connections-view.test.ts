@@ -153,7 +153,7 @@ describe('Connections view', () => {
   it('says how current the browser’s picture is, and what waits for it', () => {
     expect(freshness(reply(), 1000)).toBeNull();
     expect(freshness(reply(), 1000 + STALE_MS)).toMatch(/3 minutes ago/);
-    expect(freshness(reply({ receivedAt: null }), 0)).toMatch(/not sent/);
+    expect(freshness(reply({ receivedAt: null }), 0)).toMatch(/kept by Ava in Chrome/);
     const pending = reply({
       pending: [{ id: 'q', at: 1, change: { kind: 'connector-enabled', id: 'c1', enabled: false } }],
     });

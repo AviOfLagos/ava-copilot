@@ -63,7 +63,9 @@ export function ModelsView({ active }: ViewProps) {
       <Status loaded={loaded}>
         {reply => (
           <>
-            {freshness(reply, Date.now()) ? <div className="note note-hold">{freshness(reply, Date.now())}</div> : null}
+            {freshness(reply, Date.now()) ? (
+              <div className="note note-browser">{freshness(reply, Date.now())}</div>
+            ) : null}
             {reply.mirror ? <p className="muted models-summary">{summary(reply.mirror)}</p> : null}
             {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
             <div role="tablist" aria-label="Models" className="models-tabs">

@@ -181,12 +181,12 @@ export const STALE_MS = 3 * 60_000;
 /** Whether the picture is current; null when it is. */
 export function freshness(reply: Pick<DesktopWorkflowsReply, 'receivedAt'>, now: number, what: string): string | null {
   if (reply.receivedAt === null) {
-    return `The browser has not sent its ${what} yet. Open Chrome with Ava Copilot paired to Ava Brain.`;
+    return `Your ${what} are kept by Ava in Chrome. Open Chrome and they show up here.`;
   }
   if (now - reply.receivedAt < STALE_MS) return null;
   const minutes = Math.round((now - reply.receivedAt) / 60_000);
   const when = minutes < 90 ? `${minutes} minutes ago` : `${Math.round(minutes / 60)} hours ago`;
-  return `The browser last sent these ${when}. Changes here wait until Chrome is open.`;
+  return `This is how it looked ${when}, when Chrome was last open. What you change here is done once Chrome opens.`;
 }
 
 /** The newest failure the browser told of, if it is recent. */
