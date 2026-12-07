@@ -3079,6 +3079,30 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
   they compose; port `upload`/`handle_dialog`/`ask_user` into the agent's action set; remove the old
   `src/background/browser/**` DOM-walk once nothing calls it.
 
+### Browser control, phase 2: drag, wheel scroll, dialogs and click recovery (2026-12-07, #267)
+
+- Chosen path, after reading the vendored layer: its tools sit on their own probe, CDP host and gate, and attach
+  their own debugger session, so they cannot run beside today's DOM-walk on the same tab. Swapping the whole agent
+  to `snapshot`/`ref` is a rewrite of every action, the gate's targets and the skills. This phase instead brings
+  its behaviour to today's actions, in `src/background/control` (new folder; small hooks in `browser/page.ts`,
+  `agent/actions/builder.ts`, `agent/agents/navigator.ts`, `agent/prompts/*`).
+- Clicks wait the way upstream's `actionability.ts` does (visible, enabled, still, on top at the centre; 5 s on
+  its schedule). A non-commit click still covered, moving or marked disabled after that is sent straight to the
+  element, as before; a commit fails with its reason.
+- An index means the element the model was shown (`AgentContext.seenSelectorMap`, set by the navigator prompt,
+  cleared after each step and before a replay). After a redraw it is found again by name, and look-alikes by their
+  row's text; if that does not settle it the action fails rather than guess. Before, the index pointed at whatever
+  sat there now: the e2e case clicked "Dismiss update" instead of "Open report".
+- New actions: `drag_and_drop` (real mouse, HTML5 drag-and-drop events when the page did not get a drop; target
+  by index, by the text it shows, or by offset), `scroll` (wheel ticks at an element or a text, sideways too),
+  `handle_dialog`. Drags pass `reviewAction` on the source, with the drop's live label declared; accepting a
+  confirm that reads as a commit needs the click that opened that very dialog approved for that kind.
+- A JavaScript dialog ends the action that opened it, is named in the state message, and nothing reads the frozen
+  page until it is answered (`evaluateInPage`, highlights and the next actions in a step are held).
+- Not done: file upload (no file source for the agent yet) and the full `snapshot`/`ref` swap.
+- Tests: `e2e/controls.e2e.mjs` (6 cases; 1/6 before, 2 of the 5 failures hung the task), unit tests in
+  `src/background/control/__tests__`.
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.

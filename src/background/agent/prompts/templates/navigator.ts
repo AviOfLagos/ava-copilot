@@ -92,6 +92,10 @@ Common action sequences:
 9. Scrolling:
 - Prefer to use the previous_page, next_page, scroll_to_top and scroll_to_bottom action.
 - Do NOT use scroll_to_percent action unless you are required to scroll to an exact position by user.
+- For a part of the page that scrolls on its own (a carousel, a feed in a box, a sideways table, a map), use scroll with a direction over that element's index.
+
+- To move something by dragging (a card to another column, a list item to a new place, a slider), use drag_and_drop onto the target's index, or by offset_x/offset_y pixels.
+- When the page state says a dialog (alert, confirm or prompt) is open, answer it with handle_dialog before anything else.
 
 - Some controls only appear when the pointer is over their item (a pin's Save, a card's menu). If the page state lists [Hidden until hover], or a button you need is missing, use hover_element on that item's index, then click what appears.
 

@@ -1,11 +1,13 @@
 import type { SystemModelMessage, UserModelMessage } from '@src/background/llm/types';
 import { imagePart, textPart, userMessage } from '@src/background/llm/messages';
 import type { AgentContext } from '@src/background/agent/types';
+import type { DOMElementNode } from '@src/background/browser/dom/views';
 import { wrapUntrustedContent } from '../messages/utils';
 import { createLogger } from '@src/background/log';
 import { reportPageInstructions } from '@src/background/gate/injection';
 import { markPageRead } from '@src/background/gate/taint';
 import { needsVision } from '@src/background/reader/reader';
+import { describeDialog } from '@src/background/control/dialogs';
 import { skillSectionFor } from '@src/background/skills/inject';
 import { workspaceSectionFor } from '@src/background/workspaces/inject';
 import { connectorToolsSectionFor } from '@src/background/integrations/section';
@@ -35,10 +37,14 @@ abstract class BasePrompt {
    * @param context - The agent context
    * @returns The user message with the browser state and an optional screenshot
    */
+  // The elements the last state message showed, by index (the navigator acts on these)
+  protected lastSelectorMap: Map<number, DOMElementNode> | null = null;
+
   async buildBrowserStateUserMessage(context: AgentContext): Promise<UserModelMessage> {
     // A page drawn on canvas gets a screenshot even when vision is off, or the model sees nothing of it
     const useVision = context.options.useVision || (await needsVision(context));
     const browserState = await context.browserContext.getState(useVision);
+    this.lastSelectorMap = browserState.selectorMap;
     const rawElementsText = browserState.elementTree.clickableElementsToString(context.options.includeAttributes);
 
     let formattedElementsText = '';
@@ -54,6 +60,9 @@ abstract class BasePrompt {
       }
     } else {
       formattedElementsText = 'empty page';
+    }
+    if (browserState.dialog) {
+      formattedElementsText = `${describeDialog(browserState.dialog, wrapUntrustedContent)}\n${formattedElementsText}`;
     }
 
     let stepInfoDescription = '';

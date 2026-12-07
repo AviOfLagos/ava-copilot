@@ -22,6 +22,8 @@ import { createLogger } from '@src/background/log';
 import { ClickableElementProcessor } from './dom/clickable/service';
 import { isUrlAllowed } from './util';
 import { findHiddenControls, formatHoverHints, matchHoverHosts } from './hover';
+import { DialogWatcher, type OpenDialog } from '@src/background/control/dialogs';
+import { DialogOpenedError, NotActionableError, waitForActionable } from '@src/background/control/actionable';
 
 const logger = createLogger('Page');
 
@@ -67,6 +69,8 @@ export default class Page {
   private _state: PageState;
   private _validWebPage = false;
   private _cachedState: PageState | null = null;
+  // JavaScript dialogs (alert, confirm, prompt) of this tab, watched from attach
+  private _dialogs: DialogWatcher | null = null;
   private _cachedStateClickableElementsHashes: CachedStateClickableElementsHashes | null = null;
 
   constructor(tabId: number, url: string, title: string, config: Partial<BrowserContextConfig> = {}) {
@@ -127,6 +131,7 @@ export default class Page {
 
     const [page] = await browser.pages();
     this._puppeteerPage = page;
+    this._dialogs = new DialogWatcher(page);
 
     // Add anti-detection scripts
     await this._addAntiDetectionScripts();
@@ -181,13 +186,15 @@ export default class Page {
       await this._browser.disconnect();
       this._browser = null;
       this._puppeteerPage = null;
+      this._dialogs = null;
       // reset the state
       this._state = build_initial_state(this._tabId);
     }
   }
 
   async removeHighlight(): Promise<void> {
-    if (this._config.displayHighlights && this._validWebPage) {
+    // A page frozen by a dialog cannot run a script until the dialog is answered
+    if (this._config.displayHighlights && this._validWebPage && !this.openDialog()) {
       await _removeHighlights(this._tabId);
     }
   }
@@ -353,6 +360,10 @@ export default class Page {
    * The function is sent to the page as source text, so it must not use anything defined outside itself.
    */
   async evaluateInPage<A, T>(pageFunction: (arg: A) => T, arg: A): Promise<T> {
+    // A page frozen by a dialog would never answer
+    if (this.openDialog()) {
+      throw new Error('A JavaScript dialog is open on the page: answer it with handle_dialog first.');
+    }
     if (!this._puppeteerPage) {
       throw new Error('Puppeteer page is not connected');
     }
@@ -363,10 +374,35 @@ export default class Page {
     return this._cachedState;
   }
 
+  /** The JavaScript dialog open on this tab, if any. */
+  openDialog(): OpenDialog | null {
+    return this._dialogs?.current() ?? null;
+  }
+
+  /** Answers the open dialog. Returns what it was, or null when none is open. */
+  async answerDialog(accept: boolean, text?: string): Promise<OpenDialog | null> {
+    return (await this._dialogs?.answer(accept, text)) ?? null;
+  }
+
+  /** Resolves when a dialog opens (at once if one is open); stop() ends the wait. */
+  watchDialog(): { opened: Promise<OpenDialog>; stop: () => void } {
+    return this._dialogs?.next() ?? { opened: new Promise<OpenDialog>(() => undefined), stop: () => undefined };
+  }
+
+  /** The puppeteer page, for the pointer actions in control/. */
+  get puppeteerPage(): PuppeteerPage | null {
+    return this._puppeteerPage;
+  }
+
   async getState(useVision = false, cacheClickableElementsHashes = false): Promise<PageState> {
     if (!this._validWebPage) {
       // return the initial state
       return build_initial_state(this._tabId);
+    }
+    // An open dialog freezes the page: reading it would hang. The last state is kept and the dialog named.
+    const dialog = this.openDialog();
+    if (dialog) {
+      return { ...(this._cachedState ?? build_initial_state(this._tabId)), dialog };
     }
     await this.waitForPageAndFramesLoad();
     const updatedState = await this._updateState(useVision);
@@ -1376,37 +1412,57 @@ export default class Page {
     useVision: boolean,
     elementNode: DOMElementNode,
     options: { once?: boolean } = {},
-  ): Promise<void> {
+  ): Promise<{ dialog?: OpenDialog; direct?: string }> {
     if (!this._puppeteerPage) {
       throw new Error('Puppeteer is not connected');
     }
 
+    const already = this.openDialog();
+    if (already) return { dialog: already };
+    // A dialog the click opens freezes the page, and the click never returns: it ends the click instead
+    const watch = this.watchDialog();
+    const dialogOpened = watch.opened.then(dialog => ({ dialog }));
     try {
-      // Highlight before clicking
-      // if (elementNode.highlightIndex !== null) {
-      //   await this._updateState(useVision, elementNode.highlightIndex);
-      // }
-
       const element = await this.locateElement(elementNode);
       if (!element) {
         throw new Error(`Element: ${elementNode} not found`);
       }
 
-      // Scroll element into view if needed
-      await this._scrollIntoViewIfNeeded(element);
+      // Visible, enabled, still and on top at its centre, as a person would need it (control/actionable.ts)
+      try {
+        await waitForActionable(element, undefined, watch.opened);
+      } catch (error) {
+        if (error instanceof DialogOpenedError) return { dialog: (await watch.opened) as OpenDialog };
+        // Still moving, covered or marked disabled after the wait: a click that commits nothing is sent straight
+        // to the element, as before (an animated carousel, a styled checkbox over its input, a menu item a
+        // library marks aria-disabled). A commit, a hidden or a removed element fails with its reason.
+        const soft = error instanceof NotActionableError && ['moving', 'covered', 'disabled'].includes(error.reason);
+        if (!soft || options.once) throw error;
+        logger.info('Element not actionable, clicking it directly', error);
+        const clicked = await Promise.race([
+          element.evaluate(el => (el as HTMLElement).click()).then(() => ({})),
+          dialogOpened,
+        ]);
+        if ('dialog' in clicked) return clicked;
+        return { direct: (error as NotActionableError).detail };
+      }
 
       try {
-        // First attempt: Use Puppeteer's click method with timeout
-        await Promise.race([
-          element.click(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Click timeout')), 2000)),
+        // First attempt: trusted mouse input at the element's centre
+        const clicked = await Promise.race([
+          element.click().then(() => ({})),
+          dialogOpened,
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Click timeout')), 2000)),
         ]);
+        if ('dialog' in clicked) return clicked;
         await this._checkAndHandleNavigation();
       } catch (error) {
         // if URLNotAllowedError, throw it
         if (error instanceof URLNotAllowedError) {
           throw error;
         }
+        const opened = this.openDialog();
+        if (opened) return { dialog: opened };
         if (options.once) {
           throw new Error(
             `The click may or may not have gone through (${error instanceof Error ? error.message : String(error)}). It was not tried a second time.`,
@@ -1415,7 +1471,11 @@ export default class Page {
         // Second attempt: Use evaluate to perform a direct click
         logger.info('Failed to click element, trying again', error);
         try {
-          await element.evaluate(el => (el as HTMLElement).click());
+          const clicked = await Promise.race([
+            element.evaluate(el => (el as HTMLElement).click()).then(() => ({})),
+            dialogOpened,
+          ]);
+          if ('dialog' in clicked) return clicked;
         } catch (secondError) {
           // if URLNotAllowedError, throw it
           if (secondError instanceof URLNotAllowedError) {
@@ -1426,10 +1486,15 @@ export default class Page {
           );
         }
       }
+      return {};
     } catch (error) {
+      // Why the element could not be used is the agent's to read, word for word
+      if (error instanceof NotActionableError) throw error;
       throw new Error(
         `Failed to click element: ${elementNode}. Error: ${error instanceof Error ? error.message : String(error)}`,
       );
+    } finally {
+      watch.stop();
     }
   }
 

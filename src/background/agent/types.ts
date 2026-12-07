@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ConfirmGate } from '../gate/confirmGate';
 import type BrowserContext from '../browser/context';
-import { DEFAULT_INCLUDE_ATTRIBUTES } from '../browser/dom/views';
+import { DEFAULT_INCLUDE_ATTRIBUTES, type DOMElementNode } from '../browser/dom/views';
 import type { DOMHistoryElement } from '../browser/dom/history/view';
 import type MessageManager from './messages/service';
 import type { EventManager } from './event/manager';
@@ -48,6 +48,8 @@ export class AgentContext {
   stepInfo: AgentStepInfo | null;
   actionResults: ActionResult[];
   stateMessageAdded: boolean;
+  // The elements the navigator was shown, by index: an action means these, even if the page has redrawn since
+  seenSelectorMap: Map<number, DOMElementNode> | null = null;
   history: AgentStepHistory;
   finalAnswer: string | null;
   confirmGate: ConfirmGate;

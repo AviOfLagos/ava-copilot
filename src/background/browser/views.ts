@@ -1,3 +1,4 @@
+import type { OpenDialog } from '@src/background/control/dialogs';
 import type { DOMState } from './dom/views';
 import type { DOMHistoryElement } from './dom/history/view';
 
@@ -102,6 +103,8 @@ export interface PageState extends DOMState {
   visualViewportHeight: number;
   // Controls in the DOM that only show on hover (see browser/hover.ts); empty when none
   hoverHints?: string;
+  // A JavaScript dialog that is open and blocks the page (see control/dialogs.ts)
+  dialog?: OpenDialog;
 }
 
 export interface TabInfo {
