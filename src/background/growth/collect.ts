@@ -3,6 +3,7 @@ import type { DayReading, GrowthSource, GrowthStore, NoReadingReason, ProductPro
 import { createLogger } from '../log';
 import { createSutureClient } from './suture';
 import type { Count, Read, ReadFailure, SutureClient } from './suture';
+import { noteDiagnostic } from '../diagnostics/store';
 
 /**
  * The product collector (docs/growth-team.md, Part 7): reads a product's own API for its numbers, with no model.
@@ -115,6 +116,7 @@ export async function collectProduct(profile: ProductProfile, deps: CollectDeps 
       if (!outcome.read.includes(metric)) outcome.read.push(metric);
     } else {
       outcome.missed.push({ metric, date, reason: read.reason, detail: read.detail });
+      noteDiagnostic('unread_step', `growth number "${metric}"`, read.reason);
     }
   };
   const total = (value: number, partial = false): Read<Omit<Count, 'partial'> & { partial?: boolean }> => ({

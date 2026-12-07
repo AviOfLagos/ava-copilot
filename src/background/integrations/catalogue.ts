@@ -2,6 +2,7 @@ import type { ConnectorRecord } from '@extension/storage';
 import { filterExternalContent, wrapUntrustedContent } from '../agent/messages/utils';
 import { argumentNames } from './schema';
 import type { UsableTool } from './service';
+import { noteDiagnostic } from '../diagnostics/store';
 
 /**
  * The agent's list of the tools it may call in a chat: one line per tool (connector › tool, whether it asks
@@ -74,6 +75,7 @@ export function catalogueSection(tools: UsableTool[], needSignIn: ConnectorRecor
     shown += 1;
   }
   if (shown < listable.length) {
+    noteDiagnostic('tools_cut', 'connector tool list', `${listable.length - shown} of ${listable.length} tools not listed`);
     lines.push(`(${listable.length - shown} more tools not listed: call_tool with a tool's exact name still works.)`);
   }
   if (needSignIn.length) {

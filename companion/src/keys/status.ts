@@ -3,7 +3,8 @@
  * no value is read, no Touch ID prompt is shown (`offboard-vault list` never decrypts).
  */
 import { connect } from 'node:net';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ProcessRunner } from '../sandbox/process';
 import { MCP_NAME, findClaude, maskPathOf, maskSourceOf, maskerContent, sha256, vaultInstalled } from './install';
 import { VAULT_BIN, parseList, vaultEnv } from './run';
@@ -72,6 +73,8 @@ export interface KeysStatus {
   vaultInstalled: boolean;
   maskerCurrent: boolean;
   agents: { name: string; registered: boolean }[];
+  // What the extension noted that would otherwise vanish (#177): null until it has sent any
+  diagnostics: KeysDiagnostics | null;
 }
 
 export interface StatusDeps {
@@ -85,6 +88,8 @@ export interface StatusDeps {
   probe?: (host: string, port: number) => Promise<boolean>;
   vaultBin?: string;
   claudePath?: string | null;
+  // Ava Brain's data folder, where the extension's diagnostics are kept
+  dataDir?: string;
 }
 
 export async function getStatus(deps: StatusDeps): Promise<KeysStatus> {
@@ -106,5 +111,41 @@ export async function getStatus(deps: StatusDeps): Promise<KeysStatus> {
     vaultInstalled: vaultInstalled(deps.vaultBin),
     maskerCurrent: maskerCurrent(deps),
     agents: [{ name: 'claude-code', registered }],
+    diagnostics: readDiagnostics(deps.dataDir),
   };
+}
+
+// The extension's diagnostics summary as Ava Brain last received it (#177), beside its other data
+export const DIAGNOSTICS_FILE = 'diagnostics.json';
+
+export interface KeysDiagnostics {
+  counts: Record<string, number>;
+  lines: string[];
+  at: number;
+}
+
+/** Written by Ava Brain on each push from the extension. Never throws: a diagnostic must not break a push. */
+export function writeDiagnostics(dataDir: string, summary: { counts: Record<string, number>; lines: string[] }, at: number) {
+  try {
+    writeFileSync(join(dataDir, DIAGNOSTICS_FILE), JSON.stringify({ ...summary, at }), { mode: 0o600 });
+  } catch {
+    // Read as "none" by get_status
+  }
+}
+
+export function readDiagnostics(dataDir: string | undefined): KeysDiagnostics | null {
+  if (!dataDir) return null;
+  try {
+    const raw = JSON.parse(readFileSync(join(dataDir, DIAGNOSTICS_FILE), 'utf8')) as Partial<KeysDiagnostics>;
+    if (typeof raw.at !== 'number' || !Array.isArray(raw.lines) || !raw.counts || typeof raw.counts !== 'object') {
+      return null;
+    }
+    return {
+      counts: raw.counts,
+      lines: raw.lines.filter((line): line is string => typeof line === 'string').slice(0, 20),
+      at: raw.at,
+    };
+  } catch {
+    return null;
+  }
 }

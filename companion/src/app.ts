@@ -60,6 +60,7 @@ import { Transcriber } from './voice/transcribe';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
 import { keysRoutes } from './keys/routes';
+import { writeDiagnostics } from './keys/status';
 import type { MacWorkflowsDeps } from './workflows/service';
 import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
@@ -430,6 +431,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       whatsapp,
       brain: { version: config.version, startedAt },
       now,
+      // The extension's diagnostics, for Ava Keys' get_status (a separate process, so it reads the file)
+      diagnostics: (summary, at) => writeDiagnostics(config.dataDir, summary, at),
     }),
   );
   // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups

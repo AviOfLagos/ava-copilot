@@ -100,6 +100,7 @@ async function main(): Promise<void> {
         home: homedir(),
         version: config.version,
         brain: { host: config.host, port: config.port },
+        dataDir: config.dataDir,
         bridge: new KeysBridge({ base: `http://${config.host}:${config.port}`, dataDir: config.dataDir }),
       });
       return;

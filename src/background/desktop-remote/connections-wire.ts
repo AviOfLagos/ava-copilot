@@ -6,6 +6,8 @@ import { companionClient } from '../companion/client';
 import { dispatchCommand } from '../registry';
 import { buildConnectionsMirror, ConnectionsSync, DEFAULT_CONNECTIONS_SYNC_STATE } from './connections-sync';
 import type { ConnectionsSyncState } from './connections-sync';
+import { diagnosticSummary } from '../diagnostics/ring';
+import { loadRing } from '../diagnostics/store';
 
 // What was last sent to Ava Brain, and his changes to tell it of (desktop-port, connections)
 const stateStorage = createStorage<ConnectionsSyncState>('desktop-connections-sync', DEFAULT_CONNECTIONS_SYNC_STATE, {
@@ -103,7 +105,12 @@ export const connectionsSync = new ConnectionsSync({
     ]);
     return buildConnectionsMirror({ connectors, fingerprints, calendar, obsidian, obsidianSync, now: Date.now() });
   },
-  push: request => companionClient.connectionsPush(request),
+  // The diagnostics ring rides along (#177), so Ava Keys' get_status can say what failed quietly
+  push: async request =>
+    companionClient.connectionsPush({
+      ...request,
+      diagnostics: diagnosticSummary(await loadRing().catch(() => []), Date.now()),
+    }),
   apply,
   getState: async () => ({ ...DEFAULT_CONNECTIONS_SYNC_STATE, ...(await stateStorage.get()) }),
   setState: state => stateStorage.set(state),

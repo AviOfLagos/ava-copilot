@@ -3466,7 +3466,18 @@ export const queuedConnectionsChangeSchema = z.object({
   change: connectionsChangeSchema,
 });
 export type QueuedConnectionsChange = z.infer<typeof queuedConnectionsChangeSchema>;
+/**
+ * The extension's diagnostics ring, summed up (#177): counts by kind and plain lines, names and reasons only. Ava Brain
+ * keeps the latest for Ava Keys' get_status.
+ */
+export const diagnosticsSummarySchema = z.object({
+  counts: z.record(z.string().max(40), z.number().int().min(0)),
+  lines: z.array(z.string().max(400)).max(20),
+});
+export type DiagnosticsSummary = z.infer<typeof diagnosticsSummarySchema>;
 export const connectionsPushRequestSchema = z.object({
+  // Older extensions do not send it
+  diagnostics: diagnosticsSummarySchema.optional(),
   mirror: connectionsMirrorSchema.nullable(),
   ack: z.array(z.string().max(64)).max(MIRROR_CHANGES_MAX).default([]),
   // Changes the extension could not make, with why (shown to him in the app)

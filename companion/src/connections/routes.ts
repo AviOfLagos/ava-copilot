@@ -6,7 +6,7 @@ import {
   desktopWhatsAppRequestSchema,
   widensAccess,
 } from '@protocol';
-import type { ConnectionsChange, ConnectionsMirror } from '@protocol';
+import type { ConnectionsChange, ConnectionsMirror, DiagnosticsSummary } from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -108,6 +108,8 @@ export function connectionsRoutes(deps: {
   whatsapp: Pick<WhatsAppService, 'status' | 'link' | 'unlink' | 'restart'>;
   brain: { version: string; startedAt: number };
   now: () => number;
+  // Keeps the extension's diagnostics summary for Ava Keys' get_status (#177)
+  diagnostics?: (summary: DiagnosticsSummary, at: number) => void;
 }): Route[] {
   const calendarStatus = async () => {
     const read = await deps.calendar.status();
@@ -126,6 +128,7 @@ export function connectionsRoutes(deps: {
         if (request.mirror) deps.store.putMirror(request.mirror, deps.now());
         deps.store.ack(request.ack);
         if (request.failed.length) deps.store.fail(request.failed, deps.now());
+        if (request.diagnostics) deps.diagnostics?.(request.diagnostics, deps.now());
         return json({ ok: true, changes: deps.store.pending() });
       },
     },

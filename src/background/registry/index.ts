@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { Action } from '../agent/actions/builder';
 import type { AgentContext } from '../agent/types';
 import { createLogger } from '../log';
+import { noteDiagnostic } from '../diagnostics/store';
 
 /**
  * Where features plug into the background without editing the shared files: panel commands, startup
@@ -136,11 +137,17 @@ export function buildRegisteredActionsStrict(context: AgentContext): { actions: 
  */
 export function registeredActionSchemas(): { name: string; description: string }[] {
   const stub = {} as AgentContext;
-  return actions.flatMap(action => {
+  return actions.flatMap((action, index) => {
     try {
       const made = action.create(stub);
       return [{ name: made.name(), description: made.schema.description }];
-    } catch {
+    } catch (error) {
+      // Left out of the list, and noted: it used to vanish without a trace (#177)
+      noteDiagnostic(
+        'action_dropped',
+        `registered action #${index}`,
+        error instanceof Error ? error.constructor.name : 'not an Error',
+      );
       return [];
     }
   });

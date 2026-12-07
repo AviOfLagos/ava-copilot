@@ -28,6 +28,8 @@ export interface KeysServerDeps {
   brain?: { host: string; port: number };
   // Overridable in tests
   statusProbe?: (host: string, port: number) => Promise<boolean>;
+  // Ava Brain's data folder: the extension's diagnostics are read from it for get_status (#177)
+  dataDir?: string;
   vaultBin?: string;
   claudePath?: string | null;
   // The app's Keys view through Ava Brain (#61); null: the dialog only
@@ -267,8 +269,9 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
     {
       title: 'Is Ava Keys ready?',
       description:
-        'Says whether Ava Brain is running, the vault is installed (root-owned), the masker on disk is the current one, and which ' +
-        'coding agents have Ava Keys registered. Booleans and names only.',
+        'Says whether Ava Brain is running, the vault is installed (root-owned), the masker on disk is the current one, which ' +
+        'coding agents have Ava Keys registered, and the extension\'s diagnostics (things that failed quietly: actions left ' +
+        'out, tools cut from the list, steps cut off or not read). Booleans, counts and names only.',
       inputSchema: {},
     },
     async () => {
@@ -285,6 +288,7 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
             probe: deps.statusProbe,
             vaultBin: deps.vaultBin,
             claudePath: deps.claudePath,
+            dataDir: deps.dataDir,
           }),
         );
       } catch (error) {
