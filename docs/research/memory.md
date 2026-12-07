@@ -71,6 +71,10 @@ Caps and paths verified in the code at commit `4bdb8c1`.
 
 - **`remember`** takes a sentence and an optional `kind` (`fact`, `person`, `note`, `task`). Code routes it: a fact goes to the facts store, a person note to the people store, a page or long note to the KB, a to-do to the task board. The model never has to pick between four tools; the voice prose that explains the split (`voice/prompt.ts:20`) shrinks. Existing tools stay as aliases.
 - **`recall`** searches facts, people, tasks, KB and workspace summaries in one call, scoped to the chat's workspace, and returns the top few with where each came from. This fixes "stored but never shown" without making the always-on block bigger.
+- **Built in #142** (`src/background/memory`): `route.ts` decides the store by plain rules, `remember.ts` files it (each
+  store keeps its own duplicate check), `recall.ts` scores every store the same way and labels each line with its
+  source. Scores in `evals/memory.eval.test.ts`: recall 8/24 before, 24/24 after; held-out questions 1/8 before, 7/8
+  after; routing 30/30 on the labelled set (27/30 on the first run) and 11/12 held out.
 - **Make the always-on block earn its place.** Keep the facts that are marked as most useful (name, role, company, active goals, the workspace's own facts) and let everything else be found with `recall`.
 
 Not recommended: Anthropic's memory tool as a store. It is Anthropic-only, lets the model decide what to file and where, and has none of Ava's status, source or workspace fields. Its useful part, the model checking a memory folder before it starts, is what `recall` plus the always-on block already give.

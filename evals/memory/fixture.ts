@@ -207,13 +207,13 @@ function task(id: string, title: string, workspaceId: string | null, ownerName: 
     ownerName,
     status: 'open',
     due,
-    source: 'avi',
+    source: { kind: 'manual' },
     seenIn: [],
     links: [],
     externalRefs: [],
     createdAt: NOW - 5 * DAY,
     updatedAt: NOW - 5 * DAY,
-  } as unknown as Task;
+  };
 }
 
 export const TASKS: Task[] = [
@@ -302,4 +302,83 @@ export const FACT_PAIRS: { a: string; b: string; disagree: boolean }[] = [
   { a: 'Reads one book a month, mostly history', b: 'Reads the news every morning', disagree: false },
   { a: 'Mother lives in Coastford', b: 'Lives in the Northgate area of town', disagree: false },
   { a: 'Plays five-a-side football on Thursday evenings', b: 'Does yoga on Sunday mornings', disagree: false },
+];
+
+// Sentences a person or the model hands to `remember`, and the store each belongs in (#142)
+export const ROUTED: { sentence: string; store: Store }[] = [
+  { sentence: 'Prefers short answers in plain words', store: 'fact' },
+  { sentence: 'I bank with Harbor Mutual', store: 'fact' },
+  { sentence: 'My daughter goes to Brightwater Primary', store: 'fact' },
+  { sentence: 'Is allergic to peanuts', store: 'fact' },
+  { sentence: "I'm learning Portuguese on weekday mornings", store: 'fact' },
+  { sentence: 'Runs a small product studio with two partners', store: 'fact' },
+  { sentence: 'Lives in the Northgate area of town', store: 'fact' },
+  { sentence: 'Wants to take August off every year', store: 'fact' },
+  { sentence: 'Never takes meetings on Friday afternoons', store: 'fact' },
+  { sentence: 'My accountant is Ledgerwise', store: 'fact' },
+  { sentence: 'Tobin Marsh is our lead developer on Lantern Loaf', store: 'person' },
+  { sentence: 'Ines goes by Nes', store: 'person' },
+  { sentence: "Kofi's email is kofi@example.com", store: 'person' },
+  { sentence: 'Mira runs a bakery chain that is trialling the app', store: 'person' },
+  { sentence: 'Wren handles support for Lantern Loaf customers', store: 'person' },
+  { sentence: 'Suki Lorne writes our copy, freelance', store: 'person' },
+  { sentence: 'Dov works at Ledgerwise and does our books', store: 'person' },
+  {
+    sentence: 'We agreed to keep the starter plan at 29 a month and add a 79 plan for chains with more than five shops',
+    store: 'note',
+  },
+  { sentence: 'The pricing page we liked: https://example.com/pricing', store: 'note' },
+  {
+    sentence: 'Notes from the board call: churn is flat, hiring paused until March, the deck needs the new numbers',
+    store: 'note',
+  },
+  { sentence: 'We decided to move the launch to 3 March', store: 'note' },
+  {
+    sentence:
+      'The order API went down for two hours on Tuesday because the database ran out of connections. We raised the pool to 40 and added an alert when it passes 30. Next time check the pool first before restarting anything, and tell Wren so support can answer customers.',
+    store: 'note',
+  },
+  { sentence: 'FYI the studio router password is on the sticker under the desk', store: 'note' },
+  { sentence: 'Remind me to renew the studio insurance before the 20th', store: 'task' },
+  { sentence: 'Send the November invoice to the furniture shop', store: 'task' },
+  { sentence: 'I need to update the board deck with the bakery numbers', store: 'task' },
+  { sentence: 'Tobin needs to move the order queue to the new worker by Thursday', store: 'task' },
+  { sentence: 'Ask Ines to refresh the portfolio page', store: 'task' },
+  { sentence: "Don't forget to pay the cleaner on Monday", store: 'task' },
+  { sentence: 'Call the bank about the card limit tomorrow', store: 'task' },
+];
+
+// Held out: written after the rules above were fixed, and never used to change them. Their score is the honest one.
+export const ROUTED_HELD_OUT: { sentence: string; store: Store }[] = [
+  { sentence: 'Has two sisters and a brother', store: 'fact' },
+  { sentence: 'My favourite colour is green', store: 'fact' },
+  { sentence: 'Drives to the studio on Tuesdays', store: 'fact' },
+  { sentence: 'Pell Arkwright owns the furniture shop on Mill Lane', store: 'person' },
+  { sentence: 'Wren joined in March as support lead', store: 'person' },
+  { sentence: 'Dov Rennick prefers phone calls to email', store: 'person' },
+  { sentence: 'The board agreed the budget for next year: 40 for marketing, 60 for hiring', store: 'note' },
+  { sentence: 'Notes on the call with Mira: she wants weekly reports and a discount for six shops', store: 'note' },
+  { sentence: 'Book the venue for the team dinner', store: 'task' },
+  { sentence: 'We need to file the tax return by 31 January', store: 'task' },
+  { sentence: 'Kofi has to sign the board minutes', store: 'task' },
+  { sentence: 'Follow up with Pell about the catalogue next week', store: 'task' },
+];
+
+export const QUESTIONS_HELD_OUT: RecallQuestion[] = [
+  { question: 'What kind of food do I like?', workspaceId: null, expect: { store: 'fact', id: 'f13' } },
+  { question: 'When does my gym membership renew?', workspaceId: null, expect: { store: 'fact', id: 'f14' } },
+  { question: 'Who sits on the board?', workspaceId: WS_BAKERY, expect: { store: 'person', id: 'per_kofi' } },
+  { question: 'Who is the accountant at Ledgerwise?', workspaceId: null, expect: { store: 'person', id: 'per_dov' } },
+  {
+    question: 'What is the plan for hiring a designer?',
+    workspaceId: WS_AGENCY,
+    expect: { store: 'note', id: 'note:n_hiring' },
+  },
+  {
+    question: 'What did we raise the connection pool to?',
+    workspaceId: WS_BAKERY,
+    expect: { store: 'note', id: 'note:n_api' },
+  },
+  { question: 'Who is doing the refund macros?', workspaceId: WS_BAKERY, expect: { store: 'task', id: 'tsk_support' } },
+  { question: 'Is the portfolio page done?', workspaceId: WS_AGENCY, expect: { store: 'task', id: 'tsk_portfolio' } },
 ];

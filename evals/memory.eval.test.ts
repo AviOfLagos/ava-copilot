@@ -4,25 +4,47 @@
  * results. Each line prints the score and fails if it falls below the floor, so recall can only get better.
  */
 import { describe, expect, it } from 'vitest';
-import { searchFacts } from '@src/background/identity/recall';
+import { KbIndex } from '@src/background/kb/search';
+import { recallFrom } from '@src/background/memory/recall';
+import { routeMemory } from '@src/background/memory/route';
 import type { UserFact } from '@extension/storage';
 import { conflictingFacts, disagree } from '@src/background/freshness/check';
-import { FACT_PAIRS, FACTS, QUESTIONS } from './memory/fixture';
+import {
+  FACT_PAIRS,
+  FACTS,
+  NOTES,
+  NOW,
+  PEOPLE,
+  QUESTIONS,
+  QUESTIONS_HELD_OUT,
+  ROUTED,
+  ROUTED_HELD_OUT,
+  TASKS,
+} from './memory/fixture';
 import type { RecallQuestion, Store } from './memory/fixture';
 
 type Found = { store: Store; id: string };
 
-/** What one `recall` call reaches, as the action runs it. */
+const index = new KbIndex(
+  NOTES.map(note => note.item),
+  NOTES.map(note => note.chunk),
+);
+
+/** What one `recall` call reaches, as the action runs it: every store, the knowledge base by keyword only. */
 async function recall(question: RecallQuestion): Promise<Found[]> {
-  return searchFacts(FACTS, question.question, question.workspaceId, 3).map(found => ({
-    store: 'fact' as const,
-    id: found.fact.id,
-  }));
+  const notes = index.search(question.question, null, { limit: 6, now: NOW, workspaceId: question.workspaceId });
+  return recallFrom({ facts: FACTS, people: PEOPLE, tasks: TASKS, notes }, question.question, question.workspaceId).map(
+    found => ({ store: found.kind, id: found.id }),
+  );
 }
 
 // The lowest score each line may have; raise a floor when a change makes recall better
-const FLOORS: Record<Store | 'all', number> = { fact: 8, person: 0, note: 0, task: 0, all: 8 };
+const FLOORS: Record<Store | 'all', number> = { fact: 8, person: 6, note: 6, task: 4, all: 24 };
 const CONFLICT_FLOOR = 10;
+// The issue's bar: at least 90% of 30
+const ROUTE_FLOOR = 30;
+const HELD_ROUTE_FLOOR = 11;
+const HELD_RECALL_FLOOR = 7;
 
 describe('memory evals', async () => {
   const results = await Promise.all(
@@ -61,5 +83,29 @@ describe('memory evals', async () => {
   const wholeMemory = conflictingFacts(FACTS).length;
   it(`a whole memory of ${FACTS.length} true facts raises ${wholeMemory} false alarms`, () => {
     expect(wholeMemory).toBe(0);
+  });
+
+  // One "remember" front door (#142): each sentence lands in the store it belongs in
+  const routed = ROUTED.filter(one => routeMemory(one.sentence) === one.store).length;
+  it(`remember files a sentence in the right store: ${routed}/${ROUTED.length} (floor ${ROUTE_FLOOR})`, () => {
+    expect(routed).toBeGreaterThanOrEqual(ROUTE_FLOOR);
+  });
+
+  // Held out: never used to tune the rules, so these are the honest scores
+  const heldRouted = ROUTED_HELD_OUT.filter(one => routeMemory(one.sentence) === one.store).length;
+  it(`held out: remember files ${heldRouted}/${ROUTED_HELD_OUT.length} in the right store (floor ${HELD_ROUTE_FLOOR})`, () => {
+    expect(heldRouted).toBeGreaterThanOrEqual(HELD_ROUTE_FLOOR);
+  });
+  const heldFound = (
+    await Promise.all(
+      QUESTIONS_HELD_OUT.map(async question =>
+        (await recall(question))
+          .slice(0, 3)
+          .some(hit => hit.store === question.expect.store && hit.id === question.expect.id),
+      ),
+    )
+  ).filter(Boolean).length;
+  it(`held out: recall finds ${heldFound}/${QUESTIONS_HELD_OUT.length} (floor ${HELD_RECALL_FLOOR})`, () => {
+    expect(heldFound).toBeGreaterThanOrEqual(HELD_RECALL_FLOOR);
   });
 });
