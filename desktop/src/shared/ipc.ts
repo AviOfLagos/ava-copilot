@@ -93,12 +93,14 @@ export interface AvaBridge {
   keepRunning: () => Promise<KeepRunningView>;
   // Restarts Ava (and Ava Brain with it); a newer Ava.app on disk is the one that opens
   restart: () => Promise<void>;
-  // His recorded words (16 kHz mono samples), written down by the local speech model in Ava Brain (V2)
+  // His recorded words (16 kHz mono samples), written down by the Mac itself (V5), else the model in Ava Brain (V2)
   transcribe: (
     id: ListenModelId,
     language: string,
     samples: Float32Array,
   ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+  // Whether the Mac itself can write down his language (docs/desktop-voice.md, V5): then no model is needed
+  listenReady: (language: string) => Promise<boolean>;
   // Opens his browser (Brave, or Chrome when Brave is not installed), so Ava can use web pages again
   openBrowser: () => Promise<{ ok: boolean; message?: string }>;
   // One chat in a window of its own (#213); the window that has it already comes to the front
@@ -147,6 +149,7 @@ export const IPC = {
   readyShow: 'ava:ready-show',
   readyDone: 'ava:ready-done',
   transcribe: 'ava:transcribe',
+  listenReady: 'ava:listen-ready',
   speak: 'ava:speak',
   speakStop: 'ava:speak-stop',
   startup: 'ava:startup',

@@ -194,6 +194,20 @@ All three trip on the same words ("Abeg", "naira", "Ikeja"); vocabulary hints di
 finished sentence finished 94 % of the time and a sentence stopped at a pause between words unfinished 39 %
 (synthetic voices end every fragment with falling pitch, so this is a floor, not its real rate).
 
+## V5: the Mac listens itself (2026-12-07)
+
+- His words are written down by **Apple's on-device SpeechTranscriber** (macOS 26), through `ava-listen`
+  (`desktop/native/ava-listen.swift`), a small helper the app carries in `Contents/Resources/bin`, built by
+  `package-mac.mjs` with the Mac's Swift compiler and signed with the app. The main process runs it once per thing he
+  said (`src/main/listen.ts`): the samples go in on stdin, the words come back, a private temporary file is deleted.
+  0.19 s a sentence including the helper's start; the most accurate of the three measured (see "Choosing by
+  measurement"), and it knows Nigerian English (`en-NG`) and many other languages.
+- Nothing to download: Talk and Hands-free start at once, with no model question. The model in Ava Brain (V2) is used
+  only where the Mac cannot listen: macOS before 26, a language macOS has not installed (Ava never asks macOS to
+  download one), or the helper failing; Settings › Voice › Voice input says which.
+- macOS 26.7 did not ask for speech-recognition permission. `NSSpeechRecognitionUsageDescription` is set in case a later
+  version does.
+
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.

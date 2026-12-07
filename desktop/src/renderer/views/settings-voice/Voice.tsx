@@ -4,7 +4,7 @@ import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
 import { voiceFor, voicesFor } from '../../voice/speaker';
 import { VOICE_STOP_EVENT, chooseMacVoice, chosenMacVoice, useMacVoices } from '../../voice/useVoiceOut';
-import { megabytes, MODEL_NAMES, useListenModels } from '../../voice/useVoiceIn';
+import { megabytes, MODEL_NAMES, useListenModels, useMacListening } from '../../voice/useVoiceIn';
 import { engineVoiceFor, isNatural, naturalChoices } from '../../voice/natural';
 import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices';
 import type { AudioDevice, DeviceKind } from '../../voice/devices';
@@ -66,7 +66,13 @@ export function VoiceSettings() {
             : DEFAULT_VOICE_LANGUAGE
         }
       />
-      <ListeningSection />
+      <ListeningSection
+        lang={
+          identity.loaded.state === 'ok' && identity.loaded.data
+            ? text(identity.loaded.data, 'language', DEFAULT_VOICE_LANGUAGE)
+            : DEFAULT_VOICE_LANGUAGE
+        }
+      />
       <RecordStatus loaded={tts.loaded} note={tts.note}>
         {value => {
           return (
@@ -188,6 +194,7 @@ function voiceCheckDeps(lang: string, voice: string, rate: number) {
       }
     },
     listenInstalled: async () => {
+      if (await window.ava.listenReady(lang).catch(() => false)) return true;
       const reply = await callView(DESKTOP_VOICE_ROUTES.models, {}, desktopVoiceModelsReplySchema);
       return reply.models.some(model => model.id === listenModelFor(lang) && model.installed);
     },
@@ -204,12 +211,23 @@ function voiceCheckDeps(lang: string, voice: string, rate: number) {
  * Voice input in the app (docs/desktop-voice.md, V2): the speech models that write down what he says on this Mac.
  * Fetched only on his click on a button that shows the size; removing one frees the space.
  */
-function ListeningSection() {
+function ListeningSection({ lang }: { lang: string }) {
   const listen = useListenModels(true);
+  const mac = useMacListening(lang);
   return (
     <Section
       title="Voice input"
-      hint="The Talk button in the chat writes down what you say with a model on this Mac. Your voice never leaves it.">
+      hint="The Talk button in the chat writes down what you say on this Mac. Your voice never leaves it.">
+      <Row
+        label="The Mac’s own speech recognition"
+        hint={
+          mac === null
+            ? 'Asking the Mac…'
+            : mac
+              ? 'In use: the most accurate and fastest here, with nothing to download. The models below are only needed if it stops working.'
+              : 'Not available for this language on this Mac (it needs macOS 26). A model below writes your words down instead.'
+        }
+      />
       {listen.error ? <p className="note note-error">{listen.error}</p> : null}
       {(listen.models ?? [])
         .flatMap(model => (isListenModel(model.id) ? [model] : []))

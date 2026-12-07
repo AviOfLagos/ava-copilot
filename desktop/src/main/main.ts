@@ -42,6 +42,7 @@ import { buildStamp, newBuildInstalled, restartNow, shouldRepairWatcher, watcher
 import { bundleOf } from './update-rules';
 import { MacSpeech, SPEAK_TEXT_MAX } from './say';
 import { speakEngine } from './voice-engine';
+import { MacListener } from './listen';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -53,6 +54,12 @@ const location = brainLocation();
 const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
 const brain = new BrainClient({ location });
 const macSpeech = new MacSpeech();
+// The Mac's own speech recognition (docs/desktop-voice.md, V5), through the helper the app carries
+const macListener = MacListener.at(
+  app.isPackaged
+    ? join(process.resourcesPath, 'bin', 'ava-listen')
+    : join(__dirname, '..', 'native', 'build', 'ava-listen'),
+);
 let tray: Tray | null = null;
 let host: BrainHost | null = null;
 
@@ -418,6 +425,14 @@ function registerIpc(): void {
     if (!(samples instanceof Float32Array) || samples.length > TRANSCRIBE_SAMPLES_MAX) {
       return { ok: false, message: 'That recording is longer than a minute.' };
     }
+    // The Mac itself first: most accurate, fastest, nothing to download; Ava Brain's model when it cannot
+    if (await macListener.canListen(language)) {
+      try {
+        return { ok: true, text: await macListener.transcribe(samples, language) };
+      } catch (error) {
+        log('mac listening fell back', { why: error instanceof Error ? error.message : 'error' });
+      }
+    }
     try {
       const reply = await brain.transcribe(id, language, samples);
       return { ok: true, text: reply.text };
@@ -425,6 +440,9 @@ function registerIpc(): void {
       return { ok: false, message: error instanceof BrainError ? error.message : 'Ava Brain did not write it down.' };
     }
   });
+  ipcMain.handle(IPC.listenReady, async (_event, language: unknown) =>
+    typeof language === 'string' && language.length <= 20 ? macListener.canListen(language) : false,
+  );
   ipcMain.handle(IPC.openBrowser, async () => {
     log('open browser');
     return openBrowser();

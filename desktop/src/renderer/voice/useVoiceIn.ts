@@ -50,12 +50,39 @@ export function useListenModels(watch: boolean) {
   };
 }
 
+/**
+ * Whether the Mac itself writes down his language (docs/desktop-voice.md, V5): then no model is downloaded or asked
+ * for. null while the main process is being asked.
+ */
+export function useMacListening(lang: string): boolean | null {
+  const [ready, setReady] = useState<{ lang: string; ok: boolean } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const ask = window.ava?.listenReady;
+    if (!ask) {
+      setReady({ lang, ok: false });
+      return;
+    }
+    ask(lang).then(
+      ok => live && setReady({ lang, ok }),
+      () => live && setReady({ lang, ok: false }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [lang]);
+  return ready && ready.lang === lang ? ready.ok : null;
+}
+
 export function useVoiceIn(lang: string, onText: (text: string, send: boolean) => void) {
   const id = listenModelFor(lang);
+  const mac = useMacListening(lang);
   const [status, setStatus] = useState<ListenStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const listen = useListenModels(status !== 'recording' && status !== 'writing');
   const model = listen.models?.find(item => item.id === id) ?? null;
+  // Something writes his words down: the Mac itself, or the model he downloaded
+  const ready = mac === true || model?.installed === true;
   const textRef = useRef(onText);
   textRef.current = onText;
   const finishRef = useRef<(send: boolean) => Promise<void>>(async () => undefined);
@@ -107,7 +134,7 @@ export function useVoiceIn(lang: string, onText: (text: string, send: boolean) =
   const toggle = useCallback(() => {
     if (status === 'recording') return void finish(false);
     if (status === 'writing') return;
-    if (!model?.installed) {
+    if (!ready) {
       setError(null);
       // Ava Brain may have been starting when the window first asked: ask again
       if (!listen.models || listen.error) void listen.reload();
@@ -115,17 +142,18 @@ export function useVoiceIn(lang: string, onText: (text: string, send: boolean) =
       return;
     }
     void start();
-  }, [status, model?.installed, finish, start, listen]);
+  }, [status, ready, finish, start, listen]);
 
   // Once the model he said yes to is here, the question goes; the microphone waits for his next click
   useEffect(() => {
-    if (status === 'asking' && model?.installed) setStatus('idle');
-  }, [status, model?.installed]);
+    if (status === 'asking' && ready) setStatus('idle');
+  }, [status, ready]);
 
   return {
     status,
     error,
     model,
+    ready,
     modelError: listen.error,
     toggle,
     finish,
