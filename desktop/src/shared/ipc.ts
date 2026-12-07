@@ -101,6 +101,8 @@ export interface AvaBridge {
   ) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
   // Opens his browser (Brave, or Chrome when Brave is not installed), so Ava can use web pages again
   openBrowser: () => Promise<{ ok: boolean; message?: string }>;
+  // One chat in a window of its own (#213); the window that has it already comes to the front
+  openChatWindow: (chatId: string) => Promise<{ ok: boolean }>;
   // Files or one folder he picks to add to his knowledge; empty when he cancels
   choosePaths: (kind: 'file' | 'folder') => Promise<string[]>;
   // One sentence of Ava's voice rendered by the Mac's own voices to a WAV file, which the window plays itself so the
@@ -147,5 +149,6 @@ export const IPC = {
   keepRunning: 'ava:keep-running',
   restart: 'ava:restart',
   openBrowser: 'ava:open-browser',
+  openChatWindow: 'ava:open-chat-window',
   choosePaths: 'ava:choose-paths',
 } as const;

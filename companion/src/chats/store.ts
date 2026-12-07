@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { learnedKey } from '../memory/learn';
+import { sitesIn } from './sites';
 
 /**
  * The window's conversations (docs/desktop-chat-parity.md): their list, names, pins, a model of their own, and the
@@ -13,6 +14,8 @@ export const TITLE_MAX = 80;
 export const LIST_MAX = 200;
 // What a tool step keeps for the window: enough to see what ran, never a whole page
 export const TOOL_INPUT_MAX = 600;
+// How far back a chat's sites are read
+const SITES_MESSAGES = 60;
 export const TOOL_OUTPUT_MAX = 1200;
 export const TOOLS_PER_MESSAGE_MAX = 30;
 
@@ -52,6 +55,8 @@ export interface ChatSummaryRow {
   updatedAt: number;
   messages: number;
   model: string | null;
+  // The sites it is about, newest first (chats/sites.ts)
+  sites: string[];
 }
 
 export interface ChatSummaryNote {
@@ -133,9 +138,19 @@ export class ChatsStore {
         updatedAt: row.updatedAt,
         messages: row.messages,
         model: row.model,
+        sites: CHAT_ID.test(row.id) ? this.sites(row.id) : [],
       }))
-      .filter(row => CHAT_ID.test(row.id) && matches(row.id, row.title))
+      .filter(row => CHAT_ID.test(row.id) && matches(row.id, `${row.title} ${row.sites.join(' ')}`))
       .slice(0, LIST_MAX);
+  }
+
+  /** The sites a chat is about (chats/sites.ts), read from its newest messages and their tool steps. */
+  sites(chatId: string): string[] {
+    const rows = this.db
+      .prepare('SELECT text, tools FROM messages WHERE conversation = ? ORDER BY id DESC LIMIT ?')
+      .all(chatId, SITES_MESSAGES) as { text: string; tools: string | null }[];
+    const texts = rows.reverse().flatMap(row => [row.text, ...parseList<ToolStep>(row.tools).map(step => step.input)]);
+    return sitesIn(texts);
   }
 
   messages(chatId: string): ChatMessage[] {

@@ -113,3 +113,33 @@ describe('Auto mode (#211)', () => {
     expect(AUTO_TIP).toContain('without asking');
   });
 });
+
+describe('chats per window and site (#213)', () => {
+  it('opens a window on its own chat, and keeps it apart from the main window', async () => {
+    const { chatStorageKey, windowChatId } = await import('../chat');
+    expect(windowChatId('?chat=dc_abcdefgh12')).toBe('dc_abcdefgh12');
+    expect(windowChatId('')).toBeNull();
+    expect(windowChatId('?chat=../../etc')).toBeNull();
+    expect(chatStorageKey('ava-desktop-chat', null)).toBe('ava-desktop-chat');
+    expect(chatStorageKey('ava-desktop-chat', 'dc_abcdefgh12')).toBe('ava-desktop-chat:dc_abcdefgh12');
+  });
+
+  it('says which sites a chat is about', async () => {
+    const { sitesLabel } = await import('../chat/ChatList');
+    expect(sitesLabel(['example.com', 'docs.example.org'])).toBe('on example.com, docs.example.org');
+    expect(sitesLabel([])).toBe('');
+  });
+
+  it('reads an older Ava Brain without sites as none', async () => {
+    const { chatListItemSchema } = await import('@protocol');
+    const item = chatListItemSchema.parse({
+      id: 'dc_abcdefgh12',
+      title: 'x',
+      pinned: false,
+      updatedAt: 1,
+      messages: 2,
+      model: null,
+    });
+    expect(item.sites).toEqual([]);
+  });
+});

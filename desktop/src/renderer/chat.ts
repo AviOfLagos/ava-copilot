@@ -289,3 +289,13 @@ export function askedBefore(state: ChatState, answer: ChatLine): (ChatLine & { r
   }
   return null;
 }
+
+/** The chat a window of its own was opened for (#213: `?chat=dc_…`); null for the main window. */
+export function windowChatId(search: string): string | null {
+  const id = new URLSearchParams(search).get('chat');
+  return id && /^dc_[a-z0-9]{8,40}$/.test(id) ? id : null;
+}
+
+/** Where a window keeps its chat between launches: the main window its own, each chat window by its chat. */
+export const chatStorageKey = (base: string, windowChat: string | null) =>
+  windowChat ? `${base}:${windowChat}` : base;

@@ -443,7 +443,13 @@ function registerIpc(): void {
       return { ok: false, message: 'The Mac voice did not speak.' };
     }
   });
-  nativeTheme.on('updated', () => window?.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors));
+  ipcMain.handle(IPC.openChatWindow, (_event, chatId: unknown) => openChatWindow(chatId));
+  // Every window follows the Mac's light and dark
+  nativeTheme.on('updated', () => {
+    for (const open of BrowserWindow.getAllWindows()) {
+      open.webContents.send(IPC.systemTheme, nativeTheme.shouldUseDarkColors);
+    }
+  });
 }
 
 // His browser, by name: Brave first (the one he uses), Chrome when Brave is not there. Only these two, never a path
@@ -467,8 +473,35 @@ const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;
 const isListenModelId = (id: unknown): id is ListenModelId => LISTEN_MODEL_IDS.includes(id as ListenModelId);
 
 function createWindow(): void {
-  window = new BrowserWindow({
-    width: 980,
+  window = makeWindow();
+  window.on('closed', () => {
+    window = null;
+  });
+}
+
+// Chats in windows of their own (#213), by chat id: one window per chat
+const chatWindows = new Map<string, BrowserWindow>();
+const CHAT_ID = /^dc_[a-z0-9]{8,40}$/;
+
+function openChatWindow(chatId: unknown): { ok: boolean } {
+  if (typeof chatId !== 'string' || !CHAT_ID.test(chatId)) return { ok: false };
+  const open = chatWindows.get(chatId);
+  if (open && !open.isDestroyed()) {
+    open.show();
+    open.focus();
+    return { ok: true };
+  }
+  const made = makeWindow({ chat: chatId });
+  chatWindows.set(chatId, made);
+  made.on('closed', () => {
+    if (chatWindows.get(chatId) === made) chatWindows.delete(chatId);
+  });
+  return { ok: true };
+}
+
+function makeWindow(query?: Record<string, string>): BrowserWindow {
+  const made = new BrowserWindow({
+    width: query ? 760 : 980,
     height: 760,
     minWidth: 420,
     minHeight: 480,
@@ -485,17 +518,15 @@ function createWindow(): void {
       spellcheck: true,
     },
   });
-  window.once('ready-to-show', () => window?.show());
+  made.once('ready-to-show', () => made.show());
   // The window never goes anywhere else, and opens nothing itself: links go to the default browser
-  window.webContents.on('will-navigate', event => event.preventDefault());
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  made.webContents.on('will-navigate', event => event.preventDefault());
+  made.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//i.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  window.on('closed', () => {
-    window = null;
-  });
-  void window.loadFile(join(__dirname, 'renderer', 'index.html'));
+  void made.loadFile(join(__dirname, 'renderer', 'index.html'), query ? { query } : undefined);
+  return made;
 }
 
 app.setName('Ava');
