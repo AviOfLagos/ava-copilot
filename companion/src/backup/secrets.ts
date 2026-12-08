@@ -7,6 +7,7 @@ import { backupSecretsSchema } from '@protocol';
 import { fail } from '../errors';
 import type { Logger } from '../log';
 import { hostToolEnv } from '../sandbox/process';
+import { KEYCHAIN_NOT_FOUND, KEYCHAIN_UNAVAILABLE } from '../workflows/keys';
 import type { ProcessRunner } from '../sandbox/process';
 import { readIfExists, writePrivateFile } from './store';
 
@@ -40,7 +41,9 @@ export function securityKeychain(deps: { run: ProcessRunner; isMac?: boolean; se
       if (!isMac) unavailable();
       // Only names on the command line; the key comes back on standard output
       const result = await security(['find-generic-password', '-a', account, '-s', service, '-w']);
-      if (result.code !== 0) return null;
+      // Only "no such item" is no key: any other failure must not lead to a new key replacing his (keys.ts)
+      if (result.code === KEYCHAIN_NOT_FOUND) return null;
+      if (result.code !== 0) fail('unavailable', KEYCHAIN_UNAVAILABLE);
       return result.stdout.trim() || null;
     },
     async set(account, value) {
