@@ -74,8 +74,14 @@ export const REASON_ADVICE: Record<FailureReason, string> = {
   unknown: 'the action failed',
 };
 
-/** Reasons worth one more try a moment later: the page may simply not have been ready. */
-export const RETRYABLE: ReadonlySet<FailureReason> = new Set(['element_not_found', 'element_not_ready', 'timeout']);
+/**
+ * Reasons worth one more try a moment later: the page may simply not have been ready, and the action surely did not
+ * happen. Not a timeout: a click that timed out may still have landed, and twice could send something twice.
+ */
+export const RETRYABLE: ReadonlySet<FailureReason> = new Set(['element_not_found', 'element_not_ready']);
+
+/** How long before that one more try. */
+export const RETRY_DELAY_MS = 1500;
 
 /** Actions that do the same thing when run twice, so a retry cannot double anything. */
 export const SAFE_TO_RETRY: ReadonlySet<string> = new Set([

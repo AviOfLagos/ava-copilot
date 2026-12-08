@@ -31,6 +31,14 @@ import { HistoryTreeProcessor } from '@src/background/browser/dom/history/servic
 import { AgentStepRecord } from '../history';
 import { type DOMHistoryElement } from '@src/background/browser/dom/history/view';
 import { carriesOutsideContent, markTainted } from '@src/background/gate/taint';
+import {
+  classifyFailure,
+  FailureBreaker,
+  failureLine,
+  RETRYABLE,
+  RETRY_DELAY_MS,
+  SAFE_TO_RETRY,
+} from '@src/background/control/failures';
 
 const logger = createLogger('NavigatorAgent');
 
@@ -152,6 +160,8 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
   private actionRegistry: NavigatorActionRegistry;
   private jsonSchema: JSONSchema7;
   private _stateHistory: BrowserStateHistory | null = null;
+  // Failures by action and reason in this task (#270): the third identical one tells the model to change course
+  private failures = new FailureBreaker();
 
   constructor(
     actionRegistry: NavigatorActionRegistry,
@@ -364,6 +374,24 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
     }
   }
 
+  /**
+   * Runs an action, and once more a moment later when it failed only because the element was not there or not ready
+   * yet (#270): the page may still be drawing. Only for actions that cannot do anything twice, and never for a failure
+   * that may have gone through.
+   */
+  private async callWithOneRetry(actionName: string, call: () => Promise<ActionResult>): Promise<ActionResult> {
+    try {
+      return await call();
+    } catch (error) {
+      const reason = classifyFailure(error);
+      if (!RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
+      logger.info('Trying the action once more', actionName, reason);
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+      if (this.context.paused || this.context.stopped) throw error;
+      return await call();
+    }
+  }
+
   private async runActions(actions: Record<string, unknown>[]): Promise<ActionResult[]> {
     const results: ActionResult[] = [];
     let errCount = 0;
@@ -418,7 +446,7 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
           }
         }
 
-        const result = await actionInstance.call(actionArgs);
+        const result = await this.callWithOneRetry(actionName, () => actionInstance.call(actionArgs));
         if (result === undefined) {
           throw new Error(`Action ${actionName} returned undefined`);
         }
@@ -434,6 +462,7 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
           }
         }
         results.push(result);
+        if (!result.error) this.failures.succeeded(actionName);
 
         // check if the task is paused or stopped
         if (this.context.paused || this.context.stopped) {
@@ -460,9 +489,12 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
         if (errCount > 3) {
           throw new Error('Too many errors in actions');
         }
+        // The model gets the reason and what it means, and is told to stop after the same failure three times (#270)
+        const reason = classifyFailure(error);
+        const count = this.failures.record(actionName, reason);
         results.push(
           new ActionResult({
-            error: errorMessage,
+            error: failureLine(reason, errorMessage, count),
             isDone: false,
             includeInMemory: true,
           }),

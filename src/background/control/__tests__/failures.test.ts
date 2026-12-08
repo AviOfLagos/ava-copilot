@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NotActionableError } from '../actionable';
-import { BREAKER_LIMIT, FailureBreaker, classifyFailure, failureLine } from '../failures';
+import { BREAKER_LIMIT, FailureBreaker, RETRYABLE, SAFE_TO_RETRY, classifyFailure, failureLine } from '../failures';
 
 class Named extends Error {
   constructor(name: string, message = '') {
@@ -54,5 +54,16 @@ describe('the per-task breaker', () => {
     const line = failureLine('timeout', `stack\nFailed to click: ${'x'.repeat(400)}`, 1);
     expect(line.startsWith('[timeout] the page did not answer in time. Failed to click:')).toBe(true);
     expect(line.length).toBeLessThan(300);
+  });
+});
+
+describe('what is tried again by itself', () => {
+  it('retries only failures where the action surely did not happen', () => {
+    expect(RETRYABLE.has('element_not_found')).toBe(true);
+    expect(RETRYABLE.has('element_not_ready')).toBe(true);
+    // A click that timed out may have landed: twice could send twice
+    expect(RETRYABLE.has('timeout')).toBe(false);
+    expect(RETRYABLE.has('uncertain')).toBe(false);
+    expect(SAFE_TO_RETRY.has('go_to_url')).toBe(false);
   });
 });
