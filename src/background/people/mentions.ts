@@ -40,7 +40,12 @@ const NOT_NAMES = new Set(
     'Ok Okay Yes No Yeah Yep Nope Thanks Thank Please Sorry Hi Hello Hey Morning Evening Night Great Good Sure Cool Lol ' +
     'Everyone Everybody Someone Somebody Anyone Nobody All Team Guys Folks God Mum Mom Dad Mummy Daddy Bro Sis Boss ' +
     'Also And But So Then Just Maybe Well Oh Ah Btw Fyi Pls Abeg Sir Madam Ma Uncle Aunty Auntie ' +
-    'WhatsApp Google Zoom Slack Gmail Email Meet Teams Uber Bolt Jumia Paystack'
+    'WhatsApp Google Zoom Slack Gmail Email Meet Teams Uber Bolt Jumia Paystack ' +
+    // Pronouns, and the things a business chat says were sent or confirmed ("Payment confirmed", "Invoice sent")
+    'Them Him Her Us Me Payment Payments Message Messages Order Orders Invoice Invoices Receipt Room Report Transfer ' +
+    'Delivery Account Booking Reservation Request Mail Package Parcel Money Cash Transaction Quote Contract Document ' +
+    'Doc File Files Link Code Form Item Items Goods Stock Shipment Proof Deposit Balance Bill Ticket Price Prices ' +
+    'Details Update Reminder Alert Notification Text Call Meeting Refund Refunds Product Products Sample'
   ).split(' '),
 );
 

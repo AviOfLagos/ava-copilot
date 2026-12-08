@@ -86,23 +86,23 @@ describe('GitHub results', () => {
 });
 
 describe('names in the owner’s own WhatsApp messages (#182)', () => {
-  it('learns each person named once a day, never the chat itself, never a word that is not a name', () => {
+  it('learns each person named once per chat, never the chat itself, never a word that is not a name', () => {
     const inputs = ownWordsInputs(
-      ['Ada says the deck is ready', 'I told Tobin and Ada', 'Monday works', 'Kofi asked again'],
-      'Kofi',
+      ['Ada says the deck is ready', 'I told Tobin and Ada', 'Monday works', 'Kofi asked again', 'Payment confirmed'],
+      'Kofi Mensah',
       'ws',
-      '2026-12-08',
     );
-    expect(inputs).toEqual([
-      {
-        text: 'Ada',
-        source: 'whatsapp',
-        workspaceId: 'ws',
-        ref: 'whatsapp-named|kofi|ada|2026-12-08',
-        context: 'you named them in a WhatsApp message',
-      },
-      expect.objectContaining({ text: 'Tobin', ref: 'whatsapp-named|kofi|tobin|2026-12-08' }),
-    ]);
+    expect(inputs.map(input => input.text)).toEqual(['Ada', 'Tobin']);
+    expect(inputs[0]).toMatchObject({
+      source: 'whatsapp',
+      workspaceId: 'ws',
+      context: 'you named them in a WhatsApp message',
+    });
+    // The ref keeps no chat title and no day: the same message read again tomorrow is the same sighting
+    expect(inputs[0].ref).toMatch(/^whatsapp-named\|[0-9a-z]+\|ada$/);
+    expect(inputs[0].ref).not.toContain('kofi');
+    expect(ownWordsInputs(['Ada says hi'], 'Kofi Mensah', 'ws')[0].ref).toBe(inputs[0].ref);
+    expect(ownWordsInputs(['Ada says hi'], 'Launch team', 'ws')[0].ref).not.toBe(inputs[0].ref);
     expect(ownWordsInputs([], 'Kofi', null)).toEqual([]);
   });
 });

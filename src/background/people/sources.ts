@@ -109,22 +109,36 @@ export async function learnFromWhatsapp(
  * wrote: what others wrote in the chat is theirs. A name met this way is a sighting like any other, so one mention
  * never makes a person on its own.
  */
-export function ownWordsInputs(
-  texts: readonly string[],
-  chat: string,
-  workspaceId: string | null,
-  day = localDay(),
-): ObserveInput[] {
-  const chatKey = chat.trim().toLowerCase();
+export function ownWordsInputs(texts: readonly string[], chat: string, workspaceId: string | null): ObserveInput[] {
+  const chatWords = new Set(chat.trim().toLowerCase().split(/\s+/));
+  // The ref names the chat by a hash and has no day: the same message read again (a read-back covers weeks) is
+  // not a second sighting. A name counts again only when it is named in another chat.
+  const chatKey = shortHash(chat.trim().toLowerCase());
   return namesInOwnMessages([...texts], isSelfName)
-    .filter(mention => mention.name.toLowerCase() !== chatKey)
+    .filter(
+      mention =>
+        !mention.name
+          .toLowerCase()
+          .split(' ')
+          .some(word => chatWords.has(word)),
+    )
     .map(mention => ({
       text: mention.name,
       source: 'whatsapp' as const,
       workspaceId,
-      ref: `whatsapp-named|${chatKey}|${mention.name.toLowerCase()}|${day}`,
+      ref: `whatsapp-named|${chatKey}|${mention.name.toLowerCase()}`,
       context: 'you named them in a WhatsApp message',
     }));
+}
+
+/** A short stable hash (FNV-1a), so a ref does not keep a chat's title. Not for security. */
+function shortHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
 }
 
 /** Learns the people named in the owner's own WhatsApp messages. Fire-and-forget: it never throws. */

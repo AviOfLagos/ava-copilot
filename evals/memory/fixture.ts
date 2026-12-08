@@ -409,6 +409,15 @@ export const OWN_MESSAGES: { text: string; names: string[] }[] = [
   { text: 'Heard from Kemi, all good', names: ['Kemi'] },
   { text: 'Abeg tell Segun to come early', names: ['Segun'] },
   { text: 'Happy birthday! Have a great one', names: [] },
+  // Added after review: what a business chat is full of, with a cue word and no person (#182)
+  { text: 'Payment confirmed', names: [] },
+  { text: 'Message sent', names: [] },
+  { text: 'Order confirmed. Invoice sent', names: [] },
+  { text: 'Meeting Room B is free', names: [] },
+  { text: 'Tell Them now', names: [] },
+  { text: 'Transfer sent, check your account', names: [] },
+  { text: 'Delivery confirmed for tomorrow morning', names: [] },
+  { text: 'Receipt sent to your email', names: [] },
 ];
 
 // Held out (#182): written after the patterns were tuned, never tuned against. Every name is invented.
