@@ -186,6 +186,8 @@ export interface HubDeps {
   fetchFor?: (own: URL) => FetchLike;
   now?: () => number;
   newId?: () => string;
+  // Things that fail quietly (#177): tools past the cap, which Ava never sees by name
+  diagnostics?: { note(kind: 'tools_cut', name: string, detail: string): void };
 }
 
 export class ConnectorHub implements ConnectorsForAva {
@@ -394,7 +396,15 @@ export class ConnectorHub implements ConnectorsForAva {
         authProvider: row.authKind === 'oauth' ? this.provider(row, false) : undefined,
         fetch: this.fetchFor(url),
       });
-      const tools = (await client.listTools()).slice(0, MIRROR_TOOLS_MAX).map(tool => ({
+      const listed = await client.listTools();
+      if (listed.length >= MIRROR_TOOLS_MAX) {
+        this.deps.diagnostics?.note(
+          'tools_cut',
+          row.name,
+          `Lists ${listed.length > MIRROR_TOOLS_MAX ? listed.length : `${MIRROR_TOOLS_MAX} or more`} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`,
+        );
+      }
+      const tools = listed.slice(0, MIRROR_TOOLS_MAX).map(tool => ({
         name: tool.name.slice(0, 128),
         title: pickAnnotations(tool.annotations ?? {})?.title ?? null,
         description: (tool.description ?? '').slice(0, 4000),

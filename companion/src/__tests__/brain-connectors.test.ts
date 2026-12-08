@@ -4,6 +4,7 @@ import {
   AVA_CONNECTORS_ROUTES,
   avaConnectorsReplySchema,
   BRAIN_CONNECTOR_CALLBACK_PATH,
+  MIRROR_TOOLS_MAX,
   brainConnectorWidens,
   DESKTOP_BRAIN_CONNECTORS_ROUTES,
   desktopBrainConnectorsReplySchema,
@@ -45,6 +46,7 @@ function makeHub(overrides: {
   connect?: ConnectorConnect;
   auth?: ConnectorAuth;
   openUrl?: (url: string) => Promise<void>;
+  diagnostics?: { note(kind: 'tools_cut', name: string, detail: string): void };
 }) {
   const db = new DatabaseSync(':memory:');
   const store = new BrainConnectorsStore(db);
@@ -59,11 +61,37 @@ function makeHub(overrides: {
     connect: overrides.connect,
     auth: overrides.auth,
     newId: () => `c${++n}`,
+    diagnostics: overrides.diagnostics,
   });
   return { hub, store, keys };
 }
 
 describe('Ava’s own connectors', () => {
+  it('notes a connector whose tools past the cap are left out (#177), and not one under it', async () => {
+    const noted: string[] = [];
+    const many = fakeServer(
+      Array.from({ length: MIRROR_TOOLS_MAX + 5 }, (_, i) => ({ name: `tool${i}`, description: 'x' })),
+    );
+    const { hub } = makeHub({
+      connect: many.connect,
+      diagnostics: { note: (kind, name, detail) => noted.push(`${kind} ${name}: ${detail}`) },
+    });
+    await hub.change({ kind: 'add', name: 'Big', url: SERVER, authKind: 'none' });
+    await hub.connect('c1');
+    expect(hub.list()[0].tools).toHaveLength(MIRROR_TOOLS_MAX);
+    // Each connect notes it again; the ring counts repeats as one sighting.
+    expect(noted.length).toBeGreaterThan(0);
+    expect(new Set(noted)).toEqual(
+      new Set([`tools_cut Big: Lists ${MIRROR_TOOLS_MAX + 5} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`]),
+    );
+    const before = noted.length;
+    const few = fakeServer([{ name: 'search', description: 'x' }]);
+    const small = makeHub({ connect: few.connect, diagnostics: { note: () => noted.push('again') } });
+    await small.hub.change({ kind: 'add', name: 'Small', url: SERVER, authKind: 'none' });
+    await small.hub.connect('c1');
+    expect(noted).toHaveLength(before);
+  });
+
   it('starts every tool off, offers only what he allowed, and turns a changed tool off again', async () => {
     const server = fakeServer([
       { name: 'search', description: 'Finds notes' },
