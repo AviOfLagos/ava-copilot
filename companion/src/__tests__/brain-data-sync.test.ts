@@ -181,6 +181,23 @@ describe('the window’s Inbox, Tasks and People', () => {
     expect(data.takeEdits([], 6).edits).toHaveLength(2);
   });
 
+  it('marks every unread item read in one click, each as his edit (#352)', async () => {
+    const { data } = setup();
+    importAll(data, 'inbox', [
+      item('i1', 'Approve the post', { kind: 'approval', status: 'unread' }),
+      item('i2', 'Hello', { kind: 'message', status: 'unread' }),
+      item('i3', 'Old', { kind: 'message', status: 'read' }),
+    ]);
+    const routes = workViewRoutes({ store: data, now: () => 5 });
+    expect(await call(routes, DESKTOP_WORK_ROUTES.inboxReadAll)).toEqual({ ok: true, marked: 2 });
+    const inbox = desktopInboxViewReplySchema.parse(await call(routes, DESKTOP_WORK_ROUTES.inboxList));
+    expect(inbox.unread).toBe(0);
+    // An approval read is still waiting for his answer
+    expect(inbox.approvals).toBe(1);
+    expect(data.takeEdits([], 6).edits).toHaveLength(2);
+    expect(await call(routes, DESKTOP_WORK_ROUTES.inboxReadAll)).toEqual({ ok: true, marked: 0 });
+  });
+
   it('reads a task’s and a person’s facts as the import wrote them', () => {
     const task = {
       kind: 'tasks',

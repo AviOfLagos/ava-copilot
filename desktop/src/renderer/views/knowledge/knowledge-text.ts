@@ -110,3 +110,17 @@ const ago = (ms: number) => {
   const days = Math.floor(hours / 24);
   return `${days} ${days === 1 ? 'day' : 'days'} ago`;
 };
+
+/** A title without the seconds a locale clock put in it ("12/8/2026, 10:31:22 PM" → "12/8/2026, 10:31 PM"). */
+export function tidyTitle(title: string): string {
+  // Only a clock after a date's comma: "Recording 1:02:03" keeps its seconds
+  return title.replace(/(,\s*\d{1,2}:\d{2}):\d{2}\b/g, '$1');
+}
+
+/** An ISO date ("2026-12-08" or a full timestamp) as a short day; anything else as it came. */
+export function shortDate(date: string, locale?: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(date)) return date;
+  const at = new Date(date.length === 10 ? `${date}T12:00:00` : date);
+  if (Number.isNaN(at.getTime())) return date;
+  return at.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+}

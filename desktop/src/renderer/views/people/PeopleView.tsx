@@ -52,7 +52,7 @@ export function PeopleView({ active }: ViewProps) {
                 <Empty icon={Users} title={query ? `No one called “${query}”` : 'No people yet'}>
                   {query
                     ? 'Try a first name, or part of an email.'
-                    : 'Ava meets them in your calls, invites and inbox, and asks you when she is not sure who is who.'}
+                    : 'Ava meets them in your calls, invites and messages. Names she is not sure of wait in the Inbox under “Who’s who”: sort them there and they show up here.'}
                 </Empty>
               ) : (
                 <>
