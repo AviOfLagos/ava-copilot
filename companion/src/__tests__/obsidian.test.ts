@@ -152,7 +152,8 @@ describe('vault roots', () => {
     await expect(resolveVaultRoot(home.path, link, TEMP_OK)).rejects.toThrow(/home folder/);
   });
 
-  it('refuses a vault under a system folder by default', async () => {
+  // The Mac's temporary folder is under /private; Linux's /tmp is not a system folder
+  it.skipIf(process.platform !== 'darwin')('refuses a vault under a system folder by default', async () => {
     // The temporary folder is under /private
     await expect(resolveVaultRoot(vault, home.path)).rejects.toThrow(/system folder/);
   });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { classifyGh, createGhRunner } from '../cli/gh';
 import { createLogger, redact } from '../log';
 import { RateLimiter } from '../http/ratelimit';
@@ -54,7 +54,13 @@ describe('gh allowlist', () => {
     }
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   it('runs reads without a shell, with a minimal environment', async () => {
+    // Passed through only when set; a CI runner sets some of them
+    for (const name of ['DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'GH_CONFIG_DIR', 'XDG_CONFIG_HOME']) {
+      vi.stubEnv(name, '');
+    }
     const run = fakeRunner(() => ({ stdout: '[]' }));
     const gh = createGhRunner({ run, log: createLogger({}, { write: () => {} }) });
     const reply = await gh.run(['issue', 'list'], { approved: false });
