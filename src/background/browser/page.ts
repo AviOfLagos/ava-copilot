@@ -1438,6 +1438,11 @@ export default class Page {
         // library marks aria-disabled). A commit, a hidden or a removed element fails with its reason.
         const soft = error instanceof NotActionableError && ['moving', 'covered', 'disabled'].includes(error.reason);
         if (!soft || options.once) throw error;
+        // A natively disabled control ignores a direct click too: say so, so the step can be tried again later (#270)
+        const inert = await element
+          .evaluate(el => (el as HTMLButtonElement).disabled === true || el.closest('fieldset[disabled]') !== null)
+          .catch(() => false);
+        if (inert) throw error;
         logger.info('Element not actionable, clicking it directly', error);
         const clicked = await Promise.race([
           element.evaluate(el => (el as HTMLElement).click()).then(() => ({})),
