@@ -4431,9 +4431,22 @@ export const DESKTOP_DIAGNOSTICS_ROUTES = {
   list: '/desktop/v1/diagnostics',
   dismiss: '/desktop/v1/diagnostics/dismiss',
 } as const;
+/**
+ * A finding (#192): a rule over the content-free run log says something is slow, failing or retrying. Code decides it;
+ * no model. `id` is stable per rule and reason, so the same problem is one finding and one issue, not many.
+ */
+export const diagnosticFindingSchema = z.object({
+  id: z.string().max(80),
+  title: z.string().max(160),
+  // Numbers and codes only
+  evidence: z.string().max(400),
+  fix: z.string().max(300),
+});
+export type DiagnosticFinding = z.infer<typeof diagnosticFindingSchema>;
 export const desktopDiagnosticsReplySchema = z.object({
   ok: z.literal(true),
   entries: z.array(diagnosticEntrySchema).max(100),
+  findings: z.array(diagnosticFindingSchema).max(20).default([]),
 });
 export const desktopDiagnosticsDismissSchema = z.object({
   kind: z.enum(DIAGNOSTIC_KINDS),

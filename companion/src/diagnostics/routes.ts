@@ -1,5 +1,6 @@
 import { DESKTOP_DIAGNOSTICS_ROUTES, desktopDiagnosticsDismissSchema } from '@protocol';
-import type { DiagnosticEntry, Job, JobRun } from '@protocol';
+import type { DiagnosticEntry, Job, JobRun, RunLogEntry } from '@protocol';
+import { findRunProblems } from './findings';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
@@ -34,6 +35,8 @@ export function stuckJobs(jobs: { list(): Job[]; runs(id: string): JobRun[] }, n
 export function diagnosticsRoutes(deps: {
   ring: DiagnosticsRing;
   jobs: { list(): Job[]; runs(id: string): JobRun[] };
+  // The local run log (#179), read for findings (#192)
+  runs?: { list(limit: number): RunLogEntry[] };
   now: () => number;
 }): Route[] {
   return [
@@ -44,7 +47,12 @@ export function diagnosticsRoutes(deps: {
       auth: 'desktop',
       rate: 'desktop',
       async handler() {
-        return json({ ok: true, entries: [...stuckJobs(deps.jobs, deps.now()), ...deps.ring.list()].slice(0, 100) });
+        const now = deps.now();
+        return json({
+          ok: true,
+          entries: [...stuckJobs(deps.jobs, now), ...deps.ring.list()].slice(0, 100),
+          findings: deps.runs ? findRunProblems(deps.runs.list(2000), now) : [],
+        });
       },
     },
     {

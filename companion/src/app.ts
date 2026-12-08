@@ -407,7 +407,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
-  server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, now }));
+  server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, runs: runLog, now }));
   server.add(...runLogRoutes({ runs: runLog }));
   server.add(
     ...todayRoutes({

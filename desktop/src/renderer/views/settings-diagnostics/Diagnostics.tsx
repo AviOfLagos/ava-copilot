@@ -1,9 +1,9 @@
 import { DESKTOP_DIAGNOSTICS_ROUTES, desktopDiagnosticsReplySchema } from '@protocol';
-import type { DiagnosticEntry } from '@protocol';
-import { useState } from 'react';
+import type { DiagnosticEntry, DiagnosticFinding } from '@protocol';
+import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { callView, Section, Status, useView } from '../ui';
-import { kindNext, kindTitle, seenLine } from './diagnostics-text';
+import { findingIssueUrl, kindNext, kindTitle, reportText, seenLine } from './diagnostics-text';
 
 /**
  * Settings › Diagnostics (#177): what failed quietly in Ava Brain (connector tools cut off, a WhatsApp notice not
@@ -15,8 +15,61 @@ export function DiagnosticsSettings() {
   });
   return (
     <div className="settings-stack">
-      <Status loaded={loaded}>{reply => <Entries entries={reply.entries} reload={reload} />}</Status>
+      <Status loaded={loaded}>
+        {reply => (
+          <>
+            <Findings findings={reply.findings} entries={reply.entries} />
+            <Entries entries={reply.entries} reload={reload} />
+          </>
+        )}
+      </Status>
     </div>
+  );
+}
+
+/** Rules over the run log (#192): slow, failing, retrying. Copy a report, or open a pre-filled issue for one. */
+function Findings({ findings, entries }: { findings: DiagnosticFinding[]; entries: DiagnosticEntry[] }) {
+  const [copied, setCopied] = useState(false);
+  const [version, setVersion] = useState('unknown');
+  useEffect(() => {
+    void window.ava
+      .update()
+      .then(view => setVersion(view.version))
+      .catch(() => undefined);
+  }, []);
+  const copy = async () => {
+    await navigator.clipboard.writeText(reportText(findings, entries, version)).catch(() => undefined);
+    setCopied(true);
+  };
+  return (
+    <Section
+      title="What Ava noticed"
+      hint="Checked from the run log on this Mac: times, counts and error codes, never what was asked or answered.">
+      {findings.length ? (
+        <ul className="diagnostics-list">
+          {findings.map(finding => (
+            <li key={finding.id}>
+              <div className="work-title">{finding.title}</div>
+              <div className="muted">{finding.evidence}</div>
+              <div className="muted">{finding.fix}</div>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => window.open(findingIssueUrl(finding, version), '_blank')}>
+                Open an issue
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">Nothing slow, failing or retrying in the last day.</p>
+      )}
+      <p>
+        <button type="button" className="ghost" onClick={() => void copy()}>
+          {copied ? 'Copied' : 'Copy report'}
+        </button>
+      </p>
+    </Section>
   );
 }
 
