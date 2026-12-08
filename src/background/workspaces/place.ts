@@ -82,7 +82,7 @@ export async function moveItems(
   request: MoveRequest,
 ): Promise<{ move: WorkspaceMove | null; skipped: number }> {
   const known = await deps.workspaces.list();
-  const moved: MovedItem[] = [];
+  const planned: { ref: PlaceRef; current: PlaceItem; careful: boolean; item: MovedItem }[] = [];
   let skipped = 0;
   for (const ref of request.refs) {
     const current = await deps.items.get(ref);
@@ -98,23 +98,31 @@ export async function moveItems(
       continue;
     }
     if (here === request.workspace.id) continue;
-    // Unless this is Avi's own plain click, written only if nothing changed it since it was read: Avi may act between
-    if (!(await deps.items.set(ref, request.workspace.id, request.setBy, careful ? current : undefined))) {
-      skipped++;
-      continue;
-    }
-    moved.push({ ...ref, fromWorkspaceId: current.workspaceId, fromSetBy: current.setBy, toSetBy: request.setBy });
+    const item = { ...ref, fromWorkspaceId: current.workspaceId, fromSetBy: current.setBy, toSetBy: request.setBy };
+    planned.push({ ref, current, careful, item });
   }
-  // A move that moved nothing and made nothing is not worth an undo
-  if (moved.length === 0 && !request.createdWorkspace) return { move: null, skipped };
-  const move = await deps.placement.addMove({
+  // A move that moves nothing and makes nothing is not worth an undo
+  if (planned.length === 0 && !request.createdWorkspace) return { move: null, skipped };
+  // The undo is written before anything moves (#178): a crash part way leaves an undo for what did move, and an
+  // undo puts back only what is still where the move left it, so a thing that never moved is left alone
+  const recorded = await deps.placement.addMove({
     by: request.by,
     workspaceId: request.workspace.id,
     workspaceName: request.workspace.name,
     createdWorkspace: request.createdWorkspace ?? false,
     ...(request.workspaceStamp ? { workspaceStamp: request.workspaceStamp } : {}),
-    items: moved,
+    items: planned.map(each => each.item),
   });
+  const moved: MovedItem[] = [];
+  for (const { ref, current, careful, item } of planned) {
+    // Unless this is Avi's own plain click, written only if nothing changed it since it was read: Avi may act between
+    if (!(await deps.items.set(ref, request.workspace.id, request.setBy, careful ? current : undefined))) {
+      skipped++;
+      continue;
+    }
+    moved.push(item);
+  }
+  const move = (await deps.placement.settleMove(recorded.id, moved)) ?? null;
   return { move, skipped };
 }
 

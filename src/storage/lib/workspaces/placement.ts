@@ -72,6 +72,8 @@ export interface PlacementState {
   declined: string[];
   // "kind:id" → when the model last guessed it (so the same thing is not asked about every day)
   guessed: Record<string, number>;
+  // Things placed before anyone recorded who placed them were marked his, once (#178)
+  legacyStamped?: boolean;
 }
 
 export const emptyPlacementState = (): PlacementState => ({ moves: [], offers: [], declined: [], guessed: {} });
@@ -139,6 +141,30 @@ export function createPlacementStore(backing: PlacementBacking, now: () => numbe
 
     async getMove(id: string): Promise<WorkspaceMove | undefined> {
       return (await this.state()).moves.find(move => move.id === id);
+    },
+
+    /** The things a move really moved, once it has moved them; a move that moved nothing and made nothing goes. */
+    settleMove(id: string, items: WorkspaceMove['items']): Promise<WorkspaceMove | undefined> {
+      return change(state => {
+        const index = state.moves.findIndex(item => item.id === id);
+        if (index < 0) return undefined;
+        const move = state.moves[index];
+        if (items.length === 0 && !move.createdWorkspace) {
+          state.moves.splice(index, 1);
+          return undefined;
+        }
+        move.items = items;
+        return { ...move };
+      });
+    },
+
+    /** True for the one call that gets to mark the legacy things his (#178). */
+    claimLegacyStamp(): Promise<boolean> {
+      return change(state => {
+        if (state.legacyStamped) return false;
+        state.legacyStamped = true;
+        return true;
+      });
     },
 
     /** Marks a move undone, once. Returns the move when this call did it, else undefined. */

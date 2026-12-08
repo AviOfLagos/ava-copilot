@@ -36,6 +36,16 @@ export async function sortUnplaced(deps: SortDeps, options: { guess?: boolean } 
     deps.placement.state(),
   ]);
   if (workspaces.length === 0) return { moved: [], offered: 0 };
+  // Once: what sits in a workspace with no record of who put it there was placed before that was recorded, so by
+  // him; marked his, no rule or offer moves it (#178)
+  if (!state.legacyStamped && (await deps.placement.claimLegacyStamp())) {
+    const known = new Set(workspaces.map(workspace => workspace.id));
+    for (const item of items) {
+      if (item.setBy !== null || item.workspaceId === null || !known.has(item.workspaceId)) continue;
+      const placed = { workspaceId: item.workspaceId, setBy: null };
+      if (await deps.items.set(item.ref, item.workspaceId, 'avi', placed)) item.setBy = 'avi';
+    }
+  }
   const reserved = new Set<string>();
   for (const offer of state.offers) {
     if (offer.status !== 'open') continue;
