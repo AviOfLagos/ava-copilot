@@ -12,6 +12,7 @@ import {
 import type { AssistantModel, BrainModelState, DesktopModelsCheckReply } from '@protocol';
 import { z } from 'zod';
 import { fail } from '../errors';
+import type { ModelWatch } from './health';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { Assistant } from '../assistant/loop';
@@ -128,6 +129,8 @@ export function modelsRoutes(deps: {
   assistant: ModelsAssistant;
   now: () => number;
   fetch: typeof fetch;
+  // Keeps each check, his own included, for Today (#181)
+  watch?: Pick<ModelWatch, 'record'>;
 }): Route[] {
   const brainState = (): BrainModelState => {
     const setAt = deps.assistant.modelSetAt();
@@ -338,7 +341,9 @@ export function modelsRoutes(deps: {
       rate: 'desktop',
       async handler() {
         const { model } = deps.assistant.model();
-        return json(await checkModel(model, model ? await deps.assistant.modelKey() : null, deps.fetch));
+        const result = await checkModel(model, model ? await deps.assistant.modelKey() : null, deps.fetch);
+        deps.watch?.record(result);
+        return json(result);
       },
     },
   ];

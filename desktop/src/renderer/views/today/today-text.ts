@@ -46,3 +46,13 @@ export function waitingLine(waiting: DesktopTodayReply['waiting']): string | nul
   ].filter(Boolean);
   return parts.length ? `Waiting for you: ${parts.join(' and ')}.` : null;
 }
+
+/**
+ * The model's daily check (#181), when it found the model not answering: said before a task fails on it. Null while
+ * it answers, or before a check.
+ */
+export function modelLine(model: DesktopTodayReply['model'], timeZone?: string): string | null {
+  if (!model || model.answering) return null;
+  const when = new Date(model.at).toLocaleTimeString('en-GB', { timeZone, timeStyle: 'short' });
+  return `Ava’s model (${model.provider}) did not answer its check at ${when}: ${model.message}`;
+}

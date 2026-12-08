@@ -3,7 +3,7 @@ import type { DesktopTodayReply } from '@protocol';
 import { useEffect, useState } from 'react';
 import type { ViewProps } from '../registry';
 import { Page, Row, Section, Status, useView } from '../ui';
-import { asksLine, callsLine, dayStartOf, runsLine, toolWords, waitingLine } from './today-text';
+import { asksLine, callsLine, dayStartOf, modelLine, runsLine, toolWords, waitingLine } from './today-text';
 import './today.css';
 
 /**
@@ -37,8 +37,19 @@ export function TodayView({ active, go }: ViewProps) {
 
 function Day({ today, go }: { today: DesktopTodayReply; go: (id: string) => void }) {
   const waiting = waitingLine(today.waiting);
+  const model = modelLine(today.model);
   return (
     <>
+      {model ? (
+        <div className="note note-error today-waiting" role="alert">
+          <span>{model}</span>
+          <span className="today-actions">
+            <button type="button" className="ghost" onClick={() => go('models')}>
+              Open Models
+            </button>
+          </span>
+        </div>
+      ) : null}
       {waiting ? (
         <div className="note note-hold today-waiting">
           <span>{waiting}</span>

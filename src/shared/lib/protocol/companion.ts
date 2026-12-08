@@ -4412,6 +4412,15 @@ export const desktopTodayRequestSchema = z.object({
   dayStart: z.number().int().min(0),
 });
 export type DesktopTodayRequest = z.infer<typeof desktopTodayRequestSchema>;
+/** The last check that Ava's model still answers (#181): the free list-models call, at start-up and daily. */
+export const desktopModelHealthSchema = z.object({
+  answering: z.boolean(),
+  // Why not, in plain words (never the provider's own)
+  message: z.string().max(300),
+  at: z.number(),
+  provider: z.string().max(60),
+});
+export type DesktopModelHealth = z.infer<typeof desktopModelHealthSchema>;
 export const desktopTodayReplySchema = z.object({
   ok: z.literal(true),
   // 24 hours: what he asked, Ava's steps, and whether a call ran
@@ -4425,5 +4434,7 @@ export const desktopTodayReplySchema = z.object({
   calls: z.number().int(),
   callMinutes: z.number().int(),
   waiting: z.object({ approvals: z.number().int(), tasks: z.number().int() }),
+  // The model's last daily check (#181); null before one, or from an older Ava Brain
+  model: desktopModelHealthSchema.nullable().default(null),
 });
 export type DesktopTodayReply = z.infer<typeof desktopTodayReplySchema>;

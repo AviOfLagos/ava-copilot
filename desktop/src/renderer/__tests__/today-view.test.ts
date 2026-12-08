@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { asksLine, callsLine, dayStartOf, runsLine, toolWords, waitingLine } from '../views/today/today-text';
+import {
+  asksLine,
+  callsLine,
+  dayStartOf,
+  modelLine,
+  runsLine,
+  toolWords,
+  waitingLine,
+} from '../views/today/today-text';
 
 describe('Today’s words', () => {
   it('says what happened in plain words, and nothing for an empty day', () => {
@@ -17,6 +25,15 @@ describe('Today’s words', () => {
       'Waiting for you: 1 approval in the Inbox and 2 tasks of Ava’s.',
     );
     expect(waitingLine({ approvals: 0, tasks: 0 })).toBeNull();
+  });
+
+  it('says when the model did not answer its daily check (#181), and nothing while it answers', () => {
+    const at = Date.UTC(2026, 11, 8, 9, 5);
+    expect(
+      modelLine({ answering: false, message: 'The provider refused the key.', at, provider: 'openai' }, 'UTC'),
+    ).toBe('Ava’s model (openai) did not answer its check at 09:05: The provider refused the key.');
+    expect(modelLine({ answering: true, message: 'Answering.', at, provider: 'openai' })).toBeNull();
+    expect(modelLine(null)).toBeNull();
   });
 
   it('the day starts at this Mac’s midnight', () => {
