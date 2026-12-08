@@ -37,14 +37,16 @@ describe('the watcher as a plain LaunchAgent', () => {
   it('is written and loaded once; an update (the same plist) loads nothing again', async () => {
     const { agent, files, runs } = fakeMac();
     await agent.enable();
-    expect(files.get('/Users/him/Library/LaunchAgents/com.nexprove.ava.keepalive.plist')).toContain('keepalive');
+    expect(files.get('/Users/him/Library/LaunchAgents/com.nexprove.ava.watcher.plist')).toContain(
+      'com.nexprove.ava.watcher',
+    );
     expect(runs).toEqual([
-      'print gui/501/com.nexprove.ava.keepalive',
-      'bootstrap gui/501 /Users/him/Library/LaunchAgents/com.nexprove.ava.keepalive.plist',
+      'print gui/501/com.nexprove.ava.watcher',
+      'bootstrap gui/501 /Users/him/Library/LaunchAgents/com.nexprove.ava.watcher.plist',
     ]);
     runs.length = 0;
     await agent.enable();
-    expect(runs).toEqual(['print gui/501/com.nexprove.ava.keepalive']);
+    expect(runs).toEqual(['print gui/501/com.nexprove.ava.watcher']);
     expect(await agent.status()).toBe('enabled');
   });
 

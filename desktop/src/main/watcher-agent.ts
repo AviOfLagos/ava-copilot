@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { KEEPALIVE_LABEL } from './watch';
 
 /**
  * Ava's watcher as a plain LaunchAgent in ~/Library/LaunchAgents, loaded with launchctl.
@@ -11,6 +10,10 @@ import { KEEPALIVE_LABEL } from './watch';
  * has no pinned requirement, and its plist names /Applications/Ava.app by path, which an update does not change: it is
  * written once and never registered again.
  */
+
+// Its own label, not the SMAppService job's (com.nexprove.ava.keepalive), so launchd never mixes the two up while
+// macOS takes the old one away
+export const WATCHER_LABEL = 'com.nexprove.ava.watcher';
 
 export type WatcherStatus = 'enabled' | 'not-registered' | 'off';
 
@@ -34,7 +37,7 @@ export function watcherPlist(executable: string): string {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>${KEEPALIVE_LABEL}</string>
+  <key>Label</key><string>${WATCHER_LABEL}</string>
   <key>ProgramArguments</key><array><string>${xml(executable)}</string><string>-e</string><string>${xml(script)}</string></array>
   <key>EnvironmentVariables</key><dict><key>ELECTRON_RUN_AS_NODE</key><string>1</string></dict>
   <key>AssociatedBundleIdentifiers</key><array><string>com.nexprove.ava</string></array>
@@ -52,11 +55,11 @@ export class WatcherAgent {
   constructor(private readonly deps: WatcherAgentDeps) {}
 
   get plistPath(): string {
-    return join(this.deps.home, 'Library', 'LaunchAgents', `${KEEPALIVE_LABEL}.plist`);
+    return join(this.deps.home, 'Library', 'LaunchAgents', `${WATCHER_LABEL}.plist`);
   }
 
   private get target(): string {
-    return `gui/${this.deps.uid}/${KEEPALIVE_LABEL}`;
+    return `gui/${this.deps.uid}/${WATCHER_LABEL}`;
   }
 
   private async loaded(): Promise<boolean> {
