@@ -335,6 +335,11 @@ button.rail-toggle:hover {
 }
 
 /* Narrow: the rail slides over the page, and the header leaves room for the traffic lights */
+/* Its list fades at the bottom, so items below the fold show that it scrolls; the padding lets the last one clear it */
+.app[data-narrow] .rail-nav {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+  padding-bottom: 36px;
+}
 .app[data-narrow] .rail {
   position: fixed;
   inset: 0 auto 0 0;
@@ -642,6 +647,8 @@ button:disabled {
   flex-direction: column;
   gap: calc(var(--s) * 2.75);
   padding: calc(var(--s) * 3) max(calc(var(--s) * 4), calc((100% - 780px) / 2)) calc(var(--s) * 4);
+  /* A wide line never scrolls the whole chat sideways (its code block or table scrolls on its own) */
+  overflow-x: hidden;
 }
 
 .empty {
@@ -1750,6 +1757,17 @@ button.ghost.danger {
   color: var(--color-muted-foreground);
   text-wrap: pretty;
 }
+.empty-state-compact {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  padding: 12px 16px;
+  background: none;
+}
+.empty-state-compact > p {
+  margin: 0;
+}
 .empty-state > strong {
   color: var(--color-foreground);
   font-size: var(--text-m);
@@ -1851,10 +1869,18 @@ details > summary {
 .ready-first > * {
   animation: rise 420ms var(--ease-out) backwards;
 }
-.ready-first > :nth-child(2) { animation-delay: 60ms; }
-.ready-first > :nth-child(3) { animation-delay: 100ms; }
-.ready-first > :nth-child(4) { animation-delay: 140ms; }
-.ready-first > :nth-child(n + 5) { animation-delay: 200ms; }
+.ready-first > :nth-child(2) {
+  animation-delay: 60ms;
+}
+.ready-first > :nth-child(3) {
+  animation-delay: 100ms;
+}
+.ready-first > :nth-child(4) {
+  animation-delay: 140ms;
+}
+.ready-first > :nth-child(n + 5) {
+  animation-delay: 200ms;
+}
 .ready-orb {
   width: 64px;
   height: 64px;

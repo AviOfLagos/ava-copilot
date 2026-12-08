@@ -168,6 +168,8 @@ button.chat-open:hover:not(:disabled) {
   z-index: 5;
   padding: calc(var(--s) * 1.5);
   min-width: 300px;
+  /* Solid: a see-through card let the chat behind show through its text */
+  background: var(--color-popover);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
 }
 .chat-keys dl {
