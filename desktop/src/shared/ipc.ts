@@ -1,3 +1,4 @@
+import type { OpenTarget } from './targets';
 import type { TextSizeChange } from './text-size';
 import type { AppearanceSettingsConfig } from '@appearance';
 import type {
@@ -133,9 +134,15 @@ export interface AvaBridge {
   liveToolResult: (id: string, result: { answer: string } | { error: string }) => void;
   liveStop: () => Promise<void>;
   onLive: (listener: (event: LiveEvent) => void) => () => void;
+  // An ava:// link's item (targets.ts), sent when a link opens Ava; and bringing the window forward for a notification
+  onOpenTarget: (listener: (target: OpenTarget) => void) => () => void;
+  focusWindow: () => Promise<void>;
 }
 
 export const IPC = {
+  openTarget: 'ava:open-target',
+  takeOpenTarget: 'ava:take-open-target',
+  focusWindow: 'ava:focus-window',
   brainStatus: 'ava:brain-status',
   send: 'ava:send',
   replies: 'ava:replies',

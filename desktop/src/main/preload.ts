@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { AvaBridge } from '../shared/ipc';
 import { IPC } from '../shared/ipc';
 import type { LiveEvent } from '../shared/live';
+import type { OpenTarget } from '../shared/targets';
 import type { TextSizeChange } from '../shared/text-size';
 
 // The whole of what the window can reach: these calls, nothing of Node or Electron itself
@@ -59,6 +60,14 @@ const bridge: AvaBridge = {
     ipcRenderer.on(IPC.textSize, handler);
     return () => ipcRenderer.removeListener(IPC.textSize, handler);
   },
+  onOpenTarget: listener => {
+    const handler = (_event: unknown, target: OpenTarget) => listener(target);
+    ipcRenderer.on(IPC.openTarget, handler);
+    // A link that opened Ava before this page was there waits in the main process
+    void ipcRenderer.invoke(IPC.takeOpenTarget).then((target: OpenTarget | null) => target && listener(target));
+    return () => ipcRenderer.removeListener(IPC.openTarget, handler);
+  },
+  focusWindow: () => ipcRenderer.invoke(IPC.focusWindow),
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);
