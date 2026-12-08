@@ -13604,5 +13604,8 @@
   },
   "options_kb_stale_never": {
     "message": "Nunca"
+  },
+  "workspace_product_changedElsewhere": {
+    "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
   }
 }

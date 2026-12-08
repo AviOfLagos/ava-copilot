@@ -112,6 +112,7 @@ export async function moveItems(
     createdWorkspace: request.createdWorkspace ?? false,
     ...(request.workspaceStamp ? { workspaceStamp: request.workspaceStamp } : {}),
     items: planned.map(each => each.item),
+    pending: true,
   });
   const moved: MovedItem[] = [];
   for (const { ref, current, careful, item } of planned) {
@@ -124,6 +125,21 @@ export async function moveItems(
   }
   const move = (await deps.placement.settleMove(recorded.id, moved)) ?? null;
   return { move, skipped };
+}
+
+/**
+ * Settles moves a pass wrote and never finished (#178): each keeps only the things that are where it left them, so
+ * the brief and the undo speak only of what really moved.
+ */
+export async function settleCutShort(deps: Pick<PlaceDeps, 'items' | 'placement'>): Promise<void> {
+  for (const move of await deps.placement.pendingMoves()) {
+    const moved: MovedItem[] = [];
+    for (const item of move.items) {
+      const current = await deps.items.get(item);
+      if (current && current.workspaceId === move.workspaceId && current.setBy === item.toSetBy) moved.push(item);
+    }
+    await deps.placement.settleMove(move.id, moved);
+  }
 }
 
 export type UndoResult =

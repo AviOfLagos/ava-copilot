@@ -39,6 +39,8 @@ export interface WorkspaceMove {
   undoneAt: number | null;
   // When the brief told Avi about it (rule moves are told once)
   reportedAt: number | null;
+  // Written before anything moved and not yet settled to what did (#178): never told in the brief
+  pending?: boolean;
 }
 
 export type OfferKind = 'guess' | 'wrong' | 'sheet';
@@ -154,17 +156,21 @@ export function createPlacementStore(backing: PlacementBacking, now: () => numbe
           return undefined;
         }
         move.items = items;
+        delete move.pending;
         return { ...move };
       });
     },
 
-    /** True for the one call that gets to mark the legacy things his (#178). */
-    claimLegacyStamp(): Promise<boolean> {
+    /** The legacy things are marked his (#178); set once the marking finished, so a pass cut short runs again. */
+    markLegacyStamped(): Promise<void> {
       return change(state => {
-        if (state.legacyStamped) return false;
         state.legacyStamped = true;
-        return true;
       });
+    },
+
+    /** Moves written and never settled: the pass that made them stopped part way. */
+    async pendingMoves(): Promise<WorkspaceMove[]> {
+      return (await this.state()).moves.filter(move => move.pending === true);
     },
 
     /** Marks a move undone, once. Returns the move when this call did it, else undefined. */
@@ -180,7 +186,12 @@ export function createPlacementStore(backing: PlacementBacking, now: () => numbe
     /** Rule moves the brief has not told Avi about yet (and he has not undone). */
     async unreportedRuleMoves(): Promise<WorkspaceMove[]> {
       return (await this.state()).moves.filter(
-        move => move.by === 'rule' && move.reportedAt === null && move.undoneAt === null && move.items.length > 0,
+        move =>
+          move.by === 'rule' &&
+          move.reportedAt === null &&
+          move.undoneAt === null &&
+          !move.pending &&
+          move.items.length > 0,
       );
     },
 

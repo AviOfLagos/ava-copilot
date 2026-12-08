@@ -2,7 +2,7 @@ import { declinedKey, refKey, SHEET_HOLD_MS } from '@extension/storage';
 import type { Person, PlaceRef, Workspace, WorkspaceMove } from '@extension/storage';
 import { checkGuesses } from './suggest';
 import type { SuggestModel } from './suggest';
-import { makeOffer, moveItems } from './place';
+import { makeOffer, moveItems, settleCutShort } from './place';
 import type { PlaceDeps } from './place';
 import { planSort } from './rules';
 import type { PlaceItem } from './rules';
@@ -29,6 +29,7 @@ export interface SortResult {
 
 export async function sortUnplaced(deps: SortDeps, options: { guess?: boolean } = {}): Promise<SortResult> {
   const now = (deps.now ?? Date.now)();
+  await settleCutShort(deps);
   const [workspaces, people, items, state] = await Promise.all([
     deps.workspaces.list(),
     deps.people.list(),
@@ -38,13 +39,15 @@ export async function sortUnplaced(deps: SortDeps, options: { guess?: boolean } 
   if (workspaces.length === 0) return { moved: [], offered: 0 };
   // Once: what sits in a workspace with no record of who put it there was placed before that was recorded, so by
   // him; marked his, no rule or offer moves it (#178)
-  if (!state.legacyStamped && (await deps.placement.claimLegacyStamp())) {
+  if (!state.legacyStamped) {
     const known = new Set(workspaces.map(workspace => workspace.id));
     for (const item of items) {
       if (item.setBy !== null || item.workspaceId === null || !known.has(item.workspaceId)) continue;
       const placed = { workspaceId: item.workspaceId, setBy: null };
       if (await deps.items.set(item.ref, item.workspaceId, 'avi', placed)) item.setBy = 'avi';
     }
+    // Only once every one was marked: a pass that stopped part way marks the rest next time
+    await deps.placement.markLegacyStamped();
   }
   const reserved = new Set<string>();
   for (const offer of state.offers) {
