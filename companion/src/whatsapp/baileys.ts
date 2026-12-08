@@ -20,6 +20,10 @@ export const CONNECT_TIMEOUT_MS = 45_000;
 const LOGGED_OUT = 401;
 const TIMED_OUT = 408;
 const RESTART_REQUIRED = 515;
+// WhatsApp refuses a client whose version it no longer takes ("Connection Failure", #353)
+const REFUSED = 405;
+// Refusals in a row, with the current version, before Ava stops and says so instead of "Starting…" forever
+const REFUSALS_MAX = 3;
 
 // The service names a person's chat "<digits>@c.us" (WhatsApp Web's form); Baileys says "@s.whatsapp.net"
 const PHONE_SERVER = '@s.whatsapp.net';
@@ -71,6 +75,8 @@ interface BaileysSocket {
 
 export interface BaileysModule {
   makeWASocket(config: Record<string, unknown>): BaileysSocket;
+  // WhatsApp Web's current version, read from web.whatsapp.com (WhatsApp's own address)
+  fetchLatestWaWebVersion?(options?: Record<string, unknown>): Promise<{ version: number[]; isLatest: boolean }>;
   useMultiFileAuthState(folder: string): Promise<{ state: unknown; saveCreds: () => Promise<void> }>;
   jidNormalizedUser(jid: string | undefined): string;
   isPnUser(jid: string | undefined): boolean | undefined;
@@ -287,6 +293,9 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
     let watchdog: ReturnType<typeof setTimeout> | null = null;
     // Tries since the line last dropped; 0 while open
     let attempt = 0;
+    // The WhatsApp Web version to say we are: Baileys' own until WhatsApp refuses it, then the current one
+    let version: number[] | undefined;
+    let refusals = 0;
     // Shown online only while typing or recording to a chat, then offline again (markOnlineOnConnect is off, so
     // his phone keeps its notifications)
     let online = false;
@@ -308,6 +317,7 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
         const connect = () => {
           if (stopped) return;
           const current = lib.makeWASocket({
+            ...(version ? { version } : {}),
             auth: state,
             logger: silent,
             browser: lib.Browsers.macOS('Ava Brain'),
@@ -343,6 +353,7 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
             if (update.connection === 'open') {
               if (watchdog) clearTimeout(watchdog);
               attempt = 0;
+              refusals = 0;
               retryMs = RECONNECT_MS;
               const user = current.user;
               opened = true;
@@ -369,6 +380,32 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
               // A fresh socket right after a scan; otherwise back off a little each time the line drops
               if (code === RESTART_REQUIRED) {
                 timer = setTimeout(connect, 0);
+                return;
+              }
+              if (code === REFUSED) {
+                refusals += 1;
+                // Only a connection that never opened stops: a linked one keeps trying, as with any other drop
+                if (refusals >= REFUSALS_MAX && !opened) {
+                  events.failed(
+                    'WhatsApp refused Ava’s connection several times (code 405). Press Relink to try again; if it stays, Ava’s WhatsApp client needs an update.',
+                  );
+                  return;
+                }
+                // Most often an old version: ask WhatsApp Web for the current one, then try again
+                void lib
+                  .fetchLatestWaWebVersion?.({ signal: AbortSignal.timeout(10_000) })
+                  .then(found => {
+                    if (found?.isLatest && Array.isArray(found.version)) version = found.version;
+                  })
+                  .catch(() => undefined)
+                  .finally(() => {
+                    log.warn('WhatsApp refused the connection; trying again', {
+                      code,
+                      refusals,
+                      version: version?.join('.') ?? null,
+                    });
+                    retryLater();
+                  });
                 return;
               }
               log.warn('WhatsApp connection dropped; reconnecting', { code: code ?? null });
