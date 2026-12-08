@@ -3,6 +3,7 @@ import { AskFailed } from '../assistant/approvals';
 import type { Approvals } from '../assistant/approvals';
 import { shortJson } from '../chats/live';
 import { toolInfo } from './store';
+import type { PermissionReason } from '@protocol';
 import type { Outcome, PermissionsStore } from './store';
 
 /**
@@ -77,16 +78,17 @@ export function gateTools(
       ...original,
       execute: async (input: unknown, options: Parameters<typeof run>[1]) => {
         const summary = logSummary(name, input);
-        const log = (outcome: Outcome) =>
-          permissions.log({ conversation: turn.conversation, tool: name, summary, outcome });
+        let reason: PermissionReason | null = null;
+        const log = (outcome: Outcome, why: PermissionReason | null = reason) =>
+          permissions.log({ conversation: turn.conversation, tool: name, summary, outcome, reason: why });
         const policy = permissions.policy(name);
         const mode = permissions.mode();
         if (policy === 'off') {
-          log('off');
+          log('off', 'off');
           return { ok: false, answer: `He turned "${info.label}" off in Settings › Permissions. Nothing was done.` };
         }
         if (mode === 'read-only' && info.kind !== 'read') {
-          log('read-only');
+          log('read-only', 'read-only');
           return {
             ok: false,
             answer: `Ava is in Read-only mode (Settings › Permissions): "${info.label}" was not done. Say what you would do instead.`,
@@ -95,7 +97,7 @@ export function gateTools(
         // A step the outside-content rules forbid is refused here, before any ask and without running the tool: no card
         // asks him to allow what will not happen, and the gate fails closed even if the tool's own check changes
         if (refusesAnyway(name, info.kind, turn)) {
-          log('not-done');
+          log('not-done', 'tainted');
           return {
             ok: false,
             answer: `This turn read outside content, so "${info.label}" is not done in it. Tell him what you found and let him ask again in a new message.`,
@@ -104,17 +106,30 @@ export function gateTools(
         // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead
         const asks = policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change');
         let outcome: Outcome = 'ran';
+        // Why it goes ahead, or is asked about (#176): a rule of his, Ava's default, or a send's own ask
+        // A change set to ask that goes ahead because the mode is Auto-accept counts as Auto
+        reason =
+          info.kind === 'send'
+            ? 'send-asks'
+            : asks
+              ? 'asked'
+              : policy === 'ask'
+                ? 'auto'
+                : policy === 'always' && permissions.setRule(name)?.policy === 'always'
+                  ? 'rule'
+                  : 'default';
         // Auto mode: what would ask goes ahead in a chat he watches, logged and marked in the chat (sends never get here)
         // Not in a turn that read outside content: its words may not widen what goes ahead
         // Only her own notes, tasks and look-ups: handing work to the browser or a service keeps its ask
         const autoKind = info.kind === 'read' || info.kind === 'change';
         if (asks && autoKind && turn.auto === true && !turn.tainted && !deps.unattended && deps.approvals) {
           outcome = 'auto-approved';
+          reason = 'auto';
           const callId = (options as { toolCallId?: string } | undefined)?.toolCallId;
           if (callId) turn.autoApproved?.add(callId);
         } else if (asks) {
           if (!deps.approvals || deps.unattended) {
-            log('could-not-ask');
+            log('could-not-ask', 'unattended');
             return {
               ok: false,
               answer: `"${info.label}" asks him first, and this run cannot ask him. Nothing was done.`,
@@ -122,6 +137,7 @@ export function gateTools(
           }
           const whole = JSON.stringify(input ?? {});
           const cut = whole.length > SHOWN_MAX;
+          if (cut) reason = 'too-long';
           const shown = cut ? `${shortJson(input ?? {}, SHOWN_MAX)}\n(shortened: too long to show whole)` : whole;
           let always = false;
           let allowed: boolean;
@@ -143,7 +159,8 @@ export function gateTools(
             );
           } catch (error) {
             if (error instanceof AskFailed) {
-              log('could-not-ask');
+              // He may never have seen the card: not counted as asked
+              log('could-not-ask', 'unattended');
               return { ok: false, answer: `Could not ask him: ${error.message}` };
             }
             throw error;

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { PermissionReason } from '@protocol';
 
 /**
  * Ava's permissions in Ava Brain (docs/desktop-chat-parity.md, PR 2), as Claude Code's: a mode for the whole of Ava,
@@ -105,6 +106,7 @@ export interface LogEntry {
   tool: string;
   summary: string;
   outcome: Outcome;
+  reason: PermissionReason | null;
 }
 
 export const LOG_MAX = 2000;
@@ -131,6 +133,16 @@ export class PermissionsStore {
       );
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    // Why each call went as it did (#176); a log from before has none
+    const columns = db.prepare('PRAGMA table_info(permission_log)').all() as { name: string }[];
+    if (!columns.some(column => column.name === 'reason')) {
+      try {
+        db.exec('ALTER TABLE permission_log ADD COLUMN reason TEXT');
+      } catch (error) {
+        // Another Ava Brain on the same database (one closing as this one starts) added it first
+        if (!/duplicate column/i.test(String(error))) throw error;
+      }
+    }
   }
 
   mode(): PermissionMode {
@@ -192,10 +204,19 @@ export class PermissionsStore {
     });
   }
 
-  log(entry: Omit<LogEntry, 'id' | 'at'>): void {
+  log(entry: Omit<LogEntry, 'id' | 'at' | 'reason'> & { reason?: PermissionReason | null }): void {
     this.db
-      .prepare('INSERT INTO permission_log (at, conversation, tool, summary, outcome) VALUES (?, ?, ?, ?, ?)')
-      .run(this.now(), entry.conversation, entry.tool, entry.summary.slice(0, 300), entry.outcome);
+      .prepare(
+        'INSERT INTO permission_log (at, conversation, tool, summary, outcome, reason) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        this.now(),
+        entry.conversation,
+        entry.tool,
+        entry.summary.slice(0, 300),
+        entry.outcome,
+        entry.reason ?? null,
+      );
     this.db
       .prepare('DELETE FROM permission_log WHERE id NOT IN (SELECT id FROM permission_log ORDER BY id DESC LIMIT ?)')
       .run(LOG_MAX);
@@ -206,6 +227,22 @@ export class PermissionsStore {
       ? this.db.prepare('SELECT * FROM permission_log WHERE tool = ? ORDER BY id DESC LIMIT ?').all(tool, limit)
       : this.db.prepare('SELECT * FROM permission_log ORDER BY id DESC LIMIT ?').all(limit)) as unknown as LogEntry[];
     return rows;
+  }
+
+  /** How many calls in the log went each way, by reason (#176). */
+  reasonCounts(tool?: string): Record<string, number> {
+    const rows = (
+      tool
+        ? this.db
+            .prepare(
+              'SELECT reason, COUNT(*) AS n FROM permission_log WHERE reason IS NOT NULL AND tool = ? GROUP BY reason',
+            )
+            .all(tool)
+        : this.db
+            .prepare('SELECT reason, COUNT(*) AS n FROM permission_log WHERE reason IS NOT NULL GROUP BY reason')
+            .all()
+    ) as { reason: string; n: number }[];
+    return Object.fromEntries(rows.map(row => [row.reason, Number(row.n)]));
   }
 
   clearLog(): void {
