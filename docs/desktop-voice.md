@@ -222,6 +222,27 @@ finished sentence finished 94 % of the time and a sentence stopped at a pause be
   same sentences cut at 55 %, 7 of 12 were judged unfinished; most of the others stop on a phrase that is itself
   complete ("How far with the report?").
 
+## V7: the live voice (Gemini Live, 2026-12-08)
+
+Avi heard Kokoro and the Mac's voices and called them robotic. Hands-free now talks through **Gemini Live with native
+audio** by default: Gemini hears him and answers in its own voice in real time, and he can talk over her.
+
+- **Key stays in Ava Brain.** The app's main process asks Brain's `/desktop/v1/voice/live-token`, which mints a
+  one-use ephemeral token, locked to the Live model, with his Gemini key from Settings › Models
+  (`companion/src/voice/live-token.ts`). The main process opens the Live socket with that token (`desktop/src/main/live.ts`).
+  The window's CSP allows no network, so the socket cannot live there.
+- **Audio.** The window streams the microphone (16 kHz, echo-cancelled) to main over IPC. It plays her 24 kHz voice
+  with Web Audio on his chosen speaker (`voice/live-player.ts`), so Chromium's echo canceller removes her voice from
+  the mic. Gemini's own activity detection decides turns (the "How long Ava waits" setting maps to its silence
+  length). When he starts talking, it sends `interrupted`, and the window drops what is queued at once.
+- **Tools.** Live has one tool, `ask_ava`. His request goes to the chat as his message, so it runs Ava's normal
+  assistant with every tool, approval and gate. Her answer, question or note comes back as text, and Live says it in
+  a sentence or two. A request still running after 3 minutes is reported as "in the chat".
+- **Voice.** The Settings › Voice › Live voice setting, shared with the extension. The default is Aoede.
+- **Fallback.** No Gemini model in Settings › Models, no key, offline, or a refused key: the note says why, and
+  Hands-free uses the voices on this Mac (V3–V6). Settings › Voice › Hands-free voice picks "On this Mac" for good.
+- Privacy: while Live is on, his voice goes to Google. The setting says so.
+
 ## Order
 
 1. V1 alone: no new dependency, small, and useful at once.

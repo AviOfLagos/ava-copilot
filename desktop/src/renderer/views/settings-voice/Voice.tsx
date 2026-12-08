@@ -10,6 +10,8 @@ import { chooseDevice, chosenDevice, useAudioDevices } from '../../voice/devices
 import type { AudioDevice, DeviceKind } from '../../voice/devices';
 import { WebAudioOut } from '../../voice/player';
 import { checkVoice } from '../../voice/check';
+import { TALK_ENGINE_KEY, talkEngine } from '../../voice/useTalk';
+import type { TalkEngine } from '../../voice/useTalk';
 import type { CheckLine } from '../../voice/check';
 import { openMic } from '../../voice/devices';
 import { DESKTOP_VOICE_ROUTES, LISTEN_MODEL_IDS, desktopVoiceModelsReplySchema, listenModelFor } from '@protocol';
@@ -150,6 +152,7 @@ function HandsFreeSection({ lang }: { lang: string }) {
           </Row>
         )}
       </RecordStatus>
+      <TalkEngineRow />
       <SmartPausesRow />
       <Row
         label="Check voice"
@@ -263,6 +266,33 @@ function ListeningSection({ lang }: { lang: string }) {
  * Smart pauses (docs/desktop-voice.md, V6, #35): a small model that hears from his voice whether he finished, so Ava
  * answers a finished sentence sooner and waits when he stops mid-thought. Fetched only on his click.
  */
+/** Which voice Hands-free talks with (V7): Gemini Live, or the voices on this Mac. */
+function TalkEngineRow() {
+  const [engine, setEngine] = useState<TalkEngine>(talkEngine);
+  return (
+    <Row
+      label="Hands-free voice"
+      hint={
+        engine === 'live'
+          ? 'Gemini Live: Ava hears you and answers in a natural voice in real time, and you can talk over her. Uses your Gemini key from Settings › Models, so your voice goes to Google while you talk. Without it, or offline, Ava uses the voice on this Mac.'
+          : 'The voices on this Mac: free and offline. Your words are written down on this Mac and Ava reads her answer aloud.'
+      }>
+      <Choice<TalkEngine>
+        label="Hands-free voice"
+        value={engine}
+        options={[
+          { value: 'live', label: 'Gemini Live (natural, cloud)' },
+          { value: 'mac', label: 'On this Mac (free, offline)' },
+        ]}
+        onChange={next => {
+          localStorage.setItem(TALK_ENGINE_KEY, next);
+          setEngine(next);
+        }}
+      />
+    </Row>
+  );
+}
+
 function SmartPausesRow() {
   const models = useListenModels(true);
   const model = models.models?.find(item => item.id === 'smart-turn') ?? null;

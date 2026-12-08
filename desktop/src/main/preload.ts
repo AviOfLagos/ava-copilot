@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { AvaBridge } from '../shared/ipc';
 import { IPC } from '../shared/ipc';
+import type { LiveEvent } from '../shared/live';
 
 // The whole of what the window can reach: these calls, nothing of Node or Electron itself
 const bridge: AvaBridge = {
@@ -42,6 +43,15 @@ const bridge: AvaBridge = {
   speak: (text, voice, lang, rate) => ipcRenderer.invoke(IPC.speak, text, voice, lang, rate),
   speakStop: () => ipcRenderer.invoke(IPC.speakStop),
   endOfTurn: samples => ipcRenderer.invoke(IPC.endOfTurn, samples),
+  liveStart: options => ipcRenderer.invoke(IPC.liveStart, options),
+  liveAudio: samples => ipcRenderer.send(IPC.liveAudio, samples),
+  liveToolResult: (id, result) => ipcRenderer.send(IPC.liveToolResult, id, result),
+  liveStop: () => ipcRenderer.invoke(IPC.liveStop),
+  onLive: listener => {
+    const handler = (_event: unknown, event: LiveEvent) => listener(event);
+    ipcRenderer.on(IPC.liveEvent, handler);
+    return () => ipcRenderer.removeListener(IPC.liveEvent, handler);
+  },
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
     ipcRenderer.on(IPC.systemTheme, handler);

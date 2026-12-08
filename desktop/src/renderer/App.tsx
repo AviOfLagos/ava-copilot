@@ -35,6 +35,7 @@ import {
   chatStorageKey,
   newChatId,
   pendingFix,
+  repliesTo,
   startingChat,
   windowChatId,
 } from './chat';
@@ -62,7 +63,7 @@ import { Settings } from './Settings';
 import { readsAloud } from './voice/speakable';
 import { megabytes, MODEL_NAMES, useVoiceIn } from './voice/useVoiceIn';
 import type { VoiceIn } from './voice/useVoiceIn';
-import { TALK_LINES, useTalk } from './voice/useTalk';
+import { TALK_LINES, talkEngine, useTalk } from './voice/useTalk';
 import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
@@ -73,6 +74,9 @@ import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { OPEN_VIEW_EVENT, listSettingsSections, listViews } from './views/registry';
 import './views/register';
 import type { View } from './rail';
+
+// How long the live voice waits for Ava's answer before telling him it will be in the chat
+const ASK_WAIT_MS = 3 * 60_000;
 
 declare global {
   interface Window {
@@ -259,7 +263,10 @@ function TalkNote({ talk }: { talk: Talk }) {
         <i />
         <i />
       </span>
-      <span className="talk-line">{TALK_LINES[talk.phase]}</span>
+      <span className="talk-line">
+        {TALK_LINES[talk.phase]}
+        {talk.notice && <small className="talk-why">{talk.notice}</small>}
+      </span>
       <button type="button" className="ghost" onClick={talk.stop}>
         Stop
       </button>
@@ -688,8 +695,38 @@ export function App() {
     window.addEventListener('keydown', quiet);
     return () => window.removeEventListener('keydown', quiet);
   }, [listening, cancelListening]);
+  // The live voice's requests (V7): each goes to the chat as his message, and Ava's answer comes back as text once
+  // she stopped working on it. Not read aloud by the Mac's voice: the live voice says it
+  const asking = useRef<{ resolve: (text: string) => void; request: string; since: number; timer: number } | null>(
+    null,
+  );
+  const askAva = (request: string) =>
+    new Promise<string>(resolve => {
+      const before = asking.current;
+      if (before) {
+        window.clearTimeout(before.timer);
+        before.resolve('A newer request replaced this one.');
+      }
+      const timer = window.setTimeout(() => {
+        if (asking.current?.resolve !== resolve) return;
+        asking.current = null;
+        resolve('Ava is still working on it. Her answer will be in the chat; tell him so.');
+      }, ASK_WAIT_MS);
+      asking.current = { resolve, request: request.trim(), since: Date.now(), timer };
+      void send(request, false);
+    });
+  useEffect(() => {
+    const waiting = asking.current;
+    if (!waiting || chat.working) return;
+    const replies = repliesTo(chat.lines, waiting.request, waiting.since);
+    if (!replies) return;
+    window.clearTimeout(waiting.timer);
+    asking.current = null;
+    waiting.resolve(replies.slice(0, 6000));
+  }, [chat.working, chat.lines]);
   // Talking with Ava (V3): hands-free until Stop, Escape or leaving the chat
   const talk = useTalk({
+    ask: askAva,
     lang: voice.lang,
     send: words => void send(words, true),
     stopSpeaking: stopVoice,
@@ -720,8 +757,8 @@ export function App() {
   }, [tab, stopTalk]);
   const talkClick = () => {
     if (talk.on || talk.starting) return stopTalk();
-    // The speech model first: the same question, with its size, as the Talk button
-    if (!voiceIn.ready) return voiceIn.toggle();
+    // The speech model first: the same question, with its size, as the Talk button (the live voice hears him itself)
+    if (talkEngine() !== 'live' && !voiceIn.ready) return voiceIn.toggle();
     stopVoice();
     void talk.start();
   };

@@ -2454,6 +2454,7 @@ export const DESKTOP_VOICE_ROUTES = {
   speak: '/desktop/v1/voice/speak',
   speakCancel: '/desktop/v1/voice/speak/cancel',
   turn: '/desktop/v1/voice/turn',
+  liveToken: '/desktop/v1/voice/live-token',
 } as const;
 export const LISTEN_MODEL_IDS = ['moonshine-base', 'whisper-base'] as const;
 export const listenModelIdSchema = z.enum(LISTEN_MODEL_IDS);
@@ -2484,6 +2485,17 @@ export const desktopSpeakReplySchema = z.object({ ok: z.literal(true), audio: z.
 export const TURN_AUDIO_BASE64_MAX = 700_000;
 export const desktopTurnRequestSchema = z.object({ audio: z.string().max(TURN_AUDIO_BASE64_MAX) });
 export const desktopTurnReplySchema = z.object({ ok: z.literal(true), complete: z.number().min(0).max(1) });
+
+// Live voice (V7): Ava Brain mints a one-use Gemini Live token with his Gemini key, so the key never leaves it; the
+// app's main process opens the Live socket with the token
+export const LIVE_MODEL_NAME = /^[a-z0-9][a-z0-9.-]{1,80}$/;
+export const desktopLiveTokenRequestSchema = z.object({ model: z.string().regex(LIVE_MODEL_NAME) });
+export const desktopLiveTokenReplySchema = z.object({
+  ok: z.literal(true),
+  token: z.string().startsWith('auth_tokens/').max(500),
+  endpoint: z.string().startsWith('wss://generativelanguage.googleapis.com/').max(300),
+  expiresAt: z.number(),
+});
 
 // English is Moonshine (smaller, faster); his other languages are Whisper
 export const listenModelFor = (language: string): ListenModelId =>
