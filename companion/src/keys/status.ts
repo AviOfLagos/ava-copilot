@@ -3,6 +3,8 @@
  * no value is read, no Touch ID prompt is shown (`offboard-vault list` never decrypts).
  */
 import { connect } from 'node:net';
+import type { DiagnosticEntry } from '@protocol';
+import { readRing } from '../diagnostics/ring';
 import { existsSync, readFileSync } from 'node:fs';
 import type { ProcessRunner } from '../sandbox/process';
 import { MCP_NAME, findClaude, maskPathOf, maskSourceOf, maskerContent, sha256, vaultInstalled } from './install';
@@ -72,6 +74,11 @@ export interface KeysStatus {
   vaultInstalled: boolean;
   maskerCurrent: boolean;
   agents: { name: string; registered: boolean }[];
+  // What failed quietly in Ava Brain (#177): counts by kind and the newest few, names only
+  diagnostics: {
+    counts: Record<string, number>;
+    newest: { kind: string; name: string; count: number; lastAt: number }[];
+  };
 }
 
 export interface StatusDeps {
@@ -85,6 +92,8 @@ export interface StatusDeps {
   probe?: (host: string, port: number) => Promise<boolean>;
   vaultBin?: string;
   claudePath?: string | null;
+  // Ava Brain's data folder, where its diagnostics ring is kept (#177)
+  dataDir?: string;
 }
 
 export async function getStatus(deps: StatusDeps): Promise<KeysStatus> {
@@ -106,5 +115,18 @@ export async function getStatus(deps: StatusDeps): Promise<KeysStatus> {
     vaultInstalled: vaultInstalled(deps.vaultBin),
     maskerCurrent: maskerCurrent(deps),
     agents: [{ name: 'claude-code', registered }],
+    diagnostics: diagnosticsSummary(deps.dataDir ? readRing(deps.dataDir) : []),
+  };
+}
+
+/** The ring as get_status says it: counts by kind and the newest ten, never a detail. */
+export function diagnosticsSummary(entries: DiagnosticEntry[]): KeysStatus['diagnostics'] {
+  const counts: Record<string, number> = {};
+  for (const entry of entries) counts[entry.kind] = (counts[entry.kind] ?? 0) + entry.count;
+  return {
+    counts,
+    newest: entries
+      .slice(0, 10)
+      .map(entry => ({ kind: entry.kind, name: entry.name, count: entry.count, lastAt: entry.lastAt })),
   };
 }
