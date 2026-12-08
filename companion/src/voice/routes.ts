@@ -7,6 +7,7 @@ import {
   desktopSpeakRequestSchema,
   desktopSpeakCancelRequestSchema,
   desktopTurnRequestSchema,
+  desktopLiveTokenRequestSchema,
   TURN_AUDIO_BASE64_MAX,
 } from '@protocol';
 import type { z } from 'zod';
@@ -17,6 +18,7 @@ import type { ListenModels } from './models';
 import { samplesFromBase64 } from './transcribe';
 import type { Transcriber } from './transcribe';
 import type { Speech } from './speak';
+import type { LiveTokens } from './live-token';
 import type { TurnDetector } from './turn';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -31,6 +33,7 @@ export function voiceRoutes(deps: {
   transcriber: Transcriber;
   speech: Speech;
   turn: TurnDetector;
+  live: LiveTokens;
 }): Route[] {
   return [
     {
@@ -115,6 +118,17 @@ export function voiceRoutes(deps: {
       async handler({ body }) {
         const request = parse(desktopTurnRequestSchema, body);
         return json({ ok: true, complete: await deps.turn.complete(samplesFromBase64(request.audio)) });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_VOICE_ROUTES.liveToken,
+      name: 'desktop.voice.live-token',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const token = await deps.live.mint(parse(desktopLiveTokenRequestSchema, body).model);
+        return json({ ok: true, ...token });
       },
     },
   ];

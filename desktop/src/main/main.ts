@@ -43,6 +43,8 @@ import { bundleOf } from './update-rules';
 import { MacSpeech, SPEAK_TEXT_MAX } from './say';
 import { speakEngine } from './voice-engine';
 import { MacListener } from './listen';
+import { LiveVoice, liveStartSchema, liveToolResultSchema } from './live';
+import type { LiveSocket } from './live';
 
 /**
  * The Ava desktop app's main process (docs/desktop-app.md, D1): one window with the Ava chat, Ava Brain's health and
@@ -484,6 +486,51 @@ function registerIpc(): void {
     if (!(samples instanceof Float32Array) || samples.length > TRANSCRIBE_SAMPLES_MAX) return null;
     // Not downloaded, Ava Brain off or slow: unknown, and his pause alone ends his turn
     return brain.endOfTurn(samples).catch(() => null);
+  });
+  // The live voice (V7): one conversation at a time, owned by the window that started it
+  let liveOwner: Electron.WebContents | null = null;
+  const live = new LiveVoice({
+    token: model => brain.liveToken(model),
+    socket: url => {
+      const socket = new WebSocket(url);
+      // Gemini sends its JSON in binary frames: as bytes, not Blobs, so they read at once
+      socket.binaryType = 'arraybuffer';
+      return socket as unknown as LiveSocket;
+    },
+    emit: event => {
+      if (liveOwner && !liveOwner.isDestroyed()) liveOwner.send(IPC.liveEvent, event);
+    },
+    log,
+  });
+  ipcMain.handle(IPC.liveStart, async (event, options: unknown) => {
+    const parsed = liveStartSchema.safeParse(options);
+    if (!parsed.success) return { ok: false, message: 'That live voice setting is not valid.' };
+    liveOwner = event.sender;
+    event.sender.once('destroyed', () => {
+      if (liveOwner === event.sender) live.stop();
+    });
+    try {
+      await live.start(parsed.data);
+      return { ok: true };
+    } catch (error) {
+      live.stop();
+      const message =
+        error instanceof BrainError || error instanceof Error ? error.message : 'The live voice did not start.';
+      log('live voice did not start', { why: message.slice(0, 160) });
+      return { ok: false, message };
+    }
+  });
+  ipcMain.on(IPC.liveAudio, (event, samples: unknown) => {
+    if (event.sender !== liveOwner || !(samples instanceof Float32Array) || samples.length > 16_000) return;
+    live.audio(samples);
+  });
+  ipcMain.on(IPC.liveToolResult, (event, id: unknown, result: unknown) => {
+    if (event.sender !== liveOwner || typeof id !== 'string' || id.length > 200) return;
+    const parsed = liveToolResultSchema.safeParse(result);
+    if (parsed.success) live.toolResult(id, parsed.data);
+  });
+  ipcMain.handle(IPC.liveStop, event => {
+    if (event.sender === liveOwner) live.stop();
   });
   ipcMain.handle(IPC.speakStop, async () => {
     // Stamped here, before any sentence of a next answer can reach Ava Brain

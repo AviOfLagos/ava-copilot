@@ -11,6 +11,7 @@ import type {
 import type { FolderId, ReadyView } from '../main/ready';
 import type { StartupView } from '../main/startup';
 import type { UpdateView } from '../main/update-rules';
+import type { LiveEvent, LiveStartOptions } from './live';
 
 /** What the window may ask the main process for (src/main/preload.ts exposes exactly these as `window.ava`). */
 
@@ -121,6 +122,12 @@ export interface AvaBridge {
   endOfTurn: (samples: Float32Array) => Promise<number | null>;
   // She was stopped: sentences of hers still being made are dropped, so the next answer starts at once
   speakStop: () => Promise<void>;
+  // The live voice (V7): Gemini Live through the main process, with a one-use token from Ava Brain
+  liveStart: (options: LiveStartOptions) => Promise<{ ok: true } | { ok: false; message: string }>;
+  liveAudio: (samples: Float32Array) => void;
+  liveToolResult: (id: string, result: { answer: string } | { error: string }) => void;
+  liveStop: () => Promise<void>;
+  onLive: (listener: (event: LiveEvent) => void) => () => void;
 }
 
 export const IPC = {
@@ -155,6 +162,11 @@ export const IPC = {
   speak: 'ava:speak',
   speakStop: 'ava:speak-stop',
   endOfTurn: 'ava:end-of-turn',
+  liveStart: 'ava:live-start',
+  liveAudio: 'ava:live-audio',
+  liveToolResult: 'ava:live-tool-result',
+  liveStop: 'ava:live-stop',
+  liveEvent: 'ava:live-event',
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
   keepRunning: 'ava:keep-running',

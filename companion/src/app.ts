@@ -55,6 +55,7 @@ import { PermissionsStore } from './permissions/store';
 import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
 import { ListenModels } from './voice/models';
+import { LiveTokens } from './voice/live-token';
 import { voiceRoutes } from './voice/routes';
 import { Transcriber } from './voice/transcribe';
 import { Speech } from './voice/speak';
@@ -457,6 +458,11 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       transcriber: new Transcriber({ models: listenModels }),
       speech: new Speech({ models: listenModels }),
       turn: new TurnDetector({ models: listenModels }),
+      live: new LiveTokens({
+        model: () => assistant.model(),
+        key: () => assistant.modelKey(),
+        fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+      }),
     }),
   );
   server.add(...desktopAgentRoutes({ agents: new DesktopAgents(now, brainAgentsSource(agentRunner, agentStore)) }));

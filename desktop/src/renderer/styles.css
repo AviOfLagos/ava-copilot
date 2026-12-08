@@ -950,6 +950,11 @@ button.send-button {
 .talk-note .talk-line {
   flex: 1;
 }
+.talk-note .talk-why {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--color-muted-foreground);
+}
 /* The hands-free meter: teal while it is his turn, the call blend while Ava speaks, quiet grey while she thinks */
 .voice-meter {
   display: inline-flex;

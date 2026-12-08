@@ -11,6 +11,7 @@ import {
   desktopTranscribeReplySchema,
   desktopSpeakReplySchema,
   desktopTurnReplySchema,
+  desktopLiveTokenReplySchema,
   desktopReplySchema,
   desktopStatusSchema,
   keysViewReplySchema,
@@ -188,6 +189,12 @@ export class BrainClient {
     // A pause is not waited on: an answer later than this is no use
     const reply = await this.call(DESKTOP_VOICE_ROUTES.turn, { audio }, desktopTurnReplySchema, true, 1500);
     return reply.complete;
+  }
+
+  /** A one-use Gemini Live token for one connection (V7): Ava Brain mints it with his Gemini key, which stays there. */
+  async liveToken(model: string): Promise<{ token: string; endpoint: string }> {
+    const reply = await this.call(DESKTOP_VOICE_ROUTES.liveToken, { model }, desktopLiveTokenReplySchema, true, 15_000);
+    return { token: reply.token, endpoint: reply.endpoint };
   }
 
   /** He stopped her: Ava Brain drops the sentences asked for before now that it has not made yet. */

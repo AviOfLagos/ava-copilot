@@ -4,6 +4,14 @@ import { LiveMic } from './recorder';
 import { text, useSettingsRecord } from '../views/settings-common/record';
 import { TALK_RATE, TalkLoop } from './talk';
 import type { TalkPhase, TurnPatience } from './talk';
+import { LIVE_MODEL, liveVoiceOf } from '../../shared/live';
+import { LivePlayer } from './live-player';
+import { LiveTalk } from './live-talk';
+
+// Which voice Hands-free talks with (Settings › Voice): Gemini Live (default) or the voices on this Mac
+export const TALK_ENGINE_KEY = 'ava.talkEngine';
+export type TalkEngine = 'live' | 'mac';
+export const talkEngine = (): TalkEngine => (localStorage.getItem(TALK_ENGINE_KEY) === 'mac' ? 'mac' : 'live');
 
 /**
  * Talking with Ava in the chat (V3): one click starts, and it carries on (listen, write down, send, read the answer
@@ -26,6 +34,8 @@ export function useTalk(opts: {
   working: boolean;
   // The newest line from Ava (an answer, a question, a note), undefined while his own line is the newest
   lastReply: string | undefined;
+  // The live voice's way to Ava's tools: his request goes to the chat, her answer comes back as text
+  ask: (request: string) => Promise<string>;
 }) {
   const [phase, setPhase] = useState<TalkPhase>('off');
   // How long a pause ends his turn: his "How long Ava waits for you to finish"
@@ -35,6 +45,11 @@ export function useTalk(opts: {
     meeting.loaded.state === 'ok' && meeting.loaded.data
       ? (text(meeting.loaded.data, 'turnPatience', 'normal') as TurnPatience)
       : 'normal';
+  // Her live voice: Settings › Voice › Live voice, the same as the extension's
+  const identity = useSettingsRecord('voice-identity');
+  const liveVoice = useRef<string | null>(null);
+  liveVoice.current =
+    identity.loaded.state === 'ok' && identity.loaded.data ? text(identity.loaded.data, 'liveVoice', '') : null;
   const [error, setError] = useState<string | null>(null);
   const latest = useRef(opts);
   latest.current = opts;
@@ -68,23 +83,81 @@ export function useTalk(opts: {
     });
   }
 
+  // The live voice (V7); `liveOn` says whether the open microphone feeds it or the loop above
+  const [notice, setNotice] = useState<string | null>(null);
+  const liveTalk = useRef<LiveTalk | null>(null);
+  const liveOn = useRef(false);
+  if (!liveTalk.current && typeof window !== 'undefined' && window.ava) {
+    liveTalk.current = new LiveTalk({
+      bridge: window.ava,
+      player: new LivePlayer(),
+      ask: request => latest.current.ask(request),
+      onPhase: phase => {
+        if (!liveOn.current) return;
+        setPhase(phase);
+        // The connection gave up (said in onError): the microphone closes too
+        if (phase === 'off' && mic.current) {
+          liveOn.current = false;
+          mic.current.stop();
+          mic.current = null;
+        }
+      },
+      onError: setError,
+    });
+  }
+
   const stop = useCallback(() => {
     opening.current++;
     setStarting(false);
     loop.current?.stop();
+    if (liveOn.current) {
+      liveOn.current = false;
+      liveTalk.current?.stop();
+      setPhase('off');
+    }
     mic.current?.stop();
     mic.current = null;
   }, []);
 
   const start = useCallback(async () => {
-    if (mic.current || loop.current?.current !== 'off') return;
+    if (mic.current || loop.current?.current !== 'off' || liveOn.current) return;
     const ticket = ++opening.current;
     setError(null);
+    setNotice(null);
     setStarting(true);
+    // Gemini Live first; the voices on this Mac when it cannot start (no Gemini key, offline), saying why
+    let useLive = false;
+    if (talkEngine() === 'live' && liveTalk.current) {
+      liveOn.current = true;
+      const reply = await liveTalk.current.start({
+        model: LIVE_MODEL,
+        voice: liveVoiceOf(liveVoice.current),
+        language: latest.current.lang,
+        patience: patience.current,
+      });
+      if (ticket !== opening.current) {
+        liveOn.current = false;
+        liveTalk.current.stop();
+        return;
+      }
+      useLive = reply.ok;
+      if (!reply.ok) {
+        liveOn.current = false;
+        setNotice(`${reply.message} Ava uses the voice on this Mac instead.`);
+      }
+    }
     const live = new LiveMic();
     try {
-      await live.start(samples => loop.current?.frame(samples, latest.current.playing, latest.current.level()));
+      await live.start(samples =>
+        useLive
+          ? liveTalk.current?.frame(samples)
+          : loop.current?.frame(samples, latest.current.playing, latest.current.level()),
+      );
     } catch {
+      if (useLive) {
+        liveOn.current = false;
+        liveTalk.current?.stop();
+      }
       if (ticket !== opening.current) return;
       setStarting(false);
       setError('The microphone is off for Ava. Turn it on in System Settings › Privacy & Security › Microphone.');
@@ -93,7 +166,8 @@ export function useTalk(opts: {
     if (ticket !== opening.current) return live.stop();
     setStarting(false);
     mic.current = live;
-    loop.current?.start(patience.current);
+    if (useLive) setPhase('listening');
+    else loop.current?.start(patience.current);
   }, []);
 
   // Ava's voice and the chat tell the loop where the turn is
@@ -112,7 +186,19 @@ export function useTalk(opts: {
   }, [opts.lastReply]);
   useEffect(() => stop, [stop]);
 
-  return { phase, on: phase !== 'off', starting, error, start, stop, dismissError: () => setError(null) };
+  return {
+    phase,
+    on: phase !== 'off',
+    starting,
+    error,
+    // Why the live voice is not the one talking now, when it could not start
+    notice,
+    // Gemini Live is the voice of this conversation
+    live: liveOn.current,
+    start,
+    stop,
+    dismissError: () => setError(null),
+  };
 }
 
 export type Talk = ReturnType<typeof useTalk>;
