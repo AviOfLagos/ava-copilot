@@ -529,7 +529,7 @@ describe('the twin in Ava Brain', () => {
       at: clock - 3 * 3600_000,
       readAt: clock,
     });
-    expect(waiting[0].why).toMatch(/asked something 3 h ago/);
+    expect(waiting[0].why).toBe('Their question from 3 h ago has no answer; you usually answer within 1 h.');
     // Off: the same chat, still unanswered, is not listed
     await call(DESKTOP_TWIN_ROUTES.settings, { enabled: false });
     expect(twinWaitingReplySchema.parse(await call(DESKTOP_TWIN_ROUTES.waiting)).waiting).toEqual([]);
