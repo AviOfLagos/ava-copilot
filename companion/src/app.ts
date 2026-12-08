@@ -341,6 +341,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     modelFor: deps.assistantModelFor,
     runLog,
   });
+  // Is the kept key still in the Keychain? Every status says what this read finds (#349)
+  void assistant.modelKey().catch(() => null);
   // His written WhatsApp messages are answered by this loop once it has a model (D7b)
   whatsapp.setAssistant({
     ready: () => assistant.ready(),
