@@ -49,7 +49,8 @@ export async function readDurable(file: string, now: () => number = Date.now): P
 /** Written whole or not at all (a temporary file renamed over it), readable by him only. */
 export async function writeDurable(file: string, value: unknown): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.tmp`;
+  // Its own temporary name, so two quick writes never rename each other's file away
+  const temporary = `${file}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   await rename(temporary, file);
 }
