@@ -1011,7 +1011,14 @@ export function App() {
               ) : (
                 chatRows(chat.lines, chats.requests).map(row => {
                   if (row.kind === 'request') {
-                    return <AskCard key={row.request.id} request={row.request} onAnswer={chats.answer} />;
+                    return (
+                      <AskCard
+                        key={row.request.id}
+                        request={row.request}
+                        onAnswer={chats.answer}
+                        onAskAgain={chat.working ? undefined : text => void send(text)}
+                      />
+                    );
                   }
                   const { line, index } = row;
                   return (

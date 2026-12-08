@@ -2,7 +2,7 @@ import type { ToolSet } from 'ai';
 import { AskFailed } from '../assistant/approvals';
 import type { Approvals } from '../assistant/approvals';
 import { shortJson } from '../chats/live';
-import { mayAlways, mayJob, SCOPED, scopeOf, toolCard } from './card';
+import { denyAnswer, mayAlways, mayJob, SCOPED, scopeOf, toolCard } from './card';
 import { toolInfo } from './store';
 import type { PermissionReason } from '@protocol';
 import type { Outcome, PermissionsStore } from './store';
@@ -170,6 +170,8 @@ export function gateTools(
                   },
                 }
               : {};
+          let denyNote = '';
+          const denied = (note: string) => void (denyNote = note);
           let allowed: boolean;
           try {
             allowed = await deps.approvals.ask(
@@ -180,6 +182,7 @@ export function gateTools(
               offersAlways
                 ? {
                     ...job,
+                    denied,
                     card,
                     wordsCut: cut,
                     alwaysScope: scope,
@@ -192,7 +195,7 @@ export function gateTools(
                       else permissions.setPolicy(name, 'always');
                     },
                   }
-                : { ...job, card },
+                : { ...job, denied, card },
             );
           } catch (error) {
             if (error instanceof AskFailed) {
@@ -204,7 +207,7 @@ export function gateTools(
           }
           if (!allowed) {
             log('denied');
-            return { ok: false, answer: 'He did not allow it. Nothing was done.' };
+            return { ok: false, answer: denyAnswer(denyNote) };
           }
           outcome = always ? 'allowed-always' : forThisJob ? 'allowed-job' : 'allowed-once';
         }

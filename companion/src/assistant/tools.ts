@@ -1,4 +1,4 @@
-import { sendCard, serviceCard } from '../permissions/card';
+import { denyAnswer, sendCard, serviceCard } from '../permissions/card';
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -407,6 +407,7 @@ export function assistantTools(deps: {
         }
         // His phonebook's name, never the model's
         const who = inBook ? `${known!.name} (+${number})` : `+${number} (not in your phonebook)`;
+        let why = '';
         let allowed: boolean;
         try {
           allowed = await approvals.ask(
@@ -414,13 +415,19 @@ export function assistantTools(deps: {
             `Send a WhatsApp message to ${who}, with these words:\n${quoted(text)}`,
             turn.signal,
             turn.deadline,
-            { card: sendCard(who, text) },
+            { card: sendCard(who, text), denied: note => void (why = note) },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { sent: false, answer: `Could not ask him: ${error.message}` };
           throw error;
         }
-        if (!allowed) return { sent: false, answer: 'He did not allow it (or the code expired). Nothing was sent.' };
+        if (!allowed)
+          return {
+            sent: false,
+            answer: why
+              ? denyAnswer(why, 'Nothing was sent.')
+              : 'He did not allow it (or the code expired). Nothing was sent.',
+          };
         try {
           await people.send(number, inBook ? known!.name : `+${number}`, text);
           turn.sent.push(`Sent to ${who}: ${text.slice(0, 200)}`);
@@ -501,6 +508,7 @@ export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approv
         if (inputs.length > 1500) {
           return { ok: false, answer: 'Not done: those inputs are too long to show him whole. Ask with shorter ones.' };
         }
+        let why = '';
         let allowed: boolean;
         try {
           allowed = await approvals.ask(
@@ -508,13 +516,17 @@ export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approv
             `Use "${name}" on ${item.name}, with these inputs:\n${quoted(inputs)}`,
             turn.signal,
             turn.deadline,
-            { card: serviceCard(name, item.name, inputs) },
+            { card: serviceCard(name, item.name, inputs), denied: note => void (why = note) },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { ok: false, answer: `Could not ask him: ${error.message}` };
           throw error;
         }
-        if (!allowed) return { ok: false, answer: 'He did not allow it (or the code expired). Nothing was done.' };
+        if (!allowed)
+          return {
+            ok: false,
+            answer: why ? denyAnswer(why) : 'He did not allow it (or the code expired). Nothing was done.',
+          };
       }
       turn.tainted = true;
       turn.readPrivate = true;

@@ -353,3 +353,17 @@ export function chatRows(lines: ChatLine[], requests: InteractionView[] | null):
   for (const request of waiting) rows.push({ kind: 'request', request });
   return rows;
 }
+
+/**
+ * The open requests he has not been told about, when the window is not in front: each is marked as told. With the
+ * window in front the card itself tells him, and those are marked too, so none is announced late.
+ */
+export function newRequests(
+  requests: InteractionView[] | null,
+  told: Set<string>,
+  focused: boolean,
+): InteractionView[] {
+  const fresh = (requests ?? []).filter(request => request.status === 'open' && !told.has(request.id));
+  for (const request of fresh) told.add(request.id);
+  return focused ? [] : fresh;
+}

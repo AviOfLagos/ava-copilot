@@ -143,6 +143,8 @@ export function toolCard(tool: string, input: unknown, context: { tainted?: bool
   return {
     ...lines,
     final: FINAL.has(tool),
+    // Removing something for good takes a held button, not a click
+    ...(FINAL.has(tool) ? { hold: true } : {}),
     ...payloadOf(whole === '{}' ? '' : whole),
     // In Auto mode her own look-ups and changes go ahead unless the chat read outside content: then that is the reason
     why:
@@ -153,6 +155,10 @@ export function toolCard(tool: string, input: unknown, context: { tainted?: bool
           : WHY.rule(info.label),
   };
 }
+
+/** His words with a no, as the step's result: his, so they may guide what Ava does next. */
+export const denyAnswer = (note: string, done = 'Nothing was done.') =>
+  note ? `He did not allow it. He said: “${visible(note)}”. ${done}` : `He did not allow it. ${done}`;
 
 /** A WhatsApp message, asked about with its exact words. `who` is his phonebook's name, never the model's. */
 export function sendCard(who: string, text: string): AskCardView {

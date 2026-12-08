@@ -187,6 +187,8 @@ export const askCardSchema = z.object({
   payloadCut: z.boolean(),
   // Why Ava asks: one of a fixed list
   why: z.string(),
+  // Allow once must be held, not clicked: a delete that cannot be undone
+  hold: z.boolean().optional(),
 });
 export type AskCardView = z.infer<typeof askCardSchema>;
 export const interactionSchema = z.object({
@@ -228,6 +230,8 @@ export const interactionsAnswerRequestSchema = z.object({
   chatId,
   id: z.string().regex(/^int_[a-z0-9]{8,40}$/),
   choice: z.enum(['once', 'job', 'always', 'deny']),
+  // With a no: his own words on why, passed to Ava as the step's result
+  note: z.string().trim().max(200).optional(),
 });
 export const interactionsAnswerReplySchema = z.object({ ok: z.literal(true), settled: z.boolean() });
 

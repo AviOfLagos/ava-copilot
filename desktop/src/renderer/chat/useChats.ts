@@ -13,8 +13,9 @@ import {
   DESKTOP_CHATS_ROUTES,
 } from '@protocol';
 import type { ChatAttachment, ChatListItem, ChatLive, ChatView, InteractionView, PendingAskView } from '@protocol';
+import { showMacNotice } from '../views/notify';
 import { callView } from '../views/ui';
-import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId } from '../chat';
+import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId, newRequests } from '../chat';
 import type { ChatState } from '../chat';
 
 /**
@@ -43,7 +44,7 @@ export interface Chats {
   // The chat's requests as Ava Brain keeps them, open and closed; null when it keeps none (an older Ava Brain)
   requests: InteractionView[] | null;
   // His click on a request's card; false when it had closed
-  answer: (id: string, decision: 'once' | 'job' | 'always' | 'deny') => Promise<boolean>;
+  answer: (id: string, decision: 'once' | 'job' | 'always' | 'deny', note?: string) => Promise<boolean>;
   // A plain sentence when something he clicked did not work
   problem: string | null;
   clearProblem: () => void;
@@ -85,6 +86,18 @@ export function useChats(args: {
   // Asks waiting for his click in the open chat, as last read; null before the first read
   const [asks, setAsks] = useState<PendingAskView[] | null>(null);
   const [requests, setRequests] = useState<InteractionView[] | null>(null);
+  // A request that opened while he was looking elsewhere: one Mac notification each, its click opens the chat
+  const noticed = useRef(new Set<string>());
+  useEffect(() => {
+    for (const request of newRequests(requests, noticed.current, document.hasFocus())) {
+      showMacNotice({
+        title: 'Ava needs your OK',
+        body: request.approval?.card?.ask ?? 'Ava asks before she does something.',
+        tag: `ask-${request.id}`,
+        target: { view: 'chat', id: null },
+      });
+    }
+  }, [requests]);
   const [problem, setProblem] = useState<string | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [loadedId, setLoadedId] = useState<string | null>(null);
@@ -386,11 +399,11 @@ export function useChats(args: {
   }, []);
 
   const answer = useCallback(
-    async (id: string, decision: 'once' | 'job' | 'always' | 'deny') => {
+    async (id: string, decision: 'once' | 'job' | 'always' | 'deny', note?: string) => {
       const chatId = chatRef.current.chatId;
       const reply = await callView(
         DESKTOP_INTERACTIONS_ROUTES.answer,
-        { requestId: requestId(), chatId, id, choice: decision },
+        { requestId: requestId(), chatId, id, choice: decision, ...(decision === 'deny' && note ? { note } : {}) },
         interactionsAnswerReplySchema,
       );
       void readRequests();
