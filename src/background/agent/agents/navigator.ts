@@ -384,9 +384,10 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
     try {
       return await call();
     } catch (error) {
-      // Retried: a typed "not actionable" failure, and an element not found. Both are thrown before anything happened
-      // (a commit's failure after its approval is returned, never thrown), and the action reads the page afresh, so
-      // an element the page was still drawing, or had disabled for a moment, is found the second time.
+      // Retried: a typed "not actionable" failure, and an element not found. A click throws them only before it acts
+      // (a commit's failure after its approval is returned, never thrown); typing clears the field first, so a second
+      // try ends the same. The action reads the page afresh, so an element the page was still drawing, or had disabled
+      // for a moment, is found the second time.
       const reason = classifyFailure(error);
       const retryable = error instanceof NotActionableError || reason === 'element_not_found';
       if (!retryable || !RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
