@@ -79,6 +79,8 @@ import { JobRunner } from './jobs/runner';
 import { jobRoutes } from './jobs/routes';
 import { JobStore, jobIdOf } from './jobs/store';
 import { todayRoutes } from './today/routes';
+import { runLogRoutes } from './runs/routes';
+import { RunLog } from './runs/store';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -299,6 +301,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const chatsStore = new ChatsStore(avaStore.database);
   // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
   const permissionsStore = new PermissionsStore(avaStore.database, now);
+  // One content-free line per model run, always on and kept on this Mac (#179)
+  const runLog = new RunLog(avaStore.database);
   const assistant = new Assistant({
     memory: memoryBook,
     chats: chatsStore,
@@ -317,6 +321,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     now,
     modelFor: deps.assistantModelFor,
+    runLog,
   });
   // His written WhatsApp messages are answered by this loop once it has a model (D7b)
   whatsapp.setAssistant({
@@ -383,6 +388,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
+  server.add(...runLogRoutes({ runs: runLog }));
   server.add(
     ...todayRoutes({
       db: avaStore.database,

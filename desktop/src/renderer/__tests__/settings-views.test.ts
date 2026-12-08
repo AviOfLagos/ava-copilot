@@ -20,6 +20,8 @@ describe('settings sections', () => {
       'Meetings',
       'Permissions',
       'Privacy & safety',
+      // The app's own: every model run on this Mac (#179)
+      'Runs',
     ]);
   });
 
