@@ -39,27 +39,40 @@ jobs:
         run: |
           path=$(npx --yes @puppeteer/browsers@2 install chrome@stable --path "$RUNNER_TEMP/cft" | tail -1 | awk '{print $2}')
           echo "CHROME_PATH=$path" >> "$GITHUB_ENV"
+      # Known failures make this step fail every night; the next step decides red or green from what is new
       - name: End-to-end tests
         id: e2e
+        continue-on-error: true
         run: |
           set -o pipefail
           pnpm test:e2e 2>&1 | tee e2e.log
+      # Red means a test failed that is not in e2e/known-failing.txt (the tests already broken when this started, #172).
+      # A known one that passes again is named too, so the list only shrinks.
       - name: Open, update or close the issue
-        if: always() && github.ref == 'refs/heads/feat/restyle'
+        if: github.ref == 'refs/heads/feat/restyle'
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.e2e.outcome }}
         run: |
-          if [ "$OUTCOME" = success ]; then
-            .github/scripts/red-alert.sh "Nightly e2e is red" green ""
+          # Every failure line: a test's, or a whole file's that did not load
+          grep -E '^✖ ' e2e.log 2>/dev/null | sed -E 's/ \([0-9.]+ms\)$//; s/^✖ //' | sort -u > failed.txt || true
+          grep -vE '^(#|$)' e2e/known-failing.txt | sort -u > known.txt
+          new=$(comm -23 failed.txt known.txt | sed 's/^/- /' | head -60)
+          fixed=$(comm -13 failed.txt known.txt | sed 's/^/- /' | head -60)
+          if [ "$OUTCOME" != success ] && [ ! -s failed.txt ]; then
+            new="- the run stopped before any test (${OUTCOME:-not run})"
+          fi
+          note=""
+          [ -n "$fixed" ] && note=$(printf '\n\nPassing again, take them off e2e/known-failing.txt:\n%s' "$fixed")
+          if [ -n "$new" ]; then
+            .github/scripts/red-alert.sh "Nightly e2e is red" red "$(printf 'Newly failing tests:\n%s%s' "$new" "$note")"
+            exit 1
           else
-            # A test's own line, not the file-level line node prints after it
-            failed=$(grep -E '^✖ ' e2e.log 2>/dev/null | grep -v '^✖ e2e/' | sed -E 's/ \([0-9.]+ms\)$//; s/^✖ /- /' | sort -u | head -60)
-            [ -n "$failed" ] || failed="- the run stopped before any test (${OUTCOME:-not run})"
-            .github/scripts/red-alert.sh "Nightly e2e is red" red "$(printf 'Failing tests:\n%s' "$failed")"
+            .github/scripts/red-alert.sh "Nightly e2e is red" green ""
+            if [ -n "$fixed" ]; then echo "::notice::Passing again: $(echo "$fixed" | wc -l) known-failing tests"; fi
           fi
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: e2e-log
           path: e2e.log
