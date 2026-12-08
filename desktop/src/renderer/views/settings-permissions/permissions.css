@@ -82,3 +82,6 @@
   flex-direction: column;
   min-width: 0;
 }
+.perm-rules li strong {
+  overflow-wrap: anywhere;
+}

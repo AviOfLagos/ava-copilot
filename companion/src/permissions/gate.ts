@@ -2,7 +2,7 @@ import type { ToolSet } from 'ai';
 import { AskFailed } from '../assistant/approvals';
 import type { Approvals } from '../assistant/approvals';
 import { shortJson } from '../chats/live';
-import { mayAlways, mayJob, scopeOf, toolCard } from './card';
+import { mayAlways, mayJob, SCOPED, scopeOf, toolCard } from './card';
 import { toolInfo } from './store';
 import type { PermissionReason } from '@protocol';
 import type { Outcome, PermissionsStore } from './store';
@@ -128,9 +128,11 @@ export function gateTools(
         // What part of the tool this call is in (a page's site), for a rule or an answer that covers only that
         const scope = scopeOf(name, input);
         const jobKey = scope ? `${name}|${scope}` : name;
+        let onRule = false;
         if (asks && scope && permissions.allows(name, scope)) {
           // His "Always allow" for this site
           reason = 'rule';
+          onRule = true;
         } else if (asks && forJob.has(jobKey) && !turn.tainted) {
           // He allowed the like of this until the answer ends; not once the turn has read outside content
           reason = 'job';
@@ -152,7 +154,9 @@ export function gateTools(
           const shown = cut ? `${shortJson(input ?? {}, SHOWN_MAX)}\n(shortened: too long to show whole)` : whole;
           const card = toolCard(name, input, { tainted: turn.tainted, auto: turn.auto });
           // Always only for what he could read whole, for a step that can be undone, in a turn that read nothing outside
-          const offersAlways = !card.payloadCut && mayAlways(name) && !turn.tainted;
+          // A tool whose Always is for one site offers none when the site cannot be told
+          const offersAlways =
+            !card.payloadCut && mayAlways(name) && !turn.tainted && (scope !== null || !SCOPED.has(name));
           if (card.payloadCut) reason = 'too-long';
           let always = false;
           let forThisJob = false;
@@ -216,6 +220,9 @@ export function gateTools(
           const done = result as { sent?: boolean; ok?: boolean } | undefined;
           log(done?.sent === true || done?.ok === true ? 'ran' : 'not-done');
         } else log(outcome);
+        // Counted only when the page was really read (the tool refuses some calls itself)
+        if (onRule && scope && (result as { ok?: boolean; error?: unknown } | undefined)?.error === undefined)
+          permissions.used(name, scope);
         return result;
       },
     } as typeof original;

@@ -283,8 +283,11 @@ describe('Rules for one site, and "Allow for this job"', () => {
   }
 
   it('says which steps may be allowed for a job', () => {
-    expect(['remember', 'recall', 'read_web_page', 'use_browser'].every(mayJob)).toBe(true);
-    expect(['forget', 'send_whatsapp', 'use_connector', 'some_new_tool'].some(mayJob)).toBe(false);
+    expect(['remember', 'recall', 'add_task'].every(mayJob)).toBe(true);
+    // Not what cannot be undone, and not a step that brings outside content in (that ends any such answer at once)
+    expect(
+      ['forget', 'send_whatsapp', 'use_connector', 'read_web_page', 'use_browser', 'some_new_tool'].some(mayJob),
+    ).toBe(false);
     expect(scopeOf('read_web_page', { url: 'https://user:pw@example.com:8080/a?b' })).toBe('example.com:8080');
     expect(scopeOf('read_web_page', { url: 'not a url' })).toBeNull();
     expect(scopeOf('remember', { url: 'https://example.com' })).toBeNull();
@@ -293,7 +296,7 @@ describe('Rules for one site, and "Allow for this job"', () => {
   it('Always on a page is for that site only: the tool still asks elsewhere, and he can stop it', async () => {
     const { permissions, approvals, ran, call, advance } = setup();
     const first = await call('read_web_page', { url: 'https://example.com/a' });
-    expect(first.request?.approval).toMatchObject({ canAlways: true, canJob: true, alwaysScope: 'example.com' });
+    expect(first.request?.approval).toMatchObject({ canAlways: true, canJob: false, alwaysScope: 'example.com' });
     approvals.decideById(CHAT, first.request!.id, 'always');
     await first.running;
     expect(permissions.policy('read_web_page')).toBe('ask');
@@ -320,30 +323,48 @@ describe('Rules for one site, and "Allow for this job"', () => {
     expect(ran).toEqual(['read_web_page https://example.com/a', 'read_web_page https://example.com/b']);
   });
 
-  it('"Allow for this job" lasts for the answer, in its scope, and is never written down', async () => {
+  it("counts a site rule's use only when the page was really read", async () => {
+    const store = new AvaStore(':memory:');
+    const permissions = new PermissionsStore(store.database, () => 5);
+    permissions.setPolicy('read_web_page', 'ask');
+    permissions.addRule('read_web_page', 'example.com');
+    const refuses = tool({
+      inputSchema: z.object({}).passthrough(),
+      execute: async () => ({ ok: false, error: 'Refused' }),
+    });
+    const turn = { conversation: CHAT, signal: new AbortController().signal, deadline: Date.now() + 300_000 };
+    const gated = gateTools({ read_web_page: refuses }, { permissions, turn });
+    await gated.read_web_page.execute!(
+      { url: 'https://example.com/a' } as never,
+      { toolCallId: 'c', messages: [] } as never,
+    );
+    expect(permissions.rules()[0]).toMatchObject({ uses: 0, lastUsedAt: null });
+  });
+
+  it('"Allow for this job" lasts for the answer and is never written down', async () => {
     const { permissions, approvals, ran, call, nextTurn } = setup();
-    const first = await call('read_web_page', { url: 'https://example.com/a' });
+    const first = await call('remember', { note: 'a' });
+    expect(first.request?.approval).toMatchObject({ canJob: true });
     expect(approvals.decideById(CHAT, first.request!.id, 'job')).toBe(true);
     await first.running;
     expect(permissions.recent()[0].outcome).toBe('allowed-job');
-    const same = await call('read_web_page', { url: 'https://example.com/b' });
+    const same = await call('remember', { note: 'b' });
     expect(same.request).toBeNull();
     await same.running;
     expect(permissions.recent()[0]).toMatchObject({ outcome: 'ran', reason: 'job' });
-    // Another site is outside what he allowed
-    const other = await call('read_web_page', { url: 'https://example.org/' });
+    // Another tool is outside what he allowed
+    const other = await call('forget', { id: 1 });
     expect(other.request).not.toBeNull();
     approvals.decideById(CHAT, other.request!.id, 'deny');
     await other.running;
-    expect(permissions.rules()).toEqual([]);
-    expect(permissions.policy('read_web_page')).toBe('ask');
+    expect(permissions.policy('remember')).toBe('ask');
     // The next answer asks again
     nextTurn();
-    const later = await call('read_web_page', { url: 'https://example.com/c' });
+    const later = await call('remember', { note: 'c' });
     expect(later.request).not.toBeNull();
     approvals.decideById(CHAT, later.request!.id, 'deny');
     await later.running;
-    expect(ran).toHaveLength(2);
+    expect(ran).toEqual(['remember a', 'remember b']);
   });
 
   it('drops "for this job" the moment the turn reads outside content, and offers none after', async () => {
@@ -376,11 +397,15 @@ describe('Rules for one site, and "Allow for this job"', () => {
     approvals.decideById(CHAT, gone.request!.id, 'deny');
     await gone.running;
     const browser = await call('use_browser', { task: 'look' });
-    expect(browser.request?.approval).toMatchObject({ canJob: true, canAlways: false });
-    // By the code (the older card's route) "job" is not an answer
-    expect(approvals.decide(CHAT, approvals.pending(CHAT)[0].code, 'job')).toBe(false);
+    expect(browser.request?.approval).toMatchObject({ canJob: false, canAlways: false });
     approvals.decideById(CHAT, browser.request!.id, 'deny');
     await browser.running;
+    // By the code (the older card's route) "job" is not an answer
+    const note = await call('remember', { note: 'a' });
+    expect(note.request?.approval?.canJob).toBe(true);
+    expect(approvals.decide(CHAT, approvals.pending(CHAT)[0].code, 'job')).toBe(false);
+    approvals.decideById(CHAT, note.request!.id, 'deny');
+    await note.running;
   });
 
   it('a send can have no site rule, and Reset removes the rules', () => {

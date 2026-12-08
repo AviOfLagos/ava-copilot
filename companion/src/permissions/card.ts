@@ -46,12 +46,15 @@ const host = (value: unknown): string => {
   }
 };
 
+/** Tools whose Always is for one part only (a site), never the whole tool. */
+export const SCOPED = new Set(['read_web_page']);
+
 /**
  * What part of a tool an "Always allow" or "Allow for this job" covers, from the call's inputs: a page's site. Null:
  * the tool has no smaller part, so the answer covers the tool. The scope is also what he reads on the button.
  */
 export function scopeOf(tool: string, input: unknown): string | null {
-  if (tool !== 'read_web_page') return null;
+  if (!SCOPED.has(tool)) return null;
   return host((input as { url?: unknown } | null)?.url) || null;
 }
 
@@ -60,7 +63,9 @@ export function scopeOf(tool: string, input: unknown): string | null {
  * for a step that cannot be undone or reaches a person; a service's tool asks each time in its own code.
  */
 export function mayJob(tool: string): boolean {
-  return mayAlways(tool) || tool === 'use_browser';
+  // Reading a page or handing work to the browser brings outside content into the turn, which ends any such answer at
+  // once: the button would promise what cannot happen, so those steps offer Allow once (and a site's Always) only
+  return mayAlways(tool) && !SCOPED.has(tool);
 }
 
 const words = (value: unknown, max = 80): string => {

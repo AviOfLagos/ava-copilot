@@ -205,12 +205,16 @@ export class PermissionsStore {
       .run(tool, scope, this.now());
   }
 
-  /** Whether a scoped rule of his covers the call; counts the use. */
+  /** Whether a scoped rule of his covers the call. */
   allows(tool: string, scope: string): boolean {
-    const used = this.db
+    return Boolean(this.db.prepare('SELECT 1 FROM tool_rules WHERE tool = ? AND scope = ?').get(tool, scope));
+  }
+
+  /** A call went ahead on a scoped rule and ran: counted, so Settings shows which rules are in use. */
+  used(tool: string, scope: string): void {
+    this.db
       .prepare('UPDATE tool_rules SET uses = uses + 1, last_used_at = ? WHERE tool = ? AND scope = ?')
       .run(this.now(), tool, scope);
-    return Number(used.changes) > 0;
   }
 
   removeRule(tool: string, scope: string): void {

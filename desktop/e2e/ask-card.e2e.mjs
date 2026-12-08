@@ -268,7 +268,7 @@ test('a request with the card’s words shows the sentence, what happens, where,
   await page.close();
 });
 
-test('a page’s card offers "for this job" and Always for that site; the click sends "job"', async () => {
+test('a card offers "for this job" and Always for one site where the request does; the click sends "job"', async () => {
   const page = await openWindow({
     requests: [
       request({
