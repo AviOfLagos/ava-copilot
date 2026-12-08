@@ -82,7 +82,8 @@ export class InteractionsStore {
     const columns = db.prepare('PRAGMA table_info(interactions)').all() as unknown as { name: string }[];
     if (!columns.some(column => column.name === 'card')) db.exec('ALTER TABLE interactions ADD COLUMN card TEXT');
     // Ava Brain started again: the turns that asked are gone, so nothing can be allowed under their cards
-    db.prepare("UPDATE interactions SET status = 'withdrawn', settled_at = ? WHERE status = 'open'").run(this.now());
+    for (const open of db.prepare("SELECT id FROM interactions WHERE status = 'open'").all() as { id: string }[])
+      this.settled(open.id, 'withdrawn', null, null);
     db.prepare("DELETE FROM interactions WHERE status != 'open' AND created_at < ?").run(this.now() - KEPT_MS);
   }
 
@@ -111,11 +112,16 @@ export class InteractionsStore {
     via: InteractionVia | null,
     choice: string | null,
   ): void {
+    // Once closed, the card keeps its sentence but not the inputs: his notes and messages are not kept a second time
+    const row = this.db.prepare("SELECT card FROM interactions WHERE id = ? AND status = 'open'").get(id) as
+      { card: string | null } | undefined;
+    if (!row) return;
+    const { card } = cardOf(row.card);
     this.db
       .prepare(
-        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ? WHERE id = ? AND status = 'open'",
+        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ?, card = ? WHERE id = ? AND status = 'open'",
       )
-      .run(status, this.now(), via, choice, id);
+      .run(status, this.now(), via, choice, card ? JSON.stringify({ ...card, payload: '' }) : null, id);
   }
 
   /** A chat's cards, oldest first: what waits, and what became of the recent ones. */

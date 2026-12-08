@@ -14,7 +14,7 @@ export const PAYLOAD_MAX = 20_000;
 export const WHY = {
   send: 'Sending always needs your OK.',
   risky: 'Paying, deleting and sharing always need your OK.',
-  web: 'This chat read a web page, so Ava checks with you.',
+  web: 'This chat read outside content, so Ava checks with you.',
   rule: (label: string) => `You set “${label}” to Ask first.`,
   service: (tool: string, service: string) => `You set “${tool}” on ${service} to ask first.`,
 } as const;
@@ -28,9 +28,19 @@ export function mayAlways(tool: string): boolean {
   return (kind === 'read' || kind === 'change') && !FINAL.has(tool);
 }
 
+/**
+ * Characters he cannot see (controls, direction marks, zero-width, tags) shown as what they are: what the card shows
+ * is then exactly what he reads. A new line and a tab stay.
+ */
+export const visible = (text: string): string =>
+  text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, char =>
+    char === '\n' || char === '\t' ? char : `\\u{${char.codePointAt(0)!.toString(16)}}`,
+  );
+
+// A short piece of a model's or a service's words, for inside a sentence: one line, no quote marks of its own
 const words = (value: unknown, max = 80): string => {
   if (typeof value !== 'string') return '';
-  const flat = value.replace(/\s+/g, ' ').trim();
+  const flat = visible(value.replace(/\s+/g, ' ').trim()).replace(/[“”"«»]/g, '’');
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -87,7 +97,8 @@ const LINES: Record<string, (input: Input) => Lines> = {
   }),
 };
 
-function payloadOf(value: string): Pick<AskCardView, 'payload' | 'payloadCut'> {
+function payloadOf(raw: string): Pick<AskCardView, 'payload' | 'payloadCut'> {
+  const value = visible(raw);
   return value.length > PAYLOAD_MAX
     ? { payload: value.slice(0, PAYLOAD_MAX), payloadCut: true }
     : { payload: value, payloadCut: false };
@@ -107,8 +118,13 @@ export function toolCard(tool: string, input: unknown, context: { tainted?: bool
     ...lines,
     final: FINAL.has(tool),
     ...payloadOf(whole === '{}' ? '' : whole),
-    // In Auto mode a step that read nothing outside goes ahead: this one is asked about because the chat read a page
-    why: context.auto && context.tainted ? WHY.web : FINAL.has(tool) ? WHY.risky : WHY.rule(info.label),
+    // In Auto mode her own look-ups and changes go ahead unless the chat read outside content: then that is the reason
+    why:
+      context.auto && context.tainted && (info.kind === 'read' || info.kind === 'change')
+        ? WHY.web
+        : FINAL.has(tool)
+          ? WHY.risky
+          : WHY.rule(info.label),
   };
 }
 

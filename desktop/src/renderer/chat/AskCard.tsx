@@ -107,13 +107,13 @@ export function AskCard({
           </dl>
           {card.payload ? (
             <>
-              <div className="ask-card-label">
-                Exactly what will be sent
-                {card.payloadCut ? ' (too long to show whole, so “Always” is not offered)' : ''}
+              <div className="ask-card-label" id={`${request.id}-details`}>
+                Exactly what Ava would use
+                {card.payloadCut ? ' (too long to show whole)' : ''}
               </div>
               {/* Focusable, so the whole of a long input can be read with the keyboard */}
               {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-              <pre className="ask-card-inputs" tabIndex={0} aria-label="Exactly what will be sent">
+              <pre className="ask-card-inputs" role="region" tabIndex={0} aria-labelledby={`${request.id}-details`}>
                 {card.payload}
               </pre>
             </>

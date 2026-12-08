@@ -156,6 +156,8 @@ export function gateTools(
                     card,
                     wordsCut: cut,
                     always: () => {
+                      // The turn may have read outside content while he decided: then his click allows this once only
+                      if (turn.tainted) return;
                       always = true;
                       permissions.setPolicy(name, 'always');
                     },
