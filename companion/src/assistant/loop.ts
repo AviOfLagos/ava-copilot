@@ -177,6 +177,8 @@ export class Assistant {
    * the last read; Settings and "Get Ava ready" then both say to type it again, instead of one saying kept.
    */
   private keyGone = false;
+  /** Bumped when the key is saved or forgotten, so a read that started before does not overwrite what it found. */
+  private keyEpoch = 0;
 
   model(): { model: AssistantModel | null; keySet: boolean; keyMissing: boolean } {
     const raw = this.deps.store.setting(MODEL_SETTING);
@@ -197,8 +199,9 @@ export class Assistant {
   /** The kept key, read afresh: what that read finds is what every status says. */
   private async readKey(): Promise<string | null> {
     if (this.deps.store.setting(KEY_SETTING) !== '1') return null;
+    const epoch = this.keyEpoch;
     const key = await this.deps.keys.get(MODEL_KEY_REF);
-    this.keyGone = key === null;
+    if (epoch === this.keyEpoch) this.keyGone = key === null;
     return key;
   }
 
@@ -227,6 +230,7 @@ export class Assistant {
       await this.deps.keys.set(MODEL_KEY_REF, key, true);
       this.deps.store.setSetting(KEY_SETTING, '1');
       this.keyGone = false;
+      this.keyEpoch += 1;
     }
     this.deps.store.setSetting(MODEL_SETTING, JSON.stringify(parsed));
     this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
@@ -247,6 +251,7 @@ export class Assistant {
     await this.deps.keys.delete(MODEL_KEY_REF);
     this.deps.store.setSetting(KEY_SETTING, null);
     this.keyGone = false;
+    this.keyEpoch += 1;
     this.deps.store.setSetting(MODEL_SETTING, null);
     this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
   }

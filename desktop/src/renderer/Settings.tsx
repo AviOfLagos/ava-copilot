@@ -220,7 +220,7 @@ export function Settings({
           : 'Set the model Ava thinks with. Until then, chat waits for the browser.'}
       </p>
       {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
-      {status.keyMissing && !note ? (
+      {status.keyMissing && preset.needsKey && !note ? (
         <div className="note note-error">
           The key for {current?.model ?? 'this model'} is no longer in the Keychain. Paste it below and save.
         </div>
