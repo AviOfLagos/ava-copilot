@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { AvaBridge } from '../shared/ipc';
 import { IPC } from '../shared/ipc';
 import type { LiveEvent } from '../shared/live';
+import type { TextSizeChange } from '../shared/text-size';
 
 // The whole of what the window can reach: these calls, nothing of Node or Electron itself
 const bridge: AvaBridge = {
@@ -51,6 +52,12 @@ const bridge: AvaBridge = {
     const handler = (_event: unknown, event: LiveEvent) => listener(event);
     ipcRenderer.on(IPC.liveEvent, handler);
     return () => ipcRenderer.removeListener(IPC.liveEvent, handler);
+  },
+  takeZoomFold: () => ipcRenderer.invoke(IPC.takeZoomFold),
+  onTextSize: listener => {
+    const handler = (_event: unknown, change: TextSizeChange) => listener(change);
+    ipcRenderer.on(IPC.textSize, handler);
+    return () => ipcRenderer.removeListener(IPC.textSize, handler);
   },
   onSystemTheme: listener => {
     const handler = (_event: unknown, dark: boolean) => listener(dark);
