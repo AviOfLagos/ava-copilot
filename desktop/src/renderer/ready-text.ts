@@ -97,18 +97,18 @@ export function readyRows({ brain, microphone, calendar }: ReadyInput): ReadyRow
           id: 'model',
           title: 'Model',
           state: 'todo',
-          line: 'Add your API key in Settings › Model, or connect Chrome: Ava uses the model and key you set there.',
+          line: 'Add your API key in Settings › Model, or connect your browser: Ava uses the model and key you set there.',
           askable: false,
         },
   );
   rows.push(
     on && brain.browserOpen
-      ? { id: 'extension', title: 'Chrome', state: 'done', line: 'Connected.', askable: false }
+      ? { id: 'extension', title: 'Your browser', state: 'done', line: 'Connected.', askable: false }
       : {
           id: 'extension',
-          title: 'Chrome',
+          title: 'Your browser',
           state: 'todo',
-          line: 'In Chrome, open Ava Copilot and click “Pair with Ava Brain on this Mac” once. It stays connected after that.',
+          line: 'In your browser, open Ava and click “Pair with Ava Brain on this Mac” once. It stays connected after that.',
           askable: false,
         },
   );

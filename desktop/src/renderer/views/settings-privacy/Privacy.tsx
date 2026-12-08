@@ -13,7 +13,7 @@ export function PrivacySettings() {
         {value => (
           <Section
             title="Hosted tracing"
-            hint="Here they can only be turned off. Turning one on sends text out of this computer, so it is done in Ava Copilot’s Settings in Chrome.">
+            hint="Here they can only be turned off. Turning one on sends text out of this computer, so it is done in Ava’s Settings in your browser.">
             <Row
               label="Send agent traces to Suture"
               hint="Off by default. When on, and only in a build that carries a Suture key, each planner and navigator call sends its timing, model name and token counts to the hosted Suture project (suture.nexprove.com) so its quality can be checked. Nothing is sent while this is off.">

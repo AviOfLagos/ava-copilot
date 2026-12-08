@@ -153,7 +153,7 @@ function Connectors({ reply, change }: { reply: DesktopConnectionsReply; change:
   return (
     <Section
       title={SECTIONS.connectors}
-      hint={`${connectors.length} set up in Chrome. Signing in and choosing workspaces are in the browser’s Connectors.`}>
+      hint={`${connectors.length} set up in your browser. Signing in and choosing workspaces are in the browser’s Connectors.`}>
       {connectors.map(connector => (
         <div key={connector.id} className="conn-connector">
           <Row label={connector.name} hint={connectorHint(connector)}>

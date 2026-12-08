@@ -406,10 +406,10 @@ export function Agents({ view, now, onChanged, onDescribe }: Props) {
       {old ? (
         <div className="note note-browser">
           {view.brainHeld?.length
-            ? 'Chrome is closed. Scheduled agents still run from Ava Brain, and Run now works; other changes wait for the browser.'
+            ? 'Your browser is closed. Scheduled agents still run from Ava Brain, and Run now works; other changes wait for the browser.'
             : view.at
-              ? `Your agents are kept by Ava in Chrome. This is how they looked ${when(view.at, now)}; open Chrome to change them.`
-              : 'Your agents are kept by Ava in Chrome. Open Chrome and they show up here.'}
+              ? `Your agents are kept by Ava in your browser. This is how they looked ${when(view.at, now)}; open your browser to change them.`
+              : 'Your agents are kept by Ava in your browser. Open your browser and they show up here.'}
         </div>
       ) : null}
       {error ? <div className="note note-error">{error}</div> : null}

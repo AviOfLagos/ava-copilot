@@ -171,7 +171,7 @@ export const BROWSER_ONLY: { title: string; body: string }[] = [
   { title: 'Reading pages and clicking on them', body: 'Ask in chat: the extension does the steps on your tabs.' },
   {
     title: 'Recording a tab, a meeting or a call',
-    body: 'Chrome lets only the extension record a tab. Meeting notes made there show here once saved.',
+    body: 'The browser lets only Ava’s extension record a tab. Meeting notes made there show here once saved.',
   },
   { title: `“${PHRASE}” and listening in the background`, body: 'Wake word and ambient listening run in the browser.' },
   { title: 'Signing in on a site', body: 'Sign-ins stay in your browser’s tabs; this app never holds them.' },

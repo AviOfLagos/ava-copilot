@@ -57,12 +57,12 @@ function Notes() {
             hint={
               bool(value, 'liveCaptions')
                 ? 'Instant captions from Gemini Live while recording, about $0.30 an hour. The full transcript is made either way.'
-                : 'Off. They send audio to Gemini and cost about $0.30 an hour, so they are turned on in Ava Copilot’s Settings in Chrome.'
+                : 'Off. They send audio to Gemini and cost about $0.30 an hour, so they are turned on in Ava’s Settings in your browser.'
             }>
             <Toggle
               label="Live captions"
               checked={bool(value, 'liveCaptions')}
-              // Turning them on sends audio out and spends: that is his click in Chrome
+              // Turning them on sends audio out and spends: that is his click in your browser
               disabled={!bool(value, 'liveCaptions')}
               onChange={() => void save({ liveCaptions: false })}
             />

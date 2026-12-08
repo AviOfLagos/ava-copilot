@@ -87,7 +87,7 @@ export function meetingsFreshness(view: {
   live: boolean;
 }): string | null {
   if (!view.imported) {
-    return 'Your meeting notes are in Chrome. In Chrome, click the Ava icon, open Settings › Ava Brain and click Import into Ava Brain. You do this once; new notes show up here after that.';
+    return 'Your meeting notes are in your browser. In your browser, click the Ava icon, open Settings › Ava Brain and click Import into Ava Brain. You do this once; new notes show up here after that.';
   }
   if (view.receivedAt === null) return 'Your meeting notes come from the browser: they show here once it is open.';
   if (!view.live) return 'The browser is closed, so these are your meeting notes as of when it was last open.';

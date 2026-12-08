@@ -15,7 +15,7 @@ import type {
  */
 
 export const SECTIONS = {
-  connectors: 'Connectors in Chrome',
+  connectors: 'Connectors in your browser',
   obsidian: 'Obsidian',
   calendar: 'Calendar',
   brain: 'Ava Brain (Mac)',
@@ -182,12 +182,12 @@ export const STALE_MS = 3 * 60_000;
 
 export function freshness(reply: Pick<DesktopConnectionsReply, 'receivedAt'>, now: number): string | null {
   if (reply.receivedAt === null) {
-    return 'Your connections are kept by Ava in Chrome. Open Chrome and they show up here.';
+    return 'Your connections are kept by Ava in your browser. Open your browser and they show up here.';
   }
   const minutes = Math.round((now - reply.receivedAt) / 60_000);
   if (now - reply.receivedAt < STALE_MS) return null;
   const when = minutes < 90 ? `${minutes} minutes ago` : `${Math.round(minutes / 60)} hours ago`;
-  return `This is how it looked ${when}, when Chrome was last open. What you change here is done once Chrome opens.`;
+  return `This is how it looked ${when}, when your browser was last open. What you change here is done once your browser opens.`;
 }
 
 /** "Up 3 h" for Ava Brain's own line. */
