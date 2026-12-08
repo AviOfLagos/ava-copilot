@@ -40,6 +40,7 @@ function Findings({ findings, entries }: { findings: DiagnosticFinding[]; entrie
   const copy = async () => {
     await navigator.clipboard.writeText(reportText(findings, entries, version)).catch(() => undefined);
     setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
   return (
     <Section

@@ -45,6 +45,18 @@ describe('self-diagnosis from the run log (#192)', () => {
     expect(findRunProblems(slow, NOW).map(f => f.id)).toEqual(['runs-slow']);
     const jobs = Array.from({ length: 5 }, () => run({ kind: 'job', ms: 10 * 60_000 }));
     expect(findRunProblems(jobs, NOW)).toEqual([]);
+    // An answer that browsed or waited for his click is slow for a reason no model fixes
+    const withTools = Array.from({ length: 5 }, () => run({ ms: 120_000, steps: 4 }));
+    expect(findRunProblems(withTools, NOW)).toEqual([]);
+  });
+
+  it('ignores background helpers, and keeps evidence short whatever a model is called', () => {
+    const helpers = Array.from({ length: 5 }, () => run({ kind: 'helper', outcome: 'failed', failure: 'busy' }));
+    expect(findRunProblems(helpers, NOW)).toEqual([]);
+    const long = Array.from({ length: 3 }, (_, i) =>
+      run({ outcome: 'failed', failure: 'unreachable', model: `http://localhost:11434/${'x'.repeat(300)}/${i}` }),
+    );
+    expect(findRunProblems(long, NOW)[0].evidence.length).toBeLessThanOrEqual(400);
   });
 
   it('retrying in a third of runs says the provider is busy; old runs do not count', () => {

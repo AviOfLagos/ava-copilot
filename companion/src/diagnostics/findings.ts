@@ -32,10 +32,12 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** The findings the run log supports now, most serious first. Pure. */
 export function findRunProblems(runs: readonly RunLogEntry[], now: number): DiagnosticFinding[] {
-  const recent = runs.filter(run => now - run.at <= FINDINGS_WINDOW_MS);
+  // His answers and tasks; a background helper (a name guess, a summary) failing is not his problem to see
+  const recent = runs.filter(run => now - run.at <= FINDINGS_WINDOW_MS && run.kind !== 'helper');
   const findings: DiagnosticFinding[] = [];
 
   // Failing the same way, again and again
@@ -47,17 +49,23 @@ export function findRunProblems(runs: readonly RunLogEntry[], now: number): Diag
   }
   for (const [failure, list] of [...failed].sort((a, b) => b[1].length - a[1].length)) {
     if (list.length < FAILING_MIN) continue;
-    const models = [...new Set(list.map(run => `${run.provider}/${run.model}`))].slice(0, 3).join(', ');
+    const models = [...new Set(list.map(run => clip(`${run.provider}/${run.model}`, 40)))].slice(0, 3).join(', ');
     findings.push({
       id: `runs-failing-${failure}`,
       title: `Model calls keep failing (${failure})`,
-      evidence: `${list.length} of ${recent.length} runs in the last day failed with "${failure}" (${models}).`,
+      evidence: clip(
+        `${list.length} of ${recent.length} runs in the last day failed with "${failure}" (${models}).`,
+        400,
+      ),
       fix: FAILURE_FIX[failure as FailureKind] ?? 'Open Settings › Runs to see when it started, then check Models.',
     });
   }
 
-  // Slow answers: the time a chat or WhatsApp answer took, in the middle of the range
-  const answered = recent.filter(run => (run.kind === 'chat' || run.kind === 'whatsapp') && run.outcome === 'done');
+  // Slow answers: the time a chat or WhatsApp answer took, in the middle of the range. Only answers with no tool step:
+  // a run's time includes browsing and waiting for his click, which no model change speeds up
+  const answered = recent.filter(
+    run => (run.kind === 'chat' || run.kind === 'whatsapp') && run.outcome === 'done' && run.steps <= 1,
+  );
   if (answered.length >= SLOW_MIN_RUNS) {
     const middle = median(answered.map(run => run.ms));
     if (middle > SLOW_MEDIAN_MS) {
@@ -74,7 +82,10 @@ export function findRunProblems(runs: readonly RunLogEntry[], now: number): Diag
   if (recent.length >= RETRYING_MIN_RUNS) {
     const retried = recent.filter(run => run.retries > 0);
     if (retried.length / recent.length >= RETRYING_SHARE) {
-      const why = [...new Set(retried.map(run => run.retryWhy).filter(Boolean))].join(', ') || 'no reason kept';
+      const why = clip(
+        [...new Set(retried.map(run => run.retryWhy).filter(Boolean))].join(', ') || 'no reason kept',
+        60,
+      );
       findings.push({
         id: 'runs-retrying',
         title: 'The provider often has to be asked twice',
