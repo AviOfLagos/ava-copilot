@@ -99,7 +99,7 @@
 
     <!-- A button that the page turns on a moment later, and one that stays off -->
     <section aria-label="Publishing">
-      <button id="publish" onclick="setStatus('Ready')">Mark ready</button>
+      <button id="mark-ready" onclick="setStatus('Ready')">Mark ready</button>
     </section>
 
     <!-- Scrolling sideways and inside a box -->
@@ -176,7 +176,7 @@
         wrap.querySelector('#dismiss').onclick = () => setStatus('Update dismissed');
         wrap.querySelector('#report-2').onclick = () => setStatus('Report opened');
       };
-      window.disableFor = (ms, id = 'publish') => {
+      window.disableFor = (ms, id = 'mark-ready') => {
         const button = document.getElementById(id);
         button.disabled = true;
         setTimeout(() => (button.disabled = false), ms);
