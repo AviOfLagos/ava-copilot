@@ -171,6 +171,44 @@ export const chatsGetReplySchema = z.object({
 });
 export type ChatView = z.infer<typeof chatsGetReplySchema>['chat'];
 
+// Everything that waits for his click in a chat, and what became of it (docs/agent-ui/spec.md §3.1)
+export const INTERACTION_STATUSES = ['open', 'answered', 'denied', 'skipped', 'expired', 'withdrawn'] as const;
+export const interactionSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['approval', 'question', 'handover']),
+  // Who asked: the chat itself, or (later) one of its helpers or a job
+  origin: z.object({
+    kind: z.enum(['chat', 'helper', 'job']),
+    id: z.string().optional(),
+    title: z.string().optional(),
+  }),
+  status: z.enum(INTERACTION_STATUSES),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  settledAt: z.number().nullable(),
+  approval: z
+    .object({
+      // What Ava would do, with its inputs: the first line names it
+      action: z.string(),
+      // For typing "YES 1234"; null once the request is closed
+      code: z.string().nullable(),
+      canAlways: z.boolean(),
+    })
+    .optional(),
+  // His answer: only ever his click in the window or his typed code
+  answer: z.object({ via: z.enum(['window', 'typed-code']), choice: z.string(), at: z.number() }).nullable(),
+});
+export type InteractionView = z.infer<typeof interactionSchema>;
+
+export const DESKTOP_INTERACTIONS_ROUTES = { answer: '/desktop/v1/interactions/answer' } as const;
+export const interactionsAnswerRequestSchema = z.object({
+  requestId,
+  chatId,
+  id: z.string().regex(/^int_[a-z0-9]{8,40}$/),
+  choice: z.enum(['once', 'always', 'deny']),
+});
+export const interactionsAnswerReplySchema = z.object({ ok: z.literal(true), settled: z.boolean() });
+
 export const chatsLiveReplySchema = z.object({
   ok: z.literal(true),
   busy: z.boolean(),
@@ -179,6 +217,9 @@ export const chatsLiveReplySchema = z.object({
   asks: z
     .array(z.object({ code: z.string(), action: z.string(), until: z.number(), canAlways: z.boolean() }))
     .default([]),
+  // The same asks as kept records, with the closed ones of the last day; an older Ava Brain sends none (then the
+  // window shows the ask as a plain note, and "YES <code>" answers it)
+  interactions: z.array(interactionSchema).optional(),
 });
 export const chatsSendReplySchema = z.object({ ok: z.literal(true), browserOpen: z.boolean() });
 export const chatsOkReplySchema = z.object({ ok: z.literal(true) });

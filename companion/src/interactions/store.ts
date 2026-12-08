@@ -1,0 +1,123 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { InteractionView } from '@protocol';
+
+/**
+ * Everything that waits for his click, kept (docs/agent-ui/spec.md §3.1): an approval today, a question or a
+ * hand-over later. One row per request, in ava.db beside the chats, so a card shows what became of it after the
+ * window reloads. Only his click in the window or his typed code settles a row: nothing a model writes can.
+ */
+
+export type InteractionStatus = InteractionView['status'];
+export type InteractionVia = 'window' | 'typed-code';
+
+export interface OpenedInteraction {
+  id: string;
+  chatId: string;
+  action: string;
+  code: string;
+  canAlways: boolean;
+  createdAt: number;
+  expiresAt: number;
+}
+
+// A chat's cards the window is sent: the newest, from the last day (older ones are history he can scroll past)
+export const SHOWN_MAX = 30;
+export const SHOWN_MS = 24 * 60 * 60_000;
+// Kept this long after they closed, then dropped
+const KEPT_MS = 30 * 24 * 60 * 60_000;
+
+interface Row {
+  id: string;
+  chat_id: string;
+  kind: string;
+  status: string;
+  action: string;
+  code: string;
+  can_always: number;
+  created_at: number;
+  expires_at: number;
+  settled_at: number | null;
+  via: string | null;
+  choice: string | null;
+}
+
+export class InteractionsStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly now: () => number = Date.now,
+  ) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS interactions (
+        id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        action TEXT NOT NULL,
+        code TEXT NOT NULL,
+        can_always INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        settled_at INTEGER,
+        via TEXT,
+        choice TEXT
+      );
+      CREATE INDEX IF NOT EXISTS interactions_chat ON interactions (chat_id, created_at);
+    `);
+    // Ava Brain started again: the turns that asked are gone, so nothing can be allowed under their cards
+    db.prepare("UPDATE interactions SET status = 'withdrawn', settled_at = ? WHERE status = 'open'").run(this.now());
+    db.prepare("DELETE FROM interactions WHERE status != 'open' AND created_at < ?").run(this.now() - KEPT_MS);
+  }
+
+  opened(item: OpenedInteraction): void {
+    this.db
+      .prepare(
+        `INSERT INTO interactions (id, chat_id, kind, status, action, code, can_always, created_at, expires_at)
+         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?)`,
+      )
+      .run(item.id, item.chatId, item.action, item.code, item.canAlways ? 1 : 0, item.createdAt, item.expiresAt);
+  }
+
+  /** Closes an open row; a row already closed keeps its first outcome. */
+  settled(
+    id: string,
+    status: Exclude<InteractionStatus, 'open'>,
+    via: InteractionVia | null,
+    choice: string | null,
+  ): void {
+    this.db
+      .prepare(
+        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ? WHERE id = ? AND status = 'open'",
+      )
+      .run(status, this.now(), via, choice, id);
+  }
+
+  /** A chat's cards, oldest first: what waits, and what became of the recent ones. */
+  forChat(chatId: string): InteractionView[] {
+    const rows = this.db
+      .prepare('SELECT * FROM interactions WHERE chat_id = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?')
+      .all(chatId, this.now() - SHOWN_MS, SHOWN_MAX) as unknown as Row[];
+    return rows.reverse().map(row => ({
+      id: row.id,
+      kind: 'approval',
+      origin: { kind: 'chat' },
+      status: row.status as InteractionStatus,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      settledAt: row.settled_at,
+      approval: {
+        action: row.action,
+        // The code is for typing, so only while it can still be typed
+        code: row.status === 'open' ? row.code : null,
+        canAlways: row.can_always === 1,
+      },
+      answer:
+        row.via && row.choice && row.settled_at !== null
+          ? { via: row.via as InteractionVia, choice: row.choice, at: row.settled_at }
+          : null,
+    }));
+  }
+
+  deleteChat(chatId: string): void {
+    this.db.prepare('DELETE FROM interactions WHERE chat_id = ?').run(chatId);
+  }
+}

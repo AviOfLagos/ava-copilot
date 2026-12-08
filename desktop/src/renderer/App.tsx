@@ -26,6 +26,7 @@ import {
   addSent,
   applyReplies,
   askedBefore,
+  chatRows,
   clearFix,
   emptyChat,
   lastAnswer,
@@ -51,7 +52,7 @@ import type { Queued, Queues } from './chat/queue';
 // His typed answer to a waiting ask ("YES 4821"): Ava Brain settles it at once, so it never waits in the queue
 const YES_CODE = /^\s*yes[\s,.:!-]*\d{4}/i;
 import { QueuedList } from './chat/QueuedList';
-import { AskCard, parseAsk } from './chat/AskCard';
+import { AskCard } from './chat/AskCard';
 import { AvaMark, LiveTurn, Message } from './chat/Message';
 import { greeting, STARTERS } from './chat/starters';
 import { useChats } from './chat/useChats';
@@ -1008,24 +1009,11 @@ export function App() {
                   )}
                 </div>
               ) : (
-                chat.lines.map((line, index) => {
-                  const ask = line.role === 'note' && line.tone === 'hold' ? parseAsk(line.text) : null;
-                  if (ask) {
-                    return (
-                      <AskCard
-                        key={lineKey(index, line)}
-                        action={ask.action}
-                        code={ask.code}
-                        pending={
-                          chats.asks === null
-                            ? undefined
-                            : (chats.asks.find(item => item.code === ask.code && item.action === ask.action) ?? null)
-                        }
-                        working={chat.working}
-                        onDecide={chats.decide}
-                      />
-                    );
+                chatRows(chat.lines, chats.requests).map(row => {
+                  if (row.kind === 'request') {
+                    return <AskCard key={row.request.id} request={row.request} onAnswer={chats.answer} />;
                   }
+                  const { line, index } = row;
                   return (
                     <Message
                       key={lineKey(index, line)}
@@ -1068,7 +1056,11 @@ export function App() {
               ) : null}
               <BrowserLive chatId={chat.chatId} working={chat.working} />
               {chat.working ? (
-                <LiveTurn live={chats.live} waiting={Boolean(chats.asks?.length)} onStop={stopAndKeep} />
+                <LiveTurn
+                  live={chats.live}
+                  waiting={Boolean(chats.asks?.length) || Boolean(chats.requests?.some(item => item.status === 'open'))}
+                  onStop={stopAndKeep}
+                />
               ) : null}
               <div ref={bottom} />
             </main>

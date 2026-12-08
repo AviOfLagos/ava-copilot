@@ -7,12 +7,12 @@ import {
   chatsBranchReplySchema,
   chatsOkReplySchema,
   chatsRewindReplySchema,
-  DESKTOP_PERMISSIONS_ROUTES,
-  permissionsDecideReplySchema,
+  DESKTOP_INTERACTIONS_ROUTES,
+  interactionsAnswerReplySchema,
   chatsSendReplySchema,
   DESKTOP_CHATS_ROUTES,
 } from '@protocol';
-import type { ChatAttachment, ChatListItem, ChatLive, ChatView, PendingAskView } from '@protocol';
+import type { ChatAttachment, ChatListItem, ChatLive, ChatView, InteractionView, PendingAskView } from '@protocol';
 import { callView } from '../views/ui';
 import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId } from '../chat';
 import type { ChatState } from '../chat';
@@ -40,8 +40,10 @@ export interface Chats {
   // The chat last read from Ava Brain since it opened: until then its busy state is not known
   loadedId: string | null;
   asks: PendingAskView[] | null;
-  // His click on an ask's card; false when it had closed
-  decide: (code: string, decision: 'once' | 'always' | 'deny') => Promise<boolean>;
+  // The chat's requests as Ava Brain keeps them, open and closed; null when it keeps none (an older Ava Brain)
+  requests: InteractionView[] | null;
+  // His click on a request's card; false when it had closed
+  answer: (id: string, decision: 'once' | 'always' | 'deny') => Promise<boolean>;
   // A plain sentence when something he clicked did not work
   problem: string | null;
   clearProblem: () => void;
@@ -82,6 +84,7 @@ export function useChats(args: {
   const [live, setLive] = useState<ChatLive | null>(null);
   // Asks waiting for his click in the open chat, as last read; null before the first read
   const [asks, setAsks] = useState<PendingAskView[] | null>(null);
+  const [requests, setRequests] = useState<InteractionView[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [loadedId, setLoadedId] = useState<string | null>(null);
@@ -126,11 +129,23 @@ export function useChats(args: {
     return () => clearInterval(timer);
   }, [active, refreshList]);
 
+  // The chat's kept requests: read when it opens and when a turn ends (while one runs, the live read brings them)
+  const readRequests = useCallback(async () => {
+    const chatId = chatRef.current.chatId;
+    try {
+      const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version: 0 }, chatsLiveReplySchema);
+      if (chatRef.current.chatId === chatId) setRequests(reply.interactions ?? null);
+    } catch {
+      // Ava Brain is away: the cards come with the next read
+    }
+  }, []);
+
   // The open chat, read from Ava Brain when it opens or Ava Brain comes back
   useEffect(() => {
     if (!active) return;
     void refresh();
-  }, [active, chat.chatId, refresh]);
+    void readRequests();
+  }, [active, chat.chatId, refresh, readRequests]);
 
   // A turn ended (answer, error or Stop): read the chat as kept, with its tool steps, and the list again
   const wasWorking = useRef(chat.working);
@@ -139,10 +154,11 @@ export function useChats(args: {
       setLive(null);
       setAsks([]);
       void refresh();
+      void readRequests();
       refreshList();
     }
     wasWorking.current = chat.working;
-  }, [chat.working, refresh, refreshList]);
+  }, [chat.working, refresh, refreshList, readRequests]);
 
   // The turn as it streams
   useEffect(() => {
@@ -155,6 +171,7 @@ export function useChats(args: {
         const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version }, chatsLiveReplySchema);
         if (stopped || chatRef.current.chatId !== chatId) return;
         setAsks(reply.asks);
+        setRequests(reply.interactions ?? null);
         // Ava Brain finished work the window did not send (a compact, a turn from before it opened)
         if (!reply.busy && !chatRef.current.sent) {
           setChat(current => (current.chatId === chatId && !current.sent ? { ...current, working: false } : current));
@@ -190,6 +207,7 @@ export function useChats(args: {
       setLoadedId(null);
       setLive(null);
       setAsks(null);
+      setRequests(null);
       setMeta(null);
       setChat(current => {
         // Lines Ava Brain does not keep (answers from the browser, notes) wait here for when he comes back
@@ -209,6 +227,7 @@ export function useChats(args: {
     }
     setLive(null);
     setAsks(null);
+    setRequests(null);
     setMeta(null);
     setChat(current => {
       shown.current.set(current.chatId, current.lines);
@@ -362,21 +381,25 @@ export function useChats(args: {
     );
   }, []);
 
-  const decide = useCallback(async (code: string, decision: 'once' | 'always' | 'deny') => {
-    const chatId = chatRef.current.chatId;
-    const reply = await callView(
-      DESKTOP_PERMISSIONS_ROUTES.decide,
-      { requestId: requestId(), chatId, code, decision },
-      permissionsDecideReplySchema,
-    );
-    setAsks(current => current?.filter(ask => ask.code !== code) ?? current);
-    return reply.settled;
-  }, []);
+  const answer = useCallback(
+    async (id: string, decision: 'once' | 'always' | 'deny') => {
+      const chatId = chatRef.current.chatId;
+      const reply = await callView(
+        DESKTOP_INTERACTIONS_ROUTES.answer,
+        { requestId: requestId(), chatId, id, choice: decision },
+        interactionsAnswerReplySchema,
+      );
+      void readRequests();
+      return reply.settled;
+    },
+    [readRequests],
+  );
 
   return {
     branch,
     asks,
-    decide,
+    requests,
+    answer,
     list,
     query,
     setQuery,

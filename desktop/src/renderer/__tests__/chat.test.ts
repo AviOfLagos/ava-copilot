@@ -82,7 +82,12 @@ describe('an ask from Ava Brain (D7b)', () => {
   it('shows the words as they are, and Ava keeps working while she waits for the code', () => {
     let state = addSent(emptyChat(CHAT), 'Tell Tunde', 1, 'm1');
     state = applyReplies(state, [reply(1, 'working'), reply(2, 'ask', 'Reply YES 4821 to allow it.')], false);
-    expect(state.lines.at(-1)).toMatchObject({ role: 'note', tone: 'hold', text: 'Reply YES 4821 to allow it.' });
+    expect(state.lines.at(-1)).toMatchObject({
+      role: 'note',
+      tone: 'hold',
+      text: 'Reply YES 4821 to allow it.',
+      ask: true,
+    });
     expect(state.working).toBe(true);
   });
 });
