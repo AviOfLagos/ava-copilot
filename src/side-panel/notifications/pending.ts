@@ -30,13 +30,20 @@ export function onInboxItemAsked(listener: () => void): () => void {
 
 /**
  * Brings the waiting action forward: scrolls it into view and focuses it, once it is drawn. A chat's card or an
- * Inbox item marks its action with `data-needs-you-action`; a card without one (a hold-to-confirm) is only scrolled to.
+ * Inbox item marks its action with `data-needs-you-action`; one that only answers an approval is marked
+ * `data-needs-you-look` and a hold-to-confirm card has neither, so those are only scrolled to.
  */
-export function focusWaitingAction(root: ParentNode = document, tries = 20): void {
+export function focusWaitingAction(root: ParentNode = document, tries = 8, start = document.activeElement): void {
+  // He moved on while it was drawn: leave his focus where he put it
+  if (document.activeElement !== start) return;
   const action = root.querySelector<HTMLElement>('[data-needs-you-action]');
-  const card = action ?? root.querySelector<HTMLElement>('[role="alertdialog"]');
+  // An approval's Approve is only brought into view, never focused: one stray Return would approve it unread
+  const card =
+    action ??
+    root.querySelector<HTMLElement>('[data-needs-you-look]') ??
+    root.querySelector<HTMLElement>('[role="alertdialog"]');
   if (!card) {
-    if (tries > 0) window.setTimeout(() => focusWaitingAction(root, tries - 1), 150);
+    if (tries > 0) window.setTimeout(() => focusWaitingAction(root, tries - 1, start), 150);
     return;
   }
   card.scrollIntoView({ block: 'center' });

@@ -23,7 +23,18 @@ export function useNotificationTarget(handlers: TargetHandlers, goneLine: string
 
   useEffect(() => {
     let cancelled = false;
+    // The opening read and a change can both see the request: one takes it
+    let taking = false;
     const take = async () => {
+      if (taking) return;
+      taking = true;
+      try {
+        await takeOnce();
+      } finally {
+        taking = false;
+      }
+    };
+    const takeOnce = async () => {
       const stored = (await chrome.storage.session.get(OPEN_TARGET_KEY))[OPEN_TARGET_KEY];
       if (cancelled || !isOpenTargetRequest(stored) || Date.now() - stored.at > FRESH_MS) return;
       if (latest.current.panelTab !== null) {

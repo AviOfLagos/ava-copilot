@@ -225,7 +225,9 @@ test('the other two start the same way, each with its own personality', async ()
   });
   await session.panel.evaluate(() => document.querySelector('[data-team-create]').click());
   const made = await until(async () => {
-    const agents = (await table('agents')).filter(agent => ['growth_marketing', 'growth_social'].includes(agent.template));
+    const agents = (await table('agents')).filter(agent =>
+      ['growth_marketing', 'growth_social'].includes(agent.template),
+    );
     return agents.length === 2 ? agents : null;
   }, 'the two drafts');
   const by = Object.fromEntries(made.map(agent => [agent.template, agent]));
@@ -306,9 +308,14 @@ test('a notification’s click opens the item that needs the user, or says it is
       session.panel.evaluate(
         () =>
           document.body.innerText.includes('Label: from-customer') &&
-          document.activeElement?.hasAttribute('data-needs-you-action'),
+          Boolean(document.querySelector('[data-needs-you-look]')),
       ),
-    'the issue open, its action focused',
+    'the issue open, its Approve shown',
+  );
+  // Approve is in view but not focused: one stray Return would approve an issue he has not read
+  assert.equal(
+    await session.panel.evaluate(() => document.activeElement?.hasAttribute('data-needs-you-look') ?? false),
+    false,
   );
   await snap('notification-click-item');
 
@@ -481,7 +488,9 @@ test("the morning brief has a Team section from the morning's standup", async ()
   await session.panel.reload();
   await until(() => session.panel.evaluate(() => document.body.innerText.includes('Team · Rocket Shop')), 'the brief');
   await session.panel.evaluate(() =>
-    [...document.querySelectorAll('strong, b, p')].find(el => el.textContent.includes('Team · Rocket Shop'))?.scrollIntoView(),
+    [...document.querySelectorAll('strong, b, p')]
+      .find(el => el.textContent.includes('Team · Rocket Shop'))
+      ?.scrollIntoView(),
   );
   await snap('brief-team');
 });

@@ -108,7 +108,7 @@ export default function InboxDetail({
       <div className="flex flex-wrap gap-1.5">
         {needsApproval ? (
           <>
-            <Button size="sm" variant="hold" disabled={busy} onClick={() => void answer(true)} data-needs-you-action>
+            <Button size="sm" variant="hold" disabled={busy} onClick={() => void answer(true)} data-needs-you-look>
               <Check className="size-3.5" aria-hidden />
               {t('inbox_action_approve')}
             </Button>
