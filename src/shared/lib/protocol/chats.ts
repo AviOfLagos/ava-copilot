@@ -242,6 +242,28 @@ export const permissionsReadReplySchema = z.object({
 });
 export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
 
+/**
+ * Why a tool call went ahead, was asked about, or was refused (#176): a code, never content. Counted in Settings ›
+ * Permissions, so a rule that never answers, or too many asks, shows.
+ * - rule: his "Always allow" answered; default: Ava's own default let it run (no rule of his);
+ * - asked: no rule, so he was asked; send-asks: a message to someone always asks, whatever is set;
+ * - auto: Auto mode let it go ahead; too-long: asked, and "Always" was not offered (inputs too long to show whole);
+ * - tainted: refused, the turn read outside content; unattended: refused, the run could not ask him;
+ * - off / read-only: refused by his setting.
+ */
+export const PERMISSION_REASONS = [
+  'rule',
+  'default',
+  'asked',
+  'send-asks',
+  'auto',
+  'too-long',
+  'tainted',
+  'unattended',
+  'off',
+  'read-only',
+] as const;
+export type PermissionReason = (typeof PERMISSION_REASONS)[number];
 export const permissionLogEntrySchema = z.object({
   id: z.number(),
   at: z.number(),
@@ -249,9 +271,16 @@ export const permissionLogEntrySchema = z.object({
   tool: z.string(),
   summary: z.string(),
   outcome: z.string(),
+  // Absent in entries from before #176
+  reason: z.string().nullable().default(null),
 });
 export type PermissionLogEntry = z.infer<typeof permissionLogEntrySchema>;
-export const permissionsLogReplySchema = z.object({ ok: z.literal(true), entries: z.array(permissionLogEntrySchema) });
+export const permissionsLogReplySchema = z.object({
+  ok: z.literal(true),
+  entries: z.array(permissionLogEntrySchema),
+  // Over the whole log kept, not only the entries shown
+  reasons: z.record(z.string(), z.number().int()).default({}),
+});
 
 export const pendingAskSchema = z.object({
   code: z.string(),

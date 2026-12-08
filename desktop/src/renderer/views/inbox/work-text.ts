@@ -119,3 +119,15 @@ export const localDay = (date: Date) =>
 /** Open tasks due on `today` or before: what waits for him on Tasks. */
 export const tasksDue = (tasks: readonly DesktopTask[], today: string) =>
   tasks.filter(task => task.status === 'open' && task.due && task.due <= today).length;
+
+export type FocusOutcome = { kind: 'item'; item: DesktopInboxItem } | { kind: 'gone' } | { kind: 'list' };
+
+/**
+ * What a notification's click shows (views/focus.ts): the item it named, or, when that is no longer there, a plain
+ * "it is gone" over the unread ones; a notification about several opens the unread ones.
+ */
+export function focusOutcome(items: readonly DesktopInboxItem[], id: string | null): FocusOutcome {
+  if (!id) return { kind: 'list' };
+  const item = items.find(entry => entry.id === id);
+  return item ? { kind: 'item', item } : { kind: 'gone' };
+}

@@ -38,7 +38,12 @@ describe('Inbox notifications', () => {
   it('a new approval is shown, with its title and never its body', () => {
     const state: NoticeState = { seen: new Set(['a']), lastAt: 0 };
     const next = inboxNotice(state, [item('a'), item('b', { kind: 'approval', title: 'Send the invoice?' })], true, T);
-    expect(next.notice).toEqual({ title: 'Ava needs your OK', body: 'Send the invoice?', tag: 'inbox:b' });
+    expect(next.notice).toEqual({
+      title: 'Ava needs your OK',
+      body: 'Send the invoice?',
+      tag: 'inbox:b',
+      target: { view: 'inbox', id: 'b' },
+    });
     expect(next.notice!.body).not.toContain('outside');
     expect(next.state.lastAt).toBe(T);
   });
@@ -59,6 +64,7 @@ describe('Inbox notifications', () => {
       title: 'Ava needs your OK',
       body: '2 things wait in the Inbox, 1 for your OK.',
       tag: 'inbox:many',
+      target: { view: 'inbox', id: null },
     });
     const soon = inboxNotice(burst.state, [item('a'), item('b'), item('c', { kind: 'approval' })], false, T + 1000);
     expect(soon.notice).toBeNull();

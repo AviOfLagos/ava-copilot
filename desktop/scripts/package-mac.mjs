@@ -184,7 +184,10 @@ run('/usr/bin/plutil', [
   info,
 ]);
 
-// 4d. Ava's watcher (src/main/watch.ts): a job macOS keeps running once Settings › Startup registers it, which opens
+// 4d. Kept only so the app can unregister the SMAppService job builds before 2026-12-09 registered from it: macOS
+// pinned that job to the build that made it and killed it after each update. The watcher is now a plain LaunchAgent
+// written by the app (src/main/watcher-agent.ts).
+// Ava's watcher (src/main/watch.ts): a job macOS keeps running once Settings › Startup registers it, which opens
 // Ava again if it stops without being quit. Ava's own program runs it as plain Node (no app, no Dock icon, nothing
 // macOS takes for Ava); the script is found from the program's own path, since the plist cannot know where Ava is
 const agents = join(contents, 'Library', 'LaunchAgents');

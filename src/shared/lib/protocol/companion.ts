@@ -4409,6 +4409,51 @@ export * from './twin';
 export const DESKTOP_TODAY_ROUTES = { read: '/desktop/v1/today' } as const;
 
 /**
+ * The diagnostics ring (#177): what failed quietly in Ava Brain, as kinds, names code chose and counts. Never a
+ * message, an address or anything read from outside.
+ * - tools_cut: a connector's tools past the list's cap, which Ava never sees by name;
+ * - tell_failed: a notice to him on WhatsApp (a task's result, a waiting click) that could not be sent;
+ * - start_failed: a part of Ava Brain that did not start (connectors, MCP servers, the agent engine);
+ * - job_stuck: a task of Ava's still running long after it should have ended (read live, not kept).
+ */
+export const DIAGNOSTIC_KINDS = ['tools_cut', 'tell_failed', 'start_failed', 'job_stuck'] as const;
+export const diagnosticEntrySchema = z.object({
+  kind: z.enum(DIAGNOSTIC_KINDS),
+  name: z.string().max(120),
+  detail: z.string().max(200).nullable(),
+  count: z.number().int(),
+  firstAt: z.number(),
+  lastAt: z.number(),
+});
+export type DiagnosticEntry = z.infer<typeof diagnosticEntrySchema>;
+export type DiagnosticKind = DiagnosticEntry['kind'];
+export const DESKTOP_DIAGNOSTICS_ROUTES = {
+  list: '/desktop/v1/diagnostics',
+  dismiss: '/desktop/v1/diagnostics/dismiss',
+} as const;
+/**
+ * A finding (#192): a rule over the content-free run log says something is slow, failing or retrying. Code decides it;
+ * no model. `id` is stable per rule and reason, so the same problem is one finding and one issue, not many.
+ */
+export const diagnosticFindingSchema = z.object({
+  id: z.string().max(80),
+  title: z.string().max(160),
+  // Numbers and codes only
+  evidence: z.string().max(400),
+  fix: z.string().max(300),
+});
+export type DiagnosticFinding = z.infer<typeof diagnosticFindingSchema>;
+export const desktopDiagnosticsReplySchema = z.object({
+  ok: z.literal(true),
+  entries: z.array(diagnosticEntrySchema).max(100),
+  findings: z.array(diagnosticFindingSchema).max(20).default([]),
+});
+export const desktopDiagnosticsDismissSchema = z.object({
+  kind: z.enum(DIAGNOSTIC_KINDS),
+  name: z.string().max(120),
+});
+
+/**
  * The local run log (#179): one content-free line per model run on this Mac (model, tokens, time, outcome, steps,
  * why it was tried again), always on and never sent anywhere. Never what was asked or answered.
  */

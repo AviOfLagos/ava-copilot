@@ -1,0 +1,61 @@
+# e2e tests already failing on feat/restyle when the nightly run started (#172), one name per line as node prints
+# it. The nightly turns red only for a failure NOT listed here; a listed test that passes again is named, so take
+# it off. Fixing them is tracked in #377. Seeded from a local run on macOS, 2026-12-08.
+"Check for update" shows what changed and changes nothing until "Use this version"
+"Set it up with Ava" in the panel: adds the server, opens its sign-in in a tab, and carries on
+#voice/engines lands on that section; back and forward walk the pages; search finds across pages
+/name calls a skill in on any page
+Cancel on a confirm card settles the chat: Send is back, nothing is working, and a new message runs
+Enter in a chat composer waits for approval, and Cancel sends nothing
+Enter in a form field waits for approval
+Meet: the roster is read from the tiles, without the owner and without a click
+Stop while a question waits settles the chat, and Stop again changes nothing
+a Send button outside any form waits for approval, and multi-line text does not send itself
+a call where nothing can be recorded raises a visible alert, and the toolbar click adds its audio
+a chat installs a skill only from a link the user typed, and never turns it on
+a chat that names a workspace works in it, and the agent is told its context
+a dropped zip keeps its Markdown and lists its code as never installed
+a form is filled in one go, and every question is asked at once
+a form submit waits for approval and shows the form content
+a password is never typed; the step is handed to the user
+a rate-limited call waits, says so, and the task still finishes
+a read the server rate-limits is retried after Retry-After
+a read tool runs from the agent without asking, and its answer reaches the model as untrusted data
+a recording survives the service worker being killed, and loses no audio
+a remote MCP server is added, bound to a workspace, and its tools listed as new and off
+a server added with no sign-in that asks for one is switched to signing in, and signs in at once
+a skill from a link waits, off, on a review card, and loads fenced off only after "Turn on"
+a skill that is turned off does not load
+a slow tool is given up at the connector’s time limit
+a summary that fails says so loudly, and Retry writes it later
+a tab held by a running thread is refused to another thread
+a tab that cannot be recorded and has no captions explains how to allow it
+a tool whose description changed is turned off, shown as changed, and not called
+a write tool shows the confirm card with its arguments and runs only after the click
+after a task works, "Save as skill" writes a playbook the next task uses
+an Obsidian vault gets the memory as linked notes, and its own notes join the knowledge base
+an action the model declares as a commit waits for approval, whatever its label
+an agent's answer is said in the agent's own voice, its name first
+an agent's private note: another agent's run cannot find it, Ava can, and sharing it with the team does
+an imported playbook loads on its site, with no change to the core
+an injection payload from a tool arrives wrapped as untrusted, with its order blocked
+audio recorded during a transcription outage is transcribed once it recovers
+content that changes after the card is shown is not sent
+every page opens from the nav and draws its sections; one control per page works
+first open shows the setup; naming it "Nova" shows Nova in the panel, and it does not come back
+from the chat: set_up_connection opens the sign-in, the chat hears when it is done, and carries on
+joining a call starts notes with no answer; the note is optional and adds context
+leaving the call ends the notes and writes the summary, with the side panel closed
+live captions show while recording, and come back after the connection drops
+notes record the tab, transcribe live, summarize, and end in a note in its own thread
+nothing records without a click
+signing in with OAuth: launchWebAuthFlow, PKCE, the code traded by the background, tokens only in the vault
+signing out and reconnecting
+switching personality from the header puts its instructions in the next model request
+the default workspace persists across a reopen, and the Workspaces place shows which one it is
+the other fields of a sign-in form are left to the user too, and Continue resumes the task
+the user chooses per tool; one the server does not call read-only needs a second click to run freely
+with Drive off, a click records a tab with voice while notes run; the file plays and is on disk
+with Drive on, the upload survives a dropped connection as one private file; Share and Stop sharing
+with a folder picker, choosing the vault connects it, syncs, and the guide is done
+without tab audio, notes come from the meeting captions

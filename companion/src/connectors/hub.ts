@@ -186,6 +186,12 @@ export interface HubDeps {
   fetchFor?: (own: URL) => FetchLike;
   now?: () => number;
   newId?: () => string;
+  // Things that fail quietly (#177): tools past the cap, which Ava never sees by name
+  // A connector back under the cap, or removed, clears its line
+  diagnostics?: {
+    note(kind: 'tools_cut', name: string, detail: string): void;
+    clear(kind: 'tools_cut', name: string): void;
+  };
 }
 
 export class ConnectorHub implements ConnectorsForAva {
@@ -301,12 +307,15 @@ export class ConnectorHub implements ConnectorsForAva {
         this.deps.store.setEnabled(change.id, change.enabled);
         await this.connect(change.id);
         return;
-      case 'remove':
+      case 'remove': {
         this.need(change.id);
+        const gone = this.deps.store.get(change.id);
+        if (gone) this.deps.diagnostics?.clear('tools_cut', gone.name);
         this.forgetSignIns(change.id);
         this.deps.store.remove(change.id);
         await this.drop(change.id);
         return;
+      }
       case 'tool-policy': {
         const row = this.need(change.id);
         const tool = this.live.get(change.id)?.tools.find(item => item.name === change.tool);
@@ -394,7 +403,15 @@ export class ConnectorHub implements ConnectorsForAva {
         authProvider: row.authKind === 'oauth' ? this.provider(row, false) : undefined,
         fetch: this.fetchFor(url),
       });
-      const tools = (await client.listTools()).slice(0, MIRROR_TOOLS_MAX).map(tool => ({
+      const listed = await client.listTools();
+      if (listed.length >= MIRROR_TOOLS_MAX) {
+        this.deps.diagnostics?.note(
+          'tools_cut',
+          row.name,
+          `Lists ${listed.length > MIRROR_TOOLS_MAX ? listed.length : `${MIRROR_TOOLS_MAX} or more`} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`,
+        );
+      } else this.deps.diagnostics?.clear('tools_cut', row.name);
+      const tools = listed.slice(0, MIRROR_TOOLS_MAX).map(tool => ({
         name: tool.name.slice(0, 128),
         title: pickAnnotations(tool.annotations ?? {})?.title ?? null,
         description: (tool.description ?? '').slice(0, 4000),

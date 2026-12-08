@@ -35,6 +35,7 @@ import { askedToSpeak, REFUSALS, sayInMeeting, wordsFromCall } from './say';
 import type { SayDeps, UserMeeting } from './say';
 import { decideAutoJoin, OFFER_NOTIFICATION_PREFIX } from './autojoin';
 import { isInOrJoining, MEET_AUTO_JOIN, meetVoiceSettingsStore, meetVoiceStore } from './state';
+import { showNotification } from '../notices/os';
 
 const logger = createLogger('MeetVoice');
 
@@ -245,17 +246,15 @@ async function userOnCall(meeting: MeetingRecord): Promise<boolean> {
 async function offerToJoin(meeting: MeetingRecord): Promise<void> {
   await meetVoiceStore.update({ offer: { meetingId: meeting.id, at: Date.now() } });
   const name = await assistantName();
-  await chrome.notifications
-    ?.create(`${OFFER_NOTIFICATION_PREFIX}${meeting.id}`, {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('icon-128.png'),
-      title: t('meetvoice_offer_title', [name]),
-      message: meeting.title || ' ',
-      buttons: [{ title: t('meetvoice_offer_yes', [name]) }, { title: t('meetvoice_offer_no') }],
-      requireInteraction: true,
-      priority: 1,
-    })
-    .catch(() => {});
+  await showNotification(`${OFFER_NOTIFICATION_PREFIX}${meeting.id}`, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icon-128.png'),
+    title: t('meetvoice_offer_title', [name]),
+    message: meeting.title || ' ',
+    buttons: [{ title: t('meetvoice_offer_yes', [name]) }, { title: t('meetvoice_offer_no') }],
+    requireInteraction: true,
+    priority: 1,
+  }).catch(() => {});
 }
 
 /** Runs once for new notes: brings her in, asks, or does nothing, as the user chose (never by default). */

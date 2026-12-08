@@ -93,6 +93,29 @@ jobs:
         working-directory: desktop
         run: pnpm build
 
+  brain:
+    name: Ava Brain (types, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      # Ava Brain imports the shared protocol, whose types need the app's .wxt config
+      - name: Install (app)
+        run: pnpm install --frozen-lockfile
+      - name: Install (Brain)
+        working-directory: companion
+        run: pnpm install --frozen-lockfile
+      - name: Types
+        working-directory: companion
+        run: pnpm type-check
+      - name: Unit tests
+        working-directory: companion
+        run: pnpm test
+
   twin:
     name: Twin (types, tests, evals)
     runs-on: ubuntu-latest
@@ -121,7 +144,7 @@ jobs:
   alert:
     name: Alert when feat/restyle is red
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/restyle'
-    needs: [extension, site, desktop, twin]
+    needs: [extension, site, desktop, brain, twin]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

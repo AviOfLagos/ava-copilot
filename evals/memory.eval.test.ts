@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { KbIndex } from '@src/background/kb/search';
 import { recallFrom } from '@src/background/memory/recall';
 import { routeMemory } from '@src/background/memory/route';
+import { namesInOwnMessages } from '@src/background/people/mentions';
 import type { UserFact } from '@extension/storage';
 import { conflictingFacts, disagree } from '@src/background/freshness/check';
 import {
@@ -14,6 +15,8 @@ import {
   FACTS,
   NOTES,
   NOW,
+  OWN_MESSAGES,
+  OWN_MESSAGES_HELD_OUT,
   PEOPLE,
   QUESTIONS,
   QUESTIONS_HELD_OUT,
@@ -45,6 +48,11 @@ const CONFLICT_FLOOR = 10;
 const ROUTE_FLOOR = 30;
 const HELD_ROUTE_FLOOR = 11;
 const HELD_RECALL_FLOOR = 7;
+const NAMES_FLOOR = 17;
+const WRONG_NAMES_MAX = 0;
+const HELD_NAMES_FLOOR = 9;
+// "Ask Lagos office": a place after a cue word; left as the held-out set found it
+const HELD_WRONG_NAMES_MAX = 1;
 
 describe('memory evals', async () => {
   const results = await Promise.all(
@@ -107,5 +115,32 @@ describe('memory evals', async () => {
   ).filter(Boolean).length;
   it(`held out: recall finds ${heldFound}/${QUESTIONS_HELD_OUT.length} (floor ${HELD_RECALL_FLOOR})`, () => {
     expect(heldFound).toBeGreaterThanOrEqual(HELD_RECALL_FLOOR);
+  });
+
+  // Names in the owner's own WhatsApp messages (#182): people named are found, and nothing else is taken for one
+  const scoreNames = (messages: { text: string; names: string[] }[]) => {
+    const named = messages.map(message => ({
+      want: message.names,
+      got: namesInOwnMessages([message.text]).map(mention => mention.name),
+    }));
+    return {
+      wanted: named.reduce((sum, one) => sum + one.want.length, 0),
+      found: named.reduce((sum, one) => sum + one.want.filter(name => one.got.includes(name)).length, 0),
+      wrong: named.reduce((sum, one) => sum + one.got.filter(name => !one.want.includes(name)).length, 0),
+    };
+  };
+  const names = scoreNames(OWN_MESSAGES);
+  const heldNames = scoreNames(OWN_MESSAGES_HELD_OUT);
+  it(`names in the owner's WhatsApp messages are found: ${names.found}/${names.wanted} (floor ${NAMES_FLOOR})`, () => {
+    expect(names.found).toBeGreaterThanOrEqual(NAMES_FLOOR);
+  });
+  it(`words taken for a name that is not one: ${names.wrong} (at most ${WRONG_NAMES_MAX})`, () => {
+    expect(names.wrong).toBeLessThanOrEqual(WRONG_NAMES_MAX);
+  });
+  it(`held out: names found ${heldNames.found}/${heldNames.wanted} (floor ${HELD_NAMES_FLOOR})`, () => {
+    expect(heldNames.found).toBeGreaterThanOrEqual(HELD_NAMES_FLOOR);
+  });
+  it(`held out: words taken for a name ${heldNames.wrong} (at most ${HELD_WRONG_NAMES_MAX})`, () => {
+    expect(heldNames.wrong).toBeLessThanOrEqual(HELD_WRONG_NAMES_MAX);
   });
 });

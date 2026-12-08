@@ -5,6 +5,7 @@ import { services } from '../registry/services';
 import { addInboxItem, inboxItemId, markDone } from '../inbox/store';
 import type { MeetingEvent, NothingReason } from './join-flow';
 import { openPanelInWindow, openPanelOnTab } from '../threads/tabPanels';
+import { showNotification } from '../notices/os';
 
 const logger = createLogger('MeetingAlerts');
 
@@ -26,17 +27,15 @@ const NOTHING_SPOKEN: Record<NothingReason, string> = {
 };
 
 const notify = (id: string, title: string, message: string, loud: boolean) =>
-  chrome.notifications
-    .create(`${NOTIFICATION_PREFIX}${id}`, {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('icon-128.png'),
-      title,
-      message: message.slice(0, 400),
-      // A failure stays on screen until the user sees it
-      priority: loud ? 2 : 1,
-      requireInteraction: loud,
-    })
-    .catch(error => logger.warning('Could not show the notification', error));
+  showNotification(`${NOTIFICATION_PREFIX}${id}`, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icon-128.png'),
+    title,
+    message: message.slice(0, 400),
+    // A failure stays on screen until the user sees it
+    priority: loud ? 2 : 1,
+    requireInteraction: loud,
+  }).catch(error => logger.warning('Could not show the notification', error));
 
 /** Ava says it when a conversation is on; otherwise the notification and the Inbox carry it. */
 async function speak(line: string): Promise<void> {

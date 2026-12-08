@@ -108,6 +108,22 @@
   gap: 4px;
 }
 
+/* Settings › Diagnostics (#177) */
+.diagnostics-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.diagnostics-list li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
 /* Settings › Runs (#179) */
 .runs-actions {
   display: flex;

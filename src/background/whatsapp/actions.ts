@@ -12,7 +12,7 @@ import type { WaReadBack } from './page';
 import { whatsappSelectors } from './selectors';
 import { findWhatsappTab, probeTab, runInTab } from './tab';
 import { threadStore } from '@extension/storage';
-import { learnFromWhatsapp } from '../people/sources';
+import { learnFromOwnWords, learnFromWhatsapp } from '../people/sources';
 import { indexWhatsappChat } from './kb';
 import { offerWhatsappDraft, recordWhatsappSend, twinStyleFor } from '../twin/whatsapp';
 import type { ReadMessage } from '../twin/whatsapp';
@@ -21,6 +21,15 @@ import type { ReadMessage } from '../twin/whatsapp';
 async function learnChat(context: AgentContext, chat: string, kind: 'read' | 'draft'): Promise<void> {
   const thread = await threadStore.get(context.taskId).catch(() => undefined);
   await learnFromWhatsapp(chat, thread?.workspaceId ?? null, kind);
+}
+
+/** Learns the people the user names in their own messages in a chat ("Ada says…", #182); never what others wrote. */
+const ownTexts = (messages: readonly ReadMessage[]) => messages.filter(m => m.from === 'me').map(m => m.text);
+
+async function learnNames(context: AgentContext, chat: string, ownTexts: readonly string[]): Promise<void> {
+  if (!ownTexts.length) return;
+  const thread = await threadStore.get(context.taskId).catch(() => undefined);
+  await learnFromOwnWords(ownTexts, chat, thread?.workspaceId ?? null);
 }
 
 /** Indexes what was read in a chat into the knowledge base, so it can be recalled in a later session (#259). */
@@ -203,6 +212,7 @@ export function registerWhatsappActions(): void {
           const messages = (await runInTab(found.tabId, readOpenChat, { sel: found.sel, limit: MESSAGES_LIMIT })) ?? [];
           const lines = messages.map(message => `${message.from === 'me' ? 'Me' : chat}: ${message.text}`).join('\n');
           void indexChat(context, chat, lines);
+          void learnNames(context, chat, ownTexts(messages));
           const style = await twinNote(chat, messages);
           return new ActionResult({
             extractedContent: `Last messages in "${chat}":\n${wrapUntrustedContent(lines || '(no messages)')}${style}`,
@@ -221,6 +231,7 @@ export function registerWhatsappActions(): void {
           .map(m => `${m.stamp ? `[${m.stamp}] ` : ''}${m.from === 'me' ? 'Me' : chat}: ${m.text}`)
           .join('\n');
         void indexChat(context, chat, backLines);
+        void learnNames(context, chat, ownTexts(back.messages));
         return new ActionResult({
           extractedContent: describeReadBack(chat, back, input.since) + (await twinNote(chat, back.messages)),
           includeInMemory: true,

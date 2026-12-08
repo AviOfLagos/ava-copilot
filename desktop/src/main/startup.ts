@@ -1,5 +1,6 @@
 import { loadDurable, updateDurable } from './durable';
 import { KEEPALIVE_PLIST } from './watch';
+import type { WatcherAgent } from './watcher-agent';
 
 // Ava opens at login and stays on unless he turned it off (startup.json)
 const STARTUP_DEFAULTS = { on: true };
@@ -29,8 +30,10 @@ export class Startup {
     private readonly deps: {
       file: string;
       items: LoginItems;
-      // Only a packaged Ava has the watcher's plist inside it
+      // Only a packaged Ava has a watcher
       packaged: boolean;
+      // The watcher's plain LaunchAgent (watcher-agent.ts); absent when run from source
+      watcher?: Pick<WatcherAgent, 'enable' | 'disable' | 'restart' | 'status'>;
     },
   ) {}
 
@@ -43,27 +46,29 @@ export class Startup {
     const on = await this.wanted();
     try {
       this.deps.items.set({ openAtLogin: on });
-      if (this.deps.packaged)
-        this.deps.items.set({ type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: on });
     } catch {
       // Shown by view() as whatever macOS reports
+    }
+    if (this.deps.packaged) {
+      // The watcher registered by SMAppService from inside Ava.app (builds before this one) is pinned to the build that
+      // registered it, and macOS kills it after every update ("Ava quit unexpectedly"): taken out for good
+      try {
+        this.deps.items.set({ type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: false });
+      } catch {
+        // Never registered on this Mac
+      }
+      await (on ? this.deps.watcher?.enable() : this.deps.watcher?.disable())?.catch(() => undefined);
     }
     return this.view(on);
   }
 
   /**
-   * Registers the watcher again (off, then on): what makes macOS run it after Ava.app was replaced on disk, since the
-   * old registration then fails to start (keep-running.ts). Only when he wants Ava kept running; never throws.
+   * Starts the watcher again when its heartbeat went quiet. Only when he wants Ava kept running; never throws. A new
+   * build needs nothing: the watcher's plist names Ava.app by path.
    */
   async repairWatcher(): Promise<boolean> {
-    if (!this.deps.packaged || !(await this.wanted())) return false;
-    try {
-      this.deps.items.set({ type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: false });
-      this.deps.items.set({ type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: true });
-      return true;
-    } catch {
-      return false;
-    }
+    if (!this.deps.packaged || !this.deps.watcher || !(await this.wanted())) return false;
+    return this.deps.watcher.restart().catch(() => false);
   }
 
   async set(on: boolean): Promise<StartupView> {
@@ -71,19 +76,22 @@ export class Startup {
     return this.apply();
   }
 
-  view(on: boolean): StartupView {
-    const read = (options?: { type: 'agentService'; serviceName: string }): LoginStatus | 'off' => {
+  async view(on: boolean): Promise<StartupView> {
+    let login: LoginStatus | 'off' = 'off';
+    if (on) {
       try {
-        const item = this.deps.items.get(options);
-        return item.status ?? (item.openAtLogin ? 'enabled' : 'off');
+        const item = this.deps.items.get();
+        login = item.status ?? (item.openAtLogin ? 'enabled' : 'off');
       } catch {
-        return 'not-found';
+        login = 'not-found';
       }
-    };
-    return {
-      on,
-      login: on ? read() : 'off',
-      watcher: !this.deps.packaged ? null : on ? read({ type: 'agentService', serviceName: KEEPALIVE_PLIST }) : 'off',
-    };
+    }
+    const watcher =
+      !this.deps.packaged || !this.deps.watcher
+        ? null
+        : on
+          ? await this.deps.watcher.status().catch((): LoginStatus => 'not-found')
+          : 'off';
+    return { on, login, watcher };
   }
 }

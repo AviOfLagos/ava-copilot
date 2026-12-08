@@ -22,6 +22,8 @@ describe('settings sections', () => {
       'Privacy & safety',
       // The app's own: every model run on this Mac (#179)
       'Runs',
+      // The app's own: what failed quietly in Ava Brain (#177)
+      'Diagnostics',
     ]);
   });
 

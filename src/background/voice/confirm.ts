@@ -1,3 +1,5 @@
+import { showNotification } from '../notices/os';
+
 const WAIT_MS = 30_000;
 
 /**
@@ -23,16 +25,14 @@ export async function allowedByClick(title: string, detail: string): Promise<boo
     const timer = setTimeout(() => finish(false), WAIT_MS);
     chrome.notifications.onButtonClicked.addListener(onButton);
     chrome.notifications.onClosed.addListener(onClosed);
-    chrome.notifications
-      .create(id, {
-        type: 'basic',
-        iconUrl: chrome.runtime.getURL('icon-128.png'),
-        title,
-        message: detail,
-        buttons: [{ title: 'Allow' }, { title: 'No' }],
-        requireInteraction: true,
-        priority: 2,
-      })
-      .catch(() => finish(false));
+    showNotification(id, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icon-128.png'),
+      title,
+      message: detail,
+      buttons: [{ title: 'Allow' }, { title: 'No' }],
+      requireInteraction: true,
+      priority: 2,
+    }).catch(() => finish(false));
   });
 }

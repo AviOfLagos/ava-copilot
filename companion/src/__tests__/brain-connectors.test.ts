@@ -4,6 +4,7 @@ import {
   AVA_CONNECTORS_ROUTES,
   avaConnectorsReplySchema,
   BRAIN_CONNECTOR_CALLBACK_PATH,
+  MIRROR_TOOLS_MAX,
   brainConnectorWidens,
   DESKTOP_BRAIN_CONNECTORS_ROUTES,
   desktopBrainConnectorsReplySchema,
@@ -13,7 +14,8 @@ import type { Approvals } from '../assistant/approvals';
 import { connectorToolFor } from '../assistant/tools';
 import type { TurnState } from '../assistant/tools';
 import { answerText, ConnectorHub, connectorFetch, safeSignInUrl } from '../connectors/hub';
-import type { ConnectorAuth, ConnectorClient, ConnectorConnect, ConnectorsForAva } from '../connectors/hub';
+import type { ConnectorAuth, ConnectorClient, ConnectorConnect, ConnectorsForAva, HubDeps } from '../connectors/hub';
+import { DiagnosticsRing } from '../diagnostics/ring';
 import { ConnectorSecrets } from '../connectors/secrets';
 import { BrainConnectorsStore } from '../connectors/store';
 import { memoryLogger } from '../log';
@@ -45,6 +47,7 @@ function makeHub(overrides: {
   connect?: ConnectorConnect;
   auth?: ConnectorAuth;
   openUrl?: (url: string) => Promise<void>;
+  diagnostics?: HubDeps['diagnostics'];
 }) {
   const db = new DatabaseSync(':memory:');
   const store = new BrainConnectorsStore(db);
@@ -59,11 +62,41 @@ function makeHub(overrides: {
     connect: overrides.connect,
     auth: overrides.auth,
     newId: () => `c${++n}`,
+    diagnostics: overrides.diagnostics,
   });
   return { hub, store, keys };
 }
 
 describe('Ava’s own connectors', () => {
+  it('notes a connector whose tools past the cap are left out (#177), and clears it when fixed or removed', async () => {
+    const ring = new DiagnosticsRing({ dataDir: null, now: () => 1 });
+    let tools = Array.from({ length: MIRROR_TOOLS_MAX + 5 }, (_, i) => ({ name: `tool${i}`, description: 'x' }));
+    const server = fakeServer([]);
+    const connect: ConnectorConnect = async (url, options) => {
+      const client = await server.connect(url, options);
+      return { ...client, listTools: async () => tools.map(tool => ({ ...tool, inputSchema: { type: 'object' } })) };
+    };
+    const { hub } = makeHub({ connect, diagnostics: ring });
+    await hub.change({ kind: 'add', name: 'Big', url: SERVER, authKind: 'none' });
+    await hub.connect('c1');
+    expect(hub.list()[0].tools).toHaveLength(MIRROR_TOOLS_MAX);
+    expect(ring.list()).toMatchObject([
+      {
+        kind: 'tools_cut',
+        name: 'Big',
+        detail: `Lists ${MIRROR_TOOLS_MAX + 5} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`,
+      },
+    ]);
+    tools = tools.slice(0, 3);
+    await hub.connect('c1');
+    expect(ring.list()).toEqual([]);
+    tools = Array.from({ length: MIRROR_TOOLS_MAX }, (_, i) => ({ name: `tool${i}`, description: 'x' }));
+    await hub.connect('c1');
+    expect(ring.list()).toHaveLength(1);
+    await hub.change({ kind: 'remove', id: 'c1' });
+    expect(ring.list()).toEqual([]);
+  });
+
   it('starts every tool off, offers only what he allowed, and turns a changed tool off again', async () => {
     const server = fakeServer([
       { name: 'search', description: 'Finds notes' },
