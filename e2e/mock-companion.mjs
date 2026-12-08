@@ -4,7 +4,9 @@
 // (the extension's Origin, the bearer token) and records every request, so tests can check both.
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
-import {
+import './ts-resolve.mjs';
+
+const {
   ARTIFACT_HEADERS,
   BACKUP_CHUNK_BYTES,
   BACKUP_ROUTES,
@@ -30,7 +32,7 @@ import {
   whatsappAckRequestSchema,
   whatsappMediaRequestSchema,
   whatsappSendRequestSchema,
-} from '../src/shared/lib/protocol/companion.ts';
+} = await import('../src/shared/lib/protocol/companion.ts');
 
 const ARTIFACT_ID = 'a1b2c3d4e5f60718';
 // A 1×1 PNG: the image an artifact may show, carried in the page itself

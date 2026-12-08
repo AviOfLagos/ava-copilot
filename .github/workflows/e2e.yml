@@ -1,0 +1,66 @@
+# The end-to-end tests (e2e/*.e2e.mjs) drive the built extension in Chrome for Testing against fixture pages and a
+# scripted model. They take too long for every pull request, so they run each night on feat/restyle and on demand.
+# A red night opens one "Nightly e2e is red" issue naming the failing tests and the first red commit; a green night
+# closes it (#172). It posts nothing else and uses no secret but the workflow's own token.
+name: Nightly e2e
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/restyle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      # Branded Chrome ignores --load-extension, so the tests need Chrome for Testing
+      - name: Chrome for Testing
+        run: |
+          path=$(npx --yes @puppeteer/browsers@2 install chrome@stable --path "$RUNNER_TEMP/cft" | tail -1 | awk '{print $2}')
+          echo "CHROME_PATH=$path" >> "$GITHUB_ENV"
+      - name: End-to-end tests
+        id: e2e
+        run: |
+          set -o pipefail
+          pnpm test:e2e 2>&1 | tee e2e.log
+      - name: Open, update or close the issue
+        if: always() && github.ref == 'refs/heads/feat/restyle'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.e2e.outcome }}
+        run: |
+          if [ "$OUTCOME" = success ]; then
+            .github/scripts/red-alert.sh "Nightly e2e is red" green ""
+          else
+            # A test's own line, not the file-level line node prints after it
+            failed=$(grep -E '^✖ ' e2e.log 2>/dev/null | grep -v '^✖ e2e/' | sed -E 's/ \([0-9.]+ms\)$//; s/^✖ /- /' | sort -u | head -60)
+            [ -n "$failed" ] || failed="- the run stopped before any test (${OUTCOME:-not run})"
+            .github/scripts/red-alert.sh "Nightly e2e is red" red "$(printf 'Failing tests:\n%s' "$failed")"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-log
+          path: e2e.log
+          retention-days: 14
