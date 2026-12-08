@@ -18,6 +18,7 @@ import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } fr
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
 import { nextTextScale } from '../shared/text-size';
+import type { TextSizeChange } from '../shared/text-size';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
@@ -330,6 +331,22 @@ function ListenNotes({ voiceIn }: { voiceIn: VoiceIn }) {
   );
 }
 
+// One text size change at a time, each reading the size the last one saved: a held ⌘= loses no step
+let textSizeQueue: Promise<unknown> = Promise.resolve();
+function textSizeChange(change: TextSizeChange): Promise<unknown> {
+  textSizeQueue = textSizeQueue
+    .then(async () => {
+      const fold = 'pending' in change ? await window.ava.takeZoomFold() : null;
+      if ('pending' in change && fold === null) return;
+      const current = await window.ava.appearance();
+      const textScale = nextTextScale(current.textScale, fold === null ? change : { fold });
+      // Saved here, then shared through Ava Brain; onLook shows it in the header at once
+      if (textScale !== current.textScale) await shareLook({ textScale });
+    })
+    .catch(() => undefined);
+  return textSizeQueue;
+}
+
 export function App() {
   const [settings, setSettings] = useState<AppearanceSettingsConfig>(cachedAppearance);
   const [systemDark, setSystemDark] = useState(true);
@@ -435,18 +452,12 @@ export function App() {
   }, []);
   useEffect(() => applyAppearance(settings, systemDark), [settings, systemDark]);
   // ⌘=, ⌘− and ⌘0 (and a page zoom from before, folded in once) move Text size, shared like his own change
-  useEffect(
-    () =>
-      window.ava.onTextSize(
-        change =>
-          void window.ava.appearance().then(current => {
-            const textScale = nextTextScale(current.textScale, change);
-            // Saved here and shared through Ava Brain; onLook below shows it in the header at once
-            if (textScale !== current.textScale) void shareLook({ textScale }).catch(() => undefined);
-          }),
-      ),
-    [],
-  );
+  useEffect(() => {
+    const unsubscribe = window.ava.onTextSize(change => void textSizeChange(change));
+    // A fold that waited from before this window listened
+    void textSizeChange({ pending: true });
+    return unsubscribe;
+  }, []);
   // A look taken from Chrome, or changed in Settings › Look, shows in the header's menu at once
   useEffect(() => onLook(setSettings), []);
   const changeLook = useCallback((changes: Partial<AppearanceSettingsConfig>) => {

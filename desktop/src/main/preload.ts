@@ -53,6 +53,7 @@ const bridge: AvaBridge = {
     ipcRenderer.on(IPC.liveEvent, handler);
     return () => ipcRenderer.removeListener(IPC.liveEvent, handler);
   },
+  takeZoomFold: () => ipcRenderer.invoke(IPC.takeZoomFold),
   onTextSize: listener => {
     const handler = (_event: unknown, change: TextSizeChange) => listener(change);
     ipcRenderer.on(IPC.textSize, handler);

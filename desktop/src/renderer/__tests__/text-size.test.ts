@@ -16,5 +16,7 @@ describe('⌘= / ⌘− / ⌘0 move Text size, not a hidden page zoom (hand QA 2
     expect(nextTextScale(100, { fold: zoomFactor(3) })).toBe(130);
     expect(nextTextScale(100, { fold: Number.NaN })).toBe(100);
     expect(nextTextScale(100, { fold: 0 })).toBe(100);
+    // "A fold waits" changes nothing by itself: the window takes the factor once
+    expect(nextTextScale(85, { pending: true })).toBe(85);
   });
 });

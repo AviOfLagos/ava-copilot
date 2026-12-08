@@ -60,6 +60,8 @@ export interface AvaBridge {
   onSystemTheme: (listener: (dark: boolean) => void) => () => void;
   // ⌘=, ⌘− and ⌘0 from the menu bar, or a page zoom folded into Text size (shared/text-size.ts)
   onTextSize: (listener: (change: TextSizeChange) => void) => () => void;
+  // The page zoom factor waiting to be folded into Text size, once; null when there is none
+  takeZoomFold: () => Promise<number | null>;
   // Ava Keys (#61): null while Ava Brain cannot be asked
   keys: () => Promise<KeysView | null>;
   keysAnswer: (id: string, answer: 'done' | 'cant') => Promise<{ ok: boolean; message?: string }>;
@@ -143,6 +145,7 @@ export const IPC = {
   systemDark: 'ava:system-dark',
   systemTheme: 'ava:system-theme',
   textSize: 'ava:text-size',
+  takeZoomFold: 'ava:take-zoom-fold',
   keys: 'ava:keys',
   keysAnswer: 'ava:keys-answer',
   keysAgent: 'ava:keys-agent',

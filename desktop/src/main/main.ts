@@ -276,6 +276,11 @@ function registerIpc(): void {
     appearance.update((changes && typeof changes === 'object' ? changes : {}) as Partial<AppearanceSettingsConfig>),
   );
   ipcMain.handle(IPC.systemDark, () => nativeTheme.shouldUseDarkColors);
+  ipcMain.handle(IPC.takeZoomFold, event => {
+    const factor = zoomFolds.get(event.sender.id) ?? null;
+    zoomFolds.delete(event.sender.id);
+    return factor;
+  });
   // Ava Keys (#61): what the window sends is checked here before it reaches Ava Brain
   ipcMain.handle(IPC.keys, async () => {
     try {
@@ -568,6 +573,9 @@ function openBrowser(): Promise<{ ok: boolean; message?: string }> {
 const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;
 const isListenModelId = (id: unknown): id is ListenModelId => LISTEN_MODEL_IDS.includes(id as ListenModelId);
 
+// Page zooms waiting to be folded into Text size, by window: taken once by that window (takeZoomFold)
+const zoomFolds = new Map<number, number>();
+
 /** ⌘=, ⌘− and ⌘0 move Ava's Text size in the window in front, instead of a page zoom nothing in Ava shows. */
 function textSize(change: TextSizeChange): void {
   const target = BrowserWindow.getFocusedWindow() ?? window;
@@ -666,8 +674,9 @@ function makeWindow(query?: Record<string, string>): BrowserWindow {
   made.webContents.on('did-finish-load', () => {
     const level = made.webContents.getZoomLevel();
     if (level === 0) return;
+    zoomFolds.set(made.webContents.id, zoomFactor(level));
     made.webContents.setZoomLevel(0);
-    made.webContents.send(IPC.textSize, { fold: zoomFactor(level) } satisfies TextSizeChange);
+    made.webContents.send(IPC.textSize, { pending: true } satisfies TextSizeChange);
   });
   // The window never goes anywhere else, and opens nothing itself: links go to the default browser
   made.webContents.on('will-navigate', event => event.preventDefault());
