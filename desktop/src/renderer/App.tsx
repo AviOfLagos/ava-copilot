@@ -35,6 +35,7 @@ import {
   chatStorageKey,
   newChatId,
   pendingFix,
+  repliesTo,
   startingChat,
   windowChatId,
 } from './chat';
@@ -696,7 +697,9 @@ export function App() {
   }, [listening, cancelListening]);
   // The live voice's requests (V7): each goes to the chat as his message, and Ava's answer comes back as text once
   // she stopped working on it. Not read aloud by the Mac's voice: the live voice says it
-  const asking = useRef<{ resolve: (text: string) => void; after: number; timer: number } | null>(null);
+  const asking = useRef<{ resolve: (text: string) => void; request: string; since: number; timer: number } | null>(
+    null,
+  );
   const askAva = (request: string) =>
     new Promise<string>(resolve => {
       const before = asking.current;
@@ -709,22 +712,17 @@ export function App() {
         asking.current = null;
         resolve('Ava is still working on it. Her answer will be in the chat; tell him so.');
       }, ASK_WAIT_MS);
-      asking.current = { resolve, after: Date.now() - 1000, timer };
+      asking.current = { resolve, request: request.trim(), since: Date.now(), timer };
       void send(request, false);
     });
   useEffect(() => {
     const waiting = asking.current;
     if (!waiting || chat.working) return;
-    const replies = chat.lines.filter(line => line.role !== 'you' && line.at >= waiting.after);
-    if (!replies.length) return;
+    const replies = repliesTo(chat.lines, waiting.request, waiting.since);
+    if (!replies) return;
     window.clearTimeout(waiting.timer);
     asking.current = null;
-    waiting.resolve(
-      replies
-        .map(line => line.text)
-        .join('\n')
-        .slice(0, 6000),
-    );
+    waiting.resolve(replies.slice(0, 6000));
   }, [chat.working, chat.lines]);
   // Talking with Ava (V3): hands-free until Stop, Escape or leaving the chat
   const talk = useTalk({

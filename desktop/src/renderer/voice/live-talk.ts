@@ -27,6 +27,8 @@ export class LiveTalk {
   private unsubscribe: (() => void) | null = null;
   // Bumped by start and stop: a late answer from an older conversation is dropped
   private run = 0;
+  // A start waiting on the main process: a stop must reach it too
+  private starting = false;
 
   constructor(private readonly deps: LiveTalkDeps) {}
 
@@ -41,11 +43,13 @@ export class LiveTalk {
     this.unsubscribe = this.deps.bridge.onLive(event => {
       if (run === this.run) this.receive(event, run);
     });
+    this.starting = true;
     const reply = await this.deps.bridge.liveStart(options).catch(() => ({
       ok: false as const,
       message: 'The live voice did not start.',
     }));
     if (run !== this.run) return { ok: false, message: 'Stopped.' };
+    this.starting = false;
     if (!reply.ok) {
       this.unsubscribe?.();
       this.unsubscribe = null;
@@ -65,7 +69,8 @@ export class LiveTalk {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.deps.player.flush();
-    if (this.phase !== 'off') void this.deps.bridge.liveStop().catch(() => undefined);
+    if (this.phase !== 'off' || this.starting) void this.deps.bridge.liveStop().catch(() => undefined);
+    this.starting = false;
     this.set('off');
   }
 
@@ -82,6 +87,8 @@ export class LiveTalk {
           if (event.error) this.deps.onError(event.error);
           this.stop();
         }
+        // Back after a dropped connection: a request it was waiting on is answered in the chat
+        if (event.status === 'listening' && this.phase === 'waiting') this.set('listening');
         return;
       case 'heard':
         if (this.phase === 'listening') this.set('hearing');

@@ -74,6 +74,8 @@ export class LiveVoice {
   private failures = 0;
   // Bumped by every start and stop: a socket or token from an older session is ignored
   private session = 0;
+  private cancelConnect: (() => void) | null = null;
+  private calls = new Set<string>();
 
   constructor(private readonly deps: LiveVoiceDeps) {}
 
@@ -89,7 +91,14 @@ export class LiveVoice {
     this.failures = 0;
     const session = ++this.session;
     this.deps.emit({ type: 'status', status: 'connecting' });
-    await this.connect(session);
+    try {
+      await this.connect(session);
+    } catch (error) {
+      if (session === this.session) this.options = null;
+      throw error;
+    }
+    // Stopped while it was connecting: not a conversation
+    if (session !== this.session) throw new Error('stopped');
   }
 
   private async connect(session: number): Promise<void> {
@@ -100,14 +109,19 @@ export class LiveVoice {
     const socket = this.deps.socket(`${endpoint}?access_token=${encodeURIComponent(token)}`);
     this.socket = socket;
     this.ready = false;
+    // Calls this socket asked for: an answer to one from an older socket is not sent on a new one
+    this.calls.clear();
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       const settle = (error?: Error) => {
         if (settled) return;
         settled = true;
+        this.cancelConnect = null;
         if (error) reject(error);
         else resolve();
       };
+      // stop() ends a connection still waiting for Gemini
+      this.cancelConnect = () => settle(new Error('stopped'));
       socket.onopen = () => socket.send(JSON.stringify(liveSetup(options, this.handle)));
       socket.onmessage = event => {
         if (this.socket !== socket || session !== this.session) return;
@@ -164,6 +178,7 @@ export class LiveVoice {
     for (const call of message.toolCall?.functionCalls ?? []) {
       const request = typeof call.args?.request === 'string' ? call.args.request.slice(0, 4000) : '';
       if (call.name === LIVE_ASK_TOOL && request.trim()) {
+        this.calls.add(call.id);
         this.deps.emit({ type: 'tool', id: call.id, request });
       } else {
         this.respond(socket, call.id, call.name, { error: 'Unknown tool.' });
@@ -186,7 +201,8 @@ export class LiveVoice {
 
   /** What Ava did for an `ask_ava` call, said back to Gemini so it can tell him. */
   toolResult(id: string, result: { answer: string } | { error: string }): void {
-    if (!this.socket) return;
+    // The connection the call came on is gone: the answer is in the chat, and the new session goes on from there
+    if (!this.socket || !this.calls.delete(id)) return;
     this.respond(this.socket, id, LIVE_ASK_TOOL, result);
   }
 
@@ -198,6 +214,8 @@ export class LiveVoice {
     this.session++;
     this.options = null;
     this.ready = false;
+    this.calls.clear();
+    this.cancelConnect?.();
     const socket = this.socket;
     this.socket = null;
     if (socket) {

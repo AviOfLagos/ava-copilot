@@ -155,8 +155,9 @@ export function useTalk(opts: {
       );
     } catch {
       if (useLive) {
-        liveOn.current = false;
         liveTalk.current?.stop();
+        liveOn.current = false;
+        setPhase('off');
       }
       if (ticket !== opening.current) return;
       setStarting(false);
@@ -193,8 +194,6 @@ export function useTalk(opts: {
     error,
     // Why the live voice is not the one talking now, when it could not start
     notice,
-    // Gemini Live is the voice of this conversation
-    live: liveOn.current,
     start,
     stop,
     dismissError: () => setError(null),

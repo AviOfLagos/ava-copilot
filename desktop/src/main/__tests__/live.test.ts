@@ -144,9 +144,33 @@ describe('the live voice in the main process (V7)', () => {
     await flush();
     sockets[0].drop(1008, 'API key not valid');
     await expect(starting).rejects.toThrow('Google refused the Gemini key.');
-    expect(live.on).toBe(true);
-    live.stop();
+    // Nothing is left half-open
     expect(live.on).toBe(false);
+  });
+
+  it('a stop while waiting for Gemini ends the start instead of leaving it hanging', async () => {
+    const { live, sockets } = setup();
+    const starting = live.start(OPTIONS);
+    await flush();
+    sockets[0].onopen?.();
+    live.stop();
+    await expect(starting).rejects.toThrow('stopped');
+    expect(sockets[0].closed).toBe(1000);
+  });
+
+  it('a stop while the token is being made is not reported as a started conversation', async () => {
+    const { live } = setup();
+    const starting = live.start(OPTIONS);
+    live.stop();
+    await expect(starting).rejects.toThrow('stopped');
+  });
+
+  it('does not send an answer for a call from a connection that is gone', async () => {
+    const { live, socket } = await started();
+    socket.server({ toolCall: { functionCalls: [{ id: 'old', name: 'ask_ava', args: { request: 'x' } }] } });
+    socket.drop();
+    live.toolResult('old', { answer: 'late' });
+    expect(socket.sent.some(message => JSON.stringify(message).includes('late'))).toBe(false);
   });
 
   it('reads binary frames as well as text', async () => {

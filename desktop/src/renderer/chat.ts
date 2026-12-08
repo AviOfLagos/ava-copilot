@@ -308,3 +308,26 @@ export function startingChat(saved: unknown, fallbackId: string, windowChat: str
   const restored = restoreChat(saved, windowChat ?? fallbackId);
   return windowChat && restored.chatId !== windowChat ? emptyChat(windowChat) : restored;
 }
+
+/**
+ * Ava's answer to one request the live voice sent (V7): the lines after his own line with those words, sent since
+ * `since`, up to his next line. null until that line is in the chat and something came after it. A request that
+ * waited behind an earlier answer is found once it is sent, so the earlier answer is never taken for it.
+ */
+export function repliesTo(lines: ChatLine[], request: string, since: number): string | null {
+  let asked = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.role === 'you' && line.text.trim() === request && line.at >= since - 1000) {
+      asked = i;
+      break;
+    }
+  }
+  if (asked < 0) return null;
+  const after: string[] = [];
+  for (const line of lines.slice(asked + 1)) {
+    if (line.role === 'you') break;
+    after.push(line.text);
+  }
+  return after.length ? after.join('\n') : null;
+}

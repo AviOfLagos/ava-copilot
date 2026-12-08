@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LiveTalk } from '../voice/live-talk';
 import { pcm16ToFloat } from '../voice/live-player';
+import { repliesTo } from '../chat';
 import type { LiveEvent } from '../../shared/live';
 import type { TalkPhase } from '../voice/talk';
 
@@ -86,6 +87,18 @@ describe('Hands-free through the live voice (V7)', () => {
     expect(bridge.liveStop).toHaveBeenCalled();
   });
 
+  it('tells the main process to stop even while it is still connecting', async () => {
+    const { talk, bridge } = setup();
+    let finish: (reply: { ok: true }) => void = () => undefined;
+    bridge.liveStart.mockImplementation(() => new Promise(resolve => (finish = resolve)));
+    const starting = talk.start(OPTIONS);
+    talk.stop();
+    expect(bridge.liveStop).toHaveBeenCalled();
+    finish({ ok: true });
+    expect(await starting).toEqual({ ok: false, message: 'Stopped.' });
+    expect(talk.current).toBe('off');
+  });
+
   it('says why when the live voice cannot start, so the Mac voice takes over', async () => {
     const { talk, bridge } = setup({ ok: false, message: 'Live voice uses your Gemini key.' });
     expect(await talk.start(OPTIONS)).toEqual({ ok: false, message: 'Live voice uses your Gemini key.' });
@@ -98,5 +111,23 @@ describe('Hands-free through the live voice (V7)', () => {
     expect(samples[0]).toBe(0);
     expect(samples[1]).toBeCloseTo(1, 3);
     expect(samples[2]).toBe(-1);
+  });
+});
+
+describe("finding Ava's answer to a live request", () => {
+  const you = (id: string, text: string, at: number) => ({ id, role: 'you' as const, text, at });
+  const ava = (id: string, text: string, at: number) => ({ id, role: 'ava' as const, text, at });
+
+  it('waits until the request itself is in the chat, so an earlier answer is never taken for it', () => {
+    const lines = [you('1', 'earlier question', 100), ava('2', 'earlier answer', 200)];
+    expect(repliesTo(lines, 'move my 2pm', 150)).toBeNull();
+    const sent = [...lines, you('3', 'move my 2pm', 300)];
+    expect(repliesTo(sent, 'move my 2pm', 150)).toBeNull();
+    expect(repliesTo([...sent, ava('4', 'Moved to Friday.', 400)], 'move my 2pm', 150)).toBe('Moved to Friday.');
+  });
+
+  it('stops at his next message', () => {
+    const lines = [you('1', 'x', 100), ava('2', 'one', 110), you('3', 'typed', 120), ava('4', 'two', 130)];
+    expect(repliesTo(lines, 'x', 100)).toBe('one');
   });
 });
