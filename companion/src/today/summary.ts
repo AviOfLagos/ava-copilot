@@ -16,7 +16,7 @@ export interface DayInput {
 const TOOLS_SHOWN = 5;
 
 /** Today in numbers, from what Ava Brain keeps (docs/desktop-parity.md). Pure, so it is tested without a database. */
-export function summarizeDay(input: DayInput): Omit<DesktopTodayReply, 'ok'> {
+export function summarizeDay(input: DayInput): Omit<DesktopTodayReply, 'ok' | 'model'> {
   const { dayStart, now } = input;
   const hours = Array.from({ length: 24 }, () => ({ asks: 0, steps: 0, call: false }));
   const hourOf = (at: number) => Math.min(23, Math.max(0, Math.floor((at - dayStart) / HOUR)));

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { DESKTOP_TODAY_ROUTES, desktopTodayRequestSchema } from '@protocol';
+import type { DesktopModelHealth } from '@protocol';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
@@ -27,7 +28,14 @@ const parseTools = (text: string | null): { name: string }[] => {
  * Today on the Ava app's home (docs/desktop-parity.md): the day's numbers from Ava Brain's own tables, read-only.
  * Counts and tool names only, never what was said.
  */
-export function todayRoutes(deps: { db: DatabaseSync; data: DataStore; jobs: JobStore; now: () => number }): Route[] {
+export function todayRoutes(deps: {
+  db: DatabaseSync;
+  data: DataStore;
+  jobs: JobStore;
+  now: () => number;
+  // The model's last daily check (#181)
+  modelHealth?: () => DesktopModelHealth | null;
+}): Route[] {
   return [
     {
       method: 'POST',
@@ -86,6 +94,7 @@ export function todayRoutes(deps: { db: DatabaseSync; data: DataStore; jobs: Job
         return json({
           ok: true,
           ...summarizeDay({ messages, runs, meetings, waiting: { approvals, tasks }, dayStart, now }),
+          model: deps.modelHealth?.() ?? null,
         });
       },
     },

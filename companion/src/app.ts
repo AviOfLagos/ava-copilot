@@ -83,6 +83,7 @@ import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
 import { ModelsStore } from './models/store';
+import { ModelWatch } from './models/health';
 import { modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
@@ -364,16 +365,33 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...jobRoutes({ runner: jobs, store: jobStore }));
   server.add(...dataRoutes({ store: dataStore, now }));
   // Models in the app (docs/desktop-port.md §3): the extension's picture, his changes, Ava's model here
+  // A key that stops working is found by a free check at start-up and daily, not by a failed task (#181)
+  const modelWatch = new ModelWatch({
+    assistant,
+    settings: avaStore,
+    fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+    log: log.child({ part: 'model-check' }),
+    now,
+  });
   server.add(
     ...modelsRoutes({
       store: new ModelsStore(avaStore.database),
       assistant,
       now,
       fetch: (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch,
+      watch: modelWatch,
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
-  server.add(...todayRoutes({ db: avaStore.database, data: dataStore, jobs: jobStore, now }));
+  server.add(
+    ...todayRoutes({
+      db: avaStore.database,
+      data: dataStore,
+      jobs: jobStore,
+      now,
+      modelHealth: () => modelWatch.latest(),
+    }),
+  );
   // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page
   const learner = new ChatLearner({
     chats: chatsStore,
@@ -520,6 +538,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       if (deps.home !== undefined || !process.env.VITEST) void knowledgeSources.start();
       if (deps.home !== undefined || !process.env.VITEST) twinService.start();
       if (!process.env.VITEST) {
+        modelWatch.start();
         learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
         learnTimer.unref?.();
       }
@@ -540,6 +559,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       knowledgeSources.stop();
       twinService.stop();
       if (learnTimer) clearInterval(learnTimer);
+      modelWatch.stop();
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();
