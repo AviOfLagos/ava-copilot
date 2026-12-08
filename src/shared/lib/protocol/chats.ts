@@ -209,6 +209,10 @@ export const interactionSchema = z.object({
       // For typing "YES 1234"; null once the request is closed
       code: z.string().nullable(),
       canAlways: z.boolean(),
+      // "Allow for this job": until Ava finishes this answer (an older Ava Brain offers none)
+      canJob: z.boolean().optional(),
+      // What "Always" would cover when it is less than the whole tool ("example.com")
+      alwaysScope: z.string().optional(),
       // The card's words; an older Ava Brain sends none and the card shows `action`
       card: askCardSchema.optional(),
     })
@@ -223,7 +227,7 @@ export const interactionsAnswerRequestSchema = z.object({
   requestId,
   chatId,
   id: z.string().regex(/^int_[a-z0-9]{8,40}$/),
-  choice: z.enum(['once', 'always', 'deny']),
+  choice: z.enum(['once', 'job', 'always', 'deny']),
 });
 export const interactionsAnswerReplySchema = z.object({ ok: z.literal(true), settled: z.boolean() });
 
@@ -257,6 +261,7 @@ export const DESKTOP_PERMISSIONS_ROUTES = {
   log: '/desktop/v1/permissions/log',
   clearLog: '/desktop/v1/permissions/clear-log',
   decide: '/desktop/v1/permissions/decide',
+  ruleRemove: '/desktop/v1/permissions/rule-remove',
 } as const;
 
 export const PERMISSION_MODES = ['ask', 'auto', 'read-only'] as const;
@@ -294,10 +299,27 @@ export const permissionToolSchema = z.object({
   locked: z.boolean(),
 });
 export type PermissionTool = z.infer<typeof permissionToolSchema>;
+export const permissionRuleSchema = z.object({
+  tool: z.string(),
+  label: z.string(),
+  // What it covers, as he reads it ("example.com")
+  scope: z.string(),
+  createdAt: z.number(),
+  lastUsedAt: z.number().nullable(),
+  uses: z.number().int(),
+});
+export type PermissionRule = z.infer<typeof permissionRuleSchema>;
+export const permissionsRuleRemoveRequestSchema = z.object({
+  requestId,
+  tool: z.string().regex(/^[a-z_]{2,40}$/),
+  scope: z.string().min(1).max(260),
+});
 export const permissionsReadReplySchema = z.object({
   ok: z.literal(true),
   mode: permissionModeSchema,
   tools: z.array(permissionToolSchema),
+  // His "Always allow" for one site (docs/agent-ui/spec.md §3.2); an older Ava Brain sends none
+  rules: z.array(permissionRuleSchema).default([]),
 });
 export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
 
@@ -306,6 +328,7 @@ export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
  * Permissions, so a rule that never answers, or too many asks, shows.
  * - rule: his "Always allow" answered; default: Ava's own default let it run (no rule of his);
  * - asked: no rule, so he was asked; send-asks: a message to someone always asks, whatever is set;
+ * - job: his "Allow for this job" earlier in the same answer let it go ahead;
  * - auto: Auto mode let it go ahead; too-long: asked, and "Always" was not offered (inputs too long to show whole);
  * - tainted: refused, the turn read outside content; unattended: refused, the run could not ask him;
  * - off / read-only: refused by his setting.
@@ -317,6 +340,7 @@ export const PERMISSION_REASONS = [
   'send-asks',
   'auto',
   'too-long',
+  'job',
   'tainted',
   'unattended',
   'off',

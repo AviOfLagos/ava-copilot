@@ -24,6 +24,10 @@ interface Waiting {
   card: AskCardView | null;
   // The ask's words show its inputs whole: an older window's card, drawn from the words, may then offer "always"
   whole: boolean;
+  // His "Allow for this job" on the kept card: what to remember until the answer ends (null: not offered)
+  job: (() => void) | null;
+  // What "Always" would cover when less than the whole tool
+  alwaysScope: string | null;
   // His "Always allow" on the window's card: what to remember (null: the card offers only Allow once and Deny)
   always: (() => void) | null;
   resolve: (approved: boolean) => void;
@@ -37,14 +41,14 @@ export interface PendingAsk {
   canAlways: boolean;
 }
 
-export type Decision = 'once' | 'always' | 'deny';
+export type Decision = 'once' | 'job' | 'always' | 'deny';
 
 /** Why an ask could not be put to him (the hourly limit, WhatsApp not linked): not his "no". */
 export class AskFailed extends Error {}
 
 /** How an ask ended, for its kept record. */
 export type AskOutcome =
-  | { status: 'answered'; via: 'window' | 'typed-code'; choice: 'once' | 'always' }
+  | { status: 'answered'; via: 'window' | 'typed-code'; choice: 'once' | 'job' | 'always' }
   | { status: 'denied'; via: 'window' | 'typed-code'; choice: 'deny' | 'wrong-codes' }
   | { status: 'expired' }
   | { status: 'withdrawn' };
@@ -57,6 +61,8 @@ export interface AskRecorder {
     action: string;
     code: string;
     canAlways: boolean;
+    canJob: boolean;
+    alwaysScope: string | null;
     card: AskCardView | null;
     createdAt: number;
     expiresAt: number;
@@ -102,7 +108,13 @@ export class Approvals {
     action: string,
     signal: AbortSignal,
     deadline = Infinity,
-    options: { always?: () => void; card?: AskCardView; wordsCut?: boolean } = {},
+    options: {
+      always?: () => void;
+      job?: () => void;
+      alwaysScope?: string | null;
+      card?: AskCardView;
+      wordsCut?: boolean;
+    } = {},
   ): Promise<boolean> {
     this.expire();
     if (signal.aborted) return false;
@@ -124,6 +136,8 @@ export class Approvals {
         until,
         card: options.card ?? null,
         whole: !options.wordsCut,
+        job: options.job ?? null,
+        alwaysScope: options.alwaysScope ?? null,
         always: options.always ?? null,
         resolve: approved => {
           signal.removeEventListener('abort', stop);
@@ -143,6 +157,8 @@ export class Approvals {
         action,
         code,
         canAlways: Boolean(options.always),
+        canJob: Boolean(options.job),
+        alwaysScope: options.alwaysScope ?? null,
         card: options.card ?? null,
         createdAt: this.now(),
         expiresAt: until,
@@ -218,7 +234,10 @@ export class Approvals {
     if (!item || item.conversation !== conversation) return false;
     // "Always" only for what he could read whole: the kept card shows it all, the ask's words may not
     if (decision === 'always' && (!item.always || !(fromCard || item.whole))) return false;
+    // "For this job" is a button of the kept card only
+    if (decision === 'job' && !(fromCard && item.job)) return false;
     if (decision === 'always') item.always!();
+    if (decision === 'job') item.job!();
     this.settle(
       code,
       decision !== 'deny',

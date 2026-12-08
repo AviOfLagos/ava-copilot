@@ -38,12 +38,6 @@ export const visible = (text: string): string =>
   );
 
 // A short piece of a model's or a service's words, for inside a sentence: one line, no quote marks of its own
-const words = (value: unknown, max = 80): string => {
-  if (typeof value !== 'string') return '';
-  const flat = visible(value.replace(/\s+/g, ' ').trim()).replace(/[“”"«»]/g, '’');
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-};
-const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 const host = (value: unknown): string => {
   try {
     return new URL(String(value)).host;
@@ -51,6 +45,38 @@ const host = (value: unknown): string => {
     return '';
   }
 };
+
+/** Tools whose Always is for one part only (a site), never the whole tool. */
+export const SCOPED = new Set(['read_web_page']);
+
+/**
+ * What part of a tool an "Always allow" or "Allow for this job" covers, from the call's inputs: a page's site. Null:
+ * the tool has no smaller part, so the answer covers the tool. The scope is also what he reads on the button.
+ */
+export function scopeOf(tool: string, input: unknown): string | null {
+  if (!SCOPED.has(tool)) return null;
+  return host((input as { url?: unknown } | null)?.url) || null;
+}
+
+/**
+ * Whether "Allow for this job" may be offered: the like of this step goes ahead until Ava finishes the answer. Never
+ * for a step that cannot be undone or reaches a person; a service's tool asks each time in its own code.
+ */
+export function mayJob(tool: string): boolean {
+  // Reading a page or handing work to the browser brings outside content into the turn, which ends any such answer at
+  // once: the button would promise what cannot happen, so those steps offer Allow once (and a site's Always) only
+  return mayAlways(tool) && !SCOPED.has(tool);
+}
+
+const words = (value: unknown, max = 80): string => {
+  if (typeof value !== 'string') return '';
+  // Every kind of quote mark becomes one that cannot close the sentence's own; letters that look blank are dropped
+  const flat = visible(value.normalize('NFKC').replace(/\s+/g, ' ').trim())
+    .replace(/[\p{Pi}\p{Pf}"\u201a\u201e\u301d-\u301f]/gu, '’')
+    .replace(/[\u2800\u3164\u115f\u1160\uffa0]/g, '');
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 type Lines = Pick<AskCardView, 'ask' | 'effect' | 'where'>;
 type Input = Record<string, unknown>;

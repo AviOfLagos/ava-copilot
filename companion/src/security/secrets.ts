@@ -24,7 +24,8 @@ const RULES: { kind: string; pattern: RegExp }[] = [
   { kind: 'JSON web token', pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
   {
     kind: 'password or key assignment',
-    pattern: /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b\s*[:=]\s*["']?(?!«)[^\s"']{12,}/gi,
+    pattern:
+      /\b(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\b\s*[:=]\s*["']?(?!«)[^\s"']{12,}/gi,
   },
 ];
 

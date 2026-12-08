@@ -18,6 +18,8 @@ export interface OpenedInteraction {
   action: string;
   code: string;
   canAlways: boolean;
+  canJob?: boolean;
+  alwaysScope?: string | null;
   card?: AskCardView | null;
   createdAt: number;
   expiresAt: number;
@@ -43,6 +45,8 @@ interface Row {
   via: string | null;
   choice: string | null;
   card: string | null;
+  can_job: number | null;
+  always_scope: string | null;
 }
 
 /** A kept card's words, or none when the row has none or they no longer read as a card. */
@@ -80,7 +84,13 @@ export class InteractionsStore {
     `);
     // The card's words came later (§3.2): a database from before has no column for them
     const columns = db.prepare('PRAGMA table_info(interactions)').all() as unknown as { name: string }[];
-    if (!columns.some(column => column.name === 'card')) db.exec('ALTER TABLE interactions ADD COLUMN card TEXT');
+    for (const [name, type] of [
+      ['card', 'TEXT'],
+      ['can_job', 'INTEGER'],
+      ['always_scope', 'TEXT'],
+    ]) {
+      if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE interactions ADD COLUMN ${name} ${type}`);
+    }
     // Ava Brain started again: the turns that asked are gone, so nothing can be allowed under their cards
     for (const open of db.prepare("SELECT id FROM interactions WHERE status = 'open'").all() as { id: string }[])
       this.settled(open.id, 'withdrawn', null, null);
@@ -90,8 +100,9 @@ export class InteractionsStore {
   opened(item: OpenedInteraction): void {
     this.db
       .prepare(
-        `INSERT INTO interactions (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, card)
-         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO interactions
+           (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, card, can_job, always_scope)
+         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         item.id,
@@ -102,6 +113,8 @@ export class InteractionsStore {
         item.createdAt,
         item.expiresAt,
         item.card ? JSON.stringify(item.card) : null,
+        item.canJob ? 1 : 0,
+        item.alwaysScope ?? null,
       );
   }
 
@@ -144,6 +157,8 @@ export class InteractionsStore {
         // The code is for typing, so only while it can still be typed
         code: row.status === 'open' ? row.code : null,
         canAlways: row.can_always === 1,
+        canJob: row.can_job === 1,
+        ...(row.always_scope ? { alwaysScope: row.always_scope } : {}),
         ...cardOf(row.card),
       },
       answer:
@@ -169,6 +184,8 @@ export function askRecorder(interactions: Pick<InteractionsStore, 'opened' | 'se
         action: ask.action,
         code: ask.code,
         canAlways: ask.canAlways,
+        canJob: ask.canJob,
+        alwaysScope: ask.alwaysScope,
         card: ask.card,
         createdAt: ask.createdAt,
         expiresAt: ask.expiresAt,

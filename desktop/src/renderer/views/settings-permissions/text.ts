@@ -1,4 +1,4 @@
-import type { PermissionLogEntry, PermissionTool } from '@protocol';
+import type { PermissionLogEntry, PermissionRule, PermissionTool } from '@protocol';
 import type { MacPermissionState } from '../../../shared/ipc';
 
 /** Words of Settings › Permissions (docs/desktop-chat-parity.md, PR 2), kept apart so tests can read them. */
@@ -34,6 +34,7 @@ const OUTCOMES: Record<string, string> = {
   ran: 'Done',
   'allowed-once': 'You allowed it once',
   'allowed-always': 'You allowed it, always',
+  'allowed-job': 'You allowed it for that job',
   'auto-approved': 'Done without asking: Auto was on',
   denied: 'You said no',
   off: 'Not done: turned off',
@@ -55,6 +56,7 @@ const REASONS: [string, string][] = [
   ['rule', 'went ahead on your Always allow'],
   ['default', 'went ahead by default'],
   ['auto', 'went ahead in Auto mode'],
+  ['job', 'went ahead: allowed for that job'],
   ['asked', 'asked you first'],
   ['send-asks', 'a message, so asked you'],
   ['too-long', 'asked; too long to allow always'],
@@ -103,4 +105,12 @@ export function calendarState(access: string): MacPermissionState {
   if (access === 'restricted') return 'restricted';
   if (access === 'denied' || access === 'write_only') return 'denied';
   return 'unknown';
+}
+
+/** When a site's rule was last used, in his words. */
+export function ruleUse(rule: PermissionRule, now = Date.now()): string {
+  if (rule.lastUsedAt === null) return 'Not used yet';
+  const days = Math.floor((now - rule.lastUsedAt) / 86_400_000);
+  const when = days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+  return `Used ${rule.uses} time${rule.uses === 1 ? '' : 's'}, last ${when}`;
 }

@@ -566,6 +566,10 @@ button.starter:hover:not(:disabled) {
 .ask-card-label {
   color: var(--color-muted-foreground);
 }
+.ask-card-actions button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .ask-card-actions {
   display: flex;
   flex-wrap: wrap;
