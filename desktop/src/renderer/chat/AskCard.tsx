@@ -1,81 +1,117 @@
 import { useState } from 'react';
-import type { PendingAskView } from '@protocol';
+import type { InteractionView } from '@protocol';
 
 /**
- * Ava's ask in a window chat (docs/desktop-chat-parity.md, PR 2), as Claude Code's approval prompt: what she would do,
- * with its exact inputs, and his click: Allow once, Always allow (where the ask offers it), or Deny. Typing
- * "YES <code>" still works, as on WhatsApp. Amber: it waits for his click.
+ * Ava's ask in a window chat (docs/agent-ui/spec.md §3.1), made from the record Ava Brain keeps of it: what she would
+ * do, with its exact inputs, and his click: Allow once, Always allow (where the ask offers it), or Deny. The record
+ * also says what became of it, so the card reads the same after the window reloads. Typing "YES <code>" still works,
+ * as on WhatsApp. Amber: it waits for his click.
  */
 
-const ASK = /^Ava asks before she does this:\n([\s\S]*?)\n\nReply YES (\d{4})\b/;
+export type AskDecision = 'once' | 'always' | 'deny';
 
-/** The action and code of an ask note, or null for any other note. */
-export function parseAsk(text: string): { action: string; code: string } | null {
-  const match = ASK.exec(text);
-  return match ? { action: match[1], code: match[2] } : null;
+const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** What became of a request that is no longer open, in his words. */
+export function outcomeText(request: InteractionView): string {
+  const choice = request.answer?.choice;
+  switch (request.status) {
+    case 'answered':
+      return choice === 'always'
+        ? 'You allowed it, always. Change it in Settings › Permissions.'
+        : 'You allowed it once.';
+    case 'denied':
+      return choice === 'wrong-codes' ? 'Closed after three wrong codes. Nothing was done.' : 'You said no.';
+    case 'expired':
+      return `Ran out at ${time(request.settledAt ?? request.expiresAt)}. Nothing was done.`;
+    case 'withdrawn':
+      return 'Ava stopped before you answered. Nothing was done.';
+    case 'skipped':
+      return 'You skipped it.';
+    case 'open':
+      return '';
+  }
 }
 
-export type AskDecision = 'once' | 'always' | 'deny';
-const DONE: Record<AskDecision, string> = {
-  once: 'You allowed it once.',
-  always: 'You allowed it, always.',
-  deny: 'You said no.',
-};
-
 export function AskCard({
-  action,
-  code,
-  pending,
-  working,
-  onDecide,
+  request,
+  onAnswer,
 }: {
-  action: string;
-  code: string;
-  // The ask as Ava Brain has it waiting, null once it is answered or ran out, undefined while not yet read
-  pending: PendingAskView | null | undefined;
-  // The chat is working: an ask not yet read may still be waiting
-  working: boolean;
-  onDecide: (code: string, decision: AskDecision) => Promise<boolean>;
+  request: InteractionView;
+  // His click; false when the request had closed meanwhile
+  onAnswer: (id: string, decision: AskDecision) => Promise<boolean>;
 }) {
-  const [done, setDone] = useState<AskDecision | 'closed' | null>(null);
   const [sending, setSending] = useState(false);
-  const [title, ...rest] = action.split('\n');
+  // He clicked, and Ava Brain's next read has not said so yet
+  const [clicked, setClicked] = useState<AskDecision | 'closed' | null>(null);
+  const [failed, setFailed] = useState(false);
+  const approval = request.approval;
+  if (!approval) return null;
+  const [title, ...rest] = approval.action.split('\n');
   const inputs = rest.join('\n').trim();
-  // Open only while Ava Brain has it waiting, or while the turn runs and the asks are not read yet
-  const open = !done && (pending ? true : pending === undefined && working);
-  const decide = async (decision: AskDecision) => {
+  const open = request.status === 'open' && !clicked;
+  const answer = async (decision: AskDecision) => {
     setSending(true);
-    const settled = await onDecide(code, decision).catch(() => false);
+    setFailed(false);
+    try {
+      const settled = await onAnswer(request.id, decision);
+      setClicked(settled ? decision : 'closed');
+    } catch {
+      // Ava Brain did not hear the click: the request still waits, so the buttons stay
+      setFailed(true);
+    }
     setSending(false);
-    setDone(settled ? decision : 'closed');
   };
+  const done =
+    request.status !== 'open'
+      ? outcomeText(request)
+      : clicked === 'closed'
+        ? 'This ask is closed: it was answered or ran out.'
+        : clicked === 'deny'
+          ? 'You said no.'
+          : clicked === 'always'
+            ? 'You allowed it, always. Change it in Settings › Permissions.'
+            : 'You allowed it once.';
   return (
-    <div className={`ask-card${open ? ' ask-card-open' : ''}`} role="group" aria-label="Ava asks before she does this">
+    <div
+      className={`ask-card${open ? ' ask-card-open' : ''}`}
+      role="group"
+      aria-label="Ava asks before she does this"
+      data-request={request.id}
+      data-status={request.status}>
       <div className="ask-card-title">
         Ava asks before she does this: <strong>{title.replace(/, with:$/, '')}</strong>
       </div>
-      {inputs ? <pre className="ask-card-inputs">{inputs}</pre> : null}
+      {inputs ? (
+        // Focusable, so the whole of a long input can be read with the keyboard
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        <pre className="ask-card-inputs" tabIndex={0}>
+          {inputs}
+        </pre>
+      ) : null}
       {open ? (
         <div className="ask-card-actions">
-          <button type="button" className="primary" disabled={sending} onClick={() => void decide('once')}>
+          <button type="button" className="primary" disabled={sending} onClick={() => void answer('once')}>
             Allow once
           </button>
-          {pending?.canAlways ? (
-            <button type="button" disabled={sending} onClick={() => void decide('always')}>
+          {approval.canAlways ? (
+            <button type="button" disabled={sending} onClick={() => void answer('always')}>
               Always allow
             </button>
           ) : null}
-          <button type="button" className="ghost" disabled={sending} onClick={() => void decide('deny')}>
+          <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny')}>
             Deny
           </button>
-          <span className="muted ask-card-code">or type YES {code}</span>
+          {approval.code ? <span className="muted ask-card-code">or type YES {approval.code}</span> : null}
         </div>
       ) : (
-        <div className="muted ask-card-done">
-          {done && done !== 'closed' ? DONE[done] : 'This ask is closed: it was answered or ran out.'}
-          {done === 'always' ? ' Change it in Settings › Permissions.' : ''}
-        </div>
+        <div className="muted ask-card-done">{done}</div>
       )}
+      {open && failed ? (
+        <div className="muted ask-card-done" role="alert">
+          That did not reach Ava Brain. Try again, or type the code.
+        </div>
+      ) : null}
     </div>
   );
 }

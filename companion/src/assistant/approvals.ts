@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 
 /**
  * Approvals for Ava Brain's own tools that send (docs/desktop-app.md §7.4, D7b). Every send asks, every time, in the
@@ -14,11 +14,12 @@ const WAITING_MAX = 10;
 export const WRONG_CODES_MAX = 3;
 
 interface Waiting {
+  // The kept record's id (docs/agent-ui/spec.md §3.1)
+  id: string;
   code: string;
   conversation: string;
   action: string;
   until: number;
-  wrong: number;
   // His "Always allow" on the window's card: what to remember (null: the card offers only Allow once and Deny)
   always: (() => void) | null;
   resolve: (approved: boolean) => void;
@@ -37,11 +38,34 @@ export type Decision = 'once' | 'always' | 'deny';
 /** Why an ask could not be put to him (the hourly limit, WhatsApp not linked): not his "no". */
 export class AskFailed extends Error {}
 
+/** How an ask ended, for its kept record. */
+export type AskOutcome =
+  | { status: 'answered'; via: 'window' | 'typed-code'; choice: 'once' | 'always' }
+  | { status: 'denied'; via: 'window' | 'typed-code'; choice: 'deny' | 'wrong-codes' }
+  | { status: 'expired' }
+  | { status: 'withdrawn' };
+
+/** Keeps each ask and what became of it, so its card outlives the window (interactions/store.ts). */
+export interface AskRecorder {
+  opened(ask: {
+    id: string;
+    conversation: string;
+    action: string;
+    code: string;
+    canAlways: boolean;
+    createdAt: number;
+    expiresAt: number;
+  }): void;
+  settled(id: string, outcome: AskOutcome): void;
+}
+
 export interface ApprovalsDeps {
   // Puts the ask in front of him, where the conversation is
   tell: (conversation: string, text: string) => Promise<void>;
   now?: () => number;
   code?: () => string;
+  id?: () => string;
+  record?: AskRecorder;
 }
 
 // "YES 4821", "yes 4821.", "Yes, 4821" — the code is what counts
@@ -50,14 +74,18 @@ const NO = /^\s*no[\s,.:!-]*(\d{4})\s*[.!]?\s*$/i;
 
 export class Approvals {
   private readonly waiting = new Map<string, Waiting>();
+  // Wrong codes typed in a conversation while something waits there: three close all of its asks
+  private readonly wrong = new Map<string, number>();
   // Codes that ran out lately, by conversation, so "YES 4821" late is told so rather than taken as a new message
   private expired: { conversation: string; code: string; at: number }[] = [];
   private readonly now: () => number;
   private readonly code: () => string;
+  private readonly id: () => string;
 
   constructor(private readonly deps: ApprovalsDeps) {
     this.now = deps.now ?? Date.now;
     this.code = deps.code ?? (() => String(randomInt(0, 10_000)).padStart(4, '0'));
+    this.id = deps.id ?? (() => `int_${randomBytes(10).toString('hex')}`);
   }
 
   /**
@@ -79,14 +107,16 @@ export class Approvals {
     const until = Math.min(this.now() + APPROVAL_MS, deadline);
     const minutes = Math.max(1, Math.floor((until - this.now()) / 60_000));
     if (until - this.now() < 60_000) throw new AskFailed('Too little time is left in this turn to ask him.');
+    const id = this.id();
     const decided = new Promise<boolean>(resolve => {
-      const stop = () => this.settle(code, false);
+      // The turn was stopped: the ask is taken back, not answered
+      const stop = () => this.settle(code, false, { status: 'withdrawn' });
       this.waiting.set(code, {
+        id,
         code,
         conversation,
         action,
         until,
-        wrong: 0,
         always: options.always ?? null,
         resolve: approved => {
           signal.removeEventListener('abort', stop);
@@ -95,16 +125,28 @@ export class Approvals {
         },
       });
       signal.addEventListener('abort', stop, { once: true });
-      const timer = setTimeout(() => this.settle(code, false), until - this.now());
+      const timer = setTimeout(() => this.settle(code, false, { status: 'expired' }), until - this.now());
       timer.unref?.();
     });
+    // The record is for the card only: failing to keep it never stops the ask (the typed code still answers)
+    this.recorded(() =>
+      this.deps.record?.opened({
+        id,
+        conversation,
+        action,
+        code,
+        canAlways: Boolean(options.always),
+        createdAt: this.now(),
+        expiresAt: until,
+      }),
+    );
     try {
       await this.deps.tell(
         conversation,
         `Ava asks before she does this:\n${action}\n\nReply YES ${code} to allow it, or NO ${code}. The code works once, for ${minutes} minute${minutes === 1 ? '' : 's'}.`,
       );
     } catch (error) {
-      this.settle(code, false);
+      this.settle(code, false, { status: 'withdrawn' });
       throw new AskFailed(`The ask could not reach him: ${(error as Error).message}`.slice(0, 200));
     }
     return decided;
@@ -126,14 +168,22 @@ export class Approvals {
     }
     const item = here.find(candidate => candidate.code === match[1]);
     if (!item) {
-      for (const open of here) open.wrong += 1;
-      for (const open of here.filter(candidate => candidate.wrong >= WRONG_CODES_MAX)) this.settle(open.code, false);
-      return here.some(open => this.waiting.has(open.code))
-        ? 'That is not the code I sent. Check the last ask.'
-        : 'That is not the code I sent, three times: nothing was done. Ask again if you want it.';
+      // A typo cannot say which ask it meant, so it counts for the conversation: three close everything waiting there
+      const wrong = (this.wrong.get(conversation) ?? 0) + 1;
+      this.wrong.set(conversation, wrong);
+      if (wrong < WRONG_CODES_MAX) return 'That is not the code I sent. Check the last ask.';
+      for (const open of here)
+        this.settle(open.code, false, { status: 'denied', via: 'typed-code', choice: 'wrong-codes' });
+      return 'That is not the code I sent, three times: nothing was done. Ask again if you want it.';
     }
     const approved = YES.test(text);
-    this.settle(item.code, approved);
+    this.settle(
+      item.code,
+      approved,
+      approved
+        ? { status: 'answered', via: 'typed-code', choice: 'once' }
+        : { status: 'denied', via: 'typed-code', choice: 'deny' },
+    );
     return approved ? 'Allowed. Doing it now.' : 'OK, not done.';
   }
 
@@ -155,14 +205,30 @@ export class Approvals {
     if (!item || item.conversation !== conversation) return false;
     if (decision === 'always' && !item.always) return false;
     if (decision === 'always') item.always!();
-    this.settle(code, decision !== 'deny');
+    this.settle(
+      code,
+      decision !== 'deny',
+      decision === 'deny'
+        ? { status: 'denied', via: 'window', choice: 'deny' }
+        : { status: 'answered', via: 'window', choice: decision },
+    );
     return true;
   }
 
-  private settle(code: string, approved: boolean): void {
+  /** His click on a kept request's card (docs/agent-ui/spec.md §3.1): the same rules as `decide`, by its id. */
+  decideById(conversation: string, id: string, decision: Decision): boolean {
+    this.expire();
+    const item = [...this.waiting.values()].find(candidate => candidate.id === id);
+    return item ? this.decide(conversation, item.code, decision) : false;
+  }
+
+  private settle(code: string, approved: boolean, outcome: AskOutcome): void {
     const item = this.waiting.get(code);
     if (!item) return;
     this.waiting.delete(code);
+    if (![...this.waiting.values()].some(other => other.conversation === item.conversation))
+      this.wrong.delete(item.conversation);
+    this.recorded(() => this.deps.record?.settled(item.id, outcome));
     // A code that ran out (not one he answered) is remembered for a while
     if (!approved && item.until <= this.now()) {
       this.expired = [...this.expired, { conversation: item.conversation, code, at: this.now() }].slice(-20);
@@ -170,10 +236,19 @@ export class Approvals {
     item.resolve(approved);
   }
 
+  /** Keeping the record must never break or hang an ask. */
+  private recorded(write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      console.error('[approvals] could not keep the request record:', (error as Error).message);
+    }
+  }
+
   private expire(): void {
     for (const item of [...this.waiting.values()]) {
       if (item.until > this.now()) continue;
-      this.settle(item.code, false);
+      this.settle(item.code, false, { status: 'expired' });
     }
     this.expired = this.expired.filter(item => this.now() - item.at < APPROVAL_MS);
   }

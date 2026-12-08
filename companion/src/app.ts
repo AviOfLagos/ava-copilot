@@ -52,6 +52,8 @@ import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
 import { chatsRoutes } from './chats/routes';
+import { askRecorder, InteractionsStore } from './interactions/store';
+import { interactionsRoutes } from './interactions/routes';
 import { PermissionsStore } from './permissions/store';
 import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
@@ -301,7 +303,13 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     now,
   });
   server.add(...brainConnectorsRoutes({ hub: connectorHub }));
-  const approvals = new Approvals({ tell, now });
+  // Every ask of a window chat is kept, with what became of it (docs/agent-ui/spec.md §3.1)
+  const interactions = new InteractionsStore(avaStore.database, now);
+  const approvals = new Approvals({
+    tell,
+    now,
+    record: askRecorder(interactions),
+  });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);
   // What Ava remembers about him: one memory with the extension's (docs/desktop-knowledge-memory.md)
@@ -352,7 +360,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
-  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, now }));
+  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, interactions, now }));
+  server.add(...interactionsRoutes({ assistant }));
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);

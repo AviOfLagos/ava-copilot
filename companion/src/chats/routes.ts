@@ -15,6 +15,7 @@ import {
   DESKTOP_CHATS_ROUTES,
   DESKTOP_TEXT_MAX,
 } from '@protocol';
+import type { InteractionsStore } from '../interactions/store';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -43,6 +44,8 @@ export function chatsRoutes(deps: {
   channel: DesktopChannel;
   // Where a chat the browser answers is kept, so it is in the list like the others
   store?: Pick<AvaStore, 'add'>;
+  // The kept record of each ask and what became of it
+  interactions?: Pick<InteractionsStore, 'forChat' | 'deleteChat'>;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -141,8 +144,17 @@ export function chatsRoutes(deps: {
         // Asks waiting for his click in this chat (docs/desktop-chat-parity.md, PR 2)
         const asks = assistant.pendingAsks(chatId);
         // Unchanged since the window's last read: no parts sent again
-        if (live && live.version === version) return json({ ok: true, busy, live: { ...live, parts: [] }, asks });
-        return json({ ok: true, busy, live, asks });
+        // The same asks as kept records, with what became of the recent ones (docs/agent-ui/spec.md §3.1)
+        // A read that fails leaves the window on the plain asks: the stream never stops for it
+        let kept: { interactions?: ReturnType<InteractionsStore['forChat']> } = {};
+        try {
+          if (deps.interactions) kept = { interactions: deps.interactions.forChat(chatId) };
+        } catch {
+          kept = {};
+        }
+        if (live && live.version === version)
+          return json({ ok: true, busy, live: { ...live, parts: [] }, asks, ...kept });
+        return json({ ok: true, busy, live, asks, ...kept });
       },
       // Read several times a second while a turn streams: the view bucket, so sends never wait behind it
       { rate: 'view' },
@@ -213,6 +225,7 @@ export function chatsRoutes(deps: {
         idle(chatId);
         withBrowser.delete(chatId);
         chats.delete(chatId);
+        deps.interactions?.deleteChat(chatId);
         return json({ ok: true });
       },
       { dedupe: true },
