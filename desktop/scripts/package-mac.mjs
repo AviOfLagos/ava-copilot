@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { chooseIdentity } from './signing.mjs';
+import { chooseIdentity, designatedRequirement, permissionsVerdict } from './signing.mjs';
 
 if (process.platform !== 'darwin') {
   console.error('Ava.app is made on a Mac only.');
@@ -279,6 +279,25 @@ if (developerId && profile) {
   console.log('Not notarised: set AVA_NOTARY_PROFILE to a notarytool profile to do it.');
 }
 
+// 8. Whether macOS keeps Ava's permissions over this build (scripts/signing.mjs): an ad hoc build is a new app to
+// macOS each time, so he is asked again for the microphone, Calendar, other apps' data and background items
+const setup = `cd "${here}" && pnpm signing:setup`;
+const verdict = permissionsVerdict(
+  existsSync(installed) ? designatedRequirement(installed) : null,
+  designatedRequirement(app),
+);
+if (verdict === 'every' || verdict === 'downgrade') {
+  console.warn(
+    [
+      '',
+      '!! Signed ad hoc: after every update macOS forgets what Ava may use and asks again (microphone, Calendar,',
+      '!! other apps’ data, background items). Make the signing certificate once on this Mac (asks for the password):',
+      `!!   ${setup}`,
+      '',
+    ].join('\n'),
+  );
+}
+
 if (process.argv.includes('--install')) {
   if (existsSync(installed)) {
     const id = plistRead(join(installed, 'Contents/Info.plist'), 'CFBundleIdentifier');
@@ -287,6 +306,13 @@ if (process.argv.includes('--install')) {
       process.exit(1);
     }
   }
+  // The installed Ava has a certificate and this one would not: installing would make macOS forget his permissions
+  if (verdict === 'downgrade' && process.env.AVA_ALLOW_AD_HOC_INSTALL !== '1') {
+    console.error(
+      `Not installed: ${installed} is signed with a certificate and this build is ad hoc (the certificate is not in this Keychain or not trusted). Run ${setup}, or set AVA_ALLOW_AD_HOC_INSTALL=1 to install anyway.`,
+    );
+    process.exit(1);
+  }
   // Copied next to it first, so a failed copy leaves the Ava.app he had
   const fresh = `/Applications/.${NAME}.new.app`;
   rmSync(fresh, { recursive: true, force: true });
@@ -294,4 +320,12 @@ if (process.argv.includes('--install')) {
   rmSync(installed, { recursive: true, force: true });
   renameSync(fresh, installed);
   console.log(`Installed ${installed}`);
+  console.log(
+    {
+      keep: 'macOS keeps Ava’s permissions: same signature as the Ava it replaced.',
+      once: 'New signature: macOS asks for Ava’s permissions one last time, then keeps them for every later build.',
+      every: 'Ad hoc: macOS asks for Ava’s permissions again.',
+      downgrade: 'Ad hoc over a signed Ava: macOS asks for Ava’s permissions again.',
+    }[verdict],
+  );
 }

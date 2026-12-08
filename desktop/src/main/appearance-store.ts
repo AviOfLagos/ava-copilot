@@ -1,7 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import { normalizeAppearance } from '@appearance';
 import type { AppearanceSettingsConfig } from '@appearance';
+import { readDurable, writeDurable } from './durable';
 
 /**
  * The appearance record (docs/appearance.md), kept in the app's own folder until the app and the extension share
@@ -13,21 +12,15 @@ export class AppearanceStore {
   constructor(private readonly path: string) {}
 
   async get(): Promise<AppearanceSettingsConfig> {
-    try {
-      return normalizeAppearance(JSON.parse(await readFile(this.path, 'utf8')));
-    } catch {
-      return normalizeAppearance(undefined);
-    }
+    // An unreadable file is set aside (durable.ts), so the next change does not write over what he had
+    return normalizeAppearance((await readDurable(this.path)).value);
   }
 
   /** Writes one after another, so two quick clicks never read the same old record. */
   update(changes: Partial<AppearanceSettingsConfig>): Promise<AppearanceSettingsConfig> {
     const next = this.writes.then(async () => {
       const record = normalizeAppearance({ ...(await this.get()), ...changes });
-      await mkdir(dirname(this.path), { recursive: true });
-      const temporary = `${this.path}.tmp`;
-      await writeFile(temporary, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-      await rename(temporary, this.path);
+      await writeDurable(this.path, record);
       return record;
     });
     this.writes = next.catch(() => undefined);

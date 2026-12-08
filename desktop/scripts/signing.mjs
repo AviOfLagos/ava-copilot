@@ -49,3 +49,29 @@ export function chooseIdentity({ env = process.env, keychain = env.AVA_SIGN_KEYC
   if (local) return { sign: local.sha1, kind: 'local', name: local.name };
   return { sign: '-', kind: 'ad hoc', name: 'ad hoc' };
 }
+
+/** An app's designated requirement (what macOS remembers its permissions against), or null when unsigned or absent. */
+export function designatedRequirement(app) {
+  try {
+    const text = execFileSync('/usr/bin/codesign', ['-d', '-r-', app], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const match = /designated => (.+)/.exec(text.toString());
+    return match ? match[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether installing `fresh` over `installed` keeps what macOS let Ava do (microphone, Calendar, other apps' data,
+ * background items). macOS ties those to the designated requirement: an ad hoc one names the build's own hash, so
+ * every build is a stranger and he is asked again; a certificate's stays the same from build to build.
+ *   keep      same requirement: nothing is asked again
+ *   once      a new requirement that will hold (first certificate build): macOS asks one last time
+ *   every     ad hoc: macOS asks again after this update and every later one
+ *   downgrade the installed app has a certificate and this build would not: refused unless forced
+ */
+export function permissionsVerdict(installed, fresh) {
+  const adHoc = requirement => !requirement || /\bcdhash\b/.test(requirement);
+  if (adHoc(fresh)) return installed && !adHoc(installed) ? 'downgrade' : 'every';
+  return installed === fresh ? 'keep' : 'once';
+}
