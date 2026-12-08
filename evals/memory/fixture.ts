@@ -402,11 +402,29 @@ export const OWN_MESSAGES: { text: string; names: string[] }[] = [
   { text: 'Femi confirmed the venue. I asked Bisi to bring the banner', names: ['Femi', 'Bisi'] },
   { text: 'Mum says hi', names: [] },
   { text: 'The Google doc is shared, check it', names: [] },
-  { text: 'Talked to Chidi and Amara about the launch', names: ['Chidi'] },
-  { text: "Remind Zola to send the invoice", names: ['Zola'] },
+  { text: 'Talked to Chidi and Amara about the launch', names: ['Chidi', 'Amara'] },
+  { text: 'Remind Zola to send the invoice', names: ['Zola'] },
   { text: 'Yes I saw it. Tomi thinks we should wait', names: ['Tomi'] },
   { text: 'Sent it to the team on Slack', names: [] },
   { text: 'Heard from Kemi, all good', names: ['Kemi'] },
   { text: 'Abeg tell Segun to come early', names: ['Segun'] },
   { text: 'Happy birthday! Have a great one', names: [] },
+];
+
+// Held out (#182): written after the patterns were tuned, never tuned against. Every name is invented.
+export const OWN_MESSAGES_HELD_OUT: { text: string; names: string[] }[] = [
+  { text: 'Oriel said the shipment cleared customs', names: ['Oriel'] },
+  { text: 'Call Bram Holt before 5', names: ['Bram Holt'] },
+  { text: 'Meeting Thursday at the office', names: [] },
+  { text: 'Texted Yetunde, no reply yet', names: ['Yetunde'] },
+  { text: 'Please email Corin the contract', names: ['Corin'] },
+  { text: 'Message received, thanks', names: [] },
+  { text: 'Ask Lagos office for the stock count', names: [] },
+  { text: 'Jide promised to fix the site by Friday', names: ['Jide'] },
+  { text: 'Good morning! How far?', names: [] },
+  { text: 'Loop in Esi and Marlo on the pricing thread', names: ['Esi', 'Marlo'] },
+  { text: 'Tell them I am on my way', names: [] },
+  { text: 'Rafe mentioned a cheaper supplier', names: ['Rafe'] },
+  { text: 'Check the Paystack dashboard', names: [] },
+  { text: 'Spoke with Tolu yesterday about hiring', names: ['Tolu'] },
 ];

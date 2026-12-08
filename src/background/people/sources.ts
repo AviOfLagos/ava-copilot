@@ -3,6 +3,7 @@ import type { GraphSlice, KnowledgeItem, ObserveInput, PersonSource } from '@ext
 import type { WatcherConversation } from '../inbox/watchers/types';
 import { createLogger } from '../log';
 import { isNobody, isSelfName, ownerEmails } from './owner';
+import { namesInOwnMessages } from './mentions';
 import { people } from './people';
 
 /**
@@ -101,6 +102,43 @@ export async function learnFromWhatsapp(
     kind === 'draft' ? 'you wrote to them on WhatsApp' : 'you read their WhatsApp chat',
   );
   if (input) await people.observe(input).catch(error => logger.warning('Could not learn a WhatsApp name', error));
+}
+
+/**
+ * People the owner names in his own WhatsApp messages ("Ada says…", "I told Tobin", #182), as inputs. Only what he
+ * wrote: what others wrote in the chat is theirs. A name met this way is a sighting like any other, so one mention
+ * never makes a person on its own.
+ */
+export function ownWordsInputs(
+  texts: readonly string[],
+  chat: string,
+  workspaceId: string | null,
+  day = localDay(),
+): ObserveInput[] {
+  const chatKey = chat.trim().toLowerCase();
+  return namesInOwnMessages([...texts], isSelfName)
+    .filter(mention => mention.name.toLowerCase() !== chatKey)
+    .map(mention => ({
+      text: mention.name,
+      source: 'whatsapp' as const,
+      workspaceId,
+      ref: `whatsapp-named|${chatKey}|${mention.name.toLowerCase()}|${day}`,
+      context: 'you named them in a WhatsApp message',
+    }));
+}
+
+/** Learns the people named in the owner's own WhatsApp messages. Fire-and-forget: it never throws. */
+export async function learnFromOwnWords(
+  texts: readonly string[],
+  chat: string,
+  workspaceId: string | null,
+): Promise<void> {
+  try {
+    const inputs = ownWordsInputs(texts, chat, workspaceId);
+    if (inputs.length) await people.observeAll(inputs);
+  } catch (error) {
+    logger.warning('Could not learn names from WhatsApp messages', error);
+  }
 }
 
 // Keys under which GitHub results name people

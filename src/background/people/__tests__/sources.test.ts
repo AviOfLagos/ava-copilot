@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import type { WatcherConversation } from '../../inbox/watchers/types';
-import { githubPeople, gmailInputs, slackInputs, whatsappInput } from '../sources';
+import { githubPeople, gmailInputs, ownWordsInputs, slackInputs, whatsappInput } from '../sources';
 
 // Made-up people and addresses only
 const row = (over: Partial<WatcherConversation>): WatcherConversation =>
@@ -82,5 +82,27 @@ describe('GitHub results', () => {
   it('reads a result that was cut short as far as it goes', () => {
     const text = '[{"number":1,"user":{"login":"kunle-dev","id":1},"assignee":{"login":"ada-o"},"body":"tru';
     expect(githubPeople(text).map(person => person.login)).toEqual(['kunle-dev', 'ada-o']);
+  });
+});
+
+describe('names in the owner’s own WhatsApp messages (#182)', () => {
+  it('learns each person named once a day, never the chat itself, never a word that is not a name', () => {
+    const inputs = ownWordsInputs(
+      ['Ada says the deck is ready', 'I told Tobin and Ada', 'Monday works', 'Kofi asked again'],
+      'Kofi',
+      'ws',
+      '2026-12-08',
+    );
+    expect(inputs).toEqual([
+      {
+        text: 'Ada',
+        source: 'whatsapp',
+        workspaceId: 'ws',
+        ref: 'whatsapp-named|kofi|ada|2026-12-08',
+        context: 'you named them in a WhatsApp message',
+      },
+      expect.objectContaining({ text: 'Tobin', ref: 'whatsapp-named|kofi|tobin|2026-12-08' }),
+    ]);
+    expect(ownWordsInputs([], 'Kofi', null)).toEqual([]);
   });
 });

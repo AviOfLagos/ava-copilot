@@ -12,18 +12,24 @@ export interface Mention {
 }
 
 // One capitalized word, an inner apostrophe or hyphen allowed (O'Neill, Mary-Jane), and an optional second one
-const NAME = "[A-Z][a-z\\u00C0-\\u017F]+(?:['-][A-Z]?[a-z\\u00C0-\\u017F]+)?(?:\\s+[A-Z][a-z\\u00C0-\\u017F]+(?:['-][A-Z]?[a-z\\u00C0-\\u017F]+)?)?";
+const NAME =
+  "[A-Z][a-z\\u00C0-\\u017F]+(?:['-][A-Z]?[a-z\\u00C0-\\u017F]+)?(?:\\s+[A-Z][a-z\\u00C0-\\u017F]+(?:['-][A-Z]?[a-z\\u00C0-\\u017F]+)?)?";
 
 // "<Name> says / said / told / asked / wants …"
 const SAID_BY = new RegExp(
   `(?:^|[^\\p{L}'])(${NAME})\\s+(says|said|told|asked|asks|wants|wanted|thinks|thought|mentioned|confirmed|agreed|promised|replied|called|emailed|texted|messaged|suggested|insists|insisted|reckons|will send|is sending|sent)\\b`,
   'gu',
 );
-// "told / asked / spoke to / met / called <Name>"
-const SAID_TO = new RegExp(
-  `\\b(told|asked|tell|ask|remind|reminded|ping|pinged|call|called|email|emailed|text|texted|message|messaged|spoke to|spoke with|speak to|speak with|talked to|talked with|talk to|met|meeting|meet|chatted with|heard from|cc|loop in|looped in)\\s+(${NAME})\\b`,
-  'gu',
-);
+// "told / asked / spoke to / met / called <Name>", also at the start of a sentence ("Met Ada…"), and "<Name> and <Name>"
+const TO_CUES = (
+  'told|asked|tell|ask|remind|reminded|ping|pinged|call|called|email|emailed|text|texted|message|messaged|spoke to|' +
+  'spoke with|speak to|speak with|talked to|talked with|talk to|met|meeting|meet|chatted with|heard from|cc|loop in|' +
+  'looped in'
+)
+  .split('|')
+  .map(cue => `[${cue[0].toUpperCase()}${cue[0]}]${cue.slice(1)}`)
+  .join('|');
+const SAID_TO = new RegExp(`\\b(${TO_CUES})\\s+(${NAME})(?:\\s+and\\s+(${NAME}))?\\b`, 'gu');
 
 // Capitalized words that are not people
 const NOT_NAMES = new Set(
@@ -61,8 +67,11 @@ export function namesInOwnMessages(texts: string[], isSelf: (name: string) => bo
         if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), { name, cue: match[2] });
       }
       for (const match of sentence.matchAll(SAID_TO)) {
-        const name = asName(match[2], isSelf);
-        if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), { name, cue: match[1] });
+        for (const raw of [match[2], match[3]]) {
+          const name = raw ? asName(raw, isSelf) : null;
+          if (name && !found.has(name.toLowerCase()))
+            found.set(name.toLowerCase(), { name, cue: match[1].toLowerCase() });
+        }
       }
     }
   }
