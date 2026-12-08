@@ -635,6 +635,7 @@ describe('list_secrets and get_status (issue #54)', () => {
       vaultInstalled: false,
       maskerCurrent: true,
       agents: [{ name: 'claude-code', registered: true }],
+      diagnostics: { counts: {}, newest: [] },
     });
     const listed = await client.callTool({ name: 'list_secrets', arguments: {} });
     const listedText = (listed.content as { text: string }[])[0].text;

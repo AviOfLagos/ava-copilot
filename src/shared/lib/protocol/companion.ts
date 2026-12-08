@@ -4407,6 +4407,78 @@ export * from './twin';
 // The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her
 // own tasks' runs, calls, and what waits on him now. Cost is not counted in Ava Brain, so it is not shown as a number.
 export const DESKTOP_TODAY_ROUTES = { read: '/desktop/v1/today' } as const;
+
+/**
+ * The diagnostics ring (#177): what failed quietly in Ava Brain, as kinds, names code chose and counts. Never a
+ * message, an address or anything read from outside.
+ * - tools_cut: a connector's tools past the list's cap, which Ava never sees by name;
+ * - tell_failed: a notice to him on WhatsApp (a task's result, a waiting click) that could not be sent;
+ * - start_failed: a part of Ava Brain that did not start (connectors, MCP servers, the agent engine);
+ * - job_stuck: a task of Ava's still running long after it should have ended (read live, not kept).
+ */
+export const DIAGNOSTIC_KINDS = ['tools_cut', 'tell_failed', 'start_failed', 'job_stuck'] as const;
+export const diagnosticEntrySchema = z.object({
+  kind: z.enum(DIAGNOSTIC_KINDS),
+  name: z.string().max(120),
+  detail: z.string().max(200).nullable(),
+  count: z.number().int(),
+  firstAt: z.number(),
+  lastAt: z.number(),
+});
+export type DiagnosticEntry = z.infer<typeof diagnosticEntrySchema>;
+export type DiagnosticKind = DiagnosticEntry['kind'];
+export const DESKTOP_DIAGNOSTICS_ROUTES = {
+  list: '/desktop/v1/diagnostics',
+  dismiss: '/desktop/v1/diagnostics/dismiss',
+} as const;
+export const desktopDiagnosticsReplySchema = z.object({
+  ok: z.literal(true),
+  entries: z.array(diagnosticEntrySchema).max(100),
+});
+export const desktopDiagnosticsDismissSchema = z.object({
+  kind: z.enum(DIAGNOSTIC_KINDS),
+  name: z.string().max(120),
+});
+
+/**
+ * The local run log (#179): one content-free line per model run on this Mac (model, tokens, time, outcome, steps,
+ * why it was tried again), always on and never sent anywhere. Never what was asked or answered.
+ */
+export const RUN_KINDS = ['chat', 'whatsapp', 'job', 'agent', 'helper'] as const;
+export const RUN_OUTCOMES = ['done', 'failed', 'stopped'] as const;
+export const RUN_LOG_READ_MAX = 500;
+export const runLogEntrySchema = z.object({
+  id: z.number().int(),
+  at: z.number(),
+  kind: z.enum(RUN_KINDS),
+  provider: z.string().max(60),
+  model: z.string().max(200),
+  tokensIn: z.number().int().nullable(),
+  tokensOut: z.number().int().nullable(),
+  ms: z.number().int(),
+  outcome: z.enum(RUN_OUTCOMES),
+  failure: failureKindSchema.nullable(),
+  steps: z.number().int(),
+  // Why the model was asked again inside the run (busy, rate-limit, unreachable), and how many times
+  retries: z.number().int(),
+  retryWhy: z.enum(['rate-limit', 'busy', 'unreachable']).nullable(),
+});
+export type RunLogEntry = z.infer<typeof runLogEntrySchema>;
+export const DESKTOP_RUNS_ROUTES = { list: '/desktop/v1/runs' } as const;
+export const desktopRunsRequestSchema = z.object({ limit: z.number().int().min(1).max(RUN_LOG_READ_MAX).default(200) });
+export const desktopRunsReplySchema = z.object({
+  ok: z.literal(true),
+  runs: z.array(runLogEntrySchema).max(RUN_LOG_READ_MAX),
+  // Over the runs kept (not only the ones shown)
+  totals: z.object({
+    runs: z.number().int(),
+    failed: z.number().int(),
+    tokensIn: z.number().int(),
+    tokensOut: z.number().int(),
+    since: z.number().nullable(),
+  }),
+});
+export type DesktopRunsReply = z.infer<typeof desktopRunsReplySchema>;
 export const desktopTodayRequestSchema = z.object({
   // Midnight where the window is, in ms; within the last 36 hours
   dayStart: z.number().int().min(0),

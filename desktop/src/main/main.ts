@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +38,7 @@ import { allowPermission } from './permissions';
 import { appLog } from './applog';
 import { Startup } from './startup';
 import type { LoginItems } from './startup';
+import { WatcherAgent } from './watcher-agent';
 import { readMark, RUNNING_MARK, WATCHER_BEAT, writeMarkText } from './watch';
 import type { MarkState } from './watch';
 import { buildStamp, newBuildInstalled, restartNow, shouldRepairWatcher, watcherHealth } from './keep-running';
@@ -56,7 +57,21 @@ import type { LiveSocket } from './live';
 const location = brainLocation();
 // Ava's diary: when it opened, why it quit, when Ava Brain stopped (~/Library/Logs/Ava/app.log)
 const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
-const brain = new BrainClient({ location });
+// An Ava Brain without a route this app uses is an older build still running: the app's own one is started again
+// from this Ava.app, once per run (a second restart from the same Ava.app could not help, and would cut off a chat).
+// For two minutes after it, another missing route is that same restart, still under way
+let olderRestartAt: number | null = null;
+const brain = new BrainClient({
+  location,
+  onOlder: () => {
+    if (olderRestartAt !== null) return Date.now() - olderRestartAt < 2 * 60_000;
+    if (host?.current().kind !== 'running') return false;
+    olderRestartAt = Date.now();
+    log('Ava Brain older than the app: starting the matching one');
+    void host?.restart();
+    return true;
+  },
+});
 const macSpeech = new MacSpeech();
 // The Mac's own speech recognition (docs/desktop-voice.md, V5), through the helper the app carries
 const macListener = MacListener.at(
@@ -755,6 +770,28 @@ app.whenReady().then(() => {
       get: options => app.getLoginItemSettings(options),
     } as LoginItems,
     packaged: app.isPackaged,
+    watcher: app.isPackaged
+      ? new WatcherAgent({
+          home: homedir(),
+          uid: process.getuid?.() ?? 501,
+          executable: process.execPath,
+          exec: (command, args) =>
+            new Promise(resolve =>
+              execFile(command, args, { timeout: 15_000 }, (error, stdout) =>
+                resolve({
+                  code: error ? Number((error as { code?: number }).code ?? 1) || 1 : 0,
+                  stdout: String(stdout),
+                }),
+              ),
+            ),
+          readFile: path => readFile(path, 'utf8').catch(() => null),
+          writeFile: async (path, text) => {
+            await mkdir(dirname(path), { recursive: true });
+            await writeFile(path, text, { mode: 0o644 });
+          },
+          remove: path => rm(path, { force: true }),
+        })
+      : undefined,
   });
   registerIpc();
   startHost();
@@ -796,15 +833,13 @@ async function watcherView() {
   return watcherHealth(text, Date.now(), expected);
 }
 
-async function checkWatcher(why: 'new build' | 'quiet'): Promise<void> {
-  // He switched it off in System Settings (or macOS waits for his OK): registering again would only nag him
-  if ((await startup.view(await startup.wanted())).watcher === 'requires-approval') return;
+async function checkWatcher(): Promise<void> {
   const health = await watcherView();
   const now = Date.now();
-  if (why === 'quiet' && !shouldRepairWatcher({ health, repairedAt: watcherRepairedAt, now })) return;
+  if (!shouldRepairWatcher({ health, repairedAt: watcherRepairedAt, now })) return;
   if (await startup.repairWatcher()) {
     watcherRepairedAt = now;
-    log('watcher registered again', { why, seenAt: health.seenAt });
+    log('watcher started again', { seenAt: health.seenAt });
   }
 }
 
@@ -820,19 +855,21 @@ async function brainBusy(): Promise<boolean> {
 function keepRunning(): void {
   if (!app.isPackaged) return;
   startedStamp = stampOnDisk();
-  // A new build: macOS's registration of the watcher belongs to the old Ava.app and no longer starts it
+  // A new build: the watcher's plain LaunchAgent names Ava.app by path, so it needs nothing; apply() only makes sure
+  // it is there and that the old SMAppService one (killed by macOS after each update) is gone
   const stampFile = join(app.getPath('userData'), 'watcher-build.json');
   void readFile(stampFile, 'utf8')
     .catch(() => null)
     .then(async text => {
       if (startedStamp && text !== startedStamp) {
-        await checkWatcher('new build');
+        const view = await startup.apply();
+        log('new build: watcher checked', { watcher: view.watcher });
         await writeFile(stampFile, startedStamp, { mode: 0o600 });
       }
     });
-  // Two minutes in, then now and then: a watcher whose heartbeat has gone quiet is registered again
-  setTimeout(() => void checkWatcher('quiet'), 2 * 60_000);
-  setInterval(() => void checkWatcher('quiet'), WATCHER_CHECK_EVERY_MS);
+  // Two minutes in, then now and then: a watcher whose heartbeat has gone quiet is started again
+  setTimeout(() => void checkWatcher(), 2 * 60_000);
+  setInterval(() => void checkWatcher(), WATCHER_CHECK_EVERY_MS);
   setInterval(() => {
     if (!newBuild && newBuildInstalled(startedStamp, stampOnDisk())) {
       newBuild = true;

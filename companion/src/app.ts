@@ -32,7 +32,7 @@ import type { MeetBotDeps } from './meet/bot';
 import { brainRoutes } from './routes';
 import { SandboxManager } from './sandbox/manager';
 import { hostToolEnv, runProcess } from './sandbox/process';
-import { fail } from './errors';
+import { AppError, fail } from './errors';
 import { BRAIN_CONNECTOR_CALLBACK_PATH, BRAIN_DATA_KINDS } from '@protocol';
 import type { MacApp } from '@protocol';
 import type { ProcessRunner } from './sandbox/process';
@@ -80,6 +80,10 @@ import { JobRunner } from './jobs/runner';
 import { jobRoutes } from './jobs/routes';
 import { JobStore, jobIdOf } from './jobs/store';
 import { todayRoutes } from './today/routes';
+import { diagnosticsRoutes } from './diagnostics/routes';
+import { DiagnosticsRing } from './diagnostics/ring';
+import { runLogRoutes } from './runs/routes';
+import { RunLog } from './runs/store';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -247,12 +251,20 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // Before the stores open ava.db and add what a new build needs: a copy of his data as it was
   snapshotBeforeUpdate({ dataDir: config.dataDir, build: deps.build ?? currentBuild(), log, now });
   const avaStore = new AvaStore(config.dataDir);
+  // What fails quietly, kept as kinds and names for Settings and Ava Keys' get_status (#177)
+  const diagnostics = new DiagnosticsRing({ dataDir: config.dataDir, now });
   // Where a conversation of Ava's own loop is: the window's chat (dc_…) or his WhatsApp chat (wa:<chat>)
+  // A send that failed, not one with nowhere to go: no WhatsApp chat linked is not a problem to show (#177)
+  const tellFailed = (name: string) => (error: unknown) => {
+    if (AppError.isInstance(error) && error.kind === 'unavailable') return;
+    diagnostics.note('tell_failed', name);
+  };
   const tell = async (conversation: string, text: string) => {
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'ask', text);
     else if (conversation === WhatsAppService.CONVERSATION) await whatsapp.sendToOwner(text);
     // An agent's run (ag:…): he is told on WhatsApp when it is linked; the panel shows it in Chrome anyway
-    else if (/^ag:/.test(conversation)) await whatsapp.sendToOwner(text).catch(() => undefined);
+    else if (/^ag:/.test(conversation))
+      await whatsapp.sendToOwner(text).catch(tellFailed('An agent’s notice on WhatsApp'));
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   // Set below, once the loop exists: a job's browser task waiting for his click is said on the job
@@ -266,7 +278,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     // The window frames it itself; on WhatsApp it is said in full
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
     else
-      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(() => undefined);
+      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(
+        tellFailed('A browser click waiting, on WhatsApp'),
+      );
   });
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
@@ -274,6 +288,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const isMac = (deps.platform ?? process.platform) === 'darwin';
   const connectorHub = new ConnectorHub({
     store: new BrainConnectorsStore(avaStore.database),
+    diagnostics,
     secrets: new ConnectorSecrets({ keys, persist: isMac }),
     log: log.child({ part: 'connectors' }),
     redirectUrl: () => `${server.selfOrigin}${BRAIN_CONNECTOR_CALLBACK_PATH}`,
@@ -304,6 +319,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const chatsStore = new ChatsStore(avaStore.database);
   // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
   const permissionsStore = new PermissionsStore(avaStore.database, now);
+  // One content-free line per model run, always on and kept on this Mac (#179)
+  const runLog = new RunLog(avaStore.database);
   const assistant = new Assistant({
     memory: memoryBook,
     chats: chatsStore,
@@ -322,6 +339,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     now,
     modelFor: deps.assistantModelFor,
+    runLog,
   });
   // His written WhatsApp messages are answered by this loop once it has a model (D7b)
   whatsapp.setAssistant({
@@ -356,7 +374,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     classify: classifyFailure,
     // A job he gave on WhatsApp is answered there; the app shows its own notifications
     tell: (job, _event, text) => {
-      if (job.origin === 'whatsapp') void whatsapp.sendToOwner(text.slice(0, 1500)).catch(() => undefined);
+      if (job.origin === 'whatsapp')
+        void whatsapp.sendToOwner(text.slice(0, 1500)).catch(tellFailed('A task’s result on WhatsApp'));
     },
     log: log.child({ part: 'jobs' }),
     now,
@@ -388,6 +407,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
+  server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, now }));
+  server.add(...runLogRoutes({ runs: runLog }));
   server.add(
     ...todayRoutes({
       db: avaStore.database,
@@ -549,13 +570,18 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       }
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
-      void mcp.start().catch(error => log.warn('MCP servers did not start', { error: (error as Error).message }));
-      void connectorHub
-        .start()
-        .catch(error => log.warn('Connectors did not start', { error: (error as Error).message }));
-      void engine
-        ?.start()
-        .catch(error => log.warn('The agent engine did not start', { error: (error as Error).message }));
+      void mcp.start().catch(error => {
+        log.warn('MCP servers did not start', { error: (error as Error).message });
+        diagnostics.note('start_failed', 'MCP servers');
+      });
+      void connectorHub.start().catch(error => {
+        log.warn('Connectors did not start', { error: (error as Error).message });
+        diagnostics.note('start_failed', 'Connectors');
+      });
+      void engine?.start().catch(error => {
+        log.warn('The agent engine did not start', { error: (error as Error).message });
+        diagnostics.note('start_failed', 'The agent engine');
+      });
       log.info('Ava Brain listening', { url: server.selfOrigin });
       return port;
     },
