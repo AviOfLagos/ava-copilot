@@ -294,6 +294,30 @@ describe('Assistant', () => {
     expect(assistant.ready()).toBe(false);
   });
 
+  it('says the key is missing, not kept, once the Keychain no longer has it (#349)', async () => {
+    const keys = memoryKeys();
+    const assistant = new Assistant({ store: new AvaStore(':memory:'), keys, capabilities: new Capabilities(), fetch });
+    await assistant.setModel(MODEL, 'sk-test');
+    expect(await assistant.modelKey()).toBe('sk-test');
+    expect(assistant.model()).toMatchObject({ keySet: true, keyMissing: false });
+    // A reinstall, or someone removed it from Keychain Access
+    keys.values.delete(MODEL_KEY_REF);
+    expect(await assistant.modelKey()).toBeNull();
+    expect(assistant.model()).toMatchObject({ keySet: false, keyMissing: true });
+    expect(assistant.ready()).toBe(false);
+    expect(assistant.modelKind()).toBe('none');
+    // Typed again: kept, and ready
+    await assistant.setModel(MODEL, 'sk-new');
+    expect(assistant.model()).toMatchObject({ keySet: true, keyMissing: false });
+    expect(assistant.ready()).toBe(true);
+    // Put back by other means (a restore): the next read finds it
+    keys.values.delete(MODEL_KEY_REF);
+    await assistant.modelKey();
+    keys.values.set(MODEL_KEY_REF, 'sk-new');
+    expect(await assistant.modelKey()).toBe('sk-new');
+    expect(assistant.ready()).toBe(true);
+  });
+
   it('opens only his addresses after private things, and hands nothing on after a web page', async () => {
     const store = new AvaStore(':memory:');
     store.remember('His bank is Example Bank', 1);

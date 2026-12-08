@@ -2250,6 +2250,8 @@ export const modelStatusReplySchema = z.object({
   ok: z.literal(true),
   model: assistantModelSchema.nullable(),
   keySet: z.boolean(),
+  // Marked kept, but the Keychain no longer has it: type it again (#349)
+  keyMissing: z.boolean().optional(),
   ready: z.boolean(),
   capabilities: z.array(capabilityStatusSchema),
 });

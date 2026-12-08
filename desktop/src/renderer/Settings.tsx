@@ -220,6 +220,11 @@ export function Settings({
           : 'Set the model Ava thinks with. Until then, chat waits for the browser.'}
       </p>
       {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
+      {status.keyMissing && preset.needsKey && !note ? (
+        <div className="note note-error">
+          The key for {current?.model ?? 'this model'} is no longer in the Keychain. Paste it below and save.
+        </div>
+      ) : null}
       {waitingKey ? (
         <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
       ) : keyNote && Date.now() - keyNote.at < 10 * 60_000 ? (

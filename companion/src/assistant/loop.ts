@@ -172,7 +172,15 @@ export class Assistant {
     this.deps.jobs = jobs;
   }
 
-  model(): { model: AssistantModel | null; keySet: boolean } {
+  /**
+   * The key was marked kept but the Keychain no longer has it (#349): a reinstall, or someone deleted it. Found by
+   * the last read; Settings and "Get Ava ready" then both say to type it again, instead of one saying kept.
+   */
+  private keyGone = false;
+  /** Bumped when the key is saved or forgotten, so a read that started before does not overwrite what it found. */
+  private keyEpoch = 0;
+
+  model(): { model: AssistantModel | null; keySet: boolean; keyMissing: boolean } {
     const raw = this.deps.store.setting(MODEL_SETTING);
     let model: AssistantModel | null = null;
     if (raw) {
@@ -184,7 +192,17 @@ export class Assistant {
         model = null;
       }
     }
-    return { model, keySet: this.deps.store.setting(KEY_SETTING) === '1' };
+    const marked = this.deps.store.setting(KEY_SETTING) === '1';
+    return { model, keySet: marked && !this.keyGone, keyMissing: marked && this.keyGone };
+  }
+
+  /** The kept key, read afresh: what that read finds is what every status says. */
+  private async readKey(): Promise<string | null> {
+    if (this.deps.store.setting(KEY_SETTING) !== '1') return null;
+    const epoch = this.keyEpoch;
+    const key = await this.deps.keys.get(MODEL_KEY_REF);
+    if (epoch === this.keyEpoch) this.keyGone = key === null;
+    return key;
   }
 
   /** Ready when a model is set; a local model (Ollama, LM Studio) needs no key. */
@@ -211,6 +229,8 @@ export class Assistant {
     if (key) {
       await this.deps.keys.set(MODEL_KEY_REF, key, true);
       this.deps.store.setSetting(KEY_SETTING, '1');
+      this.keyGone = false;
+      this.keyEpoch += 1;
     }
     this.deps.store.setSetting(MODEL_SETTING, JSON.stringify(parsed));
     this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
@@ -224,12 +244,14 @@ export class Assistant {
 
   /** The kept key, for the Models view's check only (never sent anywhere but the model's own address). */
   async modelKey(): Promise<string | null> {
-    return this.model().keySet ? this.deps.keys.get(MODEL_KEY_REF) : null;
+    return this.readKey();
   }
 
   async clearModel(): Promise<void> {
     await this.deps.keys.delete(MODEL_KEY_REF);
     this.deps.store.setSetting(KEY_SETTING, null);
+    this.keyGone = false;
+    this.keyEpoch += 1;
     this.deps.store.setSetting(MODEL_SETTING, null);
     this.deps.store.setSetting(SET_AT_SETTING, String(this.now()));
   }
@@ -240,11 +262,11 @@ export class Assistant {
   }
 
   private async languageModel(conversation?: string): Promise<LanguageModel> {
-    const { model: set, keySet } = this.model();
+    const { model: set } = this.model();
     if (!set) fail('invalid', NO_MODEL);
     const own = conversation ? this.chatModel(conversation) : null;
     const model = own ? { ...set, model: own } : set;
-    const key = keySet ? await this.deps.keys.get(MODEL_KEY_REF) : null;
+    const key = await this.readKey();
     if (!key && !isLocal(model.baseUrl)) fail('invalid', NO_KEY);
     if (this.deps.modelFor) return this.deps.modelFor(model, key);
     return createOpenAICompatible({ name: model.provider, baseURL: model.baseUrl, apiKey: key ?? undefined })(
