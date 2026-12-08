@@ -394,7 +394,8 @@ export function neverRead(growth: MirrorGrowth): boolean {
 /** The token line, or null when the status line above already says the token is missing (no saying it twice). */
 export function tokenHint(growth: MirrorGrowth): string | null {
   const product = growth.sources.find(item => item.source === 'product');
-  if (!growth.hasToken && product?.status === 'not_connected') return null;
+  // Only when that line already says where to paste it; otherwise the instruction stays
+  if (!growth.hasToken && product?.status === 'not_connected' && /paste/i.test(product.reasonText)) return null;
   return tokenLine(growth);
 }
 

@@ -173,7 +173,7 @@ describe('the Workspaces, Product and Numbers views', () => {
           source: 'product',
           status: 'not_connected',
           reason: 'no_token',
-          reasonText: 'No token for the product API is saved in Ava yet.',
+          reasonText: 'No token for the product API is saved in Ava yet. Paste it under Numbers.',
           lastOkAt: null,
         },
       ],
@@ -188,6 +188,8 @@ describe('the Workspaces, Product and Numbers views', () => {
     } as unknown as MirrorGrowth;
     expect(neverRead(noToken)).toBe(true);
     expect(tokenHint(noToken)).toBeNull();
+    const vague = { ...noToken, sources: [{ ...noToken.sources[0], reasonText: 'No token.' }] };
+    expect(tokenHint(vague)).toMatch(/paste it in the browser/);
     expect(tokenHint(growth)).toMatch(/paste it in the browser/);
     const oneDay = noToken.metrics[0].days[0];
     expect(neverRead({ ...noToken, metrics: [{ ...noToken.metrics[0], days: [{ ...oneDay, value: 3 }] }] })).toBe(
