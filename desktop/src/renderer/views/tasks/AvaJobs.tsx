@@ -131,7 +131,7 @@ export function AvaJobs({
           onCommand={which => void command(open.id, which)}
         />
       ) : jobs.length === 0 ? (
-        <Empty icon={Repeat} title="Ava is free">
+        <Empty icon={Repeat} title="Ava is free" compact>
           Give her a task with the button above, or ask in the chat: “every weekday at 9, check my inbox for invoices”.
         </Empty>
       ) : (
