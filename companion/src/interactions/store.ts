@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { AskRecorder } from '../assistant/approvals';
-import type { InteractionView } from '@protocol';
+import { askCardSchema } from '@protocol';
+import type { AskCardView, InteractionView } from '@protocol';
 
 /**
  * Everything that waits for his click, kept (docs/agent-ui/spec.md §3.1): an approval today, a question or a
@@ -17,6 +18,7 @@ export interface OpenedInteraction {
   action: string;
   code: string;
   canAlways: boolean;
+  card?: AskCardView | null;
   createdAt: number;
   expiresAt: number;
 }
@@ -40,6 +42,18 @@ interface Row {
   settled_at: number | null;
   via: string | null;
   choice: string | null;
+  card: string | null;
+}
+
+/** A kept card's words, or none when the row has none or they no longer read as a card. */
+function cardOf(kept: string | null): { card?: AskCardView } {
+  if (!kept) return {};
+  try {
+    const card = askCardSchema.safeParse(JSON.parse(kept));
+    return card.success ? { card: card.data } : {};
+  } catch {
+    return {};
+  }
 }
 
 export class InteractionsStore {
@@ -64,18 +78,31 @@ export class InteractionsStore {
       );
       CREATE INDEX IF NOT EXISTS interactions_chat ON interactions (chat_id, created_at);
     `);
+    // The card's words came later (§3.2): a database from before has no column for them
+    const columns = db.prepare('PRAGMA table_info(interactions)').all() as unknown as { name: string }[];
+    if (!columns.some(column => column.name === 'card')) db.exec('ALTER TABLE interactions ADD COLUMN card TEXT');
     // Ava Brain started again: the turns that asked are gone, so nothing can be allowed under their cards
-    db.prepare("UPDATE interactions SET status = 'withdrawn', settled_at = ? WHERE status = 'open'").run(this.now());
+    for (const open of db.prepare("SELECT id FROM interactions WHERE status = 'open'").all() as { id: string }[])
+      this.settled(open.id, 'withdrawn', null, null);
     db.prepare("DELETE FROM interactions WHERE status != 'open' AND created_at < ?").run(this.now() - KEPT_MS);
   }
 
   opened(item: OpenedInteraction): void {
     this.db
       .prepare(
-        `INSERT INTO interactions (id, chat_id, kind, status, action, code, can_always, created_at, expires_at)
-         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?)`,
+        `INSERT INTO interactions (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, card)
+         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(item.id, item.chatId, item.action, item.code, item.canAlways ? 1 : 0, item.createdAt, item.expiresAt);
+      .run(
+        item.id,
+        item.chatId,
+        item.action,
+        item.code,
+        item.canAlways ? 1 : 0,
+        item.createdAt,
+        item.expiresAt,
+        item.card ? JSON.stringify(item.card) : null,
+      );
   }
 
   /** Closes an open row; a row already closed keeps its first outcome. */
@@ -85,11 +112,16 @@ export class InteractionsStore {
     via: InteractionVia | null,
     choice: string | null,
   ): void {
+    // Once closed, the card keeps its sentence but not the inputs: his notes and messages are not kept a second time
+    const row = this.db.prepare("SELECT card FROM interactions WHERE id = ? AND status = 'open'").get(id) as
+      { card: string | null } | undefined;
+    if (!row) return;
+    const { card } = cardOf(row.card);
     this.db
       .prepare(
-        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ? WHERE id = ? AND status = 'open'",
+        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ?, card = ? WHERE id = ? AND status = 'open'",
       )
-      .run(status, this.now(), via, choice, id);
+      .run(status, this.now(), via, choice, card ? JSON.stringify({ ...card, payload: '' }) : null, id);
   }
 
   /** A chat's cards, oldest first: what waits, and what became of the recent ones. */
@@ -112,6 +144,7 @@ export class InteractionsStore {
         // The code is for typing, so only while it can still be typed
         code: row.status === 'open' ? row.code : null,
         canAlways: row.can_always === 1,
+        ...cardOf(row.card),
       },
       answer:
         row.via && row.choice && row.settled_at !== null
@@ -136,6 +169,7 @@ export function askRecorder(interactions: Pick<InteractionsStore, 'opened' | 'se
         action: ask.action,
         code: ask.code,
         canAlways: ask.canAlways,
+        card: ask.card,
         createdAt: ask.createdAt,
         expiresAt: ask.expiresAt,
       });

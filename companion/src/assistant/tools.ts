@@ -1,3 +1,4 @@
+import { sendCard, serviceCard } from '../permissions/card';
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -413,6 +414,7 @@ export function assistantTools(deps: {
             `Send a WhatsApp message to ${who}, with these words:\n${quoted(text)}`,
             turn.signal,
             turn.deadline,
+            { card: sendCard(who, text) },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { sent: false, answer: `Could not ask him: ${error.message}` };
@@ -506,6 +508,7 @@ export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approv
             `Use "${name}" on ${item.name}, with these inputs:\n${quoted(inputs)}`,
             turn.signal,
             turn.deadline,
+            { card: serviceCard(name, item.name, inputs) },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { ok: false, answer: `Could not ask him: ${error.message}` };

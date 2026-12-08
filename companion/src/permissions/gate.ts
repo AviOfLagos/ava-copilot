@@ -2,6 +2,7 @@ import type { ToolSet } from 'ai';
 import { AskFailed } from '../assistant/approvals';
 import type { Approvals } from '../assistant/approvals';
 import { shortJson } from '../chats/live';
+import { mayAlways, toolCard } from './card';
 import { toolInfo } from './store';
 import type { PermissionReason } from '@protocol';
 import type { Outcome, PermissionsStore } from './store';
@@ -58,7 +59,7 @@ export function logSummary(tool: string, input: unknown): string {
   return noNumbers(parts.join(', ') || 'no inputs').slice(0, 200);
 }
 
-// The most of a call's inputs an ask shows; longer ones are shown cut, and then cannot be allowed always
+// The most of a call's inputs an ask's words show (a typed code, WhatsApp); the window's card shows them whole
 const SHOWN_MAX = 1500;
 
 export function gateTools(
@@ -137,8 +138,11 @@ export function gateTools(
           }
           const whole = JSON.stringify(input ?? {});
           const cut = whole.length > SHOWN_MAX;
-          if (cut) reason = 'too-long';
           const shown = cut ? `${shortJson(input ?? {}, SHOWN_MAX)}\n(shortened: too long to show whole)` : whole;
+          const card = toolCard(name, input, { tainted: turn.tainted, auto: turn.auto });
+          // Always only for what he could read whole, for a step that can be undone, in a turn that read nothing outside
+          const offersAlways = !card.payloadCut && mayAlways(name) && !turn.tainted;
+          if (card.payloadCut) reason = 'too-long';
           let always = false;
           let allowed: boolean;
           try {
@@ -147,15 +151,18 @@ export function gateTools(
               `${info.label}, with:\n${shown}`,
               turn.signal,
               turn.deadline,
-              // Always only for what he could read whole
-              cut
-                ? {}
-                : {
+              offersAlways
+                ? {
+                    card,
+                    wordsCut: cut,
                     always: () => {
+                      // The turn may have read outside content while he decided: then his click allows this once only
+                      if (turn.tainted) return;
                       always = true;
                       permissions.setPolicy(name, 'always');
                     },
-                  },
+                  }
+                : { card },
             );
           } catch (error) {
             if (error instanceof AskFailed) {

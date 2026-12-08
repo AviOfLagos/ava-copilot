@@ -173,6 +173,22 @@ export type ChatView = z.infer<typeof chatsGetReplySchema>['chat'];
 
 // Everything that waits for his click in a chat, and what became of it (docs/agent-ui/spec.md §3.1)
 export const INTERACTION_STATUSES = ['open', 'answered', 'denied', 'skipped', 'expired', 'withdrawn'] as const;
+// A permission card's words (docs/agent-ui/spec.md §3.2): made by Ava Brain's code, never by a model
+export const askCardSchema = z.object({
+  // The question as a plain sentence
+  ask: z.string(),
+  // What happens, in one line
+  effect: z.string(),
+  // It cannot be undone
+  final: z.boolean(),
+  where: z.string().nullable(),
+  // Exactly what would be sent, whole (payloadCut: it was too long to show whole)
+  payload: z.string(),
+  payloadCut: z.boolean(),
+  // Why Ava asks: one of a fixed list
+  why: z.string(),
+});
+export type AskCardView = z.infer<typeof askCardSchema>;
 export const interactionSchema = z.object({
   id: z.string(),
   kind: z.enum(['approval', 'question', 'handover']),
@@ -193,6 +209,8 @@ export const interactionSchema = z.object({
       // For typing "YES 1234"; null once the request is closed
       code: z.string().nullable(),
       canAlways: z.boolean(),
+      // The card's words; an older Ava Brain sends none and the card shows `action`
+      card: askCardSchema.optional(),
     })
     .optional(),
   // His answer: only ever his click in the window or his typed code

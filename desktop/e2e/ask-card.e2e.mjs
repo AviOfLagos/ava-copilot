@@ -222,3 +222,48 @@ test('with records, the ask’s words are left out: the card says them once', as
   assert.equal(await page.evaluate(() => document.body.textContent.includes('Reply YES 0420 to allow it.')), false);
   await page.close();
 });
+
+test('a request with the card’s words shows the sentence, what happens, where, who asked, the payload and why', async () => {
+  const long = 'y'.repeat(3000);
+  const page = await openWindow({
+    requests: [
+      request({
+        approval: {
+          action: 'Remove a note, with:\n{"id":12}',
+          code: '0420',
+          canAlways: false,
+          card: {
+            ask: 'Allow Ava to remove one of her notes?',
+            effect: 'Removes the note.',
+            final: true,
+            where: 'Her notes, on this Mac',
+            payload: `{"id":12,"why":"${long}"}`,
+            payloadCut: false,
+            why: 'Paying, deleting and sharing always need your OK.',
+          },
+        },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.equal(await text(page, `${card} .ask-card-ask`), 'Allow Ava to remove one of her notes?');
+  const facts = await text(page, `${card} .ask-card-facts`);
+  assert.match(facts, /What happensRemoves the note\. This can’t be undone\./);
+  assert.match(facts, /WhereHer notes, on this Mac/);
+  assert.match(facts, /Asked byYou, in this chat/);
+  // The whole payload is there, in a box that scrolls and takes the keyboard
+  assert.equal((await text(page, `${card} pre`)).includes(long), true);
+  assert.equal(
+    await page.$eval(`${card} pre`, node => node.tabIndex === 0 && node.scrollHeight > node.clientHeight),
+    true,
+  );
+  assert.match(
+    await text(page, `${card} .ask-card-why`),
+    /Why Ava asks: Paying, deleting and sharing always need your OK\./,
+  );
+  const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
+  assert.deepEqual(labels, ['Allow once', 'Deny']);
+  // For a look at the card: SHOT=/path/card.png
+  if (process.env.SHOT) await (await page.$(card)).screenshot({ path: process.env.SHOT });
+  await page.close();
+});
