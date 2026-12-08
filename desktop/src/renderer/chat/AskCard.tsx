@@ -8,7 +8,7 @@ import type { InteractionView } from '@protocol';
  * as on WhatsApp. Amber: it waits for his click.
  */
 
-export type AskDecision = 'once' | 'always' | 'deny';
+export type AskDecision = 'once' | 'job' | 'always' | 'deny';
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -17,6 +17,7 @@ export function outcomeText(request: InteractionView): string {
   const choice = request.answer?.choice;
   switch (request.status) {
     case 'answered':
+      if (choice === 'job') return 'You allowed it until Ava finished that answer.';
       return choice === 'always'
         ? 'You allowed it, always. Change it in Settings › Permissions.'
         : 'You allowed it once.';
@@ -79,7 +80,9 @@ export function AskCard({
           ? 'You said no.'
           : clicked === 'always'
             ? 'You allowed it, always. Change it in Settings › Permissions.'
-            : 'You allowed it once.';
+            : clicked === 'job'
+              ? 'You allowed it until Ava finishes this answer.'
+              : 'You allowed it once.';
   return (
     <div
       className={`ask-card${open ? ' ask-card-open' : ''}`}
@@ -139,9 +142,18 @@ export function AskCard({
           <button type="button" className="primary" disabled={sending} onClick={() => void answer('once')}>
             Allow once
           </button>
+          {approval.canJob ? (
+            <button
+              type="button"
+              disabled={sending}
+              title="This and the like of it, until Ava finishes this answer"
+              onClick={() => void answer('job')}>
+              Allow for this job
+            </button>
+          ) : null}
           {approval.canAlways ? (
             <button type="button" disabled={sending} onClick={() => void answer('always')}>
-              Always allow
+              {approval.alwaysScope ? `Always allow on ${approval.alwaysScope}` : 'Always allow'}
             </button>
           ) : null}
           <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny')}>

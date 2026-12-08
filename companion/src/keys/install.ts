@@ -18,7 +18,10 @@ export const maskSourceOf = (packageDir: string) => join(packageDir, 'dist', 'av
  * A node path that survives upgrades: Homebrew's /opt/homebrew/bin/node when it is this node, since
  * process.execPath is the versioned Cellar path that disappears on the next `brew upgrade`.
  */
-export function stableNode(execPath: string = process.execPath, candidates = ['/opt/homebrew/bin/node', '/usr/local/bin/node']): string {
+export function stableNode(
+  execPath: string = process.execPath,
+  candidates = ['/opt/homebrew/bin/node', '/usr/local/bin/node'],
+): string {
   try {
     const real = realpathSync(execPath);
     for (const candidate of candidates) if (existsSync(candidate) && realpathSync(candidate) === real) return candidate;
@@ -36,10 +39,15 @@ export function maskerContent(source: string, nodePath: string): string {
 export const sha256 = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 
 /** Write the masker if it is missing or different; returns its hash. The folder is 0700, the file 0500. */
-export function ensureMasker(opts: { packageDir: string; nodePath: string; home?: string }): { path: string; hash: string; wrote: boolean } {
+export function ensureMasker(opts: { packageDir: string; nodePath: string; home?: string }): {
+  path: string;
+  hash: string;
+  wrote: boolean;
+} {
   const path = maskPathOf(opts.home);
   const sourcePath = maskSourceOf(opts.packageDir);
-  if (!existsSync(sourcePath)) throw new Error(`${sourcePath} is missing: build Ava Brain first (npm run build in companion)`);
+  if (!existsSync(sourcePath))
+    throw new Error(`${sourcePath} is missing: build Ava Brain first (npm run build in companion)`);
   const content = maskerContent(readFileSync(sourcePath, 'utf8'), opts.nodePath);
   const hash = sha256(content);
   if (existsSync(path) && sha256(readFileSync(path)) === hash) return { path, hash, wrote: false };
@@ -68,7 +76,12 @@ export function serverCommand(nodePath: string, packageDir: string): string[] {
 }
 
 export function findClaude(home: string = homedir()): string | null {
-  for (const path of [join(home, '.local', 'bin', 'claude'), join(home, '.claude', 'local', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude']) {
+  for (const path of [
+    join(home, '.local', 'bin', 'claude'),
+    join(home, '.claude', 'local', 'claude'),
+    '/opt/homebrew/bin/claude',
+    '/usr/local/bin/claude',
+  ]) {
     if (existsSync(path)) return path;
   }
   return null;
@@ -79,10 +92,22 @@ export async function registerClaude(
   runner: ProcessRunner,
   opts: { claude: string; command: string[]; home: string },
 ): Promise<string> {
-  const env = { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', HOME: opts.home, LANG: 'en_US.UTF-8', NO_COLOR: '1' };
+  const env = {
+    PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+    HOME: opts.home,
+    LANG: 'en_US.UTF-8',
+    NO_COLOR: '1',
+  };
   const existing = await runner(opts.claude, ['mcp', 'get', MCP_NAME], { env, timeoutMs: 30_000 });
-  if (existing.code === 0) await runner(opts.claude, ['mcp', 'remove', '--scope', 'user', MCP_NAME], { env, timeoutMs: 30_000 });
-  const added = await runner(opts.claude, ['mcp', 'add', '--scope', 'user', MCP_NAME, '--', ...opts.command], { env, timeoutMs: 30_000 });
-  if (added.code !== 0) throw new Error(`claude mcp add failed: ${added.stderr.trim().slice(0, 300) || `exit ${added.code}`}`);
-  return existing.code === 0 ? 'Claude Code: replaced the ava-keys MCP server (user scope)' : 'Claude Code: added the ava-keys MCP server (user scope)';
+  if (existing.code === 0)
+    await runner(opts.claude, ['mcp', 'remove', '--scope', 'user', MCP_NAME], { env, timeoutMs: 30_000 });
+  const added = await runner(opts.claude, ['mcp', 'add', '--scope', 'user', MCP_NAME, '--', ...opts.command], {
+    env,
+    timeoutMs: 30_000,
+  });
+  if (added.code !== 0)
+    throw new Error(`claude mcp add failed: ${added.stderr.trim().slice(0, 300) || `exit ${added.code}`}`);
+  return existing.code === 0
+    ? 'Claude Code: replaced the ava-keys MCP server (user scope)'
+    : 'Claude Code: added the ava-keys MCP server (user scope)';
 }

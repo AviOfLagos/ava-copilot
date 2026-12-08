@@ -22,6 +22,7 @@ import {
   outcomeTone,
   placeLabel,
   reasonsLine,
+  ruleUse,
 } from './text';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
@@ -83,6 +84,33 @@ export function PermissionsSettings() {
               tools={data.tools}
               onPolicy={(tool, policy) => void change(DESKTOP_PERMISSIONS_ROUTES.tool, { tool, policy })}
             />
+            {data.rules.length ? (
+              <Section
+                title="Sites you always allow"
+                hint="From “Always allow on …” on a card. The tool itself still asks for anywhere else.">
+                <ul className="perm-rules">
+                  {data.rules.map(rule => (
+                    <li key={`${rule.tool}|${rule.scope}`}>
+                      <span>
+                        <strong>{rule.scope}</strong>
+                        <small className="muted">
+                          {rule.label} · {ruleUse(rule)}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        className="ghost"
+                        aria-label={`Stop allowing ${rule.scope}`}
+                        onClick={() =>
+                          void change(DESKTOP_PERMISSIONS_ROUTES.ruleRemove, { tool: rule.tool, scope: rule.scope })
+                        }>
+                        Stop allowing
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            ) : null}
             <p className="muted perm-reset">
               {confirmReset ? (
                 <>

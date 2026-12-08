@@ -267,3 +267,28 @@ test('a request with the card’s words shows the sentence, what happens, where,
   if (process.env.SHOT) await (await page.$(card)).screenshot({ path: process.env.SHOT });
   await page.close();
 });
+
+test('a page’s card offers "for this job" and Always for that site; the click sends "job"', async () => {
+  const page = await openWindow({
+    requests: [
+      request({
+        approval: {
+          action: 'Read a web page, with:\n{"url":"https://example.com/a"}',
+          code: '0420',
+          canAlways: true,
+          canJob: true,
+          alwaysScope: 'example.com',
+        },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
+  assert.deepEqual(labels, ['Allow once', 'Allow for this job', 'Always allow on example.com', 'Deny']);
+  await click(page, 'Allow for this job');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  assert.match(await text(page, card), /You allowed it until Ava finished that answer\./);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.equal(clicks[0].choice, 'job');
+  await page.close();
+});

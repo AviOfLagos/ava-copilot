@@ -2,7 +2,7 @@ import type { ToolSet } from 'ai';
 import { AskFailed } from '../assistant/approvals';
 import type { Approvals } from '../assistant/approvals';
 import { shortJson } from '../chats/live';
-import { mayAlways, toolCard } from './card';
+import { mayAlways, mayJob, scopeOf, toolCard } from './card';
 import { toolInfo } from './store';
 import type { PermissionReason } from '@protocol';
 import type { Outcome, PermissionsStore } from './store';
@@ -68,6 +68,8 @@ export function gateTools(
 ): ToolSet {
   const { permissions, turn } = deps;
   const gated: ToolSet = {};
+  // His "Allow for this job" answers, kept for this turn only and never written down: `tool` or `tool|scope`
+  const forJob = new Set<string>();
   for (const [name, original] of Object.entries(tools)) {
     const run = original.execute;
     if (!run) {
@@ -123,7 +125,16 @@ export function gateTools(
         // Not in a turn that read outside content: its words may not widen what goes ahead
         // Only her own notes, tasks and look-ups: handing work to the browser or a service keeps its ask
         const autoKind = info.kind === 'read' || info.kind === 'change';
-        if (asks && autoKind && turn.auto === true && !turn.tainted && !deps.unattended && deps.approvals) {
+        // What part of the tool this call is in (a page's site), for a rule or an answer that covers only that
+        const scope = scopeOf(name, input);
+        const jobKey = scope ? `${name}|${scope}` : name;
+        if (asks && scope && permissions.allows(name, scope)) {
+          // His "Always allow" for this site
+          reason = 'rule';
+        } else if (asks && forJob.has(jobKey) && !turn.tainted) {
+          // He allowed the like of this until the answer ends; not once the turn has read outside content
+          reason = 'job';
+        } else if (asks && autoKind && turn.auto === true && !turn.tainted && !deps.unattended && deps.approvals) {
           outcome = 'auto-approved';
           reason = 'auto';
           const callId = (options as { toolCallId?: string } | undefined)?.toolCallId;
@@ -144,6 +155,17 @@ export function gateTools(
           const offersAlways = !card.payloadCut && mayAlways(name) && !turn.tainted;
           if (card.payloadCut) reason = 'too-long';
           let always = false;
+          let forThisJob = false;
+          const job =
+            mayJob(name) && !turn.tainted
+              ? {
+                  job: () => {
+                    if (turn.tainted) return;
+                    forThisJob = true;
+                    forJob.add(jobKey);
+                  },
+                }
+              : {};
           let allowed: boolean;
           try {
             allowed = await deps.approvals.ask(
@@ -153,16 +175,20 @@ export function gateTools(
               turn.deadline,
               offersAlways
                 ? {
+                    ...job,
                     card,
                     wordsCut: cut,
+                    alwaysScope: scope,
                     always: () => {
                       // The turn may have read outside content while he decided: then his click allows this once only
                       if (turn.tainted) return;
                       always = true;
-                      permissions.setPolicy(name, 'always');
+                      // A site's rule where the call has one; else the tool's own rule, as Settings sets it
+                      if (scope) permissions.addRule(name, scope);
+                      else permissions.setPolicy(name, 'always');
                     },
                   }
-                : { card },
+                : { ...job, card },
             );
           } catch (error) {
             if (error instanceof AskFailed) {
@@ -176,7 +202,7 @@ export function gateTools(
             log('denied');
             return { ok: false, answer: 'He did not allow it. Nothing was done.' };
           }
-          outcome = always ? 'allowed-always' : 'allowed-once';
+          outcome = always ? 'allowed-always' : forThisJob ? 'allowed-job' : 'allowed-once';
         }
         // Logged once it has run: a send and a connected service ask in their own way, so theirs says whether it went
         let result: unknown;

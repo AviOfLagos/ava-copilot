@@ -3,7 +3,7 @@ import type { InteractionView } from '@protocol';
 import { outcomeText } from '../chat/AskCard';
 import { chatRows } from '../chat';
 import type { ChatLine } from '../chat';
-import { calendarState, outcomeLabel, placeLabel, reasonsLine } from '../views/settings-permissions/text';
+import { calendarState, outcomeLabel, placeLabel, reasonsLine, ruleUse } from '../views/settings-permissions/text';
 
 describe('Permissions in the window', () => {
   const request = (over: Partial<InteractionView> = {}): InteractionView => ({
@@ -53,6 +53,20 @@ describe('Permissions in the window', () => {
     );
     expect(outcomeText(request({ status: 'expired', settledAt: at }))).toMatch(/^Ran out at .*Nothing was done\.$/);
     expect(outcomeText(request({ status: 'withdrawn' }))).toMatch(/Nothing was done/);
+  });
+
+  it('says what a job answer and a site rule did, in plain words', () => {
+    const at = 1_000;
+    expect(outcomeText(request({ status: 'answered', answer: { via: 'window', choice: 'job', at } }))).toBe(
+      'You allowed it until Ava finished that answer.',
+    );
+    const rule = { tool: 'read_web_page', label: 'Read a web page', scope: 'example.com', createdAt: 0, uses: 0 };
+    expect(ruleUse({ ...rule, lastUsedAt: null })).toBe('Not used yet');
+    expect(ruleUse({ ...rule, uses: 1, lastUsedAt: 86_400_000 * 9.5 }, 86_400_000 * 10)).toBe(
+      'Used 1 time, last today',
+    );
+    expect(ruleUse({ ...rule, uses: 4, lastUsedAt: 0 }, 86_400_000 * 3)).toBe('Used 4 times, last 3 days ago');
+    expect(reasonsLine({ job: 2 })).toBe('2 went ahead: allowed for that job');
   });
 
   it('says what happened and where, in plain words', () => {

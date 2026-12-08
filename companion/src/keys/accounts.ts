@@ -44,7 +44,15 @@ const plain = (r: ProcessResult) => `${r.stdout}\n${r.stderr}`.replace(ANSI, '')
 
 export function accountEnv(home: string): NodeJS.ProcessEnv {
   return {
-    PATH: [join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
+    PATH: [
+      join(home, '.local', 'bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+    ].join(':'),
     HOME: home,
     LANG: 'en_US.UTF-8',
     NO_COLOR: '1',
@@ -97,7 +105,8 @@ const tidy = (text: string) => redactSecrets(text.trim().split('\n').slice(-2).j
 
 export async function switchAccount(req: SwitchRequest, deps: AccountDeps): Promise<SwitchResult> {
   if (req.account && req.repo) throw new Error('give an account or a repo, not both');
-  if (req.account && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(req.account)) throw new Error('account names are letters, digits, . _ - only');
+  if (req.account && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$/.test(req.account))
+    throw new Error('account names are letters, digits, . _ - only');
   if (req.repo && !req.repo.startsWith('/')) throw new Error('repo must be an absolute folder');
   const env = accountEnv(deps.home);
   const notify = async (to: string) => {
@@ -112,27 +121,67 @@ export async function switchAccount(req: SwitchRequest, deps: AccountDeps): Prom
     const before = await ghState(deps);
     const base = { tool: 'gh' as const, from: before.active, accounts: before.accounts };
     if (!req.account && !req.repo) {
-      return { ...base, to: before.active, switched: false, verified: before.active !== null, message: `GitHub is on ${before.active ?? 'no account'}` };
+      return {
+        ...base,
+        to: before.active,
+        switched: false,
+        verified: before.active !== null,
+        message: `GitHub is on ${before.active ?? 'no account'}`,
+      };
     }
     if (req.account && !before.accounts.includes(req.account)) {
-      return { ...base, to: before.active, switched: false, verified: false, message: `${req.account} is not signed in to gh here (signed in: ${before.accounts.join(', ') || 'none'}). Ask Avi to run \`gh auth login\` for it.` };
+      return {
+        ...base,
+        to: before.active,
+        switched: false,
+        verified: false,
+        message: `${req.account} is not signed in to gh here (signed in: ${before.accounts.join(', ') || 'none'}). Ask Avi to run \`gh auth login\` for it.`,
+      };
     }
     if (req.account === before.active) {
-      return { ...base, to: before.active, switched: false, verified: true, message: `GitHub is already on ${before.active}` };
+      return {
+        ...base,
+        to: before.active,
+        switched: false,
+        verified: true,
+        message: `GitHub is already on ${before.active}`,
+      };
     }
     // gh-switch --for-repo also runs vercel-switch --for-repo: the same Vercel guard applies first
     const vercelBefore = req.repo ? await vercelState(deps) : null;
     if (vercelBefore?.activeId && !vercelBefore.active) {
-      return { ...base, to: before.active, switched: false, verified: false, message: 'gh-switch --for-repo would also switch Vercel, and the active Vercel login is not saved. Ask Avi to run `vercel-switch --save <name>` first.' };
+      return {
+        ...base,
+        to: before.active,
+        switched: false,
+        verified: false,
+        message:
+          'gh-switch --for-repo would also switch Vercel, and the active Vercel login is not saved. Ask Avi to run `vercel-switch --save <name>` first.',
+      };
     }
-    const ran = await deps.runner('gh-switch', req.account ? [req.account] : ['--for-repo'], { env, timeoutMs: 60_000, cwd: req.repo });
-    if (ran.code !== 0) return { ...base, to: before.active, switched: false, verified: false, message: `gh-switch failed: ${tidy(plain(ran))}` };
+    const ran = await deps.runner('gh-switch', req.account ? [req.account] : ['--for-repo'], {
+      env,
+      timeoutMs: 60_000,
+      cwd: req.repo,
+    });
+    if (ran.code !== 0)
+      return {
+        ...base,
+        to: before.active,
+        switched: false,
+        verified: false,
+        message: `gh-switch failed: ${tidy(plain(ran))}`,
+      };
     const after = await ghState(deps);
     // The account GitHub itself answers as, not only what the keyring says
     const who = (await deps.runner('gh', ['api', 'user', '--jq', '.login'], { env, timeoutMs: 20_000 })).stdout.trim();
-    const email = (await deps.runner('git', ['config', '--global', 'user.email'], { env, timeoutMs: 10_000 })).stdout.trim();
+    const email = (
+      await deps.runner('git', ['config', '--global', 'user.email'], { env, timeoutMs: 10_000 })
+    ).stdout.trim();
     // In a repo, commits use its own user.email when it pins one
-    const repoEmail = req.repo ? (await deps.runner('git', ['-C', req.repo, 'config', 'user.email'], { env, timeoutMs: 10_000 })).stdout.trim() : email;
+    const repoEmail = req.repo
+      ? (await deps.runner('git', ['-C', req.repo, 'config', 'user.email'], { env, timeoutMs: 10_000 })).stdout.trim()
+      : email;
     const wanted = req.account ?? after.active;
     const identityOk = !!email && repoEmail === email;
     const verified = !!wanted && after.active === wanted && who === wanted && identityOk;
@@ -167,23 +216,63 @@ export async function switchAccount(req: SwitchRequest, deps: AccountDeps): Prom
 
   const before = await vercelState(deps);
   const accounts = [...before.saved.keys()];
-  const base = { tool: 'vercel' as const, from: before.active ?? (before.activeId ? 'an unsaved login' : null), accounts };
+  const base = {
+    tool: 'vercel' as const,
+    from: before.active ?? (before.activeId ? 'an unsaved login' : null),
+    accounts,
+  };
   if (!req.account && !req.repo) {
-    return { ...base, to: base.from, switched: false, verified: before.active !== null, message: `Vercel is on ${base.from ?? 'no login'}` };
+    return {
+      ...base,
+      to: base.from,
+      switched: false,
+      verified: before.active !== null,
+      message: `Vercel is on ${base.from ?? 'no login'}`,
+    };
   }
   // vercel-switch overwrites the active login: an unsaved one would be gone until Avi signs in again in a browser
   if (before.activeId && !before.active) {
-    return { ...base, to: base.from, switched: false, verified: false, message: 'the active Vercel login is not saved, so switching would lose it. Ask Avi to run `vercel-switch --save <name>` first.' };
+    return {
+      ...base,
+      to: base.from,
+      switched: false,
+      verified: false,
+      message:
+        'the active Vercel login is not saved, so switching would lose it. Ask Avi to run `vercel-switch --save <name>` first.',
+    };
   }
   if (req.account && !before.saved.has(req.account)) {
-    return { ...base, to: base.from, switched: false, verified: false, message: `no saved Vercel login named ${req.account} (saved: ${accounts.join(', ') || 'none'})` };
+    return {
+      ...base,
+      to: base.from,
+      switched: false,
+      verified: false,
+      message: `no saved Vercel login named ${req.account} (saved: ${accounts.join(', ') || 'none'})`,
+    };
   }
   // Re-activating the same login would copy an older snapshot over a freshly refreshed token
   if (req.account && req.account === before.active) {
-    return { ...base, to: before.active, switched: false, verified: true, message: `Vercel is already on ${before.active}` };
+    return {
+      ...base,
+      to: before.active,
+      switched: false,
+      verified: true,
+      message: `Vercel is already on ${before.active}`,
+    };
   }
-  const ran = await deps.runner('vercel-switch', req.account ? [req.account] : ['--for-repo'], { env, timeoutMs: 30_000, cwd: req.repo });
-  if (ran.code !== 0) return { ...base, to: base.from, switched: false, verified: false, message: `vercel-switch could not pick a login: ${tidy(plain(ran))}` };
+  const ran = await deps.runner('vercel-switch', req.account ? [req.account] : ['--for-repo'], {
+    env,
+    timeoutMs: 30_000,
+    cwd: req.repo,
+  });
+  if (ran.code !== 0)
+    return {
+      ...base,
+      to: base.from,
+      switched: false,
+      verified: false,
+      message: `vercel-switch could not pick a login: ${tidy(plain(ran))}`,
+    };
   const after = await vercelState(deps);
   const verified = !!after.active && (!req.account || after.active === req.account);
   if (after.active && after.active !== before.active) await notify(after.active);
@@ -192,6 +281,8 @@ export async function switchAccount(req: SwitchRequest, deps: AccountDeps): Prom
     to: after.active,
     switched: after.active !== before.active,
     verified,
-    message: verified ? `Vercel is on ${after.active}` : 'vercel-switch ran but the active login is not the one asked for',
+    message: verified
+      ? `Vercel is on ${after.active}`
+      : 'vercel-switch ran but the active login is not the one asked for',
   };
 }
