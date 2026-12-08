@@ -1,15 +1,16 @@
-# Helpers, permission cards, question cards and the live browser
+# Helpers, permission, cost and question cards, and the live browser
 
-Avi, 2026-12-08, showing the Claude desktop app: "I want Ava to be able to do these too." He meant four things:
+Avi, 2026-12-08, showing the Claude desktop app: "I want Ava to be able to do these too." He meant five things:
 
 1. **Helpers.** These are child agents. The chat shows "Message from nested session …" and "Request from … · Needs input" rows, and the user can open each child.
 2. **Permission cards.** They show exactly what will run, the full payload in a scrolling box, and why Ava asks, with **Deny / Allow once**.
 3. **Question cards.** Options with a short explanation each, **Other** (free text), **Skip** and **Submit**, a "Needs your input" marker and "Received 2 messages" grouping.
 4. **Live browser cards.** A picture of the page Ava is driving, with open, expand and take over.
+5. **Cost cards** (added the same day: "this too in chat"). "Allow Claude to switch *session title, id* to Fable 5.2? This switches a session to a model or effort level that costs more, so Claude asks first", with **Add note**, **Deny** and **Allow once (⌘↵)**.
 
 This file says what Ava already has (read from the code on `feat/restyle` at 454410cf, not from the docs), the gap for each feature, what eve 1.6.1 gives us, what others do, and the plan. Analysis only: nothing here is built yet.
 
-Epic: #374 (phases #367–#373). Mockups in the app's Graphite tokens: the private artifact "Ava: sub-agents, permission, question and live-browser cards" (link in the epic).
+Epic: #374 (phases #367–#373 and #379). Mockups in the app's Graphite tokens: the private artifact "Ava: sub-agents, permission, question and live-browser cards" (link in the epic).
 
 Words used here:
 
@@ -126,7 +127,15 @@ This shapes every decision below.
 - **Notifications (#299):** Inbox approvals and urgent items, at most one every 2 min. Job ends. That is all.
 - **Deep links:** `ava://` is registered, but `open-url` only shows the window (`main.ts:714-721`). A parallel session (notif-deeplinks) is adding deep links now. This plan **uses** its routes and does not add its own.
 
-### 1.7 Gate and "Allow every time" epic (#169)
+### 1.7 Cost: nothing asks today
+
+- A chat may pin a model (`chats.model`, `companion/src/chats/routes.ts:234`), set only by his own click in the window. Ava has no tool to switch a model, so nothing asks.
+- Prices exist only in the extension: `src/background/usage/pricing.ts` (`priceFor`, used by `models/catalog.ts:111`), and reach Brain inside the models mirror (`companion/src/models/store.ts`). Gemini models have prices; local ones are free; others have none.
+- Jobs and agent runs have a step cap (`JOB_STEPS` 20, `AGENT_STEPS_MAX`) and end when they hit it. Nothing offers to let one go on.
+- Workflows have `budget.maxRunsPerDay`; Brain's `overBudget` is a stub that returns null (`workflows/service.ts:108`).
+- Connector tools carry no "this one is paid" mark.
+
+### 1.8 Gate and "Allow every time" epic (#169)
 
 - The ranked changes in #169 apply to the extension. Several of them were never built in Brain:
   - never auto-approve after outside content;
@@ -429,7 +438,44 @@ A new Brain tool, `ask_avi` (mockup board 3). It is built on the same `Interacti
   - The extension's hold-to-confirm and staleness check (`review.ts:396`) still apply when it runs.
 - **Not in v1:** driving the page *from* the window (forwarding mouse and keys). Take over happens in Brave itself, where his passwords and autofill are.
 
-### 3.6 What stays the same
+### 3.6 Cost cards: before anything that costs more
+
+The same `approval` `Interaction`, with `approval.reason: 'cost'` (mockup board 5). Ava asks like this before she, a helper, a job or a routine does something that **costs more** than what is running now, on a **named target**.
+
+**When it asks** (decided in code, from a fixed list; the model never decides that a step is free):
+
+| Step | Example sentence on the card |
+|---|---|
+| Switching a chat, helper or job to a model that costs more, or to more thinking | "Allow Ava to switch helper “Find a dentist” to Gemini 3 Pro?" |
+| Letting a run go past its budget (steps or time, §3.4) | "Allow helper “Find a dentist” to keep going for 20 more steps?" |
+| First use in a chat of a paid service (a connector tool he marked as paid in Connections, a paid voice or image model) | "Allow Ava to use ElevenLabs for this answer?" |
+| Making something repeat (a schedule on a job or routine), or raising how often it runs | "Allow Ava to run “Morning brief” every day at 7:00?" |
+
+His own clicks never ask: picking a model in the chat's menu is already his decision.
+
+**What the card shows**
+
+1. **The sentence, naming the target exactly:** the kind in fixed words, the title in quotes, and a short id he can match in the sidebar ("helper “Find a dentist” · h-3f2a").
+2. **From → to:** "Gemini 3 Flash → Gemini 3 Pro".
+3. **What it costs**, from the price table, never a guess:
+   - a known price reads "about 6× the price per message";
+   - an unknown price reads "Costs more. Ava can't tell how much." It is never shown as 0 or as cheap.
+4. **Why Ava asks**, one fixed line: "This costs more than what this chat uses now, so Ava asks first." For a schedule: "This would run again without asking you each time."
+5. **Buttons: Add note · Deny · Allow once (⌘↵).**
+
+**Rules**
+
+- **Allow once only.** No "Allow for this job", no "Always", and Auto mode never skips a cost card. A second switch asks again.
+- **Add note** opens one line of free text that travels with his decision, on Allow as well as Deny ("ok, but switch back after this"). This replaces the Deny-only "tell Ava why" of §3.2: every permission card gets **Add note**. The note reaches the model as his words in the step's result. It is kept on the settled card.
+- **Keyboard:** ⌘↵ is Allow once and Esc closes Add note. Shortcuts work only on the newest open card and only while the window has focus, so typing in another app can never approve. There is **no shortcut for pay and delete cards**: those keep hold to confirm.
+- **A helper or job can't raise its own budget or model.** The request comes to Avi as this card, in the parent chat. This is the same rule as "cannot change its own envelope" (§3.4).
+- **The grant is narrow:** it covers that one target and that one change. Allowing a stronger model for helper A changes nothing for helper B or the chat.
+- **Timeouts** as in §3.2. On silence the switch does not happen and the run carries on as it was (or stops at its budget).
+- **What is logged:** `permission_log` gets the target, from, to and "allowed once" or "denied", and "What Ava did" shows it.
+
+**What we must add to do this:** a price for each model on Brain's side (already in the mirror), a "paid" mark he can set on a connector tool in Connections, and Brain tools `switch_model` and `extend_run` that only ever run through this card.
+
+### 3.7 What stays the same
 
 - `reviewAction` in the extension still gates every commit. A permission card in the window is an extra place to answer, not a replacement.
 - WhatsApp sends keep their own code path and their own ask (#329). They never get "always".
@@ -441,6 +487,7 @@ A new Brain tool, `ask_avi` (mockup board 3). It is built on the same `Interacti
 
 | Product | What works | We copy |
 |---|---|---|
+| **Claude desktop's cost card** | Names the session and the new model exactly, one line of why ("costs more, so Claude asks first"), Add note, Deny, Allow once with ⌘↵. No "always". | All of it (§3.6). |
 | **Claude Code (desktop and CLI) and the Agent SDK** | Subagents get their own context and a tool list from their definition. They cannot spawn subagents. Their final message is the only thing returned. `AskUserQuestion`: 1–4 questions, a 12-character header, 2–4 options with descriptions, multi-select, automatic "Other". Permission prompts: allow once, allow always for a scoped rule (command prefix, domain), deny with feedback. Deny beats ask beats allow. `canUseTool` and hooks decide in code. In the desktop app, child sessions are nested rows, their messages and requests show in the parent, and a request reads "this scheduled task could do more without asking you than this session can". | The question schema. Depth 1. The report as the final message. A deny with a reason. "Why" lines about widening. Nested rows. |
 | **OpenAI Codex (CLI and cloud)** | Approval modes from read-only to full access, plus a sandbox. Cloud tasks run in parallel, each in its own container, and come back as a diff to review. | Parallel helpers that each end in one reviewable result. Modes are already ours (Ask first / Auto-accept / Read-only). |
 | **ChatGPT agent** | A visible virtual browser. It asks before consequential steps (purchases, sends). "Take over" hands the browser to the user, and the agent does not see what they type. Watch mode on sensitive sites pauses if the user looks away. | "Ava is paused and not watching what you type". Re-reading the page on give-back. Confirming consequential steps every time. |
@@ -458,7 +505,7 @@ A new Brain tool, `ask_avi` (mockup board 3). It is built on the same `Interacti
 
 ## 5. Plan: small PRs, desktop first
 
-**Order:** foundation (one record for every request), then the cards Avi meets most (permission), then questions, then helpers, which need both, then the browser card.
+**Order:** foundation (one record for every request), then the cards Avi meets most (permission and cost), then questions, then helpers, which need both, then the browser card.
 
 **Every PR:**
 
@@ -506,6 +553,22 @@ Ship it as three PRs under #368, in this order: **P2a** the card (sentence, effe
   - An unanswered ask closes as "Ran out. Nothing was done."
 - **Tests:** a button table per kind, origin and taint; the rule-scope tests; the migration test; the expiry test with fake timers.
 - **Evals:** five scripted turns (send, read, browser, connector, a tainted send). The card text is checked against the expected sentence and why line.
+
+### P2d (#379) · Cost cards and Add note · model: sonnet
+
+- **Change:**
+  - `approval.reason: 'cost'` with target, from → to and the price line (§3.6).
+  - Brain tools `switch_model` and `extend_run`, which only run through the card.
+  - A "paid" mark on connector tools in Connections.
+  - **Add note** on every permission card; ⌘↵ for Allow once on the newest open card (never on pay or delete).
+- **Accept:**
+  - Ava, a helper or a job cannot switch to a costlier model, pass its budget or add a schedule without a settled card.
+  - His own model pick never asks.
+  - An unknown price never shows a number.
+  - Auto mode does not skip the card.
+  - ⌘↵ does nothing when the window is not focused or the card is a pay or delete card.
+- **Tests:** the trigger table; the price line (known, unknown, free); the note reaching the model on Allow and on Deny; the shortcut rules.
+- **Depends on:** P1, P2a. The helper rows need P4.
 
 ### P3 (#369) · Question cards (`ask_avi`) · model: sonnet
 
