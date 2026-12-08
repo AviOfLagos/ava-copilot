@@ -100,48 +100,65 @@ describe('Settings › Startup', () => {
     const calls: Array<Record<string, unknown>> = [];
     const items: LoginItems = {
       set: options => void calls.push(options),
-      get: options => ({ openAtLogin: true, status: options?.type ? 'requires-approval' : 'enabled' }),
+      get: () => ({ openAtLogin: true, status: 'enabled' }),
     };
-    return { calls, items };
+    const watcherCalls: string[] = [];
+    let loaded = false;
+    const watcher = {
+      enable: async () => {
+        watcherCalls.push('enable');
+        loaded = true;
+      },
+      disable: async () => {
+        watcherCalls.push('disable');
+        loaded = false;
+      },
+      restart: async () => {
+        watcherCalls.push('restart');
+        return true;
+      },
+      status: async () => (loaded ? ('enabled' as const) : ('off' as const)),
+    };
+    return { calls, items, watcher, watcherCalls };
   };
 
-  it('is on by default, for the app and its watcher, and says when macOS waits for his OK', async () => {
-    const { calls, items } = fake();
-    const startup = new Startup({ file: join(mkdtempSync(join(tmpdir(), 'ava-')), 's.json'), items, packaged: true });
-    const view = await startup.apply();
-    expect(view).toEqual({ on: true, login: 'enabled', watcher: 'requires-approval' });
+  it('is on by default, for the app and its plain watcher agent, and takes out the SMAppService one', async () => {
+    const { calls, items, watcher, watcherCalls } = fake();
+    const file = join(mkdtempSync(join(tmpdir(), 'ava-')), 's.json');
+    const view = await new Startup({ file, items, packaged: true, watcher }).apply();
+    expect(view).toEqual({ on: true, login: 'enabled', watcher: 'enabled' });
+    // The old registration, pinned to the build that made it, is never turned on again
     expect(calls).toEqual([
       { openAtLogin: true },
-      { type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: true },
+      { type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: false },
     ]);
+    expect(watcherCalls).toEqual(['enable']);
   });
 
   it('keeps his off, and turns both off', async () => {
-    const { calls, items } = fake();
+    const { calls, items, watcher, watcherCalls } = fake();
     const file = join(mkdtempSync(join(tmpdir(), 'ava-')), 's.json');
-    const view = await new Startup({ file, items, packaged: true }).set(false);
+    const view = await new Startup({ file, items, packaged: true, watcher }).set(false);
     expect(view).toEqual({ on: false, login: 'off', watcher: 'off' });
     expect(calls.every(call => call.openAtLogin === false)).toBe(true);
-    expect(await new Startup({ file, items, packaged: true }).wanted()).toBe(false);
+    expect(watcherCalls).toEqual(['disable']);
+    expect(await new Startup({ file, items, packaged: true, watcher }).wanted()).toBe(false);
   });
 
-  it('registers the watcher again (off, then on) only while he wants Ava kept running', async () => {
-    const { calls, items } = fake();
+  it('starts a quiet watcher again only while he wants Ava kept running', async () => {
+    const { items, watcher, watcherCalls } = fake();
     const file = join(mkdtempSync(join(tmpdir(), 'ava-')), 's.json');
-    expect(await new Startup({ file, items, packaged: true }).repairWatcher()).toBe(true);
-    expect(calls).toEqual([
-      { type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: false },
-      { type: 'agentService', serviceName: KEEPALIVE_PLIST, openAtLogin: true },
-    ]);
-    await new Startup({ file, items, packaged: true }).set(false);
-    calls.length = 0;
-    expect(await new Startup({ file, items, packaged: true }).repairWatcher()).toBe(false);
-    expect(await new Startup({ file: `${file}.x`, items, packaged: false }).repairWatcher()).toBe(false);
-    expect(calls).toEqual([]);
+    expect(await new Startup({ file, items, packaged: true, watcher }).repairWatcher()).toBe(true);
+    expect(watcherCalls).toEqual(['restart']);
+    await new Startup({ file, items, packaged: true, watcher }).set(false);
+    watcherCalls.length = 0;
+    expect(await new Startup({ file, items, packaged: true, watcher }).repairWatcher()).toBe(false);
+    expect(await new Startup({ file: `${file}.x`, items, packaged: false, watcher }).repairWatcher()).toBe(false);
+    expect(watcherCalls).toEqual([]);
   });
 
   it('has no watcher when run from source', async () => {
-    const { calls, items } = fake();
+    const { calls, items, watcherCalls } = fake();
     const view = await new Startup({
       file: join(mkdtempSync(join(tmpdir(), 'ava-')), 's.json'),
       items,
@@ -149,6 +166,7 @@ describe('Settings › Startup', () => {
     }).apply();
     expect(view.watcher).toBeNull();
     expect(calls).toEqual([{ openAtLogin: true }]);
+    expect(watcherCalls).toEqual([]);
   });
 });
 

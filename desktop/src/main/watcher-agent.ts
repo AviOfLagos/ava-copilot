@@ -1,0 +1,95 @@
+import { join } from 'node:path';
+import { KEEPALIVE_LABEL } from './watch';
+
+/**
+ * Ava's watcher as a plain LaunchAgent in ~/Library/LaunchAgents, loaded with launchctl.
+ *
+ * It used to be registered with SMAppService from the plist inside Ava.app. launchd then pins the job to the code
+ * requirement of the build that registered it (its "LWCR"), and for an ad hoc build that is the build's own hash. After
+ * each update the pinned requirement no longer matches, so macOS killed the watcher at every start with "Launch
+ * Constraint Violation", and showed it as "Ava quit unexpectedly" (the watcher runs Ava's own binary). A plain agent
+ * has no pinned requirement, and its plist names /Applications/Ava.app by path, which an update does not change: it is
+ * written once and never registered again.
+ */
+
+export type WatcherStatus = 'enabled' | 'not-registered' | 'off';
+
+export interface WatcherAgentDeps {
+  home: string;
+  uid: number;
+  // The app's own binary (…/Ava.app/Contents/MacOS/Ava), run as plain Node for the watcher
+  executable: string;
+  exec(command: string, args: string[]): Promise<{ code: number; stdout: string }>;
+  readFile(path: string): Promise<string | null>;
+  writeFile(path: string, text: string): Promise<void>;
+  remove(path: string): Promise<void>;
+}
+
+const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** The agent's plist: the same text for every build installed at the same path. */
+export function watcherPlist(executable: string): string {
+  const script = "require(require('path').join(process.execPath, '..', '..', 'Resources', 'app', 'dist', 'watch.cjs'))";
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${KEEPALIVE_LABEL}</string>
+  <key>ProgramArguments</key><array><string>${xml(executable)}</string><string>-e</string><string>${xml(script)}</string></array>
+  <key>EnvironmentVariables</key><dict><key>ELECTRON_RUN_AS_NODE</key><string>1</string></dict>
+  <key>AssociatedBundleIdentifiers</key><array><string>com.nexprove.ava</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+`;
+}
+
+export class WatcherAgent {
+  constructor(private readonly deps: WatcherAgentDeps) {}
+
+  get plistPath(): string {
+    return join(this.deps.home, 'Library', 'LaunchAgents', `${KEEPALIVE_LABEL}.plist`);
+  }
+
+  private get target(): string {
+    return `gui/${this.deps.uid}/${KEEPALIVE_LABEL}`;
+  }
+
+  private async loaded(): Promise<boolean> {
+    return (await this.deps.exec('/bin/launchctl', ['print', this.target]).catch(() => ({ code: 1 }))).code === 0;
+  }
+
+  /** Writes the plist when it differs and loads it when launchd does not have it; a matching loaded one is left be. */
+  async enable(): Promise<void> {
+    const text = watcherPlist(this.deps.executable);
+    const changed = (await this.deps.readFile(this.plistPath)) !== text;
+    if (changed) await this.deps.writeFile(this.plistPath, text);
+    const loaded = await this.loaded();
+    if (loaded && !changed) return;
+    if (loaded) await this.deps.exec('/bin/launchctl', ['bootout', this.target]).catch(() => undefined);
+    await this.deps.exec('/bin/launchctl', ['bootstrap', `gui/${this.deps.uid}`, this.plistPath]);
+  }
+
+  async disable(): Promise<void> {
+    if (await this.loaded()) await this.deps.exec('/bin/launchctl', ['bootout', this.target]).catch(() => undefined);
+    await this.deps.remove(this.plistPath).catch(() => undefined);
+  }
+
+  /** Starts it again now (a watcher whose heartbeat went quiet). */
+  async restart(): Promise<boolean> {
+    if (!(await this.loaded())) {
+      await this.enable();
+      return this.loaded();
+    }
+    return (await this.deps.exec('/bin/launchctl', ['kickstart', '-k', this.target])).code === 0;
+  }
+
+  async status(): Promise<WatcherStatus> {
+    if (await this.loaded()) return 'enabled';
+    return (await this.deps.readFile(this.plistPath)) === null ? 'off' : 'not-registered';
+  }
+}
