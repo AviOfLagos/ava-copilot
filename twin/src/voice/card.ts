@@ -307,8 +307,9 @@ export function describe(card: StyleCard): string[] {
         : length.medianWords <= 20
           ? 'medium'
           : 'long';
+  const median = Math.max(1, Math.round(length.medianWords));
   lines.push(
-    `Messages are ${size}: about ${Math.max(1, Math.round(length.medianWords))} words, rarely over ${Math.max(2, Math.round(length.p90Words))}.`,
+    `Messages are ${size}: about ${median} ${median === 1 ? 'word' : 'words'}, rarely over ${Math.max(2, Math.round(length.p90Words))}.`,
   );
   if (length.perTurn >= 1.6)
     lines.push(

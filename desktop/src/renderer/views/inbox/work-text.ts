@@ -41,7 +41,11 @@ export function sourceLabel(source: string): string {
   if (source === 'system') return 'System';
   if (source === 'people') return 'People';
   if (source === 'workspaces') return 'Workspaces';
-  return source || 'Ava';
+  if (source === 'followups') return 'Follow-ups';
+  if (source === 'meetings') return 'Meetings';
+  // An id nobody named yet reads as words, never as a raw key ("mail-round" as "Mail round")
+  const words = source.replace(/[-_:]+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Ava';
 }
 
 export type InboxFilter = 'all' | 'unread' | 'approvals';

@@ -7,7 +7,8 @@ import {
   GROWTH_HINT,
   growthStatus,
   metricName,
-  tokenLine,
+  neverRead,
+  tokenHint,
   totalLine,
   waiting,
 } from '../workspaces/workspaces-text';
@@ -72,6 +73,8 @@ function Numbers({
     .join(' · ');
   const pending = waiting(reply, item => item.kind === 'growth-read' && item.workspaceId === growth.workspaceId);
   const days = growth.metrics[0]?.days.map(day => day.date) ?? [];
+  // Nothing read yet: the status line says why once, with no table of "no reading" under it
+  const empty = neverRead(growth);
   // Why a day reads "no reading", said once each under the table (not only on hover)
   const reasons = [
     ...new Set(
@@ -80,7 +83,7 @@ function Numbers({
   ];
   return (
     <Section title={title || growth.workspaceId}>
-      <Row label={growthStatus(growth)} hint={growth.hasApi ? tokenLine(growth) : undefined}>
+      <Row label={growthStatus(growth)} hint={growth.hasApi ? (tokenHint(growth) ?? undefined) : undefined}>
         {pending ? <WaitingChip /> : null}
         {growth.hasApi ? (
           <button type="button" className="ghost" disabled={pending} onClick={readNow}>
@@ -97,7 +100,7 @@ function Numbers({
             hint={source.status === 'connected' ? 'Connected' : `Not connected: ${source.reasonText}`}
           />
         ))}
-      {growth.metrics.length ? (
+      {growth.metrics.length && !empty ? (
         <div className="ws-table-wrap">
           <table className="ws-table">
             <thead>
@@ -133,7 +136,7 @@ function Numbers({
           </table>
         </div>
       ) : null}
-      {reasons.length ? (
+      {reasons.length && !empty ? (
         <ul className="ws-why" aria-label="Why there is no reading">
           {reasons.map(reason => (
             <li key={reason}>No reading: {reason}</li>

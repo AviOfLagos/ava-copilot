@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DESKTOP_WORKSPACES_ROUTES, productFieldsSchema, productWidens, WORKSPACES_ROUTES } from '@protocol';
-import type { MirrorOffer, MirrorProduct, MirrorWorkspace } from '@protocol';
+import type { MirrorGrowth, MirrorOffer, MirrorProduct, MirrorWorkspace } from '@protocol';
 import { isViewPath } from '../../main/brain';
 import { listViews } from '../views/registry';
 import '../views/register';
@@ -10,6 +10,7 @@ import {
   dayValue,
   freshness,
   growthStatus,
+  neverRead,
   keywordsFromText,
   moveLine,
   nameTaken,
@@ -21,6 +22,7 @@ import {
   setByWords,
   shownField,
   STALE_MS,
+  tokenHint,
   tokenLine,
   undoLeft,
 } from '../views/workspaces/workspaces-text';
@@ -98,6 +100,8 @@ describe('the Workspaces, Product and Numbers views', () => {
       createdAt: 0,
     };
     expect(offerTitle(offer, 2)).toBe('2 may belong in Other instead');
+    expect(offerTitle({ ...offer, kind: 'guess' }, 2)).toBe('2 things with no workspace look like Other');
+    expect(offerTitle({ ...offer, kind: 'guess' }, 1)).toBe('1 thing with no workspace looks like Other');
     const move = { id: 'm', by: 'rule' as const, workspaceName: 'Other', count: 2, at: 0, undoUntil: 7 * 86_400_000 };
     expect(moveLine(move)).toBe('Moved 2 things to Other by a rule');
     expect(undoLeft(move, 0)).toBe('undo for 7 more days');
@@ -161,6 +165,36 @@ describe('the Workspaces, Product and Numbers views', () => {
     expect(growthStatus(growth)).toBe('Not read yet.');
     expect(growthStatus({ ...growth, hasApi: false })).toMatch(/No numbers API address/);
     expect(tokenLine(growth)).toMatch(/paste it in the browser/);
+    // Hand QA 2026-12-08: a product never read shows its reason once, not a grid of "no reading" and three repeats
+    const noToken = {
+      ...growth,
+      sources: [
+        {
+          source: 'product',
+          status: 'not_connected',
+          reason: 'no_token',
+          reasonText: 'No token for the product API is saved in Ava yet. Paste it under Numbers.',
+          lastOkAt: null,
+        },
+      ],
+      metrics: [
+        {
+          source: 'product',
+          metric: 'signups',
+          total: null,
+          days: [{ date: '2026-12-07', value: null, reason: 'no_token', reasonText: 'No token.', detail: null }],
+        },
+      ],
+    } as unknown as MirrorGrowth;
+    expect(neverRead(noToken)).toBe(true);
+    expect(tokenHint(noToken)).toBeNull();
+    const vague = { ...noToken, sources: [{ ...noToken.sources[0], reasonText: 'No token.' }] };
+    expect(tokenHint(vague)).toMatch(/paste it in the browser/);
+    expect(tokenHint(growth)).toMatch(/paste it in the browser/);
+    const oneDay = noToken.metrics[0].days[0];
+    expect(neverRead({ ...noToken, metrics: [{ ...noToken.metrics[0], days: [{ ...oneDay, value: 3 }] }] })).toBe(
+      false,
+    );
     expect(
       growthStatus({
         ...growth,

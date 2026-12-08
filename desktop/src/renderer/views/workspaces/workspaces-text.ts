@@ -85,7 +85,7 @@ export function setByWords(setBy: MirrorPlaceItem['setBy']): string {
 export function offerTitle(offer: MirrorOffer, count = offer.items.length): string {
   return offer.kind === 'wrong'
     ? `${count} may belong in ${offer.workspaceName} instead`
-    : `${count} in No workspace look like ${offer.workspaceName}`;
+    : `${count} ${count === 1 ? 'thing' : 'things'} with no workspace ${count === 1 ? 'looks' : 'look'} like ${offer.workspaceName}`;
 }
 
 const BY_WORDS: Record<MirrorMove['by'], string> = {
@@ -384,6 +384,19 @@ export function growthStatus(growth: MirrorGrowth): string {
   if (product.status === 'not_connected') return `Not connected: ${product.reasonText}`;
   if (product.reason) return `Connected, but one number could not be read: ${product.reasonText}`;
   return `Connected. Last read ${product.lastOkAt ? clock(product.lastOkAt) : ''}.`;
+}
+
+/** True when not one number was ever read: the table would be a wall of "no reading", so it is left out. */
+export function neverRead(growth: MirrorGrowth): boolean {
+  return growth.metrics.every(metric => metric.total === null && metric.days.every(day => day.value === null));
+}
+
+/** The token line, or null when the status line above already says the token is missing (no saying it twice). */
+export function tokenHint(growth: MirrorGrowth): string | null {
+  const product = growth.sources.find(item => item.source === 'product');
+  // Only when that line already says where to paste it; otherwise the instruction stays
+  if (!growth.hasToken && product?.status === 'not_connected' && /paste/i.test(product.reasonText)) return null;
+  return tokenLine(growth);
 }
 
 export function tokenLine(growth: MirrorGrowth): string {
