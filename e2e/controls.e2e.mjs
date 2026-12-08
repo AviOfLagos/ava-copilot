@@ -61,11 +61,12 @@ const scenarios = {
     () => [{ scroll: { intent: 'Read on', direction: 'down', amount: 2, text: 'Item 1' } }],
     done,
   ],
-  // #270: a button the page turns on 8 s later. One wait (5 s) is not enough; the retry (1.5 s on, 5 s more) is.
+  // #270: a button the page turns off for 1 s. A disabled button is not in the page's elements, so the click fails at
+  // once; the one retry 1.5 s later finds it again and clicks it.
   'late-enable': [
     async page => {
       const index = page.find('button', 'Mark ready');
-      await web.evaluate(() => window.disableFor(8000));
+      await web.evaluate(() => window.disableFor(1000));
       return [{ click_element: { intent: 'Mark it ready', index } }];
     },
     done,
@@ -165,7 +166,7 @@ test('a button the page turns on late is clicked by one automatic retry', () =>
 
 test('the third identical failure tells the model to stop retrying', () =>
   check('missing-element', async () => {
-    const afterThird = mock.run.navigatorCalls[3] ?? '';
+    const afterThird = mock.run.navigatorPrompts[3] ?? '';
     assert.match(afterThird, /\[element_not_found\]/);
     assert.match(afterThird, /failed 3 times the same way/);
   }));

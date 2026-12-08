@@ -384,11 +384,12 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
     try {
       return await call();
     } catch (error) {
-      // Only a typed "not actionable" failure is retried: it is thrown before anything happened. A missing index fails
-      // the same way 1.5 s later, so it goes straight to the model.
+      // Retried: a typed "not actionable" failure, and an element not found. Both are thrown before anything happened
+      // (a commit's failure after its approval is returned, never thrown), and the action reads the page afresh, so
+      // an element the page was still drawing, or had disabled for a moment, is found the second time.
       const reason = classifyFailure(error);
-      const typed = error instanceof NotActionableError;
-      if (!typed || !RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
+      const retryable = error instanceof NotActionableError || reason === 'element_not_found';
+      if (!retryable || !RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
       logger.info('Trying the action once more', actionName, reason);
       await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
       if (this.context.paused || this.context.stopped) throw error;

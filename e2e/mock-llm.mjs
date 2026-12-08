@@ -154,6 +154,8 @@ export async function startMockLlm(scenarios) {
     name,
     step: 0,
     navigatorCalls: [],
+    // Every message of each navigator call, joined: what the model was told before the page state
+    navigatorPrompts: [],
     requests: [],
     images: [],
     // Per navigator call: image parts in the messages before the page state (pictures the user attached)
@@ -344,6 +346,7 @@ export async function startMockLlm(scenarios) {
           const last = request.messages[request.messages.length - 1];
           const state = textOf(last);
           run.navigatorCalls.push(state);
+          run.navigatorPrompts.push(request.messages.map(textOf).join('\n'));
           run.images.push(Array.isArray(last.content) && last.content.some(part => part.type === 'image_url'));
           run.allImages.push(
             request.messages
