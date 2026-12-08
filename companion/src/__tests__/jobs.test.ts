@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentTurn } from '../assistant/loop';
 import { localTime } from '../assistant/tools';
+import { classifyFailure } from '../assistant/failure';
 import { memoryLogger } from '../log';
 import { JOB_BACKOFF_MS, JobRunner, stepLine } from '../jobs/runner';
 import { nextRun, scheduleWords } from '../jobs/schedule';
@@ -16,7 +17,12 @@ afterEach(async () => {
 
 function setup(
   answer: (turn: AgentTurn) => Promise<string>,
-  options: { needed?: () => boolean; closeTask?: (taskId: string) => void; db?: DatabaseSync } = {},
+  options: {
+    needed?: () => boolean;
+    closeTask?: (taskId: string) => void;
+    db?: DatabaseSync;
+    classify?: typeof classifyFailure;
+  } = {},
 ) {
   let now = Date.UTC(2026, 11, 3, 8, 0);
   const store = new JobStore(options.db ?? new DatabaseSync(':memory:'));
@@ -41,6 +47,7 @@ function setup(
     browserNeeded: options.needed ?? (() => false),
     plainError: error => (error as Error).message,
     needsFix: error => (error as Error).message === 'no model',
+    classify: options.classify,
     tell: (_job, event, text) => told.push(`${event}: ${text}`),
     closeTask: taskId => {
       options.closeTask?.(taskId);
@@ -133,6 +140,54 @@ describe('Ava’s jobs', () => {
     });
     await test.runner.settled();
     expect(test.store.get(job.id)?.status).toBe('failed');
+  });
+
+  it('fails at once on a failure that will not pass by itself, and keeps its class on the run (#175)', async () => {
+    const outOfCredit = Object.assign(new Error('quota'), {
+      name: 'AI_APICallError',
+      statusCode: 429,
+      data: { error: { code: 'insufficient_quota' } },
+    });
+    const test = setup(
+      async () => {
+        throw outOfCredit;
+      },
+      { classify: classifyFailure },
+    );
+    const job = test.runner.create({ title: 'Read', instructions: '', schedule: null, origin: 'app', proposed: false });
+    await test.runner.settled();
+    expect(test.store.get(job.id)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(test.store.runs(job.id)[0]).toMatchObject({ status: 'failed', failure: 'quota' });
+    // A bug nobody classed is not "temporary" either
+    const buggy = setup(
+      async () => {
+        throw new Error('x is not a function');
+      },
+      { classify: classifyFailure },
+    );
+    const other = buggy.runner.create({
+      title: 'Read',
+      instructions: '',
+      schedule: null,
+      origin: 'app',
+      proposed: false,
+    });
+    await buggy.runner.settled();
+    expect(buggy.store.get(other.id)?.status).toBe('failed');
+    expect(buggy.store.runs(other.id)[0].failure).toBe('unknown');
+  });
+
+  it('tries a busy provider again later, with the class on the run (#175)', async () => {
+    const test = setup(
+      async () => {
+        throw Object.assign(new Error('busy'), { name: 'AI_APICallError', statusCode: 529 });
+      },
+      { classify: classifyFailure },
+    );
+    const job = test.runner.create({ title: 'Read', instructions: '', schedule: null, origin: 'app', proposed: false });
+    await test.runner.settled();
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', attempts: 1 });
+    expect(test.store.runs(job.id)[0].failure).toBe('busy');
   });
 
   it('waits for Brave when the run found it away', async () => {
@@ -271,6 +326,16 @@ describe('a job given from his task list', () => {
       VALUES ('job_oldjobaaaa', 'Old', '', 'app', 'done', 1, 1)`);
     const store = new JobStore(db);
     expect(store.get('job_oldjobaaaa')).toMatchObject({ title: 'Old', taskId: null, lastRun: null });
+  });
+
+  it('adds the failure column to a runs table made before it, reading old runs as unclassed', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE ava_job_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
+      started_at INTEGER NOT NULL, ended_at INTEGER, status TEXT NOT NULL, result TEXT, error TEXT,
+      log TEXT NOT NULL DEFAULT '[]')`);
+    db.exec(`INSERT INTO ava_job_runs (job_id, started_at, status, error) VALUES ('job_oldjobaaaa', 1, 'failed', 'x')`);
+    const store = new JobStore(db);
+    expect(store.runs('job_oldjobaaaa')[0]).toMatchObject({ status: 'failed', error: 'x', failure: null });
   });
 });
 

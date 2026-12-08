@@ -18,6 +18,7 @@ import { assistantTools } from './tools';
 import { compactChat, needsCompact } from '../chats/compact';
 import type { HistoryRow } from '../chats/compact';
 import { addText, LiveTurns, setPhase, setRetry, stepsOf, textOf, toolEnded, toolStarted } from '../chats/live';
+import { classifyFailure, innerCallError, NO_KEY, NO_MODEL } from './failure';
 import { retryPlan, TRIES_MAX, waitFor } from './retry';
 import type { LiveTurn } from '../chats/live';
 import { CHAT_ID } from '../chats/store';
@@ -695,54 +696,46 @@ export function withFiles(text: string, attachments: Attachment[], current: bool
   ];
 }
 
-const NO_MODEL = 'Ava has no model to answer with yet. Choose one and paste its key in Settings › Model.';
-const NO_KEY = 'The model’s key is not in the Keychain any more. Paste it again in Settings › Model.';
-
-type TurnError = { name?: string; statusCode?: number; message?: string; lastError?: unknown };
-
-function innerError(error: unknown): TurnError {
-  const err = error as TurnError;
-  return (err?.name === 'AI_RetryError' && err.lastError ? err.lastError : err) as TurnError;
-}
-
-const unreachable = (inner: TurnError) =>
-  !inner?.statusCode &&
-  (inner?.name === 'AI_APICallError' || /fetch failed|ECONNREFUSED|ENOTFOUND/i.test(inner?.message ?? ''));
-
 /** A failed turn in plain words for the window, never a provider's raw message (it may echo a key or an account). */
 export function plainTurnError(error: unknown): string {
   if (AppError.isInstance(error)) return (error as Error).message;
-  const inner = innerError(error);
-  if (inner?.name === 'AbortError' || inner?.name === 'TimeoutError') return 'Ava took too long on this and stopped.';
-  const status = inner?.statusCode;
-  if (status === 401 || status === 403) return 'The model refused the key. Paste it again in Settings › Model.';
-  if (status === 404) return 'The model was not found at that address. Choose another in Settings › Model.';
-  if (status === 400 || status === 422) {
-    return 'The model refused the request: it may not take tools or this kind of chat. Choose another in Settings › Model.';
+  const failure = classifyFailure(error);
+  switch (failure.kind) {
+    case 'stopped':
+    case 'timeout':
+      return 'Ava took too long on this and stopped.';
+    case 'key':
+      return 'The model refused the key. Paste it again in Settings › Model.';
+    case 'quota':
+      return 'The model’s account is out of credit or over its limit. Top it up with the provider, or choose another model in Settings › Model.';
+    case 'not-found':
+      return 'The model was not found at that address. Choose another in Settings › Model.';
+    case 'too-long':
+      return 'This chat is too long for the model. Start a new chat, or choose a model that takes more in Settings › Model.';
+    case 'refused':
+      return 'The model refused the request: it may not take tools or this kind of chat. Choose another in Settings › Model.';
+    case 'rate-limit':
+      return 'The model’s provider is limiting requests. Ava tried again and it still said no; ask again in a minute.';
+    case 'busy':
+      return 'The model’s provider had a problem. Try again soon.';
+    case 'unreachable':
+    case 'address':
+      return 'Ava could not reach the model. Check the connection, or the address in Settings › Model.';
+    default:
+      return `Ava could not answer: ${redact(String(innerCallError(error)?.message ?? 'unknown error')).slice(0, 200)}`;
   }
-  if (status === 429)
-    return 'The model’s provider is limiting requests. Ava tried again and it still said no; ask again in a minute.';
-  if (status && status >= 500) return 'The model’s provider had a problem. Try again soon.';
-  if (unreachable(inner))
-    return 'Ava could not reach the model. Check the connection, or the address in Settings › Model.';
-  return `Ava could not answer: ${redact(String(inner?.message ?? 'unknown error')).slice(0, 200)}`;
 }
 
 /**
  * Whether a failed turn is fixed by Ava's model setting (its name, address or key), so the window shows that setting
- * right in the chat instead of a note that sends him elsewhere. Busy or failing providers are not: trying again fixes those.
+ * right in the chat instead of a note that sends him elsewhere. Busy or failing providers are not: trying again fixes
+ * those. A chat too long or an account out of credit is not either: saving the same model would not fix it.
  */
 export function turnErrorFix(error: unknown): 'model' | undefined {
-  if (AppError.isInstance(error)) {
-    const message = (error as Error).message;
-    return message === NO_MODEL || message === NO_KEY ? 'model' : undefined;
-  }
-  const inner = innerError(error);
-  const status = inner?.statusCode;
-  // 400 is as often a too-long chat as a model that refuses tools: saving the same model would not fix it
-  if (status === 401 || status === 403 || status === 404) return 'model';
-  // A wrong address, not a dropped connection (trying again fixes that)
-  return !status && /ENOTFOUND|ECONNREFUSED|Invalid URL/i.test(String(inner?.message ?? '')) ? 'model' : undefined;
+  const { kind } = classifyFailure(error);
+  // Ava Brain's own errors: only "no model" or "no key" is his model setting
+  if (AppError.isInstance(error)) return kind === 'no-model' ? 'model' : undefined;
+  return kind === 'no-model' || kind === 'key' || kind === 'not-found' || kind === 'address' ? 'model' : undefined;
 }
 
 // "gpt-oss:120b-cloud", "glm-4.6:cloud": served by a local address, run somewhere else

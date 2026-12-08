@@ -223,3 +223,8 @@ button.work-item:hover {
   font: inherit;
   font-weight: 400;
 }
+
+/* Why a run failed, as code classed it (#175) */
+.job-failure {
+  font-weight: 600;
+}

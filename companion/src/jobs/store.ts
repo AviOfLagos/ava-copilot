@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { JOB_RESULT_MAX, jobScheduleSchema } from '@protocol';
-import type { Job, JobRun, JobSchedule, JobStatus } from '@protocol';
+import { failureKindSchema, JOB_RESULT_MAX, jobScheduleSchema } from '@protocol';
+import type { FailureKind, Job, JobRun, JobSchedule, JobStatus } from '@protocol';
 
 /**
  * Ava's jobs in ava.db (docs/desktop-tasks-browser.md, part 2): what to do, when, how it stands, and each run with
@@ -47,6 +47,7 @@ interface RunRow {
   status: string;
   result: string | null;
   error: string | null;
+  failure: string | null;
   log: string;
 }
 
@@ -99,6 +100,10 @@ export class JobStore {
     // Added after the first release of jobs
     const columns = db.prepare('PRAGMA table_info(ava_jobs)').all() as unknown as { name: string }[];
     if (!columns.some(column => column.name === 'task_id')) db.exec('ALTER TABLE ava_jobs ADD COLUMN task_id TEXT');
+    // Why a run failed, as code classed it (#175)
+    const runColumns = db.prepare('PRAGMA table_info(ava_job_runs)').all() as unknown as { name: string }[];
+    if (!runColumns.some(column => column.name === 'failure'))
+      db.exec('ALTER TABLE ava_job_runs ADD COLUMN failure TEXT');
   }
 
   private view(row: JobRow): Job {
@@ -243,11 +248,24 @@ export class JobStore {
 
   endRun(
     runId: number,
-    end: { status: JobRunStatus; result?: string | null; error?: string | null; at: number },
+    end: {
+      status: JobRunStatus;
+      result?: string | null;
+      error?: string | null;
+      failure?: FailureKind | null;
+      at: number;
+    },
   ): void {
     this.db
-      .prepare('UPDATE ava_job_runs SET status = ?, result = ?, error = ?, ended_at = ? WHERE id = ?')
-      .run(end.status, cut(end.result ?? null, JOB_RESULT_MAX), cut(end.error ?? null, 1000), end.at, runId);
+      .prepare('UPDATE ava_job_runs SET status = ?, result = ?, error = ?, failure = ?, ended_at = ? WHERE id = ?')
+      .run(
+        end.status,
+        cut(end.result ?? null, JOB_RESULT_MAX),
+        cut(end.error ?? null, 1000),
+        end.failure ?? null,
+        end.at,
+        runId,
+      );
   }
 
   runs(jobId: string): JobRun[] {
@@ -269,6 +287,7 @@ export class JobStore {
         status: row.status as JobRunStatus,
         result: row.result,
         error: row.error,
+        failure: failureKindSchema.safeParse(row.failure).success ? (row.failure as FailureKind) : null,
         log,
       };
     });
