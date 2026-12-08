@@ -43,11 +43,13 @@ async function* chunksOf(list: Buffer[]) {
   for (const chunk of list) yield chunk;
 }
 
-function harness() {
+function harness(extra: Partial<BaileysModule> = {}) {
   const sockets: FakeSocket[] = [];
+  const configs: Record<string, unknown>[] = [];
   const creds: { me?: unknown } = {};
   const lib: BaileysModule = {
-    makeWASocket: () => {
+    makeWASocket: config => {
+      configs.push(config);
       const socket = new FakeSocket();
       sockets.push(socket);
       return socket as unknown as ReturnType<BaileysModule['makeWASocket']>;
@@ -67,6 +69,7 @@ function harness() {
       return chunksOf(file.chunks);
     },
     Browsers: { macOS: name => ['Mac OS', name, '14'] },
+    ...extra,
   };
   const events = {
     qr: vi.fn(),
@@ -78,7 +81,7 @@ function harness() {
   } satisfies WaEvents;
   const dir = tempDir();
   const driver = baileysDriver(memoryLogger(), async () => lib)({ sessionDir: dir.path, executablePath: null });
-  return { driver, events, sockets, creds, dir };
+  return { driver, events, sockets, creds, dir, configs };
 }
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -225,6 +228,34 @@ describe('Baileys driver', () => {
     });
     expect(second.events.failed).toHaveBeenCalled();
     second.dir.remove();
+  });
+
+  it('takes WhatsApp Web’s current version when refused, and stops saying Starting after three refusals (#353)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const fetchLatestWaWebVersion = vi.fn(async () => ({ version: [2, 3000, 1], isLatest: true }));
+    const { driver, events, sockets, dir, configs } = harness({ fetchLatestWaWebVersion });
+    await driver.start(events);
+    expect(configs[0].version).toBeUndefined();
+    const refuse = (socket: FakeSocket) =>
+      socket.emit('connection.update', {
+        connection: 'close',
+        lastDisconnect: { error: { output: { statusCode: 405 } } },
+      });
+    for (let n = 0; n < 2; n++) {
+      refuse(sockets[n]);
+      await vi.waitFor(() => expect(fetchLatestWaWebVersion).toHaveBeenCalledTimes(n + 1));
+      await vi.runOnlyPendingTimersAsync();
+      expect(sockets).toHaveLength(n + 2);
+      expect(configs[n + 1].version).toEqual([2, 3000, 1]);
+    }
+    expect(events.failed).not.toHaveBeenCalled();
+    refuse(sockets[2]);
+    expect(events.failed).toHaveBeenCalledWith(expect.stringMatching(/405.*Relink/));
+    await vi.runOnlyPendingTimersAsync();
+    expect(sockets).toHaveLength(3);
+    vi.useRealTimers();
+    await driver.stop();
+    dir.remove();
   });
 
   it('logs out of the phone on request', async () => {

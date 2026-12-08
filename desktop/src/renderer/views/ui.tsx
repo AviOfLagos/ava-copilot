@@ -157,14 +157,17 @@ export function Empty({
   title,
   children,
   action,
+  compact,
 }: {
   icon?: LucideIcon;
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  // One line high, for an empty part of a page that has more below it
+  compact?: boolean;
 }) {
   return (
-    <div className="empty-state">
+    <div className={compact ? 'empty-state empty-state-compact' : 'empty-state'}>
       {icon ? (
         <span className="empty-icon" aria-hidden="true">
           <Icon icon={icon} size={20} />
