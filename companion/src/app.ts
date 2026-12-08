@@ -52,7 +52,7 @@ import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
 import { chatsRoutes } from './chats/routes';
-import { InteractionsStore } from './interactions/store';
+import { askRecorder, InteractionsStore } from './interactions/store';
 import { interactionsRoutes } from './interactions/routes';
 import { PermissionsStore } from './permissions/store';
 import { permissionsRoutes } from './permissions/routes';
@@ -308,27 +308,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const approvals = new Approvals({
     tell,
     now,
-    record: {
-      opened: ask => {
-        if (!/^dc_/.test(ask.conversation)) return;
-        interactions.opened({
-          id: ask.id,
-          chatId: ask.conversation,
-          action: ask.action,
-          code: ask.code,
-          canAlways: ask.canAlways,
-          createdAt: ask.createdAt,
-          expiresAt: ask.expiresAt,
-        });
-      },
-      settled: (id, outcome) =>
-        interactions.settled(
-          id,
-          outcome.status,
-          'via' in outcome ? outcome.via : null,
-          'choice' in outcome ? outcome.choice : null,
-        ),
-    },
+    record: askRecorder(interactions),
   });
   // His knowledge, people, tasks and Inbox, imported from the extension on his click (D7d)
   const dataStore = new DataStore(avaStore.database);

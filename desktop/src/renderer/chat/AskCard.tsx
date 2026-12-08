@@ -44,6 +44,7 @@ export function AskCard({
   const [sending, setSending] = useState(false);
   // He clicked, and Ava Brain's next read has not said so yet
   const [clicked, setClicked] = useState<AskDecision | 'closed' | null>(null);
+  const [failed, setFailed] = useState(false);
   const approval = request.approval;
   if (!approval) return null;
   const [title, ...rest] = approval.action.split('\n');
@@ -51,9 +52,15 @@ export function AskCard({
   const open = request.status === 'open' && !clicked;
   const answer = async (decision: AskDecision) => {
     setSending(true);
-    const settled = await onAnswer(request.id, decision).catch(() => false);
+    setFailed(false);
+    try {
+      const settled = await onAnswer(request.id, decision);
+      setClicked(settled ? decision : 'closed');
+    } catch {
+      // Ava Brain did not hear the click: the request still waits, so the buttons stay
+      setFailed(true);
+    }
     setSending(false);
-    setClicked(settled ? decision : 'closed');
   };
   const done =
     request.status !== 'open'
@@ -100,6 +107,11 @@ export function AskCard({
       ) : (
         <div className="muted ask-card-done">{done}</div>
       )}
+      {open && failed ? (
+        <div className="muted ask-card-done" role="alert">
+          That did not reach Ava Brain. Try again, or type the code.
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -145,7 +145,13 @@ export function chatsRoutes(deps: {
         const asks = assistant.pendingAsks(chatId);
         // Unchanged since the window's last read: no parts sent again
         // The same asks as kept records, with what became of the recent ones (docs/agent-ui/spec.md §3.1)
-        const kept = deps.interactions ? { interactions: deps.interactions.forChat(chatId) } : {};
+        // A read that fails leaves the window on the plain asks: the stream never stops for it
+        let kept: { interactions?: ReturnType<InteractionsStore['forChat']> } = {};
+        try {
+          if (deps.interactions) kept = { interactions: deps.interactions.forChat(chatId) };
+        } catch {
+          kept = {};
+        }
         if (live && live.version === version)
           return json({ ok: true, busy, live: { ...live, parts: [] }, asks, ...kept });
         return json({ ok: true, busy, live, asks, ...kept });

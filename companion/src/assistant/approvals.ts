@@ -20,7 +20,6 @@ interface Waiting {
   conversation: string;
   action: string;
   until: number;
-  wrong: number;
   // His "Always allow" on the window's card: what to remember (null: the card offers only Allow once and Deny)
   always: (() => void) | null;
   resolve: (approved: boolean) => void;
@@ -75,6 +74,8 @@ const NO = /^\s*no[\s,.:!-]*(\d{4})\s*[.!]?\s*$/i;
 
 export class Approvals {
   private readonly waiting = new Map<string, Waiting>();
+  // Wrong codes typed in a conversation while something waits there: three close all of its asks
+  private readonly wrong = new Map<string, number>();
   // Codes that ran out lately, by conversation, so "YES 4821" late is told so rather than taken as a new message
   private expired: { conversation: string; code: string; at: number }[] = [];
   private readonly now: () => number;
@@ -116,7 +117,6 @@ export class Approvals {
         conversation,
         action,
         until,
-        wrong: 0,
         always: options.always ?? null,
         resolve: approved => {
           signal.removeEventListener('abort', stop);
@@ -128,15 +128,18 @@ export class Approvals {
       const timer = setTimeout(() => this.settle(code, false, { status: 'expired' }), until - this.now());
       timer.unref?.();
     });
-    this.deps.record?.opened({
-      id,
-      conversation,
-      action,
-      code,
-      canAlways: Boolean(options.always),
-      createdAt: this.now(),
-      expiresAt: until,
-    });
+    // The record is for the card only: failing to keep it never stops the ask (the typed code still answers)
+    this.recorded(() =>
+      this.deps.record?.opened({
+        id,
+        conversation,
+        action,
+        code,
+        canAlways: Boolean(options.always),
+        createdAt: this.now(),
+        expiresAt: until,
+      }),
+    );
     try {
       await this.deps.tell(
         conversation,
@@ -165,13 +168,13 @@ export class Approvals {
     }
     const item = here.find(candidate => candidate.code === match[1]);
     if (!item) {
-      // With several asks open a typo cannot say which it meant: it counts against none (their cards stay open)
-      if (here.length === 1) here[0].wrong += 1;
-      for (const open of here.filter(candidate => candidate.wrong >= WRONG_CODES_MAX))
+      // A typo cannot say which ask it meant, so it counts for the conversation: three close everything waiting there
+      const wrong = (this.wrong.get(conversation) ?? 0) + 1;
+      this.wrong.set(conversation, wrong);
+      if (wrong < WRONG_CODES_MAX) return 'That is not the code I sent. Check the last ask.';
+      for (const open of here)
         this.settle(open.code, false, { status: 'denied', via: 'typed-code', choice: 'wrong-codes' });
-      return here.some(open => this.waiting.has(open.code))
-        ? 'That is not the code I sent. Check the last ask.'
-        : 'That is not the code I sent, three times: nothing was done. Ask again if you want it.';
+      return 'That is not the code I sent, three times: nothing was done. Ask again if you want it.';
     }
     const approved = YES.test(text);
     this.settle(
@@ -223,12 +226,23 @@ export class Approvals {
     const item = this.waiting.get(code);
     if (!item) return;
     this.waiting.delete(code);
-    this.deps.record?.settled(item.id, outcome);
+    if (![...this.waiting.values()].some(other => other.conversation === item.conversation))
+      this.wrong.delete(item.conversation);
+    this.recorded(() => this.deps.record?.settled(item.id, outcome));
     // A code that ran out (not one he answered) is remembered for a while
     if (!approved && item.until <= this.now()) {
       this.expired = [...this.expired, { conversation: item.conversation, code, at: this.now() }].slice(-20);
     }
     item.resolve(approved);
+  }
+
+  /** Keeping the record must never break or hang an ask. */
+  private recorded(write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      console.error('[approvals] could not keep the request record:', (error as Error).message);
+    }
   }
 
   private expire(): void {

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { AskRecorder } from '../assistant/approvals';
 import type { InteractionView } from '@protocol';
 
 /**
@@ -94,7 +95,9 @@ export class InteractionsStore {
   /** A chat's cards, oldest first: what waits, and what became of the recent ones. */
   forChat(chatId: string): InteractionView[] {
     const rows = this.db
-      .prepare('SELECT * FROM interactions WHERE chat_id = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?')
+      .prepare(
+        'SELECT * FROM interactions WHERE chat_id = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      )
       .all(chatId, this.now() - SHOWN_MS, SHOWN_MAX) as unknown as Row[];
     return rows.reverse().map(row => ({
       id: row.id,
@@ -120,4 +123,29 @@ export class InteractionsStore {
   deleteChat(chatId: string): void {
     this.db.prepare('DELETE FROM interactions WHERE chat_id = ?').run(chatId);
   }
+}
+
+/** What `Approvals` writes through: only a window chat's asks are kept (a WhatsApp ask has no card). */
+export function askRecorder(interactions: Pick<InteractionsStore, 'opened' | 'settled'>): AskRecorder {
+  return {
+    opened: ask => {
+      if (!/^dc_/.test(ask.conversation)) return;
+      interactions.opened({
+        id: ask.id,
+        chatId: ask.conversation,
+        action: ask.action,
+        code: ask.code,
+        canAlways: ask.canAlways,
+        createdAt: ask.createdAt,
+        expiresAt: ask.expiresAt,
+      });
+    },
+    settled: (id, outcome) =>
+      interactions.settled(
+        id,
+        outcome.status,
+        'via' in outcome ? outcome.via : null,
+        'choice' in outcome ? outcome.choice : null,
+      ),
+  };
 }

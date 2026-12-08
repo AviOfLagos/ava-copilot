@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Approvals, APPROVAL_MS } from '../assistant/approvals';
-import type { AskOutcome } from '../assistant/approvals';
 import { AvaStore } from '../assistant/store';
 import { interactionsRoutes } from '../interactions/routes';
-import { InteractionsStore, SHOWN_MS } from '../interactions/store';
+import { askRecorder, InteractionsStore, SHOWN_MS } from '../interactions/store';
 
 const CHAT = 'dc_abcdefgh12';
 const OTHER = 'dc_zzzzzzzz99';
@@ -21,16 +20,7 @@ function setup() {
     now: () => now,
     code: () => codes.shift()!,
     id: () => ids.shift()!,
-    record: {
-      opened: ask => interactions.opened({ ...ask, chatId: ask.conversation }),
-      settled: (id, outcome: AskOutcome) =>
-        interactions.settled(
-          id,
-          outcome.status,
-          'via' in outcome ? outcome.via : null,
-          'choice' in outcome ? outcome.choice : null,
-        ),
-    },
+    record: askRecorder(interactions),
   });
   const ask = (conversation = CHAT, always = false, signal = new AbortController().signal) =>
     approvals.ask(
@@ -115,23 +105,46 @@ describe('Requests that wait for his click, kept (docs/agent-ui/spec.md §3.1)',
     });
   });
 
-  it('counts a wrong code only when one request is open: with several, a typo closes none', async () => {
+  it('counts wrong codes for the conversation: three close everything waiting there, however many', async () => {
     const { interactions, ask, approvals } = setup();
     const first = ask();
     const second = ask();
-    for (let i = 0; i < 5; i++) approvals.answer(CHAT, 'YES 9999');
-    expect(interactions.forChat(CHAT).map(item => item.status)).toEqual(['open', 'open']);
-    approvals.answer(CHAT, 'NO 2222');
-    await expect(second).resolves.toBe(false);
-    // One left: three wrong codes close it, as before
-    approvals.answer(CHAT, 'YES 9999');
+    expect(approvals.answer(CHAT, 'YES 9999')).toMatch(/Check the last ask/);
     approvals.answer(CHAT, 'YES 9998');
+    expect(interactions.forChat(CHAT).map(item => item.status)).toEqual(['open', 'open']);
     expect(approvals.answer(CHAT, 'YES 9997')).toMatch(/three times/);
     await expect(first).resolves.toBe(false);
-    expect(interactions.forChat(CHAT)[0]).toMatchObject({
-      status: 'denied',
-      answer: { via: 'typed-code', choice: 'wrong-codes' },
+    await expect(second).resolves.toBe(false);
+    expect(interactions.forChat(CHAT).map(item => [item.status, item.answer?.choice])).toEqual([
+      ['denied', 'wrong-codes'],
+      ['denied', 'wrong-codes'],
+    ]);
+    // A new ask starts its own count
+    const third = ask();
+    approvals.answer(CHAT, 'YES 9999');
+    approvals.answer(CHAT, 'YES 9998');
+    expect(approvals.answer(CHAT, 'YES 3333')).toBe('Allowed. Doing it now.');
+    await expect(third).resolves.toBe(true);
+  });
+
+  it('an ask goes on when its record cannot be kept: the typed code still answers, and nothing hangs', async () => {
+    const told: string[] = [];
+    const broken = new Approvals({
+      tell: async (_conversation, text) => void told.push(text),
+      code: () => '1111',
+      record: {
+        opened: () => {
+          throw new Error('disk');
+        },
+        settled: () => {
+          throw new Error('disk');
+        },
+      },
     });
+    const answer = broken.ask(CHAT, 'Keep a note', new AbortController().signal);
+    expect(told).toHaveLength(1);
+    expect(broken.answer(CHAT, 'YES 1111')).toBe('Allowed. Doing it now.');
+    await expect(answer).resolves.toBe(true);
   });
 
   it('withdraws what was open when Ava Brain starts again, and keeps the outcome of the rest', async () => {
@@ -158,19 +171,10 @@ describe('Requests that wait for his click, kept (docs/agent-ui/spec.md §3.1)',
   });
 
   it('a request of his WhatsApp chat is not a window card', async () => {
-    const { interactions, approvals } = setup();
-    // As app.ts wires it: only window chats are kept
-    const kept = new Approvals({
-      tell: async () => undefined,
-      record: {
-        opened: ask =>
-          void (/^dc_/.test(ask.conversation) && interactions.opened({ ...ask, chatId: ask.conversation })),
-        settled: () => undefined,
-      },
-    });
-    void kept.ask('wa:owner', 'Send a WhatsApp message', new AbortController().signal);
+    const { interactions, ask, approvals } = setup();
+    void ask('wa:owner');
+    expect(approvals.pending('wa:owner')).toHaveLength(1);
     expect(interactions.forChat('wa:owner')).toEqual([]);
-    expect(approvals.pending('wa:owner')).toEqual([]);
   });
 });
 

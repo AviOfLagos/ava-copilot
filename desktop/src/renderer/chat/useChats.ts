@@ -130,11 +130,14 @@ export function useChats(args: {
   }, [active, refreshList]);
 
   // The chat's kept requests: read when it opens and when a turn ends (while one runs, the live read brings them)
+  const requestsRead = useRef(0);
   const readRequests = useCallback(async () => {
     const chatId = chatRef.current.chatId;
+    const read = ++requestsRead.current;
     try {
       const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version: 0 }, chatsLiveReplySchema);
-      if (chatRef.current.chatId === chatId) setRequests(reply.interactions ?? null);
+      // A newer read (this one's or the live turn's) already answered: an older reply is not shown over it
+      if (chatRef.current.chatId === chatId && read === requestsRead.current) setRequests(reply.interactions ?? null);
     } catch {
       // Ava Brain is away: the cards come with the next read
     }
@@ -171,6 +174,7 @@ export function useChats(args: {
         const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version }, chatsLiveReplySchema);
         if (stopped || chatRef.current.chatId !== chatId) return;
         setAsks(reply.asks);
+        requestsRead.current += 1;
         setRequests(reply.interactions ?? null);
         // Ava Brain finished work the window did not send (a compact, a turn from before it opened)
         if (!reply.busy && !chatRef.current.sent) {
