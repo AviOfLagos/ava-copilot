@@ -1,3 +1,4 @@
+import type { AskCardView } from '@protocol';
 import { randomBytes, randomInt } from 'node:crypto';
 
 /**
@@ -20,6 +21,9 @@ interface Waiting {
   conversation: string;
   action: string;
   until: number;
+  card: AskCardView | null;
+  // The ask's words show its inputs whole: an older window's card, drawn from the words, may then offer "always"
+  whole: boolean;
   // His "Always allow" on the window's card: what to remember (null: the card offers only Allow once and Deny)
   always: (() => void) | null;
   resolve: (approved: boolean) => void;
@@ -53,6 +57,7 @@ export interface AskRecorder {
     action: string;
     code: string;
     canAlways: boolean;
+    card: AskCardView | null;
     createdAt: number;
     expiresAt: number;
   }): void;
@@ -97,7 +102,7 @@ export class Approvals {
     action: string,
     signal: AbortSignal,
     deadline = Infinity,
-    options: { always?: () => void } = {},
+    options: { always?: () => void; card?: AskCardView; wordsCut?: boolean } = {},
   ): Promise<boolean> {
     this.expire();
     if (signal.aborted) return false;
@@ -117,6 +122,8 @@ export class Approvals {
         conversation,
         action,
         until,
+        card: options.card ?? null,
+        whole: !options.wordsCut,
         always: options.always ?? null,
         resolve: approved => {
           signal.removeEventListener('abort', stop);
@@ -136,6 +143,7 @@ export class Approvals {
         action,
         code,
         canAlways: Boolean(options.always),
+        card: options.card ?? null,
         createdAt: this.now(),
         expiresAt: until,
       }),
@@ -192,18 +200,24 @@ export class Approvals {
     this.expire();
     return [...this.waiting.values()]
       .filter(item => item.conversation === conversation)
-      .map(item => ({ code: item.code, action: item.action, until: item.until, canAlways: Boolean(item.always) }));
+      .map(item => ({
+        code: item.code,
+        action: item.action,
+        until: item.until,
+        canAlways: Boolean(item.always) && item.whole,
+      }));
   }
 
   /**
    * His click on a window chat's card. Only an ask of that conversation is settled; "always" only where the ask offered
    * it. Returns false when nothing waits under that code there (it ran out, or was answered).
    */
-  decide(conversation: string, code: string, decision: Decision): boolean {
+  decide(conversation: string, code: string, decision: Decision, fromCard = false): boolean {
     this.expire();
     const item = this.waiting.get(code);
     if (!item || item.conversation !== conversation) return false;
-    if (decision === 'always' && !item.always) return false;
+    // "Always" only for what he could read whole: the kept card shows it all, the ask's words may not
+    if (decision === 'always' && (!item.always || !(fromCard || item.whole))) return false;
     if (decision === 'always') item.always!();
     this.settle(
       code,
@@ -219,7 +233,7 @@ export class Approvals {
   decideById(conversation: string, id: string, decision: Decision): boolean {
     this.expire();
     const item = [...this.waiting.values()].find(candidate => candidate.id === id);
-    return item ? this.decide(conversation, item.code, decision) : false;
+    return item ? this.decide(conversation, item.code, decision, true) : false;
   }
 
   private settle(code: string, approved: boolean, outcome: AskOutcome): void {
