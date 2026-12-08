@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ArtifactStore, StudioKeys } from './artifacts/store';
 import { PairingStore } from './auth/pairing';
+import { currentBuild, snapshotBeforeUpdate } from './backup/before-update';
 import { backupRoutes } from './backup/routes';
 import { MacCalendarReader } from './calendar/macos';
 import { calendarRoutes } from './calendar/routes';
@@ -105,6 +106,8 @@ import { hostPerson, TwinService } from './twin/service';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
+  // This build's identity, for the copy of ava.db taken before a new build first opens it (backup/before-update.ts)
+  build?: string;
   log?: Logger;
   run?: ProcessRunner;
   connectMcp?: McpConnect;
@@ -241,6 +244,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     enabled: process.env.AVA_TRACES !== 'off',
   });
   server.add(...traceRoutes({ traces }));
+  // Before the stores open ava.db and add what a new build needs: a copy of his data as it was
+  snapshotBeforeUpdate({ dataDir: config.dataDir, build: deps.build ?? currentBuild(), log, now });
   const avaStore = new AvaStore(config.dataDir);
   // Where a conversation of Ava's own loop is: the window's chat (dc_…) or his WhatsApp chat (wa:<chat>)
   const tell = async (conversation: string, text: string) => {

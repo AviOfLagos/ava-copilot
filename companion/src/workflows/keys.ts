@@ -11,9 +11,14 @@ import type { ProcessRunner } from '../sandbox/process';
  */
 
 const SERVICE = 'Avi Brain';
+// `security find-generic-password` exits 44 (errSecItemNotFound) only when there is no such item. Any other failure
+// (a locked Keychain at login, a timeout, a busy Mac) is not "no key": treating it as one made a fresh key replace his.
+export const KEYCHAIN_NOT_FOUND = 44;
+export const KEYCHAIN_UNAVAILABLE = 'The Keychain did not answer. Try again in a moment.';
 
 export interface KeyStore {
   set(ref: string, key: string, persist: boolean): Promise<void>;
+  /** The key, or null when there is none. Throws when the Keychain cannot be read: never null for "could not tell". */
   get(ref: string): Promise<string | null>;
   delete(ref: string): Promise<void>;
 }
@@ -44,7 +49,8 @@ export function createKeyStore(deps: { run: ProcessRunner; isMac?: boolean }): K
       if (known) return known;
       if (!isMac) return null;
       const result = await security('', ['find-generic-password', '-a', ref, '-s', SERVICE, '-w']);
-      if (result.code !== 0) return null;
+      if (result.code === KEYCHAIN_NOT_FOUND) return null;
+      if (result.code !== 0) fail('unavailable', KEYCHAIN_UNAVAILABLE);
       const key = result.stdout.trim();
       if (!key) return null;
       memory.set(ref, key);
