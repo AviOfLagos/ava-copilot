@@ -7,6 +7,7 @@ import { learnFromCalendar } from '../people/calendar';
 import type { CalendarEvent } from './ics';
 import { icsSource, macSource, planSources, readFromSources } from './sources';
 import type { CalendarSource } from './sources';
+import { showNotification } from '../notices/os';
 
 const logger = createLogger('Calendar');
 
@@ -218,7 +219,7 @@ export class CalendarWatcher {
   private async remind(reminder: Reminder): Promise<void> {
     const { event, minutes } = reminder;
     const when = minutes <= 0 ? 'now' : `in ${minutes} min`;
-    await chrome.notifications.create(`calendar:${event.id}`, {
+    await showNotification(`calendar:${event.id}`, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icon-128.png'),
       title: `${event.title} — ${when}`,
@@ -238,7 +239,7 @@ export class CalendarWatcher {
     const last = ((await chrome.storage.local.get(ACCESS_NOTICE_KEY))[ACCESS_NOTICE_KEY] as number | undefined) ?? 0;
     if (now - last < ACCESS_NOTICE_EVERY_MS) return;
     await chrome.storage.local.set({ [ACCESS_NOTICE_KEY]: now });
-    await chrome.notifications.create(CALENDAR_ACCESS_NOTICE, {
+    await showNotification(CALENDAR_ACCESS_NOTICE, {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icon-128.png'),
       title: 'Ava can’t read your Calendar',

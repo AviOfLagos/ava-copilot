@@ -10,6 +10,7 @@ import { createLogger } from '../log';
 import { closeOffscreenIfIdle, ensureOffscreen, toOffscreen } from '../offscreen';
 import type { VoiceManager } from './manager';
 import { soundRecently, watchSound } from './sound';
+import { showNotification } from '../notices/os';
 
 const logger = createLogger('WakeWord');
 
@@ -116,15 +117,13 @@ export class WakeWord {
       logger.warning('Hey Ava was heard but the conversation did not start', result.error);
       // Listen again, and say why nothing answered
       await toOffscreen({ type: 'voice_stop' }).catch(() => {});
-      await chrome.notifications
-        .create('wake-failed', {
-          type: 'basic',
-          iconUrl: chrome.runtime.getURL('icon-128.png'),
-          title: `${assistantNameOf((await generalSettingsStore.getSettings()).assistantName)} could not start`,
-          message: result.error ?? 'The voice conversation did not start.',
-          priority: 1,
-        })
-        .catch(() => {});
+      await showNotification('wake-failed', {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('icon-128.png'),
+        title: `${assistantNameOf((await generalSettingsStore.getSettings()).assistantName)} could not start`,
+        message: result.error ?? 'The voice conversation did not start.',
+        priority: 1,
+      }).catch(() => {});
     }
   }
 }

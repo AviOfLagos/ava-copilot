@@ -82,7 +82,12 @@ export async function launchExtension(mock, { onboarding = false, model = true, 
     for (const target of browser.targets().filter(t => t.type() === 'service_worker')) {
       const worker = await target.worker();
       const hasPanel = await worker.evaluate(() => Boolean(chrome.runtime.getManifest().side_panel)).catch(() => false);
-      if (hasPanel) extensionId = new URL(target.url()).host;
+      if (hasPanel) {
+        extensionId = new URL(target.url()).host;
+        // A test browser never raises a real notification: it reaches the Notification Center of the Mac the tests
+        // run on (src/background/notices/os.ts). Set at once, before the tests make anything worth a notification.
+        await worker.evaluate(() => chrome.storage.local.set({ 'os-notifications-held': true }));
+      }
     }
     if (!extensionId) await sleep(250);
   }
@@ -114,6 +119,8 @@ export async function launchExtension(mock, { onboarding = false, model = true, 
         ...(onboarding ? {} : { onboarding: { completedAt: 1 } }),
         // No morning brief of its own in the middle of a test; the brief test makes one
         'brief-settings': { enabled: false },
+        // As above, again: no test may reach the real Notification Center
+        'os-notifications-held': true,
         ...(withModel ? models : {}),
       });
     },
@@ -366,3 +373,16 @@ export async function pressToolbarButton(extension, page) {
 }
 
 export { sleep };
+
+/**
+ * The ids of the notifications the extension would have raised (a test browser only records them, see
+ * src/background/notices/os.ts). Asserts on the way that none reached the real Notification Center.
+ */
+export async function heldNotifications(page) {
+  const { held, shown } = await page.evaluate(async () => ({
+    held: (await chrome.storage.session.get('os-notifications-held-log'))['os-notifications-held-log'] ?? [],
+    shown: Object.keys(await chrome.notifications.getAll()),
+  }));
+  if (shown.length) throw new Error(`A test raised a real notification: ${shown.join(', ')}`);
+  return held.map(entry => entry.id);
+}

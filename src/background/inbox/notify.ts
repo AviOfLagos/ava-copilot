@@ -1,5 +1,6 @@
 import type { InboxItem } from '@extension/storage';
 import { NOTIFY_MIN_GAP_MS } from './constants';
+import { showNotification } from '../notices/os';
 
 /** Whether a desktop notification may fire now, given when the last one went out. */
 export function shouldNotify(lastAt: number, now: number, minGapMs: number = NOTIFY_MIN_GAP_MS): boolean {
@@ -21,13 +22,11 @@ export async function notifyHighPriority(item: InboxItem, now: number = Date.now
   if (item.priority !== 'high') return;
   if (!(await shouldNotify(await lastNotifiedAt(), now))) return;
   await chrome.storage.session.set({ [SESSION_KEY]: now });
-  await chrome.notifications
-    .create(`inbox:${item.id}`, {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('icon-128.png'),
-      title: 'Ava Copilot',
-      message: item.title.slice(0, 200),
-      priority: 1,
-    })
-    .catch(() => {});
+  await showNotification(`inbox:${item.id}`, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icon-128.png'),
+    title: 'Ava Copilot',
+    message: item.title.slice(0, 200),
+    priority: 1,
+  }).catch(() => {});
 }
