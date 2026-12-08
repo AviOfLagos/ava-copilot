@@ -384,7 +384,8 @@ export function baileysDriver(log: Logger, load: () => Promise<BaileysModule> = 
               }
               if (code === REFUSED) {
                 refusals += 1;
-                if (refusals >= REFUSALS_MAX) {
+                // Only a connection that never opened stops: a linked one keeps trying, as with any other drop
+                if (refusals >= REFUSALS_MAX && !opened) {
                   events.failed(
                     'WhatsApp refused Ava’s connection several times (code 405). Press Relink to try again; if it stays, Ava’s WhatsApp client needs an update.',
                   );
