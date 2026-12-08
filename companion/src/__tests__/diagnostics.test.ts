@@ -39,6 +39,9 @@ describe('the diagnostics ring (#177)', () => {
     expect(again.dismiss('tell_failed', 'A task’s result on WhatsApp')).toBe(true);
     expect(readRing(dir.path)).toEqual([]);
     expect(again.dismiss('tell_failed', 'nothing')).toBe(false);
+    again.note('tools_cut', 'Big', 'Lists 205 tools');
+    again.clear('tools_cut', 'Big');
+    expect(readRing(dir.path)).toEqual([]);
   });
 
   it('reads a broken or foreign file as an empty ring, and never throws on a note', () => {
@@ -51,6 +54,20 @@ describe('the diagnostics ring (#177)', () => {
     const ring = new DiagnosticsRing({ dataDir: join(dir.path, 'missing', 'folder'), now: () => 1 });
     expect(() => ring.note('start_failed', 'Connectors')).not.toThrow();
     expect(ring.list()).toHaveLength(1);
+    expect(() => ring.dismiss('start_failed', 'Connectors')).not.toThrow();
+    expect(ring.list()).toEqual([]);
+    const entry = { kind: 'tell_failed', name: 'x', detail: null, firstAt: 1, lastAt: 2 };
+    writeFileSync(
+      join(dir.path, DIAGNOSTICS_FILE),
+      JSON.stringify({
+        entries: [
+          { ...entry, count: 1.5 },
+          { ...entry, count: -1 },
+          { ...entry, count: 3 },
+        ],
+      }),
+    );
+    expect(readRing(dir.path)).toMatchObject([{ count: 3 }]);
   });
 
   it('finds a task still running long after its time limit, but not one waiting for his click', () => {

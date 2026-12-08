@@ -52,9 +52,10 @@ export function readRing(dataDir: string): DiagnosticEntry[] {
           Boolean(item) &&
           isKind((item as DiagnosticEntry).kind) &&
           typeof (item as DiagnosticEntry).name === 'string' &&
-          typeof (item as DiagnosticEntry).count === 'number' &&
-          typeof (item as DiagnosticEntry).firstAt === 'number' &&
-          typeof (item as DiagnosticEntry).lastAt === 'number',
+          Number.isInteger((item as DiagnosticEntry).count) &&
+          (item as DiagnosticEntry).count > 0 &&
+          Number.isInteger((item as DiagnosticEntry).firstAt) &&
+          Number.isInteger((item as DiagnosticEntry).lastAt),
       )
       .map(item => ({
         kind: item.kind,
@@ -96,8 +97,24 @@ export class DiagnosticsRing {
     const before = this.entries.length;
     this.entries = this.entries.filter(entry => !(entry.kind === kind && entry.name === name));
     if (this.entries.length === before) return false;
-    this.save();
+    this.trySave();
     return true;
+  }
+
+  /** The thing is fixed (a connector back under the cap, or removed): its line goes. Never throws. */
+  clear(kind: DiagnosticKind, name: string): void {
+    const clipped = clip(name, NAME_MAX) || 'unnamed';
+    const before = this.entries.length;
+    this.entries = this.entries.filter(entry => !(entry.kind === kind && entry.name === clipped));
+    if (this.entries.length !== before) this.trySave();
+  }
+
+  private trySave(): void {
+    try {
+      this.save();
+    } catch {
+      // Kept in memory at least
+    }
   }
 
   private save(): void {

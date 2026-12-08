@@ -31,7 +31,7 @@ import type { MeetBotDeps } from './meet/bot';
 import { brainRoutes } from './routes';
 import { SandboxManager } from './sandbox/manager';
 import { hostToolEnv, runProcess } from './sandbox/process';
-import { fail } from './errors';
+import { AppError, fail } from './errors';
 import { BRAIN_CONNECTOR_CALLBACK_PATH, BRAIN_DATA_KINDS } from '@protocol';
 import type { MacApp } from '@protocol';
 import type { ProcessRunner } from './sandbox/process';
@@ -247,12 +247,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // What fails quietly, kept as kinds and names for Settings and Ava Keys' get_status (#177)
   const diagnostics = new DiagnosticsRing({ dataDir: config.dataDir, now });
   // Where a conversation of Ava's own loop is: the window's chat (dc_…) or his WhatsApp chat (wa:<chat>)
+  // A send that failed, not one with nowhere to go: no WhatsApp chat linked is not a problem to show (#177)
+  const tellFailed = (name: string) => (error: unknown) => {
+    if (AppError.isInstance(error) && error.kind === 'unavailable') return;
+    diagnostics.note('tell_failed', name);
+  };
   const tell = async (conversation: string, text: string) => {
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'ask', text);
     else if (conversation === WhatsAppService.CONVERSATION) await whatsapp.sendToOwner(text);
     // An agent's run (ag:…): he is told on WhatsApp when it is linked; the panel shows it in Chrome anyway
     else if (/^ag:/.test(conversation))
-      await whatsapp.sendToOwner(text).catch(() => diagnostics.note('tell_failed', 'An agent’s notice on WhatsApp'));
+      await whatsapp.sendToOwner(text).catch(tellFailed('An agent’s notice on WhatsApp'));
   };
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   // Set below, once the loop exists: a job's browser task waiting for his click is said on the job
@@ -266,8 +271,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     // The window frames it itself; on WhatsApp it is said in full
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
     else
-      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(() =>
-        diagnostics.note('tell_failed', 'A browser click waiting, on WhatsApp'),
+      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(
+        tellFailed('A browser click waiting, on WhatsApp'),
       );
   });
   const capabilities = new Capabilities();
@@ -360,9 +365,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     // A job he gave on WhatsApp is answered there; the app shows its own notifications
     tell: (job, _event, text) => {
       if (job.origin === 'whatsapp')
-        void whatsapp
-          .sendToOwner(text.slice(0, 1500))
-          .catch(() => diagnostics.note('tell_failed', 'A task’s result on WhatsApp'));
+        void whatsapp.sendToOwner(text.slice(0, 1500)).catch(tellFailed('A task’s result on WhatsApp'));
     },
     log: log.child({ part: 'jobs' }),
     now,

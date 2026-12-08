@@ -14,7 +14,8 @@ import type { Approvals } from '../assistant/approvals';
 import { connectorToolFor } from '../assistant/tools';
 import type { TurnState } from '../assistant/tools';
 import { answerText, ConnectorHub, connectorFetch, safeSignInUrl } from '../connectors/hub';
-import type { ConnectorAuth, ConnectorClient, ConnectorConnect, ConnectorsForAva } from '../connectors/hub';
+import type { ConnectorAuth, ConnectorClient, ConnectorConnect, ConnectorsForAva, HubDeps } from '../connectors/hub';
+import { DiagnosticsRing } from '../diagnostics/ring';
 import { ConnectorSecrets } from '../connectors/secrets';
 import { BrainConnectorsStore } from '../connectors/store';
 import { memoryLogger } from '../log';
@@ -46,7 +47,7 @@ function makeHub(overrides: {
   connect?: ConnectorConnect;
   auth?: ConnectorAuth;
   openUrl?: (url: string) => Promise<void>;
-  diagnostics?: { note(kind: 'tools_cut', name: string, detail: string): void };
+  diagnostics?: HubDeps['diagnostics'];
 }) {
   const db = new DatabaseSync(':memory:');
   const store = new BrainConnectorsStore(db);
@@ -67,29 +68,33 @@ function makeHub(overrides: {
 }
 
 describe('Ava’s own connectors', () => {
-  it('notes a connector whose tools past the cap are left out (#177), and not one under it', async () => {
-    const noted: string[] = [];
-    const many = fakeServer(
-      Array.from({ length: MIRROR_TOOLS_MAX + 5 }, (_, i) => ({ name: `tool${i}`, description: 'x' })),
-    );
-    const { hub } = makeHub({
-      connect: many.connect,
-      diagnostics: { note: (kind, name, detail) => noted.push(`${kind} ${name}: ${detail}`) },
-    });
+  it('notes a connector whose tools past the cap are left out (#177), and clears it when fixed or removed', async () => {
+    const ring = new DiagnosticsRing({ dataDir: null, now: () => 1 });
+    let tools = Array.from({ length: MIRROR_TOOLS_MAX + 5 }, (_, i) => ({ name: `tool${i}`, description: 'x' }));
+    const server = fakeServer([]);
+    const connect: ConnectorConnect = async (url, options) => {
+      const client = await server.connect(url, options);
+      return { ...client, listTools: async () => tools.map(tool => ({ ...tool, inputSchema: { type: 'object' } })) };
+    };
+    const { hub } = makeHub({ connect, diagnostics: ring });
     await hub.change({ kind: 'add', name: 'Big', url: SERVER, authKind: 'none' });
     await hub.connect('c1');
     expect(hub.list()[0].tools).toHaveLength(MIRROR_TOOLS_MAX);
-    // Each connect notes it again; the ring counts repeats as one sighting.
-    expect(noted.length).toBeGreaterThan(0);
-    expect(new Set(noted)).toEqual(
-      new Set([`tools_cut Big: Lists ${MIRROR_TOOLS_MAX + 5} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`]),
-    );
-    const before = noted.length;
-    const few = fakeServer([{ name: 'search', description: 'x' }]);
-    const small = makeHub({ connect: few.connect, diagnostics: { note: () => noted.push('again') } });
-    await small.hub.change({ kind: 'add', name: 'Small', url: SERVER, authKind: 'none' });
-    await small.hub.connect('c1');
-    expect(noted).toHaveLength(before);
+    expect(ring.list()).toMatchObject([
+      {
+        kind: 'tools_cut',
+        name: 'Big',
+        detail: `Lists ${MIRROR_TOOLS_MAX + 5} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`,
+      },
+    ]);
+    tools = tools.slice(0, 3);
+    await hub.connect('c1');
+    expect(ring.list()).toEqual([]);
+    tools = Array.from({ length: MIRROR_TOOLS_MAX }, (_, i) => ({ name: `tool${i}`, description: 'x' }));
+    await hub.connect('c1');
+    expect(ring.list()).toHaveLength(1);
+    await hub.change({ kind: 'remove', id: 'c1' });
+    expect(ring.list()).toEqual([]);
   });
 
   it('starts every tool off, offers only what he allowed, and turns a changed tool off again', async () => {
