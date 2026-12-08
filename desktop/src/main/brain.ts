@@ -75,7 +75,14 @@ export interface BrainClientDeps {
   fetch?: typeof fetch;
   readToken?: (path: string) => Promise<string>;
   newRequestId?: () => string;
+  // Ava Brain lacks a route this app uses (an older build answers): told so the app can start the matching one.
+  // Returns true when it is doing that
+  onOlder?: () => boolean;
 }
+
+// What Ava Brain's router says for a path it does not have (companion/src/http/server.ts). Any other 404 is a route
+// that exists and said "not found" itself (no Gemini key for live voice, an unknown chat): its own words are shown
+const NO_SUCH_ROUTE = 'There is nothing here.';
 
 export type AgentClick = Omit<DesktopAgentCommandRequest, 'requestId'>;
 
@@ -233,7 +240,19 @@ export class BrainClient {
       this.token = null;
       return this.call(path, body, schema, false, timeoutMs);
     }
-    if (response.status === 404) throw new BrainError('refused', 'This Ava Brain is older than the app. Update it.');
+    if (response.status === 404) {
+      const reply = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null;
+      const message = reply?.error?.message;
+      if (typeof message === 'string' && message && message !== NO_SUCH_ROUTE) {
+        throw new BrainError('refused', message.slice(0, 300), 404);
+      }
+      throw new BrainError(
+        'refused',
+        this.deps.onOlder?.()
+          ? 'Ava Brain is restarting to match this app. Try again in a moment.'
+          : 'This Ava Brain is older than the app. Update it.',
+      );
+    }
     if (!response.ok) {
       const reply = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
       throw new BrainError(

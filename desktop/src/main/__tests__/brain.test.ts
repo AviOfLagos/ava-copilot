@@ -73,6 +73,40 @@ describe('BrainClient', () => {
     await expect(client.status()).rejects.toThrow('older than the app');
   });
 
+  it('starts the matching Ava Brain when the route is missing, once the app can', async () => {
+    const missing = { ok: false, error: { kind: 'not_found', message: 'There is nothing here.' } };
+    const { fetcher } = fakeFetch([{ status: 404, body: missing }]);
+    let asked = 0;
+    const client = new BrainClient({
+      location,
+      fetch: fetcher,
+      readToken: async () => 't',
+      onOlder: () => ++asked > 0,
+    });
+    await expect(client.status()).rejects.toThrow('restarting to match this app');
+    expect(asked).toBe(1);
+  });
+
+  it('shows the words of a route that exists and said not found, without calling it older', async () => {
+    const noKey = {
+      ok: false,
+      error: {
+        kind: 'not_found',
+        message: 'Live voice uses your Gemini key: choose Google Gemini in Settings › Models.',
+      },
+    };
+    const { fetcher } = fakeFetch([{ status: 404, body: noKey }]);
+    let asked = 0;
+    const client = new BrainClient({
+      location,
+      fetch: fetcher,
+      readToken: async () => 't',
+      onOlder: () => ++asked > 0,
+    });
+    await expect(client.liveToken('gemini-live')).rejects.toThrow('Live voice uses your Gemini key');
+    expect(asked).toBe(0);
+  });
+
   it('sends a message with a request id', async () => {
     const { fetcher, calls } = fakeFetch([{ status: 200, body: { ok: true, id: 'dm_1', browserOpen: false } }]);
     const client = new BrainClient({
