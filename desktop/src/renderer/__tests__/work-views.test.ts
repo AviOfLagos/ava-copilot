@@ -89,6 +89,10 @@ describe('Inbox, Tasks and People in the window', () => {
     expect(inboxWaiting(items)).toBe(2);
     expect(sourceLabel('whatsapp-web')).toBe('WhatsApp');
     expect(sourceLabel('agent:a1')).toBe('Agent');
+    // Hand QA 2026-12-08: no raw ids such as "followups" in the Inbox
+    expect(sourceLabel('followups')).toBe('Follow-ups');
+    expect(sourceLabel('mail-round')).toBe('Mail round');
+    expect(sourceLabel('')).toBe('Ava');
   });
 
   it('sorts open tasks by due date, and counts the ones due', () => {

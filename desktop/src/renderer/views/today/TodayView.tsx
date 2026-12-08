@@ -74,7 +74,6 @@ function Day({ today, go }: { today: DesktopTodayReply; go: (id: string) => void
       <Section title="In numbers">
         <Row label="Ava’s tasks" hint={runsLine(today.runs)} />
         <Row label="Calls" hint={callsLine(today.calls, today.callMinutes)} />
-        <Row label="Cost" hint="Not counted in the app yet. The extension’s Today shows what the browser spent." />
       </Section>
       {today.tools.length ? (
         <Section title="What Ava used most">

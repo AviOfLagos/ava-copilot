@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { UpdateView } from '../main/update-rules';
-
-const when = (at: number) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+import { updateWords } from './update-text';
 
 /** Settings › Updates (D8): the version he has, whether a newer Ava is out, and his click to install it. */
 export function Updates() {
@@ -23,48 +22,44 @@ export function Updates() {
 
   if (!view) return null;
   const { status } = view;
-  const line =
-    status.state === 'checking'
-      ? 'Looking for a newer Ava…'
-      : status.state === 'current'
-        ? `Ava is up to date. Looked ${when(status.checkedAt)}.`
-        : status.state === 'available'
-          ? `Ava ${status.version} is out.`
-          : status.state === 'installing'
-            ? `Installing Ava ${status.version}: ${status.step}…`
-            : status.state === 'error'
-              ? status.message
-              : 'Not looked yet.';
-
+  const words = updateWords(view);
   return (
     <section aria-labelledby="updates-title">
       <h2 id="updates-title">Updates</h2>
       <p className="muted">{`This is Ava ${view.version}.`}</p>
-      {view.why ? <div className="note note-hold">{view.why}</div> : null}
-      <p className={status.state === 'error' ? 'note note-error' : ''}>{line}</p>
+      {words.why ? <p className="muted">{words.why}</p> : null}
+      {words.line ? <p className={words.error ? 'note note-error' : ''}>{words.line}</p> : null}
       {status.state === 'available' && status.notes ? <p className="muted">{status.notes}</p> : null}
-      <div className="actions">
-        {status.state === 'available' && view.canUpdate ? (
-          <button type="button" className="primary" disabled={busy} onClick={() => void act(window.ava.updateInstall)}>
-            {`Install Ava ${status.version} and restart`}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="ghost"
-          disabled={busy || status.state === 'checking' || status.state === 'installing'}
-          onClick={() => void act(window.ava.updateCheck)}>
-          Check now
-        </button>
-      </div>
-      <label className="switch">
-        <input
-          type="checkbox"
-          checked={view.auto}
-          onChange={event => void act(() => window.ava.updateAuto(event.target.checked))}
-        />
-        Look for updates by itself (twice a day; installs only when you click)
-      </label>
+      {words.controls ? (
+        <>
+          <div className="actions">
+            {status.state === 'available' && view.canUpdate ? (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void act(window.ava.updateInstall)}>
+                {`Install Ava ${status.version} and restart`}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy || status.state === 'checking' || status.state === 'installing'}
+              onClick={() => void act(window.ava.updateCheck)}>
+              Check now
+            </button>
+          </div>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={view.auto}
+              onChange={event => void act(() => window.ava.updateAuto(event.target.checked))}
+            />
+            Look for updates by itself (twice a day; installs only when you click)
+          </label>
+        </>
+      ) : null}
     </section>
   );
 }

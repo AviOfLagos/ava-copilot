@@ -68,6 +68,13 @@ describe('the style card', () => {
     expect(sentences(cardOf(formal)).join(' ')).toMatch(/formal and polite/);
   });
 
+  it('says "1 word", not "1 words" (hand QA 2026-12-08)', () => {
+    const said = sentences(cardOf(['ok', 'yes', 'seen', 'k', 'sure'])).join(' ');
+    expect(said).toMatch(/about 1 word,/);
+    expect(said).not.toMatch(/\b1 words\b/);
+    expect(sentences(cardOf(casual)).join(' ')).toMatch(/about \d+ words,/);
+  });
+
   it('holds no message, only counts and the user’s most used small forms', () => {
     const json = JSON.stringify(cardOf([...casual, 'the gate code is 4471 keep it safe']));
     expect(json).not.toMatch(/4471|gate code/);
