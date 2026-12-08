@@ -1,5 +1,12 @@
 import { Repeat } from 'lucide-react';
-import { DESKTOP_JOB_ROUTES, desktopJobReplySchema, desktopJobsReplySchema, jobRunSchema, jobSchema } from '@protocol';
+import {
+  DESKTOP_JOB_ROUTES,
+  desktopJobReplySchema,
+  desktopJobsReplySchema,
+  FAILURE_LABEL,
+  jobRunSchema,
+  jobSchema,
+} from '@protocol';
 import type { Job } from '@protocol';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
@@ -231,7 +238,12 @@ function JobDetail({
                 </ul>
               ) : null}
               {run.result ? <p className="job-result">{run.result}</p> : null}
-              {run.error ? <p className="note note-error">{run.error}</p> : null}
+              {run.error ? (
+                <p className="note note-error">
+                  {run.failure ? <span className="job-failure">{FAILURE_LABEL[run.failure]} · </span> : null}
+                  {run.error}
+                </p>
+              ) : null}
             </li>
           ))}
         </ol>

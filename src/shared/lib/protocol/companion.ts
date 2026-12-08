@@ -4283,6 +4283,44 @@ export type JobSchedule = z.infer<typeof jobScheduleSchema>;
 export const JOB_TITLE_MAX = 200;
 export const JOB_INSTRUCTIONS_MAX = 4000;
 export const JOB_RESULT_MAX = 8000;
+/**
+ * Why a model call or a run failed, decided by code from the HTTP status, the provider's error code and the fetch error
+ * (#175). Only rate-limit, busy, unreachable and timeout pass by themselves; the rest wait for him (a key, credit, a
+ * model setting) or for a change to the request, so nothing tries them again on its own.
+ */
+export const FAILURE_KINDS = [
+  'rate-limit',
+  'busy',
+  'unreachable',
+  'timeout',
+  'quota',
+  'key',
+  'no-model',
+  'address',
+  'not-found',
+  'too-long',
+  'refused',
+  'stopped',
+  'unknown',
+] as const;
+export const failureKindSchema = z.enum(FAILURE_KINDS);
+export type FailureKind = z.infer<typeof failureKindSchema>;
+/** A failure kind in a few plain words, for the label beside a failed run. */
+export const FAILURE_LABEL: Record<FailureKind, string> = {
+  'rate-limit': 'Provider limiting requests',
+  busy: 'Provider busy',
+  unreachable: 'No connection',
+  timeout: 'Took too long',
+  quota: 'Out of credit',
+  key: 'Key refused',
+  'no-model': 'No model set',
+  address: 'Wrong model address',
+  'not-found': 'Model not found',
+  'too-long': 'Chat too long for the model',
+  refused: 'Request refused',
+  stopped: 'Stopped',
+  unknown: 'Unknown error',
+};
 export const jobRunSchema = z.object({
   id: z.number().int(),
   startedAt: z.number(),
@@ -4290,6 +4328,8 @@ export const jobRunSchema = z.object({
   status: z.enum(['running', 'done', 'failed', 'stopped', 'interrupted']),
   result: z.string().max(JOB_RESULT_MAX).nullable(),
   error: z.string().max(1000).nullable(),
+  // Why it failed, as code classed it (#175); null for a run that did not fail or ran before classes were kept
+  failure: failureKindSchema.nullable().default(null),
   // What it did, in plain words, one line each
   log: z.array(z.string().max(300)).max(60),
 });

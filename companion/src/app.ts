@@ -68,6 +68,7 @@ import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
 import { BrowserHands } from './assistant/capabilities/browser';
 import { Capabilities } from './assistant/capabilities/capability';
+import { classifyFailure } from './assistant/failure';
 import { Assistant, plainTurnError, turnErrorFix } from './assistant/loop';
 import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
@@ -346,6 +347,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
     plainError: plainTurnError,
     needsFix: error => turnErrorFix(error) === 'model',
+    classify: classifyFailure,
     // A job he gave on WhatsApp is answered there; the app shows its own notifications
     tell: (job, _event, text) => {
       if (job.origin === 'whatsapp') void whatsapp.sendToOwner(text.slice(0, 1500)).catch(() => undefined);

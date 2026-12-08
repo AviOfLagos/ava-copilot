@@ -1,5 +1,5 @@
 import { JOB_INSTRUCTIONS_MAX, JOB_TITLE_MAX } from '@protocol';
-import type { Job, JobSchedule } from '@protocol';
+import type { FailureKind, Job, JobSchedule } from '@protocol';
 import { fail } from '../errors';
 import type { Logger } from '../log';
 import type { AgentTurn } from '../assistant/loop';
@@ -29,6 +29,9 @@ export interface JobRunnerDeps {
   // A failed run in plain words, and whether only his fix helps (his model setting), so trying again is pointless
   plainError: (error: unknown) => string;
   needsFix: (error: unknown) => boolean;
+  // What kind of failure it was (#175): only one that passes by itself is tried again soon. Without it, every failure
+  // but his fix is tried again, as before classes were kept
+  classify?: (error: unknown) => { kind: FailureKind; temporary: boolean };
   // Said where the job came from (WhatsApp tells him there); the app shows its own notifications
   tell?: (job: Job, event: JobEvent, text: string) => void;
   // Ticks the board task a one-off job was given from, the way his own checkbox does
@@ -253,7 +256,9 @@ export class JobRunner {
         return;
       }
       if (this.stopped) return;
-      this.failed(job, runId, this.deps.plainError(error), !this.deps.needsFix(error));
+      const failure = this.deps.classify?.(error);
+      const mayPass = failure ? failure.temporary : !this.deps.needsFix(error);
+      this.failed(job, runId, this.deps.plainError(error), mayPass, undefined, failure?.kind ?? null);
     } finally {
       this.running.delete(job.id);
     }
@@ -268,10 +273,17 @@ export class JobRunner {
     }
   }
 
-  private failed(job: Job, runId: number, why: string, mayPass: boolean, answer?: string): void {
+  private failed(
+    job: Job,
+    runId: number,
+    why: string,
+    mayPass: boolean,
+    answer?: string,
+    failure: FailureKind | null = null,
+  ): void {
     const { store } = this.deps;
     const now = this.now();
-    store.endRun(runId, { status: 'failed', error: why, result: answer ?? null, at: now });
+    store.endRun(runId, { status: 'failed', error: why, result: answer ?? null, failure, at: now });
     const attempts = job.attempts + 1;
     if (mayPass && attempts <= JOB_BACKOFF_MS.length) {
       const nextAt = now + JOB_BACKOFF_MS[attempts - 1];
