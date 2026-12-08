@@ -20,6 +20,7 @@ const fakeMac = () => {
     readFile: async path => files.get(path) ?? null,
     writeFile: async (path, text) => void files.set(path, text),
     remove: async path => void files.delete(path),
+    sleep: async () => undefined,
   });
   return { agent, files, runs };
 };
@@ -50,11 +51,24 @@ describe('the watcher as a plain LaunchAgent', () => {
     expect(await agent.status()).toBe('enabled');
   });
 
+  it('replaces a loaded job whose plist changed, after it is gone', async () => {
+    const { agent, files, runs } = fakeMac();
+    await agent.enable();
+    files.set('/Users/him/Library/LaunchAgents/com.nexprove.ava.watcher.plist', 'an older plist');
+    runs.length = 0;
+    await agent.enable();
+    expect(runs.filter(run => !run.startsWith('print'))).toEqual([
+      'bootout gui/501/com.nexprove.ava.watcher',
+      'bootstrap gui/501 /Users/him/Library/LaunchAgents/com.nexprove.ava.watcher.plist',
+    ]);
+    expect(await agent.status()).toBe('enabled');
+  });
+
   it('turns off and is gone', async () => {
     const { agent, files } = fakeMac();
     await agent.enable();
     await agent.disable();
     expect(files.size).toBe(0);
-    expect(await agent.status()).toBe('off');
+    expect(await agent.status()).toBe('not-registered');
   });
 });

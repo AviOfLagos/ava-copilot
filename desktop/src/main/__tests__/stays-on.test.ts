@@ -117,7 +117,7 @@ describe('Settings › Startup', () => {
         watcherCalls.push('restart');
         return true;
       },
-      status: async () => (loaded ? ('enabled' as const) : ('off' as const)),
+      status: async () => (loaded ? ('enabled' as const) : ('not-registered' as const)),
     };
     return { calls, items, watcher, watcherCalls };
   };

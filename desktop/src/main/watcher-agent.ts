@@ -15,7 +15,7 @@ import { join } from 'node:path';
 // macOS takes the old one away
 export const WATCHER_LABEL = 'com.nexprove.ava.watcher';
 
-export type WatcherStatus = 'enabled' | 'not-registered' | 'off';
+export type WatcherStatus = 'enabled' | 'not-registered';
 
 export interface WatcherAgentDeps {
   home: string;
@@ -26,6 +26,7 @@ export interface WatcherAgentDeps {
   readFile(path: string): Promise<string | null>;
   writeFile(path: string, text: string): Promise<void>;
   remove(path: string): Promise<void>;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -71,14 +72,23 @@ export class WatcherAgent {
     const text = watcherPlist(this.deps.executable);
     const changed = (await this.deps.readFile(this.plistPath)) !== text;
     if (changed) await this.deps.writeFile(this.plistPath, text);
-    const loaded = await this.loaded();
-    if (loaded && !changed) return;
-    if (loaded) await this.deps.exec('/bin/launchctl', ['bootout', this.target]).catch(() => undefined);
-    await this.deps.exec('/bin/launchctl', ['bootstrap', `gui/${this.deps.uid}`, this.plistPath]);
+    if ((await this.loaded()) && !changed) return;
+    await this.bootout();
+    const result = await this.deps.exec('/bin/launchctl', ['bootstrap', `gui/${this.deps.uid}`, this.plistPath]);
+    if (result.code !== 0 && !(await this.loaded())) throw new Error(`launchctl bootstrap exited ${result.code}`);
+  }
+
+  // bootout returns before the job is gone (as in host.ts): waited for, up to ten seconds
+  private async bootout(): Promise<void> {
+    if (!(await this.loaded())) return;
+    await this.deps.exec('/bin/launchctl', ['bootout', this.target]).catch(() => undefined);
+    for (let tries = 0; tries < 20 && (await this.loaded()); tries += 1) {
+      await (this.deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))))(500);
+    }
   }
 
   async disable(): Promise<void> {
-    if (await this.loaded()) await this.deps.exec('/bin/launchctl', ['bootout', this.target]).catch(() => undefined);
+    await this.bootout();
     await this.deps.remove(this.plistPath).catch(() => undefined);
   }
 
@@ -91,8 +101,8 @@ export class WatcherAgent {
     return (await this.deps.exec('/bin/launchctl', ['kickstart', '-k', this.target])).code === 0;
   }
 
+  /** Asked only while he wants it on: anything but a loaded job is a watcher that is not there. */
   async status(): Promise<WatcherStatus> {
-    if (await this.loaded()) return 'enabled';
-    return (await this.deps.readFile(this.plistPath)) === null ? 'off' : 'not-registered';
+    return (await this.loaded()) ? 'enabled' : 'not-registered';
   }
 }
