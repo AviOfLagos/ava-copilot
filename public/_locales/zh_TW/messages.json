@@ -13604,5 +13604,11 @@
   },
   "options_kb_stale_never": {
     "message": "永不"
+  },
+  "notif_target_chatGone": {
+    "message": "那個對話已經不在了。以下是收件匣中仍在等你的項目。"
+  },
+  "notif_target_itemGone": {
+    "message": "那個項目已不在收件匣中：它已被回覆、完成或清除。以下是仍未讀的項目。"
   }
 }
