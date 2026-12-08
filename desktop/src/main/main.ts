@@ -24,6 +24,8 @@ import {
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
 import type { BrainView, MacPermission, MacPermissionState, MacPermissions, ViewReply } from '../shared/ipc';
+import { zoomFactor } from '../shared/text-size';
+import type { TextSizeChange } from '../shared/text-size';
 import { AppearanceStore } from './appearance-store';
 import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
@@ -566,6 +568,40 @@ function openBrowser(): Promise<{ ok: boolean; message?: string }> {
 const TRANSCRIBE_SAMPLES_MAX = 16_000 * 60;
 const isListenModelId = (id: unknown): id is ListenModelId => LISTEN_MODEL_IDS.includes(id as ListenModelId);
 
+/** ⌘=, ⌘− and ⌘0 move Ava's Text size in the window in front, instead of a page zoom nothing in Ava shows. */
+function textSize(change: TextSizeChange): void {
+  const target = BrowserWindow.getFocusedWindow() ?? window;
+  if (target && !target.isDestroyed()) target.webContents.send(IPC.textSize, change);
+}
+
+function setAppMenu(): void {
+  const larger = { label: 'Larger Text', click: () => textSize({ step: 1 }) };
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { role: 'fileMenu' },
+      { role: 'editMenu' },
+      {
+        label: 'View',
+        submenu: [
+          { role: 'reload' },
+          { role: 'forceReload' },
+          { role: 'toggleDevTools' },
+          { type: 'separator' },
+          { ...larger, accelerator: 'CmdOrCtrl+=' },
+          // ⌘+ (shift) does the same, as in every Mac app
+          { ...larger, accelerator: 'CmdOrCtrl+Plus', visible: false, acceleratorWorksWhenHidden: true },
+          { label: 'Smaller Text', accelerator: 'CmdOrCtrl+-', click: () => textSize({ step: -1 }) },
+          { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => textSize({ reset: true }) },
+          { type: 'separator' },
+          { role: 'togglefullscreen' },
+        ],
+      },
+      { role: 'windowMenu' },
+    ]),
+  );
+}
+
 function createWindow(): void {
   window = makeWindow();
   window.on('closed', () => {
@@ -626,6 +662,13 @@ function makeWindow(query?: Record<string, string>): BrowserWindow {
     },
   });
   made.once('ready-to-show', () => made.show());
+  // A page zoom kept from before (⌘= used to set it) goes into Text size once; the page stays at 100%
+  made.webContents.on('did-finish-load', () => {
+    const level = made.webContents.getZoomLevel();
+    if (level === 0) return;
+    made.webContents.setZoomLevel(0);
+    made.webContents.send(IPC.textSize, { fold: zoomFactor(level) } satisfies TextSizeChange);
+  });
   // The window never goes anywhere else, and opens nothing itself: links go to the default browser
   made.webContents.on('will-navigate', event => event.preventDefault());
   made.webContents.setWindowOpenHandler(({ url }) => {
@@ -656,6 +699,7 @@ app.on('open-url', event => {
 app.whenReady().then(() => {
   if (!primary) return;
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
+  setAppMenu();
   // An update quits to restart: the watcher gives the new Ava time to open
   updater = new Updater(() => {
     quitReason = 'restart';

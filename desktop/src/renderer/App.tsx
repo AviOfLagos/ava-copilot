@@ -17,6 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
+import { nextTextScale } from '../shared/text-size';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
@@ -433,6 +434,19 @@ export function App() {
     return window.ava.onSystemTheme(setSystemDark);
   }, []);
   useEffect(() => applyAppearance(settings, systemDark), [settings, systemDark]);
+  // ⌘=, ⌘− and ⌘0 (and a page zoom from before, folded in once) move Text size, shared like his own change
+  useEffect(
+    () =>
+      window.ava.onTextSize(
+        change =>
+          void window.ava.appearance().then(current => {
+            const textScale = nextTextScale(current.textScale, change);
+            // Saved here and shared through Ava Brain; onLook below shows it in the header at once
+            if (textScale !== current.textScale) void shareLook({ textScale }).catch(() => undefined);
+          }),
+      ),
+    [],
+  );
   // A look taken from Chrome, or changed in Settings › Look, shows in the header's menu at once
   useEffect(() => onLook(setSettings), []);
   const changeLook = useCallback((changes: Partial<AppearanceSettingsConfig>) => {

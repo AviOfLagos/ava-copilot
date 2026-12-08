@@ -1,3 +1,4 @@
+import type { TextSizeChange } from './text-size';
 import type { AppearanceSettingsConfig } from '@appearance';
 import type {
   AssistantModel,
@@ -57,6 +58,8 @@ export interface AvaBridge {
   // Whether macOS is in dark mode now
   systemDark: () => Promise<boolean>;
   onSystemTheme: (listener: (dark: boolean) => void) => () => void;
+  // ⌘=, ⌘− and ⌘0 from the menu bar, or a page zoom folded into Text size (shared/text-size.ts)
+  onTextSize: (listener: (change: TextSizeChange) => void) => () => void;
   // Ava Keys (#61): null while Ava Brain cannot be asked
   keys: () => Promise<KeysView | null>;
   keysAnswer: (id: string, answer: 'done' | 'cant') => Promise<{ ok: boolean; message?: string }>;
@@ -139,6 +142,7 @@ export const IPC = {
   setAppearance: 'ava:set-appearance',
   systemDark: 'ava:system-dark',
   systemTheme: 'ava:system-theme',
+  textSize: 'ava:text-size',
   keys: 'ava:keys',
   keysAnswer: 'ava:keys-answer',
   keysAgent: 'ava:keys-agent',
