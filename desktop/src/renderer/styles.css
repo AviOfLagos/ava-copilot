@@ -1768,6 +1768,11 @@ button.ghost.danger {
 .empty-state-compact > p {
   margin: 0;
 }
+.empty-state-compact .empty-icon {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+}
 .empty-state > strong {
   color: var(--color-foreground);
   font-size: var(--text-m);
