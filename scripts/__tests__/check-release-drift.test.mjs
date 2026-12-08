@@ -1,4 +1,4 @@
-// node --test scripts/__tests__
+// node --test "scripts/__tests__/*.test.mjs"
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { drift, newestRelease } from '../check-release-drift.mjs';

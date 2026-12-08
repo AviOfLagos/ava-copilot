@@ -62,7 +62,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       # The changelog, package.json and the site's update notes name the same release (#180)
       - name: Release facts agree
-        run: node --test scripts/__tests__/ && node scripts/check-release-drift.mjs
+        run: node --test "scripts/__tests__/*.test.mjs" && node scripts/check-release-drift.mjs
       - name: Types
         working-directory: site
         run: pnpm typecheck
