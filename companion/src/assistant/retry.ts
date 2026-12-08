@@ -4,6 +4,7 @@
  * "The model's provider is busy. Trying again in 4s (2 of 3)". Plain code decides; nothing here calls a model.
  */
 
+import { AppError } from '../errors';
 import { classifyFailure, innerCallError } from './failure';
 
 export type RetryWhy = 'rate-limit' | 'busy' | 'unreachable';
@@ -38,6 +39,8 @@ export function retryAfterMs(headers: Record<string, string> | undefined, now: n
  */
 export function retryPlan(error: unknown, tries: number, now: number): RetryPlan | null {
   if (tries >= TRIES_MAX) return null;
+  // Ava Brain's own errors are never a provider's: the turn shows them as they are
+  if (AppError.isInstance(error)) return null;
   const failure = classifyFailure(error);
   const index = Math.max(0, tries - 1);
   const headers = (innerCallError(error) as { responseHeaders?: Record<string, string> }).responseHeaders;

@@ -120,21 +120,26 @@ export function classifyFailure(error: unknown): Failure {
   const body = typeof err.responseBody === 'string' ? err.responseBody.slice(0, BODY_READ_MAX) : '';
   const said = `${code ?? ''} ${body}`;
   if (status !== undefined) {
+    // A provider that is down or overloaded is busy, whatever else its reply says
+    if (status >= 500 || status === 408 || status === 409 || OVERLOADED.test(code ?? ''))
+      return make('busy', { status, code });
+    // A 429 is a rate limit (tokens per minute included) unless the account itself is out of credit
+    if (status === 429) return make(QUOTA.test(code ?? '') ? 'quota' : 'rate-limit', { status, code });
     if (status === 402 || QUOTA.test(said)) return make('quota', { status, code });
     if (status === 413 || TOO_LONG.test(said)) return make('too-long', { status, code });
     if (status === 401 || status === 403) return make('key', { status, code });
     if (status === 404) return make('not-found', { status, code });
-    if (status === 429) return make('rate-limit', { status, code });
-    if (status >= 500 || status === 408 || status === 409 || OVERLOADED.test(code ?? ''))
-      return make('busy', { status, code });
     if (status >= 400) return make('refused', { status, code });
     return make('unknown', { status, code });
   }
-  const words = `${err.message ?? ''} ${causeCode(err.cause)}`;
-  if (ADDRESS.test(words)) return make('address');
-  if (NETWORK.test(words)) return make('unreachable');
-  // The SDK's call error with no status: the request never got an answer
-  if (err.name === 'AI_APICallError') return make('unreachable');
+  const cause = causeCode(err.cause);
+  const words = `${err.message ?? ''} ${cause}`;
+  // Network words count only on a fetch or call error, or one carrying a system error code: not on any bug's message
+  const fetchLike = err.name === 'TypeError' || err.name === 'AI_APICallError' || Boolean(cause);
+  if (fetchLike && ADDRESS.test(words)) return make('address');
+  if (fetchLike && NETWORK.test(words)) return make('unreachable');
+  // The SDK's call error with no status: the request never got an answer, unless the SDK says another try is useless
+  if (err.name === 'AI_APICallError') return make(err.isRetryable === false ? 'unknown' : 'unreachable');
   // The SDK's own word that the provider said "try again" with no status we know
   if (err.isRetryable === true) return make('busy');
   return make('unknown');

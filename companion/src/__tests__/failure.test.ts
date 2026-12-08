@@ -162,6 +162,39 @@ const CASES: { name: string; error: unknown; kind: FailureKind; temporary: boole
   },
 ];
 
+CASES.push(
+  {
+    name: 'Groq/OpenAI: tokens per minute (429 request_too_large)',
+    error: call(429, {
+      error: { message: 'Request too large: tokens per minute', code: 'rate_limit_exceeded', type: 'tokens' },
+    }),
+    kind: 'rate-limit',
+    temporary: true,
+    retried: true,
+  },
+  {
+    name: 'A 503 whose words mention tokens stays busy',
+    error: call(503, { error: { message: 'too many tokens in flight, payment_required later' } }),
+    kind: 'busy',
+    temporary: true,
+    retried: true,
+  },
+  {
+    name: 'A bug whose message says "network" is not a lost connection',
+    error: new Error('network settings object is undefined'),
+    kind: 'unknown',
+    temporary: false,
+    retried: false,
+  },
+  {
+    name: 'A call error the SDK says is not worth another try',
+    error: { name: 'AI_APICallError', isRetryable: false, message: 'Invalid JSON response' },
+    kind: 'unknown',
+    temporary: false,
+    retried: false,
+  },
+);
+
 describe('failure classes (#175)', () => {
   for (const item of CASES) {
     it(item.name, () => {
