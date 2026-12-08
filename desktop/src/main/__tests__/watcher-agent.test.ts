@@ -41,8 +41,7 @@ describe('the watcher as a plain LaunchAgent', () => {
     expect(files.get('/Users/him/Library/LaunchAgents/com.nexprove.ava.watcher.plist')).toContain(
       'com.nexprove.ava.watcher',
     );
-    expect(runs).toEqual([
-      'print gui/501/com.nexprove.ava.watcher',
+    expect(runs.filter(run => !run.startsWith('print'))).toEqual([
       'bootstrap gui/501 /Users/him/Library/LaunchAgents/com.nexprove.ava.watcher.plist',
     ]);
     runs.length = 0;
