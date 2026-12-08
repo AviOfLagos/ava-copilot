@@ -23,7 +23,11 @@ let browser;
 let page;
 
 before(async () => {
-  browser = await puppeteer.launch({ executablePath: findChrome(), headless: true });
+  browser = await puppeteer.launch({
+    executablePath: findChrome(),
+    headless: true,
+    args: process.env.CI ? ['--no-sandbox'] : [],
+  });
   page = await browser.newPage();
 });
 

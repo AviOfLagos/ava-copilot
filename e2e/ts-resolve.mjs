@@ -8,10 +8,12 @@ registerHooks({
     const fromTs = context.parentURL?.endsWith('.ts');
     const bare = /^\.\.?\//.test(specifier) && !/\.[cm]?[jt]sx?$|\.json$/.test(specifier);
     if (fromTs && bare) {
-      try {
-        return nextResolve(`${specifier}.ts`, context);
-      } catch {
-        // Not a .ts file: let Node say what is missing
+      for (const tried of [`${specifier}.ts`, `${specifier}.tsx`, `${specifier}/index.ts`]) {
+        try {
+          return nextResolve(tried, context);
+        } catch {
+          // Not this one: try the next, then let Node say what is missing
+        }
       }
     }
     return nextResolve(specifier, context);

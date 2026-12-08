@@ -37,40 +37,50 @@ jobs:
       # Branded Chrome ignores --load-extension, so the tests need Chrome for Testing
       - name: Chrome for Testing
         run: |
-          path=$(npx --yes @puppeteer/browsers@2 install chrome@stable --path "$RUNNER_TEMP/cft" | tail -1 | awk '{print $2}')
-          echo "CHROME_PATH=$path" >> "$GITHUB_ENV"
+          # The installer version the lockfile already has (puppeteer-core's), and only a real binary is exported
+          path=$(npx --yes @puppeteer/browsers@3.2.3 install chrome@stable --path "$RUNNER_TEMP/cft" | tail -1 | awk '{print $2}' | tr -d '\r\n')
+          case "$path" in "$RUNNER_TEMP"/cft/*) ;; *) echo "Unexpected installer output"; exit 1 ;; esac
+          [ -x "$path" ] || { echo "Chrome for Testing was not installed"; exit 1; }
+          printf 'CHROME_PATH=%s\n' "$path" >> "$GITHUB_ENV"
       # Known failures make this step fail every night; the next step decides red or green from what is new
       - name: End-to-end tests
         id: e2e
         continue-on-error: true
         run: |
           set -o pipefail
-          pnpm test:e2e 2>&1 | tee e2e.log
+          pnpm build
+          # The spec reporter named here, not left to Node's default: the next step reads its ✖ lines
+          node --test --test-concurrency=1 --test-reporter=spec e2e/*.e2e.mjs 2>&1 | tee e2e.log
       # Red means a test failed that is not in e2e/known-failing.txt (the tests already broken when this started, #172).
-      # A known one that passes again is named too, so the list only shrinks.
-      - name: Open, update or close the issue
-        if: github.ref == 'refs/heads/feat/restyle'
+      # A known one that passes again is named too, so the list only shrinks. The issue is only touched for feat/restyle
+      # (the schedule's branch); a run dispatched from another branch still fails on a new failure.
+      - name: Compare with the known failures, and open, update or close the issue
         env:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.e2e.outcome }}
         run: |
           # Every failure line: a test's, or a whole file's that did not load
-          grep -E '^✖ ' e2e.log 2>/dev/null | sed -E 's/ \([0-9.]+ms\)$//; s/^✖ //' | sort -u > failed.txt || true
-          grep -vE '^(#|$)' e2e/known-failing.txt | sort -u > known.txt
-          new=$(comm -23 failed.txt known.txt | sed 's/^/- /' | head -60)
-          fixed=$(comm -13 failed.txt known.txt | sed 's/^/- /' | head -60)
+          # Test names are text from the run: only plain characters reach the issue, each name in backticks
+          export LC_ALL=C
+          grep -E '^✖ ' e2e.log 2>/dev/null | sed -E 's/ \([0-9.]+ms\)$//; s/^✖ //' | grep -vx 'failing tests:' | sort -u > failed.txt || true
+          # Comments are '# ' lines (a test's own name may start with '#')
+          { grep -vE '^(# |$)' e2e/known-failing.txt || true; } | sort -u > known.txt
+          tidy() { sed "s/’/'/g" | tr -cd "A-Za-z0-9 .,:;/#'()_+=?!\n-" | cut -c1-200 | sed 's/^/- `/; s/$/`/' | head -60; }
+          new=$(comm -23 failed.txt known.txt | tidy)
+          fixed=$(comm -13 failed.txt known.txt | tidy)
           if [ "$OUTCOME" != success ] && [ ! -s failed.txt ]; then
             new="- the run stopped before any test (${OUTCOME:-not run})"
           fi
           note=""
           [ -n "$fixed" ] && note=$(printf '\n\nPassing again, take them off e2e/known-failing.txt:\n%s' "$fixed")
+          alert() { if [ "$GITHUB_REF" = refs/heads/feat/restyle ]; then .github/scripts/red-alert.sh "$@"; fi; }
+          if [ -n "$fixed" ]; then echo "::notice::Passing again: $(echo "$fixed" | wc -l) known-failing tests"; fi
           if [ -n "$new" ]; then
-            .github/scripts/red-alert.sh "Nightly e2e is red" red "$(printf 'Newly failing tests:\n%s%s' "$new" "$note")"
+            alert "Nightly e2e is red" red "$(printf 'Newly failing tests:\n%s%s' "$new" "$note")"
+            printf 'Newly failing:\n%s\n' "$new"
             exit 1
-          else
-            .github/scripts/red-alert.sh "Nightly e2e is red" green ""
-            if [ -n "$fixed" ]; then echo "::notice::Passing again: $(echo "$fixed" | wc -l) known-failing tests"; fi
           fi
+          alert "Nightly e2e is red" green ""
       - uses: actions/upload-artifact@v4
         if: always()
         with:

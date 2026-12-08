@@ -42,7 +42,6 @@ an injection payload from a tool arrives wrapped as untrusted, with its order bl
 audio recorded during a transcription outage is transcribed once it recovers
 content that changes after the card is shown is not sent
 every page opens from the nav and draws its sections; one control per page works
-failing tests:
 first open shows the setup; naming it "Nova" shows Nova in the panel, and it does not come back
 from the chat: set_up_connection opens the sign-in, the chat hears when it is done, and carries on
 joining a call starts notes with no answer; the note is optional and adds context
