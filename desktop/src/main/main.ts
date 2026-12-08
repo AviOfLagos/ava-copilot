@@ -56,7 +56,20 @@ import type { LiveSocket } from './live';
 const location = brainLocation();
 // Ava's diary: when it opened, why it quit, when Ava Brain stopped (~/Library/Logs/Ava/app.log)
 const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
-const brain = new BrainClient({ location });
+// An Ava Brain without a route this app uses is an older build still running: the app's own one is started again
+// from this Ava.app (at most every ten minutes), so a mismatch never leaves a feature off until he restarts
+let olderRestartAt = 0;
+const brain = new BrainClient({
+  location,
+  onOlder: () => {
+    const state = host?.current();
+    if (state?.kind !== 'running' || Date.now() - olderRestartAt < 10 * 60_000) return false;
+    olderRestartAt = Date.now();
+    log('Ava Brain older than the app: starting the matching one');
+    void host?.restart();
+    return true;
+  },
+});
 const macSpeech = new MacSpeech();
 // The Mac's own speech recognition (docs/desktop-voice.md, V5), through the helper the app carries
 const macListener = MacListener.at(
