@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { memoryLogger } from '../log';
-import { CHECK_EVERY_MS, FIRST_CHECK_MS, MODEL_HEALTH_SETTING, ModelWatch } from '../models/health';
+import { CHECK_EVERY_MS, FIRST_CHECK_MS, MODEL_HEALTH_SETTING, ModelWatch, RECHECK_MS } from '../models/health';
 import type { AssistantModel } from '@protocol';
 
 const MODEL: AssistantModel = { provider: 'openai', baseUrl: 'https://api.example.test/v1', model: 'gpt-x' };
 
-function setup(answer: () => Response | Promise<Response>, options: { model?: AssistantModel | null } = {}) {
+function setup(
+  answer: () => Response | Promise<Response>,
+  options: { model?: AssistantModel | null; onAsk?: () => void } = {},
+) {
   let now = 1_000_000;
   let setAt: number | null = 10;
   const settings = new Map<string, string>();
@@ -23,6 +26,7 @@ function setup(answer: () => Response | Promise<Response>, options: { model?: As
     },
     fetch: (async (url: string, init?: RequestInit) => {
       calls.push({ url, auth: new Headers(init?.headers).get('authorization') });
+      options.onAsk?.();
       return answer();
     }) as typeof fetch,
     log,
@@ -87,5 +91,41 @@ describe('the model’s daily check (#181)', () => {
     test.watch.stop();
     await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS * 2);
     expect(test.calls).toHaveLength(2);
+  });
+
+  it('checks again after 5 and 15 minutes when the model did not answer, then daily', async () => {
+    vi.useFakeTimers();
+    const test = setup(() => new Response('', { status: 503 }));
+    test.watch.start();
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS);
+    expect(test.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS[0]);
+    expect(test.calls).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS[1]);
+    expect(test.calls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(RECHECK_MS[1]);
+    expect(test.calls).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(CHECK_EVERY_MS);
+    expect(test.calls).toHaveLength(4);
+    test.watch.stop();
+  });
+
+  it('drops a check overtaken by his change of model', async () => {
+    let change = () => undefined as unknown;
+    const test = setup(() => new Response('', { status: 401 }), { onAsk: () => change() });
+    change = () => test.setModelAt(5_000_000);
+    await test.watch.check();
+    expect(test.settings.get(MODEL_HEALTH_SETTING)).toBeUndefined();
+  });
+
+  it('a restart during a check leaves one chain of checks', async () => {
+    vi.useFakeTimers();
+    const test = setup(() => Response.json({ data: [] }));
+    test.watch.start();
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS);
+    test.watch.start();
+    await vi.advanceTimersByTimeAsync(FIRST_CHECK_MS + CHECK_EVERY_MS);
+    expect(test.calls).toHaveLength(3);
+    test.watch.stop();
   });
 });

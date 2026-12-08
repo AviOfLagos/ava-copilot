@@ -12,6 +12,8 @@ export const MODEL_HEALTH_SETTING = 'model-health';
 // The first check waits for the network after a login, then one a day
 export const FIRST_CHECK_MS = 30_000;
 export const CHECK_EVERY_MS = 24 * 60 * 60_000;
+// A check that found no answer is made again soon: Wi-Fi after a login, or a provider's one-off error, passes
+export const RECHECK_MS = [5 * 60_000, 15 * 60_000];
 
 export interface ModelWatchDeps {
   assistant: {
@@ -27,6 +29,8 @@ export interface ModelWatchDeps {
 
 export class ModelWatch {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  // Each start() is a new chain: a check still running from an older one does not schedule another
+  private generation = 0;
 
   constructor(private readonly deps: ModelWatchDeps) {}
 
@@ -53,7 +57,10 @@ export class ModelWatch {
       this.record({ answering: false, message: '' });
       return null;
     }
+    const setAt = this.deps.assistant.modelSetAt();
     const result = await checkModel(model, await this.deps.assistant.modelKey(), this.deps.fetch);
+    // He changed the model while it was asked: that answer was about the old one
+    if (this.deps.assistant.modelSetAt() !== setAt) return this.latest();
     this.record(result);
     if (!result.answering) this.deps.log.warn('Ava’s model did not answer its daily check', { why: result.message });
     return this.latest();
@@ -75,12 +82,18 @@ export class ModelWatch {
 
   start(): void {
     this.stop();
+    const generation = ++this.generation;
+    let misses = 0;
     const run = (wait: number) => {
       this.timer = setTimeout(() => {
         void this.check()
+          .then(health => {
+            misses = health && !health.answering ? misses + 1 : 0;
+          })
           .catch(error => this.deps.log.warn('The model check failed', { error: (error as Error).message }))
           .finally(() => {
-            if (this.timer) run(CHECK_EVERY_MS);
+            if (generation !== this.generation) return;
+            run(misses > 0 && misses <= RECHECK_MS.length ? RECHECK_MS[misses - 1] : CHECK_EVERY_MS);
           });
       }, wait);
       this.timer.unref?.();
@@ -89,6 +102,7 @@ export class ModelWatch {
   }
 
   stop(): void {
+    this.generation++;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
