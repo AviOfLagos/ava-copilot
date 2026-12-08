@@ -112,7 +112,7 @@ export function nextFrom(all: Thread[], now: number): NextAction[] {
       kind: 'reply',
       score,
       platform: current.platform,
-      why: `${asked ? 'They asked something' : 'Their message'} ${ago(waited)} ago has no answer${
+      why: `${asked ? 'Their question' : 'Their message'} from ${ago(waited)} ago has no answer${
         overdue >= 1 ? `; you usually answer within ${ago(usual)}` : ''
       }.`,
     });
