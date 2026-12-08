@@ -122,6 +122,8 @@
   justify-items: start;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line-soft);
+}
+
 /* Settings › Runs (#179) */
 .runs-actions {
   display: flex;
