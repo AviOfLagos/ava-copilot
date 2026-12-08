@@ -1,5 +1,8 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { loadDurable, updateDurable } from './durable';
 import { KEEPALIVE_PLIST } from './watch';
+
+// Ava opens at login and stays on unless he turned it off (startup.json)
+const STARTUP_DEFAULTS = { on: true };
 
 /**
  * Settings › Startup: Ava opens when he logs in, and its watcher opens it again if it stops (unless he chose "Turn Ava
@@ -32,13 +35,7 @@ export class Startup {
   ) {}
 
   async wanted(): Promise<boolean> {
-    const text = await readFile(this.deps.file, 'utf8').catch(() => null);
-    if (!text) return true;
-    try {
-      return (JSON.parse(text) as { on?: unknown }).on !== false;
-    } catch {
-      return true;
-    }
+    return (await loadDurable(this.deps.file, STARTUP_DEFAULTS)).on !== false;
   }
 
   /** Puts macOS in line with his choice. Never throws: a login item macOS refuses shows in the view instead. */
@@ -70,7 +67,7 @@ export class Startup {
   }
 
   async set(on: boolean): Promise<StartupView> {
-    await writeFile(this.deps.file, JSON.stringify({ on }), { mode: 0o600 });
+    await updateDurable(this.deps.file, STARTUP_DEFAULTS, { on });
     return this.apply();
   }
 

@@ -29,6 +29,7 @@ export class ConnectorSecrets {
 
   private fileKey(): Promise<Buffer> {
     this.key ??= (async () => {
+      // get() throws when the Keychain cannot be read: only a key that is really not there is made anew
       const known = await this.deps.keys.get(SECRETS_KEY_REF);
       if (known && /^[A-Za-z0-9_-]{43}$/.test(known)) return Buffer.from(known, 'base64url');
       const fresh = randomBytes(32);
@@ -50,13 +51,17 @@ export class ConnectorSecrets {
     );
   }
 
-  /** The secret, or an empty one when there is none or it cannot be opened (a lost Keychain key: sign in again). */
+  /**
+   * The secret, or an empty one when there is none or it cannot be opened (a lost Keychain key: sign in again).
+   * Throws when the Keychain cannot be read just now: an empty secret then would be sealed over his sign-in.
+   */
   async open(sealed: string | null): Promise<ConnectorSecret> {
     if (!sealed) return {};
     const [version, iv, tag, data] = sealed.split('.');
     if (version !== 'v1' || !iv || !tag || !data) return {};
+    const key = await this.fileKey();
     try {
-      const decipher = createDecipheriv('aes-256-gcm', await this.fileKey(), Buffer.from(iv, 'base64url'));
+      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64url'));
       decipher.setAuthTag(Buffer.from(tag, 'base64url'));
       const text = Buffer.concat([decipher.update(Buffer.from(data, 'base64url')), decipher.final()]).toString('utf8');
       return secretSchema.parse(JSON.parse(text));

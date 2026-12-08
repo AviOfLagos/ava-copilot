@@ -313,6 +313,16 @@ Signing (`desktop/scripts/signing.mjs`), in this order:
    - Gatekeeper still asks once for a copy that came from another Mac.
 4. Ad hoc. Runs on this Mac only, loses its permissions on each build, and takes no updates.
 
+What an update keeps: macOS remembers Ava's permissions (microphone, Calendar, other apps' data such as
+Docker's, background items) against its designated requirement. An ad hoc one names the build's own hash, so every
+build is a new app to macOS and he is asked again. `pnpm package:mac` says which way a build goes and refuses to put an
+ad hoc build over a signed one (`AVA_ALLOW_AD_HOC_INSTALL=1` forces it). His choices live outside Ava.app, in
+`Application Support/Ava` (`src/main/durable.ts`: a new build's defaults fill only what he never set, a file that
+cannot be read is set aside, never written over) and `Application Support/Avi Brain` (ava.db is copied to
+`before-update/` the first time a new Ava Brain build starts; the last three are kept). A Keychain read that fails is
+never taken for a missing key, so a busy or locked Keychain cannot replace the key his connector sign-ins are sealed
+with.
+
 Releases (`pnpm release:mac`, `scripts/release-mac.mjs`):
 
 - Packages and signs Ava.app; refuses ad hoc.

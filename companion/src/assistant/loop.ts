@@ -20,6 +20,8 @@ import type { HistoryRow } from '../chats/compact';
 import { addText, LiveTurns, setPhase, setRetry, stepsOf, textOf, toolEnded, toolStarted } from '../chats/live';
 import { classifyFailure, innerCallError, NO_KEY, NO_MODEL } from './failure';
 import { retryPlan, TRIES_MAX, waitFor } from './retry';
+import type { RetryWhy } from './retry';
+import type { NewRun } from '../runs/store';
 import type { LiveTurn } from '../chats/live';
 import { CHAT_ID } from '../chats/store';
 import type { Attachment, ChatsStore } from '../chats/store';
@@ -68,7 +70,22 @@ export interface AssistantDeps {
   modelFor?: (config: AssistantModel, key: string | null) => LanguageModel;
   // Tasks Ava does on her own (docs/desktop-tasks-browser.md, part 2); set once the runner exists
   jobs?: JobsForAva;
+  // The local run log (#179): one content-free line per run
+  runLog?: { add(run: NewRun): void };
 }
+
+/** What a run measured as it went (#179): tokens, steps and retries, never its words. */
+interface RunMeter {
+  tokensIn: number | null;
+  tokensOut: number | null;
+  steps: number;
+  retries: number;
+  retryWhy: RetryWhy | null;
+  // His Stop ended it with what was said so far (the turn still answers)
+  stopped: boolean;
+}
+
+const addTokens = (a: number | null, b: number | undefined) => (b === undefined ? a : (a ?? 0) + b);
 
 export function systemPrompt(args: {
   now: string;
@@ -237,14 +254,31 @@ export class Assistant {
 
   /** One short answer from his model, with no tools and no chat (Ava learning from a quiet chat). */
   async quickAnswer(system: string, prompt: string, signal?: AbortSignal): Promise<string> {
-    const { text } = await generateText({
-      model: await this.languageModel(),
-      system,
-      prompt,
-      maxOutputTokens: 400,
-      abortSignal: signal ?? AbortSignal.timeout(60_000),
-    });
-    return text;
+    const model = await this.languageModel();
+    return this.helperRun(() =>
+      generateText({ model, system, prompt, maxOutputTokens: 400, abortSignal: signal ?? AbortSignal.timeout(60_000) }),
+    );
+  }
+
+  /** A one-call answer for one of Ava's own parts, kept in the run log as a helper run (#179). */
+  private async helperRun(call: () => ReturnType<typeof generateText>): Promise<string> {
+    const started = this.now();
+    const meter: RunMeter = { tokensIn: null, tokensOut: null, steps: 0, retries: 0, retryWhy: null, stopped: false };
+    let failed = false;
+    let thrown: unknown;
+    try {
+      const result = await call();
+      meter.tokensIn = addTokens(null, result.totalUsage?.inputTokens);
+      meter.tokensOut = addTokens(null, result.totalUsage?.outputTokens);
+      meter.steps = result.steps?.length ?? 1;
+      return result.text;
+    } catch (error) {
+      failed = true;
+      thrown = error;
+      throw error;
+    } finally {
+      this.logRun('', undefined, started, meter, failed, thrown, undefined, 'helper');
+    }
   }
 
   /**
@@ -266,8 +300,9 @@ export class Assistant {
    */
   async complete(prompt: { system: string; user: string }, signal?: AbortSignal): Promise<string> {
     const model = await this.languageModel();
-    const result = await generateText({ model, system: prompt.system, prompt: prompt.user, abortSignal: signal });
-    return result.text;
+    return this.helperRun(() =>
+      generateText({ model, system: prompt.system, prompt: prompt.user, abortSignal: signal }),
+    );
   }
 
   /**
@@ -378,13 +413,91 @@ export class Assistant {
     const deadline = this.now() + TURN_MS;
     const chats = !agent && this.deps.chats && CHAT_ID.test(conversation) ? this.deps.chats : null;
     const live = chats ? this.live.start(conversation, this.now()) : null;
+    const started = this.now();
+    const meter: RunMeter = { tokensIn: null, tokensOut: null, steps: 0, retries: 0, retryWhy: null, stopped: false };
+    let thrown: unknown = undefined;
+    let failed = false;
     try {
       const model = await this.languageModel(chats ? conversation : undefined);
       if (chats && live)
-        return await this.chatTurn(chats, live, model, conversation, text, signal, deadline, attachments, stopped);
-      return await this.plainTurn(model, conversation, text, signal, deadline, agent);
+        return await this.chatTurn(
+          chats,
+          live,
+          model,
+          conversation,
+          text,
+          signal,
+          deadline,
+          attachments,
+          stopped,
+          meter,
+        );
+      return await this.plainTurn(model, conversation, text, signal, deadline, agent, meter);
+    } catch (error) {
+      failed = true;
+      thrown = error;
+      throw error;
     } finally {
       if (live) this.live.end(conversation, live);
+      // A stop that was not his (nor his task's) is the turn running out of time
+      const byHim = Boolean(stopped?.aborted || caller?.aborted);
+      this.logRun(
+        conversation,
+        agent,
+        started,
+        meter,
+        failed,
+        thrown,
+        chats ? conversation : undefined,
+        undefined,
+        byHim,
+      );
+    }
+  }
+
+  /** One line in the local run log (#179). A failure to write it never fails the turn. */
+  private logRun(
+    conversation: string,
+    agent: AgentTurn | undefined,
+    started: number,
+    meter: RunMeter,
+    failed: boolean,
+    error: unknown,
+    chat?: string,
+    kind?: NewRun['kind'],
+    byHim = true,
+  ): void {
+    if (!this.deps.runLog) return;
+    try {
+      const { model: set } = this.model();
+      if (!set) return;
+      let failure = failed ? classifyFailure(error) : null;
+      if (failure?.kind === 'stopped' && !byHim) failure = { kind: 'timeout', temporary: true };
+      const stopped = meter.stopped || failure?.kind === 'stopped';
+      this.deps.runLog.add({
+        at: started,
+        kind: kind
+          ? kind
+          : agent
+            ? conversation.startsWith('job:')
+              ? 'job'
+              : 'agent'
+            : conversation.startsWith('wa:')
+              ? 'whatsapp'
+              : 'chat',
+        provider: set.provider,
+        model: (chat ? this.chatModel(chat) : null) ?? set.model,
+        tokensIn: meter.tokensIn,
+        tokensOut: meter.tokensOut,
+        ms: this.now() - started,
+        outcome: stopped ? 'stopped' : failed ? 'failed' : 'done',
+        failure: stopped ? null : (failure?.kind ?? null),
+        steps: meter.steps,
+        retries: meter.retries,
+        retryWhy: meter.retryWhy,
+      });
+    } catch {
+      // The log is a convenience: a full disk or a closed database does not cost him his answer
     }
   }
 
@@ -395,6 +508,7 @@ export class Assistant {
     signal: AbortSignal,
     deadline: number,
     agent?: AgentTurn,
+    meter?: RunMeter,
   ): Promise<string> {
     const history = agent ? [] : this.deps.store.history(conversation);
     const asked = this.now();
@@ -480,6 +594,11 @@ export class Assistant {
       }
       throw error;
     }
+    if (meter) {
+      meter.tokensIn = addTokens(meter.tokensIn, result.totalUsage?.inputTokens);
+      meter.tokensOut = addTokens(meter.tokensOut, result.totalUsage?.outputTokens);
+      meter.steps = result.steps?.length ?? 0;
+    }
     const answer = result.text.trim() || 'I could not put an answer together. Try asking another way.';
     if (agent) return answer;
     this.deps.store.add(conversation, { role: 'user', text, at: asked });
@@ -501,6 +620,7 @@ export class Assistant {
     deadline: number,
     attachments: Attachment[],
     stopped?: AbortSignal,
+    meter?: RunMeter,
   ): Promise<string> {
     const asked = this.now();
     let rows: HistoryRow[] = chats.unsummarised(conversation);
@@ -626,6 +746,15 @@ export class Assistant {
             case 'error':
               failure = part.error;
               break;
+            case 'finish-step':
+              if (meter) meter.steps += 1;
+              break;
+            case 'finish':
+              if (meter) {
+                meter.tokensIn = addTokens(meter.tokensIn, part.totalUsage?.inputTokens);
+                meter.tokensOut = addTokens(meter.tokensOut, part.totalUsage?.outputTokens);
+              }
+              break;
             default:
               break;
           }
@@ -641,6 +770,10 @@ export class Assistant {
       const plan = retryPlan(failure, tries, this.now());
       if (!plan || this.now() + plan.waitMs > deadline - 5_000) break;
       setRetry(live, { attempt: tries + 1, of: TRIES_MAX, until: this.now() + plan.waitMs, why: plan.why });
+      if (meter) {
+        meter.retries += 1;
+        meter.retryWhy = plan.why;
+      }
       const waited = await waitFor(plan.waitMs, signal);
       setRetry(live, null);
       if (!waited) break;
@@ -658,6 +791,7 @@ export class Assistant {
         const said = textOf(live);
         const done = state.sent.length ? `\n\nDone before you stopped: ${state.sent.join('; ')}` : '';
         const answer = `${said ? `${said}\n\n` : ''}${STOPPED_NOTE}${done}`;
+        if (meter) meter.stopped = true;
         keep(answer);
         return answer;
       }

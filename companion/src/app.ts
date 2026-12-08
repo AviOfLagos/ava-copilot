@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ArtifactStore, StudioKeys } from './artifacts/store';
 import { PairingStore } from './auth/pairing';
+import { currentBuild, snapshotBeforeUpdate } from './backup/before-update';
 import { backupRoutes } from './backup/routes';
 import { MacCalendarReader } from './calendar/macos';
 import { calendarRoutes } from './calendar/routes';
@@ -81,6 +82,8 @@ import { JobStore, jobIdOf } from './jobs/store';
 import { todayRoutes } from './today/routes';
 import { diagnosticsRoutes } from './diagnostics/routes';
 import { DiagnosticsRing } from './diagnostics/ring';
+import { runLogRoutes } from './runs/routes';
+import { RunLog } from './runs/store';
 import { agentRoutes, brainAgentsSource } from './agents/routes';
 import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
@@ -107,6 +110,8 @@ import { hostPerson, TwinService } from './twin/service';
 
 /** Stand-ins for tests: process runner, MCP connector, clock, network, session engine. */
 export interface BrainDeps {
+  // This build's identity, for the copy of ava.db taken before a new build first opens it (backup/before-update.ts)
+  build?: string;
   log?: Logger;
   run?: ProcessRunner;
   connectMcp?: McpConnect;
@@ -243,6 +248,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     enabled: process.env.AVA_TRACES !== 'off',
   });
   server.add(...traceRoutes({ traces }));
+  // Before the stores open ava.db and add what a new build needs: a copy of his data as it was
+  snapshotBeforeUpdate({ dataDir: config.dataDir, build: deps.build ?? currentBuild(), log, now });
   const avaStore = new AvaStore(config.dataDir);
   // What fails quietly, kept as kinds and names for Settings and Ava Keys' get_status (#177)
   const diagnostics = new DiagnosticsRing({ dataDir: config.dataDir, now });
@@ -312,6 +319,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const chatsStore = new ChatsStore(avaStore.database);
   // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
   const permissionsStore = new PermissionsStore(avaStore.database, now);
+  // One content-free line per model run, always on and kept on this Mac (#179)
+  const runLog = new RunLog(avaStore.database);
   const assistant = new Assistant({
     memory: memoryBook,
     chats: chatsStore,
@@ -330,6 +339,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     now,
     modelFor: deps.assistantModelFor,
+    runLog,
   });
   // His written WhatsApp messages are answered by this loop once it has a model (D7b)
   whatsapp.setAssistant({
@@ -398,6 +408,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   );
   server.add(...workViewRoutes({ store: dataStore, now }));
   server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, now }));
+  server.add(...runLogRoutes({ runs: runLog }));
   server.add(
     ...todayRoutes({
       db: avaStore.database,
