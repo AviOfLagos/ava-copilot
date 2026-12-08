@@ -1,8 +1,9 @@
 import { ListChecks } from 'lucide-react';
 import { DESKTOP_JOB_ROUTES, DESKTOP_WORK_ROUTES, desktopJobsReplySchema, desktopTasksReplySchema } from '@protocol';
 import { registerView } from '../registry';
+import { showMacNotice } from '../notify';
 import { callView } from '../ui';
-import { jobEvents, jobsNeedingHim, signsOf } from './jobs-text';
+import { jobEvents, jobsNeedingHim, jobTarget, signsOf } from './jobs-text';
 import { TasksView, keepTasksCount, tasksCount } from './TasksView';
 
 // The rail's badge: his tasks due, plus what of Ava's needs him (a task to start, a failure, a click in Brave)
@@ -34,12 +35,12 @@ const readJobs = () =>
     .then(reply => {
       needing = jobsNeedingHim(reply.jobs);
       for (const event of jobEvents(signs, reply.jobs)) {
-        try {
-          const shown = new Notification(event.title, { body: event.body, tag: event.job.id, silent: false });
-          shown.onclick = () => window.focus();
-        } catch {
-          // Notifications off for the app: the badge and the page still say it
-        }
+        showMacNotice({
+          title: event.title,
+          body: event.body,
+          tag: event.job.id,
+          target: jobTarget(event.job),
+        });
       }
       signs = signsOf(reply.jobs);
     })

@@ -99,6 +99,9 @@ export function scheduleFrom(
 
 export type JobEvent = { job: Job; title: string; body: string };
 
+/** What a task's notification opens: that task in Tasks (views/focus.ts). */
+export const jobTarget = (job: Pick<Job, 'id'>) => ({ view: 'tasks' as const, id: job.id });
+
 /**
  * What changed since the last read that he should hear about: a run finished, failed, needs his click, or a task was
  * proposed. The first read only learns where things are.

@@ -24,6 +24,8 @@ import {
 import type { AppearanceSettingsConfig } from '@appearance';
 import { IPC } from '../shared/ipc';
 import type { BrainView, MacPermission, MacPermissionState, MacPermissions, ViewReply } from '../shared/ipc';
+import { parseTarget } from '../shared/targets';
+import type { OpenTarget } from '../shared/targets';
 import { zoomFactor } from '../shared/text-size';
 import type { TextSizeChange } from '../shared/text-size';
 import { AppearanceStore } from './appearance-store';
@@ -471,6 +473,20 @@ function registerIpc(): void {
   ipcMain.handle(IPC.listenReady, async (_event, language: unknown) =>
     typeof language === 'string' && language.length <= 20 ? macListener.canListen(language) : false,
   );
+  ipcMain.handle(IPC.takeOpenTarget, async event => {
+    if (!window || event.sender !== window.webContents) return null;
+    const target = linkTarget;
+    linkTarget = null;
+    return target;
+  });
+  // A Mac notification was clicked: its window comes forward, even from the tray
+  ipcMain.handle(IPC.focusWindow, async event => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) return;
+    if (owner !== window) return;
+    owner.show();
+    owner.focus();
+  });
   ipcMain.handle(IPC.openBrowser, async () => {
     log('open browser');
     return openBrowser();
@@ -712,13 +728,25 @@ app.on('second-instance', () => {
   if (window) window.show();
   else createWindow();
 });
-// ava:// opens Ava (the extension's "Open Ava" when Ava Brain does not answer). Nothing in the link is acted on
+// ava:// opens Ava (the extension's "Open Ava" when Ava Brain does not answer). A link may name one item
+// (ava://inbox/<id>, shared/targets.ts): the window opens it. Nothing else in the link is acted on
 app.setAsDefaultProtocolClient('ava');
-app.on('open-url', event => {
+let linkTarget: OpenTarget | null = null;
+function deliverTarget(): void {
+  if (!linkTarget || !window || window.webContents.isLoading()) return;
+  window.webContents.send(IPC.openTarget, linkTarget);
+  linkTarget = null;
+}
+app.on('open-url', (event, url) => {
   event.preventDefault();
+  // Opened by a link before it was ready: the window takes the item once it has loaded
+  linkTarget = parseTarget(url);
   if (!app.isReady()) return;
-  if (window) window.show();
-  else createWindow();
+  if (window) {
+    window.show();
+    window.focus();
+  } else createWindow();
+  deliverTarget();
 });
 app.whenReady().then(() => {
   if (!primary) return;

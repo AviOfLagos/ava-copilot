@@ -228,3 +228,11 @@ button.work-item:hover {
 .job-failure {
   font-weight: 600;
 }
+
+/* Opened from a notification (views/focus.ts): outlined, so his eye lands on it */
+.work-marked,
+.job-marked {
+  border-radius: var(--radius-m);
+  box-shadow: 0 0 0 2px rgb(var(--primary-rgb) / 0.7);
+  background: rgb(var(--primary-rgb) / 0.06);
+}
