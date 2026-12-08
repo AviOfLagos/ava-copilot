@@ -42,6 +42,7 @@ import { briefContext, goalLines } from '../identity/prompt';
 import { ownerKnown, ownerNames } from '../followups/owner';
 import { followUpItems, postFollowUpInbox } from '../followups/surfaces';
 import { openPanelInWindow } from '../threads/tabPanels';
+import { showNotification } from '../notices/os';
 
 const logger = createLogger('MorningBrief');
 
@@ -274,15 +275,13 @@ export class MorningBrief {
       // sent them. Whatever goes to WhatsApp is cut to one plain line with no links (whatsapp-remote/bridge.ts).
       const line = briefLine(data, { name: calendarName, state: calendar.state as SourceState }, t);
       emitNotice({ kind: 'brief', title: t('brief_ready'), body: line, key: `brief:${thread.id}` });
-      await chrome.notifications
-        .create(NOTIFICATION_ID, {
-          type: 'basic',
-          iconUrl: chrome.runtime.getURL('icon-128.png'),
-          title: t('brief_ready'),
-          message: line,
-          priority: 1,
-        })
-        .catch(() => {});
+      await showNotification(NOTIFICATION_ID, {
+        type: 'basic',
+        iconUrl: chrome.runtime.getURL('icon-128.png'),
+        title: t('brief_ready'),
+        message: line,
+        priority: 1,
+      }).catch(() => {});
     }
     return text;
   }

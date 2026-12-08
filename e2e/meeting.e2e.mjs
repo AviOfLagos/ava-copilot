@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockLlm } from './mock-llm.mjs';
-import { launchExtension, pressToolbarButton, restartServiceWorker, sleep } from './harness.mjs';
+import { heldNotifications, launchExtension, pressToolbarButton, restartServiceWorker, sleep } from './harness.mjs';
 
 /**
  * End-to-end tests of meeting notes: recording a tab through the offscreen document, live
@@ -467,8 +467,7 @@ test('joining a call starts notes with no answer; the note is optional and adds 
     'the Inbox item',
   );
   assert.equal(inbox.status, 'unread');
-  const notifications = await panel.evaluate(() => chrome.notifications.getAll());
-  assert.ok(Object.keys(notifications).includes(`meeting:${meeting.id}`));
+  assert.ok((await heldNotifications(panel)).includes(`meeting:${meeting.id}`));
   await shot('meeting-autojoin-prompt');
 
   // Meet's captions start off: the extension pressed the captions button itself, once, and saw them show
@@ -534,8 +533,7 @@ test('a call where nothing can be recorded raises a visible alert, and the toolb
   assert.equal(alert.kind, 'alert');
   assert.match(alert.title, /Nothing is being recorded/);
   assert.ok((await latestMeeting()).warnings.includes('nothing_captured'));
-  const notifications = await panel.evaluate(() => chrome.notifications.getAll());
-  assert.ok(Object.keys(notifications).includes(`meeting:nothing:${meeting.id}`));
+  assert.ok((await heldNotifications(panel)).includes(`meeting:nothing:${meeting.id}`));
   await waitForText('Nothing has been captured yet');
   await shot('meeting-autojoin-alert');
 
@@ -653,8 +651,7 @@ test('a summary that fails says so loudly, and Retry writes it later', async () 
     'the Inbox alert',
   );
   assert.equal(alert.kind, 'alert');
-  const notifications = await panel.evaluate(() => chrome.notifications.getAll());
-  assert.ok(Object.keys(notifications).includes(`meeting:notes:${meeting.id}`));
+  assert.ok((await heldNotifications(panel)).includes(`meeting:notes:${meeting.id}`));
   await waitForText('Could not write the notes');
   await shot('meeting-note-failed');
 

@@ -7,7 +7,7 @@
  */
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { launchExtension, openSession, readThreads, sleep } from './harness.mjs';
+import { heldNotifications, launchExtension, openSession, readThreads, sleep } from './harness.mjs';
 import { startMockLlm } from './mock-llm.mjs';
 
 const done = () => [{ done: { text: 'Scripted steps complete.', success: true } }];
@@ -269,6 +269,11 @@ test('a sorted bug waits in the Inbox as a P0 issue, and a customer email is sen
     'the issue in the Inbox',
   );
   await snap('inbox-p0');
+  // The issue waits for the user, so it was worth a notification: held, as in every test, and none reached the Mac
+  assert.ok(
+    (await heldNotifications(session.panel)).some(id => id.startsWith('inbox:') && id.includes('customer_issue')),
+    'the issue’s notification was held, not shown',
+  );
   // The row opens to the whole issue, priority first, ready for the user's click
   await session.panel.evaluate(() =>
     [...document.querySelectorAll('button[aria-label]')]

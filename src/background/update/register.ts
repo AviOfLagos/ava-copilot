@@ -15,6 +15,7 @@ import { brainStatusStore } from '../companion/state';
 import { isNewerVersion } from './semver';
 import { updateSettingsStore, updateStatusStore } from './state';
 import type { UpdateStatus } from './state';
+import { showNotification } from '../notices/os';
 
 const logger = createLogger('Update');
 
@@ -37,15 +38,13 @@ async function refreshToolbarTitle(status: UpdateStatus): Promise<void> {
 async function notifyOnce(version: string): Promise<void> {
   const status = await updateStatusStore.getStatus();
   if (status.notifiedVersion === version) return;
-  await chrome.notifications
-    .create(`update:${version}`, {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('icon-128.png'),
-      title: t('update_notify_title', [t('app_metadata_name'), version]),
-      message: t('update_notify_body'),
-      priority: 1,
-    })
-    .catch(() => {});
+  await showNotification(`update:${version}`, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icon-128.png'),
+    title: t('update_notify_title', [t('app_metadata_name'), version]),
+    message: t('update_notify_body'),
+    priority: 1,
+  }).catch(() => {});
   await updateStatusStore.update({ notifiedVersion: version });
 }
 
@@ -107,15 +106,13 @@ export async function noteUpdated(previousVersion: string | undefined, now = Dat
   const current = chrome.runtime.getManifest().version;
   if (!previousVersion || !isNewerVersion(current, previousVersion)) return false;
   await updateStatusStore.update({ justUpdated: { from: previousVersion, to: current, at: now } });
-  await chrome.notifications
-    .create(`updated:${current}`, {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('icon-128.png'),
-      title: t('whatsnew_notify_title', [t('app_metadata_name'), current]),
-      message: t('whatsnew_notify_body'),
-      priority: 1,
-    })
-    .catch(() => {});
+  await showNotification(`updated:${current}`, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icon-128.png'),
+    title: t('whatsnew_notify_title', [t('app_metadata_name'), current]),
+    message: t('whatsnew_notify_body'),
+    priority: 1,
+  }).catch(() => {});
   await runCheck({ manual: true });
   return true;
 }

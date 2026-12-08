@@ -27,6 +27,7 @@ import { usageOf, workflowModel } from './models';
 import { hostAllowed, parseSpec } from './spec';
 import type { NodeOf, NodeType } from './spec';
 import { compactJson, truncate } from './template';
+import { showNotification } from '../notices/os';
 
 /**
  * What each kind of step does in the extension. The engine decides when they run and how failures are
@@ -531,7 +532,7 @@ export function notifyExecutor(): StepExecutor {
     taints: false,
     async execute({ params, run, workflow }) {
       const node = params as unknown as NodeOf<'out.notify'>;
-      await chrome.notifications.create(`workflow:${run.id}:${node.id}`, {
+      await showNotification(`workflow:${run.id}:${node.id}`, {
         type: 'basic',
         iconUrl: chrome.runtime.getURL('icon-128.png'),
         title: plain(node.title, 80) || workflow.name,
