@@ -439,7 +439,19 @@ export class Assistant {
       throw error;
     } finally {
       if (live) this.live.end(conversation, live);
-      this.logRun(conversation, agent, started, meter, failed, thrown, chats ? conversation : undefined);
+      // A stop that was not his (nor his task's) is the turn running out of time
+      const byHim = Boolean(stopped?.aborted || caller?.aborted);
+      this.logRun(
+        conversation,
+        agent,
+        started,
+        meter,
+        failed,
+        thrown,
+        chats ? conversation : undefined,
+        undefined,
+        byHim,
+      );
     }
   }
 
@@ -453,12 +465,14 @@ export class Assistant {
     error: unknown,
     chat?: string,
     kind?: NewRun['kind'],
+    byHim = true,
   ): void {
     if (!this.deps.runLog) return;
-    const { model: set } = this.model();
-    if (!set) return;
     try {
-      const failure = failed ? classifyFailure(error) : null;
+      const { model: set } = this.model();
+      if (!set) return;
+      let failure = failed ? classifyFailure(error) : null;
+      if (failure?.kind === 'stopped' && !byHim) failure = { kind: 'timeout', temporary: true };
       const stopped = meter.stopped || failure?.kind === 'stopped';
       this.deps.runLog.add({
         at: started,

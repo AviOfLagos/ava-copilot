@@ -137,6 +137,30 @@ describe('the local run log (#179)', () => {
     expect(failing.runs.list(5)[0]).toMatchObject({ kind: 'whatsapp', outcome: 'failed', failure: 'key' });
   });
 
+  it('logs an abort that was not his Stop as a timeout, and his Stop as stopped', async () => {
+    const aborted = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      },
+    });
+    const timedOut = assistantWith(aborted);
+    await timedOut.assistant.setModel(MODEL, 'sk-test');
+    await expect(timedOut.assistant.answer('wa:me', 'Hi')).rejects.toThrow();
+    expect(timedOut.runs.list(1)[0]).toMatchObject({ outcome: 'failed', failure: 'timeout' });
+
+    const stop = new AbortController();
+    const hisStop = new MockLanguageModelV4({
+      doGenerate: async () => {
+        stop.abort();
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      },
+    });
+    const stopped = assistantWith(hisStop);
+    await stopped.assistant.setModel(MODEL, 'sk-test');
+    await expect(stopped.assistant.answer('wa:me', 'Hi', stop.signal)).rejects.toThrow();
+    expect(stopped.runs.list(1)[0]).toMatchObject({ outcome: 'stopped', failure: null });
+  });
+
   it('logs a task’s run as a task, and a helper call as background', async () => {
     const model = new MockLanguageModelV4({ doGenerate: [text('Done.'), text('A summary.')] });
     const { assistant, runs } = assistantWith(model);
