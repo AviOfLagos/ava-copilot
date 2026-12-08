@@ -123,6 +123,12 @@ describe('Permissions', () => {
     await run('remember', { note: 'likes coffee' });
     expect(ran).toEqual(['remember', 'remember']);
     expect(permissions.recent().map(entry => entry.outcome)).toEqual(['ran', 'allowed-always', 'denied']);
+    // Why each went so (#176): his rule answered the last; the two before asked him
+    expect(permissions.recent().map(entry => entry.reason)).toEqual(['rule', 'asked', 'asked']);
+    await run('recall');
+    permissions.setPolicy('remember', 'off');
+    await run('remember', { note: 'x' });
+    expect(permissions.reasonCounts()).toEqual({ rule: 1, asked: 2, default: 1, off: 1 });
   });
 
   it('does not ask about a step the tool will refuse anyway, so no card waits on a no', async () => {

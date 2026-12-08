@@ -21,6 +21,7 @@ import {
   outcomeLabel,
   outcomeTone,
   placeLabel,
+  reasonsLine,
 } from './text';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
@@ -191,6 +192,9 @@ function ActivityLog() {
       <Status loaded={loaded} empty={data => (data.entries.length ? null : cleared ? 'Cleared.' : 'Nothing yet.')}>
         {data => (
           <>
+            {reasonsLine(data.reasons) ? (
+              <p className="muted perm-reasons">Why, lately: {reasonsLine(data.reasons)}</p>
+            ) : null}
             <ul className="perm-log">
               {data.entries.map((entry: PermissionLogEntry) => (
                 <li key={entry.id}>

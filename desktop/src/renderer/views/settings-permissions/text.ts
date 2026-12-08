@@ -50,6 +50,28 @@ export const outcomeTone = (entry: PermissionLogEntry): 'ok' | 'muted' | 'warn' 
       ? 'muted'
       : 'warn';
 
+// Why calls went as they did (#176), in the order shown: what went ahead, what asked him, what was refused
+const REASONS: [string, string][] = [
+  ['rule', 'your Always allow answered'],
+  ['default', 'allowed by default'],
+  ['auto', 'Auto mode'],
+  ['asked', 'asked you (no rule)'],
+  ['send-asks', 'a message, so asked you'],
+  ['too-long', 'asked; too long to allow always'],
+  ['tainted', 'not done: read outside content'],
+  ['unattended', 'not done: could not ask you'],
+  ['off', 'not done: turned off'],
+  ['read-only', 'not done: Read-only'],
+];
+
+/** The log's counts by reason as one line ("12 your Always allow answered · 3 asked you (no rule)"), or null. */
+export function reasonsLine(reasons: Record<string, number>): string | null {
+  const parts = REASONS.filter(([code]) => (reasons[code] ?? 0) > 0).map(
+    ([code, label]) => `${reasons[code]} ${label}`,
+  );
+  return parts.length ? parts.join(' · ') : null;
+}
+
 /** Where a log entry came from, in his words. */
 export function placeLabel(conversation: string): string {
   if (conversation.startsWith('dc_')) return 'Ava window';
