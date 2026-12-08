@@ -129,6 +129,7 @@ describe('Permissions', () => {
     permissions.setPolicy('remember', 'off');
     await run('remember', { note: 'x' });
     expect(permissions.reasonCounts()).toEqual({ rule: 1, asked: 2, default: 1, off: 1 });
+    expect(permissions.reasonCounts('recall')).toEqual({ default: 1 });
   });
 
   it('does not ask about a step the tool will refuse anyway, so no card waits on a no', async () => {
@@ -169,7 +170,7 @@ describe('Permissions', () => {
     // Refused by the gate itself: the tool never ran
     expect(ranForget).toBe(0);
     expect(approvals.pending(CHAT)).toHaveLength(0);
-    expect(permissions.recent()[0]).toMatchObject({ tool: 'forget', outcome: 'not-done' });
+    expect(permissions.recent()[0]).toMatchObject({ tool: 'forget', outcome: 'not-done', reason: 'tainted' });
   });
 
   it('lets a change go ahead in Auto-accept mode, and a run that cannot ask does nothing', async () => {
@@ -177,6 +178,8 @@ describe('Permissions', () => {
     permissions.setPolicy('remember', 'ask');
     permissions.setMode('auto');
     expect((await run('remember', { note: 'likes tea' })).ok).toBe(true);
+    // Auto-accept let it through, not a rule or a default (#176)
+    expect(permissions.recent()[0]).toMatchObject({ outcome: 'ran', reason: 'auto' });
     permissions.setMode('ask');
     const unattended = gateTools(tools, { permissions, turn, unattended: true });
     const options = { toolCallId: 'c2', messages: [] } as never;

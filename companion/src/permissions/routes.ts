@@ -75,7 +75,7 @@ export function permissionsRoutes(deps: {
     ),
     route(DESKTOP_PERMISSIONS_ROUTES.log, 'permissions.log', async ({ body }) => {
       const { limit, tool } = parse(permissionsLogRequestSchema, body);
-      return json({ ok: true, entries: permissions.recent(limit, tool), reasons: permissions.reasonCounts() });
+      return json({ ok: true, entries: permissions.recent(limit, tool), reasons: permissions.reasonCounts(tool) });
     }),
     route(
       DESKTOP_PERMISSIONS_ROUTES.clearLog,

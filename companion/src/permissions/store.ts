@@ -135,7 +135,14 @@ export class PermissionsStore {
     `);
     // Why each call went as it did (#176); a log from before has none
     const columns = db.prepare('PRAGMA table_info(permission_log)').all() as { name: string }[];
-    if (!columns.some(column => column.name === 'reason')) db.exec('ALTER TABLE permission_log ADD COLUMN reason TEXT');
+    if (!columns.some(column => column.name === 'reason')) {
+      try {
+        db.exec('ALTER TABLE permission_log ADD COLUMN reason TEXT');
+      } catch (error) {
+        // Another Ava Brain on the same database (one closing as this one starts) added it first
+        if (!/duplicate column/i.test(String(error))) throw error;
+      }
+    }
   }
 
   mode(): PermissionMode {
@@ -223,10 +230,18 @@ export class PermissionsStore {
   }
 
   /** How many calls in the log went each way, by reason (#176). */
-  reasonCounts(): Record<string, number> {
-    const rows = this.db
-      .prepare('SELECT reason, COUNT(*) AS n FROM permission_log WHERE reason IS NOT NULL GROUP BY reason')
-      .all() as { reason: string; n: number }[];
+  reasonCounts(tool?: string): Record<string, number> {
+    const rows = (
+      tool
+        ? this.db
+            .prepare(
+              'SELECT reason, COUNT(*) AS n FROM permission_log WHERE reason IS NOT NULL AND tool = ? GROUP BY reason',
+            )
+            .all(tool)
+        : this.db
+            .prepare('SELECT reason, COUNT(*) AS n FROM permission_log WHERE reason IS NOT NULL GROUP BY reason')
+            .all()
+    ) as { reason: string; n: number }[];
     return Object.fromEntries(rows.map(row => [row.reason, Number(row.n)]));
   }
 

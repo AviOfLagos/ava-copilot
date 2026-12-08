@@ -31,7 +31,7 @@ describe('Permissions in the window', () => {
   it('says why calls went as they did, from counts only (#176)', () => {
     expect(reasonsLine({})).toBeNull();
     expect(reasonsLine({ asked: 3, rule: 12, tainted: 1, unknown: 4 })).toBe(
-      '12 your Always allow answered · 3 asked you (no rule) · 1 not done: read outside content',
+      '12 went ahead on your Always allow · 3 asked you first · 1 not done: read outside content',
     );
   });
 });

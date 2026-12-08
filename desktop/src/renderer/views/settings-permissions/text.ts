@@ -52,10 +52,10 @@ export const outcomeTone = (entry: PermissionLogEntry): 'ok' | 'muted' | 'warn' 
 
 // Why calls went as they did (#176), in the order shown: what went ahead, what asked him, what was refused
 const REASONS: [string, string][] = [
-  ['rule', 'your Always allow answered'],
-  ['default', 'allowed by default'],
-  ['auto', 'Auto mode'],
-  ['asked', 'asked you (no rule)'],
+  ['rule', 'went ahead on your Always allow'],
+  ['default', 'went ahead by default'],
+  ['auto', 'went ahead in Auto mode'],
+  ['asked', 'asked you first'],
   ['send-asks', 'a message, so asked you'],
   ['too-long', 'asked; too long to allow always'],
   ['tainted', 'not done: read outside content'],
@@ -64,7 +64,7 @@ const REASONS: [string, string][] = [
   ['read-only', 'not done: Read-only'],
 ];
 
-/** The log's counts by reason as one line ("12 your Always allow answered · 3 asked you (no rule)"), or null. */
+/** The log's counts by reason as one line ("12 went ahead on your Always allow · 3 asked you first"), or null. */
 export function reasonsLine(reasons: Record<string, number>): string | null {
   const parts = REASONS.filter(([code]) => (reasons[code] ?? 0) > 0).map(
     ([code, label]) => `${reasons[code]} ${label}`,
