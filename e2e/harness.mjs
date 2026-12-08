@@ -57,6 +57,8 @@ export async function launchExtension(mock, { onboarding = false, model = true, 
       `--load-extension=${dist}`,
       '--no-first-run',
       '--enable-unsafe-extension-debugging',
+      // Ubuntu's runners refuse Chrome's sandbox (user namespaces): only in CI, never on a person's machine
+      ...(process.env.CI ? ['--no-sandbox'] : []),
       '--autoplay-policy=no-user-gesture-required',
       // Silent by default: the voice tests speak scripted answers ("All clear today.") that would otherwise come out of
       // the machine's speakers. Pages still produce the audio, so playback checks still measure it. E2E_AUDIBLE=1 to hear.

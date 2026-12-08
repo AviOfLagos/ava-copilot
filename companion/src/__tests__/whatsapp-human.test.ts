@@ -270,8 +270,10 @@ describe('Ava answering like a person', () => {
       ]);
       expect(() => service.folders({ action: 'add', path: join(path, '.ssh') })).toThrow(/Hidden/);
       expect(() => service.folders({ action: 'add', path: join(path, 'Library') })).toThrow(/Hidden/);
-      // The Mac's disk ignores case
-      expect(() => service.folders({ action: 'add', path: join(path, 'library') })).toThrow(/Hidden/);
+      // The Mac's disk ignores case (Linux's does not, so there 'library' is simply missing)
+      if (process.platform === 'darwin') {
+        expect(() => service.folders({ action: 'add', path: join(path, 'library') })).toThrow(/Hidden/);
+      }
       expect(() => service.folders({ action: 'add', path })).toThrow(/home folder itself/);
       expect(() => service.folders({ action: 'add', path: '/etc' })).toThrow(/home folder/);
       expect(() => service.folders({ action: 'add', path: 'Downloads' })).toThrow(/whole path/);

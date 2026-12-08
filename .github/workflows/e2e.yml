@@ -1,0 +1,89 @@
+# The end-to-end tests (e2e/*.e2e.mjs) drive the built extension in Chrome for Testing against fixture pages and a
+# scripted model. They take too long for every pull request, so they run each night on feat/restyle and on demand.
+# A red night opens one "Nightly e2e is red" issue naming the failing tests and the first red commit; a green night
+# closes it (#172). It posts nothing else and uses no secret but the workflow's own token.
+name: Nightly e2e
+
+on:
+  schedule:
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: End-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/restyle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      # Branded Chrome ignores --load-extension, so the tests need Chrome for Testing
+      - name: Chrome for Testing
+        run: |
+          # The installer version the lockfile already has (puppeteer-core's), and only a real binary is exported
+          path=$(npx --yes @puppeteer/browsers@3.2.3 install chrome@stable --path "$RUNNER_TEMP/cft" | tail -1 | awk '{print $2}' | tr -d '\r\n')
+          case "$path" in "$RUNNER_TEMP"/cft/*) ;; *) echo "Unexpected installer output"; exit 1 ;; esac
+          [ -x "$path" ] || { echo "Chrome for Testing was not installed"; exit 1; }
+          printf 'CHROME_PATH=%s\n' "$path" >> "$GITHUB_ENV"
+      # Known failures make this step fail every night; the next step decides red or green from what is new
+      - name: End-to-end tests
+        id: e2e
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          pnpm build
+          # The spec reporter named here, not left to Node's default: the next step reads its ✖ lines
+          node --test --test-concurrency=1 --test-reporter=spec e2e/*.e2e.mjs 2>&1 | tee e2e.log
+      # Red means a test failed that is not in e2e/known-failing.txt (the tests already broken when this started, #172).
+      # A known one that passes again is named too, so the list only shrinks. The issue is only touched for feat/restyle
+      # (the schedule's branch); a run dispatched from another branch still fails on a new failure.
+      - name: Compare with the known failures, and open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.e2e.outcome }}
+        run: |
+          # Every failure line: a test's, or a whole file's that did not load
+          # Test names are text from the run: only plain characters reach the issue, each name in backticks
+          export LC_ALL=C
+          grep -E '^✖ ' e2e.log 2>/dev/null | sed -E 's/ \([0-9.]+ms\)$//; s/^✖ //' | grep -vx 'failing tests:' | sort -u > failed.txt || true
+          # Comments are '# ' lines (a test's own name may start with '#')
+          { grep -vE '^(# |$)' e2e/known-failing.txt || true; } | sort -u > known.txt
+          tidy() { sed "s/’/'/g" | tr -cd "A-Za-z0-9 .,:;/#'()_+=?!\n-" | cut -c1-200 | sed 's/^/- `/; s/$/`/' | head -60; }
+          new=$(comm -23 failed.txt known.txt | tidy)
+          fixed=$(comm -13 failed.txt known.txt | tidy)
+          if [ "$OUTCOME" != success ] && [ ! -s failed.txt ]; then
+            new="- the run stopped before any test (${OUTCOME:-not run})"
+          fi
+          note=""
+          [ -n "$fixed" ] && note=$(printf '\n\nPassing again, take them off e2e/known-failing.txt:\n%s' "$fixed")
+          alert() { if [ "$GITHUB_REF" = refs/heads/feat/restyle ]; then .github/scripts/red-alert.sh "$@"; fi; }
+          if [ -n "$fixed" ]; then echo "::notice::Passing again: $(echo "$fixed" | wc -l) known-failing tests"; fi
+          if [ -n "$new" ]; then
+            alert "Nightly e2e is red" red "$(printf 'Newly failing tests:\n%s%s' "$new" "$note")"
+            printf 'Newly failing:\n%s\n' "$new"
+            exit 1
+          fi
+          alert "Nightly e2e is red" green ""
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-log
+          path: e2e.log
+          retention-days: 14
