@@ -13,7 +13,14 @@ const CHAT = 'dc_abcdefgh12';
 
 describe('What a permission card says (docs/agent-ui/spec.md §3.2)', () => {
   // The scripted asks: a tool call as a model would make it, and the sentence and why line the card must show
-  const SCRIPTED: { tool: string; input: unknown; context?: { tainted?: boolean; auto?: boolean }; ask: string; why: string; final: boolean }[] = [
+  const SCRIPTED: {
+    tool: string;
+    input: unknown;
+    context?: { tainted?: boolean; auto?: boolean };
+    ask: string;
+    why: string;
+    final: boolean;
+  }[] = [
     {
       tool: 'remember',
       input: { note: 'He likes green tea' },
@@ -59,13 +66,16 @@ describe('What a permission card says (docs/agent-ui/spec.md §3.2)', () => {
     },
   ];
 
-  it.each(SCRIPTED)('$tool: the sentence and the why line are the fixed ones', ({ tool, input, context, ask, why, final }) => {
-    const card = toolCard(tool, input, context ?? {});
-    expect(card.ask).toBe(ask);
-    expect(card.why).toBe(why);
-    expect(card.final).toBe(final);
-    expect(card.effect.length).toBeGreaterThan(10);
-  });
+  it.each(SCRIPTED)(
+    '$tool: the sentence and the why line are the fixed ones',
+    ({ tool, input, context, ask, why, final }) => {
+      const card = toolCard(tool, input, context ?? {});
+      expect(card.ask).toBe(ask);
+      expect(card.why).toBe(why);
+      expect(card.final).toBe(final);
+      expect(card.effect.length).toBeGreaterThan(10);
+    },
+  );
 
   it('shows the inputs whole, and says so when they are too long to', () => {
     const note = 'y'.repeat(3000);
@@ -118,7 +128,12 @@ describe('The buttons a kept request offers, by tool and turn', () => {
     const approvals = new Approvals({ tell: async () => undefined, record: askRecorder(interactions) });
     const make = () => tool({ inputSchema: z.object({}).passthrough(), execute: async () => ({ ok: true }) });
     const tools: ToolSet = { remember: make(), forget: make(), use_browser: make(), recall: make() };
-    const turn = { conversation: CHAT, signal: new AbortController().signal, deadline: Date.now() + 300_000, ...turnFlags };
+    const turn = {
+      conversation: CHAT,
+      signal: new AbortController().signal,
+      deadline: Date.now() + 300_000,
+      ...turnFlags,
+    };
     const gated = gateTools(tools, { permissions, approvals, turn });
     const ask = async (name: string, input: unknown = {}) => {
       permissions.setPolicy(name, 'ask');

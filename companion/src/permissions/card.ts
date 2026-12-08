@@ -62,7 +62,9 @@ const LINES: Record<string, (input: Input) => Lines> = {
     where: 'Your tasks in Ava',
   }),
   set_task_status: input => ({
-    ask: words(input.status, 20) ? `Allow Ava to mark a task “${words(input.status, 20)}”?` : 'Allow Ava to change a task?',
+    ask: words(input.status, 20)
+      ? `Allow Ava to mark a task “${words(input.status, 20)}”?`
+      : 'Allow Ava to change a task?',
     effect: 'Changes a task she added. You can change it back.',
     where: 'Your tasks in Ava',
   }),
