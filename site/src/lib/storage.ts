@@ -5,11 +5,15 @@ export * from '@app/storage/lib/threads/attachments';
 export * from '@app/storage/lib/vocabulary/learn';
 
 export const speechToTextModelStore = {
-  getSpeechToTextModel: async () => undefined,
+  getSpeechToTextModel: async (): Promise<{ provider?: string; modelName?: string } | undefined> => undefined,
 };
 
 export const audioDeviceSettingsStore = {
   get: async () => ({ inputDeviceId: null, outputDeviceId: null }),
-  getSettings: async () => ({ inputDeviceId: null, outputDeviceId: null }),
+  getSettings: async (): Promise<{
+    inputDeviceId: null;
+    outputDeviceId: null;
+    mic?: { deviceId: string | null };
+  }> => ({ inputDeviceId: null, outputDeviceId: null }),
   subscribe: () => () => {},
 };
