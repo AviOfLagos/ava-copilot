@@ -113,7 +113,7 @@ const CALL_CODE_TITLE = /^(?:Google\s+)?Meet\s*[-–—]\s*[a-z]{3}-[a-z]{4}-[a-
 export function meetingTitle(meeting: Pick<DesktopMeetingEntry, 'title' | 'platform'>): string {
   const title = meeting.title.trim();
   if (CALL_CODE_TITLE.test(title)) return 'Google Meet call';
-  return title || `${meeting.platform || 'A'} call`;
+  return title || 'Call';
 }
 
 /** No notes to read: the notes failed, or nothing was heard to transcribe. */

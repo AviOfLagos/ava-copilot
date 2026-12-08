@@ -113,7 +113,8 @@ const ago = (ms: number) => {
 
 /** A title without the seconds a locale clock put in it ("12/8/2026, 10:31:22 PM" → "12/8/2026, 10:31 PM"). */
 export function tidyTitle(title: string): string {
-  return title.replace(/\b(\d{1,2}:\d{2}):\d{2}\b/g, '$1');
+  // Only a clock after a date's comma: "Recording 1:02:03" keeps its seconds
+  return title.replace(/(,\s*\d{1,2}:\d{2}):\d{2}\b/g, '$1');
 }
 
 /** An ISO date ("2026-12-08" or a full timestamp) as a short day; anything else as it came. */
