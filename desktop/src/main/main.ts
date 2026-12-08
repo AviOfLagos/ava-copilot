@@ -57,13 +57,14 @@ const location = brainLocation();
 // Ava's diary: when it opened, why it quit, when Ava Brain stopped (~/Library/Logs/Ava/app.log)
 const log = appLog(join(homedir(), 'Library', 'Logs', 'Ava', 'app.log'));
 // An Ava Brain without a route this app uses is an older build still running: the app's own one is started again
-// from this Ava.app (at most every ten minutes), so a mismatch never leaves a feature off until he restarts
-let olderRestartAt = 0;
+// from this Ava.app, once per run (a second restart from the same Ava.app could not help, and would cut off a chat).
+// For two minutes after it, another missing route is that same restart, still under way
+let olderRestartAt: number | null = null;
 const brain = new BrainClient({
   location,
   onOlder: () => {
-    const state = host?.current();
-    if (state?.kind !== 'running' || Date.now() - olderRestartAt < 10 * 60_000) return false;
+    if (olderRestartAt !== null) return Date.now() - olderRestartAt < 2 * 60_000;
+    if (host?.current().kind !== 'running') return false;
     olderRestartAt = Date.now();
     log('Ava Brain older than the app: starting the matching one');
     void host?.restart();
