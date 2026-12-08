@@ -33,7 +33,10 @@ vi.mock('../tab', () => ({
 }));
 vi.mock('../selectors', () => ({ whatsappSelectors: async () => ({}) }));
 vi.mock('@extension/storage', () => ({ threadStore: { get: async () => undefined } }));
-vi.mock('../../people/sources', () => ({ learnFromWhatsapp: async () => undefined }));
+vi.mock('../../people/sources', () => ({
+  learnFromWhatsapp: async () => undefined,
+  learnFromOwnWords: async () => undefined,
+}));
 const review = vi.hoisted(() => ({ calls: [] as unknown[], proceed: false, onClick: () => {} }));
 vi.mock('../../gate/review', () => ({
   reviewAction: async (_c: unknown, _p: unknown, gated: unknown) => {
