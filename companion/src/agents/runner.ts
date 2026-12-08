@@ -122,7 +122,7 @@ export class AgentRunner {
   runNow(agentId: string): void {
     if (this.stopped) fail('unavailable', 'Ava Brain is stopping.');
     const agent = this.deps.store.get(agentId);
-    if (!agent) fail('not_found', 'Ava Brain does not have this agent yet. Open Chrome once so it is sent over.');
+    if (!agent) fail('not_found', 'Ava Brain does not have this agent yet. Open your browser once so it is sent over.');
     if (!this.deps.assistant.ready()) fail('invalid', 'Set Ava’s model in the app’s Settings first.');
     if (this.running.has(agentId)) fail('invalid', `"${agent.name}" is running already.`);
     if (!this.enqueue({ agentId, occasion: 'Avi asked for a run now', dueAt: null })) {

@@ -87,7 +87,7 @@ export function GeneralSettings() {
                 <NumberField
                   label="Daily cap"
                   value={num(value, 'dailyCostCapUsd', 5)}
-                  // No cap at all (0) is set in Chrome: lifting it is the extension's own click
+                  // No cap at all (0) is set in your browser: lifting it is the extension's own click
                   min={0.01}
                   max={1000}
                   step={0.5}

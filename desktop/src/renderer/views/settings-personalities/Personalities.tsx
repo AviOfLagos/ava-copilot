@@ -74,7 +74,7 @@ export function PersonalitiesSettings() {
           return (
             <Section
               title="Personalities"
-              hint="How the assistant thinks and talks in chats, by voice and in the morning brief. New ones and their voices are made in Ava Copilot’s Settings in Chrome.">
+              hint="How the assistant thinks and talks in chats, by voice and in the morning brief. New ones and their voices are made in Ava’s Settings in your browser.">
               <ul className="settings-list" aria-label="All personalities">
                 {all.map(item => (
                   <li key={item.id}>

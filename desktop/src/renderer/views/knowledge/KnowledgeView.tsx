@@ -143,7 +143,7 @@ function SavedTab({ active }: { active: boolean }) {
                 <Empty icon={BookOpen} title={query ? `Nothing about “${query}”` : 'Nothing saved yet'}>
                   {query
                     ? 'Try another word. Ava searches chats, meeting notes, pages and files.'
-                    : 'Finished chats and meeting notes are added on their own. In Chrome, you can save any page here too.'}
+                    : 'Finished chats and meeting notes are added on their own. In your browser, you can save any page here too.'}
                 </Empty>
               ) : (
                 <>

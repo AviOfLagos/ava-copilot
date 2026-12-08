@@ -61,7 +61,7 @@ describe('SettingsStore', () => {
 
   it('refuses a record the extension never sent, a secret, and one browser’s own state', () => {
     const settings = store();
-    expect(() => settings.change('about-you', { facts: [] }, 0, 1)).toThrow(/Open Ava Copilot/);
+    expect(() => settings.change('about-you', { facts: [] }, 0, 1)).toThrow(/Open Ava in your browser/);
     expect(() =>
       settings.offer({ name: 'general-settings', value: { nested: { apiKey: 'x' } }, updatedAt: 1 }, NOW),
     ).toThrow(/key or token/);
@@ -77,7 +77,7 @@ describe('SettingsStore guards', () => {
     const settings = store();
     settings.offer({ name: 'about-you', value: { facts: ['a'] }, updatedAt: 10 }, NOW);
     settings.offer({ name: 'about-you', value: { facts: ['a', 'b'] }, updatedAt: 20 }, NOW);
-    expect(() => settings.change('about-you', { facts: [] }, 10, 30)).toThrow(/changed in Chrome/);
+    expect(() => settings.change('about-you', { facts: [] }, 10, 30)).toThrow(/changed in your browser/);
     expect(settings.change('about-you', { facts: ['b'] }, 20, 30).value).toEqual({ facts: ['b'] });
   });
 

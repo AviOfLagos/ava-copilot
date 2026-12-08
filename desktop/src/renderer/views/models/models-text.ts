@@ -83,13 +83,13 @@ export const STALE_MS = 3 * 60_000;
 /** A line saying how current the browser's picture is, or null when it is current. */
 export function freshness(reply: Pick<DesktopModelsReply, 'receivedAt'>, now: number): string | null {
   if (reply.receivedAt === null) {
-    return 'Your models are kept by Ava in Chrome. Open Chrome and they show up here.';
+    return 'Your models are kept by Ava in your browser. Open your browser and they show up here.';
   }
   const age = now - reply.receivedAt;
   if (age < STALE_MS) return null;
   const minutes = Math.round(age / 60_000);
   const when = minutes < 90 ? `${minutes} minutes ago` : `${Math.round(minutes / 60)} hours ago`;
-  return `This is how it looked ${when}, when Chrome was last open. What you change here is done once Chrome opens.`;
+  return `This is how it looked ${when}, when your browser was last open. What you change here is done once your browser opens.`;
 }
 
 /** What Ava on this Mac uses now, in words. */

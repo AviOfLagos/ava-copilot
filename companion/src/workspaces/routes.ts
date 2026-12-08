@@ -31,7 +31,7 @@ export function checkWorkspacesChange(change: WorkspacesChange, mirror: Workspac
   if (!mirror) fail('not_found', 'The browser has not sent its workspaces yet. Open Chrome with Ava Copilot.');
   const workspace = (id: string) => {
     const found = mirror.workspaces.find(item => item.id === id);
-    if (!found) fail('not_found', 'The browser has no such workspace. Open Chrome so the list is current.');
+    if (!found) fail('not_found', 'The browser has no such workspace. Open your browser so the list is current.');
     return found;
   };
   switch (change.kind) {

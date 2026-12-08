@@ -122,7 +122,7 @@ function browserLine(
   connections: DesktopConnectionsReply | null,
   now: number,
 ): WorkingLine {
-  const label = 'Browser (Ava Copilot)';
+  const label = 'Ava in your browser';
   if (brain.browserOpen) {
     return { id: 'browser', label, detail: 'Connected: Ava can read and act on pages.', tone: 'ok' };
   }

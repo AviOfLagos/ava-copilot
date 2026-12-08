@@ -19,7 +19,7 @@ export function ago(at: number, now: number): string {
 /** Where Ava Brain's copy came from, and whether the browser keeps it current; null when all is well. */
 export function freshness(view: { importedAt: number | null; live: boolean }, editable = true): string | null {
   if (view.importedAt === null) {
-    return 'Nothing here from Chrome yet. In Chrome, click the Ava icon, open Settings › Ava Brain and click Import into Ava Brain. You do this once; it stays up to date after that.';
+    return 'Nothing here from your browser yet. In your browser, click the Ava icon, open Settings › Ava Brain and click Import into Ava Brain. You do this once; it stays up to date after that.';
   }
   if (!view.live) {
     return editable
@@ -107,7 +107,7 @@ export function tasksIn(tasks: readonly DesktopTask[], tab: TaskTab): DesktopTas
 
 /** The empty line of a tab, the board's own words. */
 export const TASKS_EMPTY: Record<TaskTab, string> = {
-  open: 'Say "Ava, note a task for…" on a call, or add one in Chrome.',
+  open: 'Say "Ava, note a task for…" on a call, or add one in your browser.',
   done: 'Tasks you finish move here.',
   dropped: 'Tasks you drop move here, in case you want one back.',
 };

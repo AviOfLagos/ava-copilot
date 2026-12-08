@@ -59,8 +59,8 @@ export function MeetingsView({ active, ask }: ViewProps) {
       <header className="work-head">
         <h1>Meetings</h1>
         <p className="muted">
-          Notes from your calls. They are taken in the browser: on a call, click the Ava icon in Chrome and Take meeting
-          notes. Each meeting shows here once it ends.
+          Notes from your calls. They are taken in the browser: on a call, click the Ava icon in your browser and Take
+          meeting notes. Each meeting shows here once it ends.
         </p>
       </header>
       <input
@@ -82,7 +82,7 @@ export function MeetingsView({ active, ask }: ViewProps) {
                   <Empty icon={Video} title={query ? `No meeting mentions “${query}”` : 'No meetings yet'}>
                     {query
                       ? 'Try another word from the call.'
-                      : 'Join a call in Chrome and click the Ava icon: she takes the notes, and they show up here when it ends.'}
+                      : 'Join a call in your browser and click the Ava icon: she takes the notes, and they show up here when it ends.'}
                   </Empty>
                 ) : null
               ) : (

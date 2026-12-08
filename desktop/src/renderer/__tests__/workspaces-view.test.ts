@@ -109,7 +109,7 @@ describe('the Workspaces, Product and Numbers views', () => {
   });
 
   it('says when the browser has not sent its picture, or not lately', () => {
-    expect(freshness({ receivedAt: null }, 0)).toMatch(/kept by Ava in Chrome/);
+    expect(freshness({ receivedAt: null }, 0)).toMatch(/kept by Ava in your browser/);
     expect(freshness({ receivedAt: 0 }, STALE_MS - 1)).toBeNull();
     expect(freshness({ receivedAt: 0 }, STALE_MS + 60_000)).toMatch(/looked 6 minutes ago/);
   });
