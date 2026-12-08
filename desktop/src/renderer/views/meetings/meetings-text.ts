@@ -105,3 +105,18 @@ export function askWords(meeting: Pick<BrainMeeting, 'title' | 'startedAt'>, que
     .slice(0, 80);
   return `About my meeting “${title}” (${dayLabel(meeting.startedAt, now)}): ${question.trim()}`;
 }
+
+// A Meet tab's own title is its call code ("Meet - abc-defg-hij"): a name nobody gave the call
+const CALL_CODE_TITLE = /^(?:Google\s+)?Meet\s*[-–—]\s*[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
+
+/** The name to show: a Meet call code reads as "Google Meet call" (#352). */
+export function meetingTitle(meeting: Pick<DesktopMeetingEntry, 'title' | 'platform'>): string {
+  const title = meeting.title.trim();
+  if (CALL_CODE_TITLE.test(title)) return 'Google Meet call';
+  return title || `${meeting.platform || 'A'} call`;
+}
+
+/** No notes to read: the notes failed, or nothing was heard to transcribe. */
+export function hasNoNotes(meeting: Pick<DesktopMeetingEntry, 'status' | 'snippet'>): boolean {
+  return meeting.status === 'failed' || /^Nothing was transcribed/i.test(meeting.snippet?.trim() ?? '');
+}

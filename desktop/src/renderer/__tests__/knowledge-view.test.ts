@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { askWords, kindLabel, kindsOf, safeUrl, sourceLine, sourceName } from '../views/knowledge/knowledge-text';
+import {
+  askWords,
+  kindLabel,
+  kindsOf,
+  safeUrl,
+  shortDate,
+  sourceLine,
+  sourceName,
+  tidyTitle,
+} from '../views/knowledge/knowledge-text';
+
+describe('Knowledge titles and dates (#352)', () => {
+  it('drops the seconds a clock put in a title, and shows an ISO date as a short day', () => {
+    expect(tidyTitle('Heard 12/8/2026, 10:31:22 PM')).toBe('Heard 12/8/2026, 10:31 PM');
+    expect(tidyTitle('Plan for 2026')).toBe('Plan for 2026');
+    expect(shortDate('2026-12-08', 'en-GB')).toBe('8 Dec 2026');
+    expect(shortDate('2026-12-08T22:31:00Z', 'en-GB')).toMatch(/Dec 2026/);
+    expect(shortDate('last week')).toBe('last week');
+  });
+});
 
 describe('the Knowledge view’s words', () => {
   it('names each kind as the extension does, notes first', () => {

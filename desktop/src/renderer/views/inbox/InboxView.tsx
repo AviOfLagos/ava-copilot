@@ -1,5 +1,5 @@
 import { ArrowLeft, Inbox } from 'lucide-react';
-import { DESKTOP_WORK_ROUTES, desktopInboxViewReplySchema } from '@protocol';
+import { DESKTOP_WORK_ROUTES, desktopInboxReadAllReplySchema, desktopInboxViewReplySchema } from '@protocol';
 import type { DesktopInboxItem } from '@protocol';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
@@ -76,6 +76,16 @@ export function InboxView({ active }: ViewProps) {
     reload();
   };
 
+  const readAll = async () => {
+    setError(null);
+    try {
+      await callView(DESKTOP_WORK_ROUTES.inboxReadAll, {}, desktopInboxReadAllReplySchema);
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+    reload();
+  };
+
   return (
     <Page>
       <Status loaded={loaded}>
@@ -102,7 +112,17 @@ export function InboxView({ active }: ViewProps) {
             <>
               <header className="work-head">
                 <h1>Inbox</h1>
-                <p className="muted">{data.unread > 0 ? `${data.unread} unread.` : 'Nothing waiting right now.'}</p>
+                <p className="muted">
+                  {data.unread > 0 ? `${data.unread} unread.` : 'Nothing waiting right now.'}
+                  {data.unread > 1 ? (
+                    <>
+                      {' '}
+                      <button type="button" className="link" onClick={() => void readAll()}>
+                        Mark all read
+                      </button>
+                    </>
+                  ) : null}
+                </p>
               </header>
               {gone ? (
                 <div className="note note-wide" role="status">

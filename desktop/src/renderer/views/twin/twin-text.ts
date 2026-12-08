@@ -26,10 +26,10 @@ export function ago(then: number, now: number): string {
 /** The one line under the title: what it has learned from, or what to do first. */
 export function learnedLine(overview: Pick<TwinOverview, 'settings' | 'counts' | 'model'>): string {
   if (!overview.settings.enabled) return 'Off. It learns nothing and writes nothing.';
-  if (!overview.model || overview.counts.mine === 0) {
-    return 'On, with nothing learned yet. Add an export of your chats below.';
-  }
-  return `Learned from ${count(overview.counts.mine, 'message')} of yours to ${count(overview.counts.people, 'person', 'people')}. Style version ${overview.model.version}.`;
+  if (overview.counts.mine === 0) return 'On, with nothing learned yet. Add an export of your chats below.';
+  // Messages read but no style made from them yet: still learned from, never "nothing" (#352)
+  const learned = `Learned from ${count(overview.counts.mine, 'message')} of yours to ${count(overview.counts.people, 'person', 'people')}.`;
+  return overview.model ? `${learned} Style version ${overview.model.version}.` : learned;
 }
 
 const KIND_NAMES: Record<string, string> = {

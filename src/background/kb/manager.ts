@@ -291,7 +291,9 @@ export class KnowledgeBase {
         {
           sourceType: 'ambient',
           sourceId: session.id,
-          title: t('ambient_kb_title', [new Date(session.startedAt).toLocaleString()]),
+          title: t('ambient_kb_title', [
+            new Date(session.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
+          ]),
           url: '',
           sourceDate: session.startedAt,
           sourceUpdatedAt: session.endedAt,
