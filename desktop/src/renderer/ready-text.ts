@@ -103,10 +103,10 @@ export function readyRows({ brain, microphone, calendar }: ReadyInput): ReadyRow
   );
   rows.push(
     on && brain.browserOpen
-      ? { id: 'extension', title: 'Your browser', state: 'done', line: 'Connected.', askable: false }
+      ? { id: 'extension', title: 'Browser', state: 'done', line: 'Connected.', askable: false }
       : {
           id: 'extension',
-          title: 'Your browser',
+          title: 'Browser',
           state: 'todo',
           line: 'In your browser, open Ava and click “Pair with Ava Brain on this Mac” once. It stays connected after that.',
           askable: false,

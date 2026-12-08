@@ -278,7 +278,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     // The window frames it itself; on WhatsApp it is said in full
     if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
     else
-      tell(conversation, `A browser task waits for your click in Chrome’s Ava panel: ${what}`).catch(
+      tell(conversation, `A browser task waits for your click in Ava’s panel in your browser: ${what}`).catch(
         tellFailed('A browser click waiting, on WhatsApp'),
       );
   });

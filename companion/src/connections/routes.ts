@@ -51,7 +51,7 @@ async function check(
 ): Promise<boolean> {
   const connectorOf = (id: string) => {
     const found = mirror?.connectors.find(item => item.id === id);
-    if (!found) fail('not_found', 'The browser has no such connector. Open Chrome so the list is current.');
+    if (!found) fail('not_found', 'The browser has no such connector. Open your browser so the list is current.');
     return found;
   };
   switch (change.kind) {

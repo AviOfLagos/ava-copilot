@@ -690,7 +690,7 @@ export class ConnectorHub implements ConnectorsForAva {
       fail('forbidden', 'This tool changed in the Ava app; look at it again.');
     }
     if (item.policy === 'approve' && !options.approved) {
-      fail('forbidden', `"${tool}" asks first in the Ava app: set it to Ask first in Chrome too.`);
+      fail('forbidden', `"${tool}" asks first in the Ava app: set it to Ask first in your browser too.`);
     }
     return this.call(id, tool, args, { signal: options.signal, hash: item.hash, approved: options.approved });
   }

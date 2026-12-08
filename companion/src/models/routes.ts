@@ -144,7 +144,7 @@ export function modelsRoutes(deps: {
   };
   const providerOf = (providerId: string) => {
     const provider = deps.store.mirror()?.mirror.providers.find(item => item.id === providerId);
-    if (!provider) fail('not_found', 'The browser has no such provider. Open Chrome so the list is current.');
+    if (!provider) fail('not_found', 'The browser has no such provider. Open your browser so the list is current.');
     return provider;
   };
   const knownAddress = (model: AssistantModel) =>
@@ -233,12 +233,12 @@ export function modelsRoutes(deps: {
         const address = provider ? brainAddressFor(provider.type, provider.baseUrl) : null;
         const note = (ok: boolean, text: string) => deps.store.setKeyNote({ at: deps.now(), ok, text });
         if (!provider || !address) {
-          note(false, 'Chrome no longer has that provider.');
+          note(false, 'Your browser no longer has that provider.');
           return json({ ok: true });
         }
         const key = request.key?.trim();
         if (!key) {
-          note(false, request.problem?.trim() || `Chrome has no key saved for ${provider.name}.`);
+          note(false, request.problem?.trim() || `Your browser has no key saved for ${provider.name}.`);
           return json({ ok: true });
         }
         try {

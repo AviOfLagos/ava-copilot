@@ -130,7 +130,7 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
     const ok = await act(
       DESKTOP_MODELS_ROUTES.use,
       { providerId: model.providerId, model: model.model, fromBrowser: true },
-      'Asked your browser for the key. Ava switches as soon as it sends it, in a few seconds while your browser is open.',
+      'Asked your browser for the key. Ava switches as soon as your browser sends it, in a few seconds while your browser is open.',
     );
     if (ok) setKeyFor(null);
   };
@@ -181,7 +181,9 @@ function ModelsTabPanel({ reply, act }: { reply: DesktopModelsReply; act: Act })
       {stepNote ? <div className="note note-hold">{stepNote}</div> : null}
       <Section title="Ava on this Mac" hint="The model Ava Brain answers with when the browser is closed.">
         {waitingKey ? (
-          <div className="note note-hold">Waiting for your browser to send the key. Open it if it is closed.</div>
+          <div className="note note-hold">
+            Waiting for your browser to send the key. Open your browser if it is closed.
+          </div>
         ) : reply.keyNote && Date.now() - reply.keyNote.at < 10 * 60_000 ? (
           <div className={`note note-${reply.keyNote.ok ? 'ok' : 'error'}`}>{reply.keyNote.text}</div>
         ) : null}

@@ -84,7 +84,8 @@ export class WorkspacesStore {
     const target = targetOf(parsed);
     this.db.prepare('DELETE FROM workspaces_changes WHERE target = ?').run(target);
     const count = Number((this.db.prepare('SELECT COUNT(*) AS n FROM workspaces_changes').get() as { n: number }).n);
-    if (count >= MIRROR_CHANGES_MAX) fail('rate_limit', 'Too many changes wait for the browser. Open Chrome first.');
+    if (count >= MIRROR_CHANGES_MAX)
+      fail('rate_limit', 'Too many changes wait for the browser. Open your browser first.');
     const queued = { id: this.newId(), at, change: parsed };
     this.db
       .prepare('INSERT INTO workspaces_changes (id, at, target, change) VALUES (?, ?, ?, ?)')

@@ -86,10 +86,11 @@ export class SettingsStore {
   change(name: SettingsRecordName, changes: Record<string, unknown>, base: number, now: number): SettingsRecord {
     const current = this.get(name);
     if (!current) {
-      fail('not_found', 'Open Ava Copilot in Chrome once, paired with Ava Brain, so its settings come here first.');
+      fail('not_found', 'Open Ava in your browser once, paired with Ava Brain, so its settings come here first.');
     }
     // Made on an older copy: it would put back what changed since (a fact Ava just learnt, say)
-    if (current.updatedAt !== base) fail('invalid', 'This changed in Chrome a moment ago. Look again and redo it.');
+    if (current.updatedAt !== base)
+      fail('invalid', 'This changed in your browser a moment ago. Look again and redo it.');
     const problem = windowChangeProblem(name, changes);
     if (problem) fail('invalid', problem);
     let value = checked(name, { ...current.value, ...changes });

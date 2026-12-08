@@ -193,7 +193,7 @@ export function Settings({
         { providerId: browserProvider.id, model: chosen.model, fromBrowser: true },
         okSchema,
       );
-      setNote({ tone: 'ok', text: 'Asked your browser for the key. Ava switches as soon as it sends it.' });
+      setNote({ tone: 'ok', text: 'Asked your browser for the key. Ava switches as soon as your browser sends it.' });
     } catch (error) {
       setNote({ tone: 'error', text: (error as Error).message });
     }
@@ -221,7 +221,9 @@ export function Settings({
       </p>
       {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
       {waitingKey ? (
-        <div className="note note-hold">Waiting for your browser to send the key. Open it if it is closed.</div>
+        <div className="note note-hold">
+          Waiting for your browser to send the key. Open your browser if it is closed.
+        </div>
       ) : keyNote && Date.now() - keyNote.at < 10 * 60_000 ? (
         <div className={`note note-${keyNote.ok ? 'ok' : 'error'}`}>{keyNote.text}</div>
       ) : null}
