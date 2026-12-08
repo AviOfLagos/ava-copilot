@@ -18,6 +18,10 @@ import {
   sameSigner,
 } from './update-rules';
 import type { Signer, UpdateOffer, UpdateState, UpdateView } from './update-rules';
+import { loadDurable, updateDurable } from './durable';
+
+// Updates are looked for by themselves unless he switched it off (updates.json)
+const UPDATE_DEFAULTS = { auto: true };
 
 /**
  * Ava.app's own updates (D8, docs/desktop-app.md §7.10). It asks GitHub for the project's app releases (a plain GET
@@ -96,8 +100,7 @@ export class Updater {
       }
     }
     try {
-      const saved = JSON.parse(await readFile(this.settingsFile, 'utf8')) as { auto?: unknown };
-      this.auto = saved.auto !== false;
+      this.auto = (await loadDurable(this.settingsFile, UPDATE_DEFAULTS)).auto !== false;
     } catch {
       this.auto = true;
     }
@@ -137,7 +140,7 @@ export class Updater {
 
   async setAuto(on: boolean): Promise<UpdateView> {
     this.auto = on;
-    await writeFile(this.settingsFile, `${JSON.stringify({ auto: on })}\n`);
+    await updateDurable(this.settingsFile, UPDATE_DEFAULTS, { auto: on });
     this.schedule();
     return this.view();
   }
