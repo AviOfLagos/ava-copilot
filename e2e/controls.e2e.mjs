@@ -61,11 +61,11 @@ const scenarios = {
     () => [{ scroll: { intent: 'Read on', direction: 'down', amount: 2, text: 'Item 1' } }],
     done,
   ],
-  // #270: a button the page turns on 6.5 s later. One wait (5 s) is not enough; the retry is.
+  // #270: a button the page turns on 8 s later. One wait (5 s) is not enough; the retry (1.5 s on, 5 s more) is.
   'late-enable': [
     async page => {
       const index = page.find('button', 'Mark ready');
-      await web.evaluate(() => window.disableFor(6500));
+      await web.evaluate(() => window.disableFor(8000));
       return [{ click_element: { intent: 'Mark it ready', index } }];
     },
     done,

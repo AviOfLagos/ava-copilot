@@ -54,7 +54,10 @@ export function classifyFailure(error: unknown): FailureReason {
     if (error.name === 'URLNotAllowedError') return 'not_allowed';
     if (error.name === 'TimeoutError') return 'timeout';
   }
-  const text = error instanceof Error ? error.message : String(error ?? '');
+  const whole = error instanceof Error ? error.message : String(error ?? '');
+  // "Failed to click element: <button>Page not found</button>. Error: …": the element's own words never pick the reason
+  const at = whole.lastIndexOf('Error: ');
+  const text = at >= 0 ? whole.slice(at + 'Error: '.length) : whole.replace(/<[^>]*>[^<]*<\/[^>]*>|<[^>]*>/g, '');
   for (const [reason, pattern] of PATTERNS) {
     if (pattern.test(text)) return reason;
   }
@@ -92,7 +95,6 @@ export const SAFE_TO_RETRY: ReadonlySet<string> = new Set([
   'scroll_to_text',
   'get_dropdown_options',
   'select_dropdown_option',
-  'drag_and_drop',
 ]);
 
 /** How many identical failures (same action, same reason) in one task before the model is told to change course. */
@@ -111,6 +113,11 @@ export class FailureBreaker {
     const count = (this.counts.get(key) ?? 0) + 1;
     this.counts.set(key, count);
     return count;
+  }
+
+  /** A new task in the same chat starts with no counts. */
+  reset(): void {
+    this.counts.clear();
   }
 
   /** A success of an action clears its count: the problem was passing. */

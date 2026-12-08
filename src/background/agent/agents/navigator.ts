@@ -31,6 +31,7 @@ import { HistoryTreeProcessor } from '@src/background/browser/dom/history/servic
 import { AgentStepRecord } from '../history';
 import { type DOMHistoryElement } from '@src/background/browser/dom/history/view';
 import { carriesOutsideContent, markTainted } from '@src/background/gate/taint';
+import { NotActionableError } from '@src/background/control/actionable';
 import {
   classifyFailure,
   FailureBreaker,
@@ -383,13 +384,21 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
     try {
       return await call();
     } catch (error) {
+      // Only a typed "not actionable" failure is retried: it is thrown before anything happened. A missing index fails
+      // the same way 1.5 s later, so it goes straight to the model.
       const reason = classifyFailure(error);
-      if (!RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
+      const typed = error instanceof NotActionableError;
+      if (!typed || !RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
       logger.info('Trying the action once more', actionName, reason);
       await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
       if (this.context.paused || this.context.stopped) throw error;
       return await call();
     }
+  }
+
+  /** A follow-up task in the same chat: failures of the last one no longer count (#270). */
+  resetFailures(): void {
+    this.failures.reset();
   }
 
   private async runActions(actions: Record<string, unknown>[]): Promise<ActionResult[]> {
@@ -461,8 +470,12 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
             logger.info('Result', result);
           }
         }
+        if (result.error) {
+          // A failure the action returned instead of throwing gets its reason and count too (#270)
+          const reason = classifyFailure(result.error);
+          result.error = failureLine(reason, result.error, this.failures.record(actionName, reason));
+        } else this.failures.succeeded(actionName);
         results.push(result);
-        if (!result.error) this.failures.succeeded(actionName);
 
         // check if the task is paused or stopped
         if (this.context.paused || this.context.stopped) {

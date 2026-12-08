@@ -67,3 +67,20 @@ describe('what is tried again by itself', () => {
     expect(SAFE_TO_RETRY.has('go_to_url')).toBe(false);
   });
 });
+
+describe('the element never picks the reason', () => {
+  it('reads the error after "Error: ", not the element text', () => {
+    expect(classifyFailure('Failed to click element: <button>Page not found</button>. Error: Click timeout')).toBe(
+      'timeout',
+    );
+    expect(classifyFailure('Failed to click <a>Not clickable</a>')).toBe('unknown');
+  });
+
+  it('a new task starts with no counts', () => {
+    const breaker = new FailureBreaker();
+    breaker.record('click_element', 'element_not_ready');
+    breaker.reset();
+    expect(breaker.record('click_element', 'element_not_ready')).toBe(1);
+    expect(SAFE_TO_RETRY.has('drag_and_drop')).toBe(false);
+  });
+});
