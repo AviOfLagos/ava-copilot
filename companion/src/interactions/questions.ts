@@ -1,0 +1,208 @@
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import type { QuestionAnswer, QuestionView } from '@protocol';
+import { words } from '../permissions/card';
+import type { InteractionsStore } from './store';
+
+/**
+ * Questions Ava puts to him as a card (docs/agent-ui/spec.md §3.3): one to four, each with two to four choices, and
+ * "Other" added here, never by the model. Only his click in the window answers one; Ava has no tool that can. The
+ * words on the card are a model's: shown as plain text, and never allowed to ask for a secret.
+ */
+
+// What the model gives the `ask_avi` tool
+export const askAviInput = z.object({
+  questions: z
+    .array(
+      z.object({
+        header: z.string().min(1).max(12).describe('A chip of at most 12 characters, e.g. "Dentist"'),
+        question: z.string().min(3).max(200).describe('One plain question, ending with "?"'),
+        multiSelect: z.boolean().default(false).describe('True when he may pick more than one'),
+        recommended: z.boolean().default(false).describe('True when the first option is the one you would pick'),
+        options: z
+          .array(
+            z.object({
+              label: z.string().min(1).max(60).describe('1 to 5 words'),
+              description: z.string().max(140).default('').describe('One short line: what picking it means'),
+            }),
+          )
+          .min(2)
+          .max(4)
+          .describe('2 to 4 choices that differ. Never add "Other": the card adds it'),
+      }),
+    )
+    .min(1)
+    .max(4),
+});
+export type AskAviInput = z.infer<typeof askAviInput>;
+
+export type QuestionResult =
+  | { status: 'answered'; answers: { question: string; picked: string[]; other?: string }[] }
+  | { status: 'skipped' }
+  | { status: 'expired' }
+  | { status: 'unavailable'; reason: string };
+
+// As an approval: ten minutes, and no longer than the turn that asked
+export const QUESTION_MS = 10 * 60_000;
+const WAITING_MAX = 5;
+export const OTHER_MAX = 500;
+
+// A question may never fish for a secret: those go in the vault, typed by him where they are used
+const SECRET =
+  /\b(pass ?words?|pass ?codes?|pass ?phrases?|pins?|otps?|cvv|cvc|(security|verification|login|2fa|one[- ]time|auth\w*) ?codes?|(card|account|routing|social security|passport|national id|bvn|nin) ?(numbers?|no\.?)|ssn|(api|secret|private|access) ?keys?|tokens?|seed phrases?|recovery (phrases?|codes?)|secrets?|credentials?)\b/i;
+
+/** Why these questions may not be asked, or null. */
+export function refusal(input: AskAviInput): string | null {
+  const all = input.questions.flatMap(item => [
+    item.header,
+    item.question,
+    ...item.options.flatMap(option => [option.label, option.description]),
+  ]);
+  if (all.some(text => SECRET.test(text.normalize('NFKC'))))
+    return 'A question may not ask him for a password, a code, a key or a card or ID number. He keeps those in Settings › Keys; say what you need and he will add it there.';
+  for (const item of input.questions) {
+    const labels = item.options.map(option => words(option.label, 60).toLowerCase());
+    if (new Set(labels).size !== labels.length) return 'Two choices of one question read the same.';
+    if (labels.some(label => !label || /^other\b/.test(label)))
+      return 'Leave "Other" out and give every choice a label: the card adds Other itself.';
+  }
+  return null;
+}
+
+/** The card's questions, with every word made plain text that cannot pass for the card's own. */
+export function cardQuestions(input: AskAviInput): QuestionView['questions'] {
+  return input.questions.map(item => ({
+    header: words(item.header, 12),
+    question: words(item.question, 200),
+    multiSelect: item.multiSelect,
+    recommended: item.recommended,
+    options: item.options.map(option => ({
+      label: words(option.label, 60),
+      description: words(option.description, 140),
+    })),
+  }));
+}
+
+/** His click as the model is told it, or null when it does not answer every question. */
+export function answersOf(
+  questions: QuestionView['questions'],
+  answers: QuestionAnswer[],
+): { question: string; picked: string[]; other?: string }[] | null {
+  if (answers.length !== questions.length) return null;
+  const out: { question: string; picked: string[]; other?: string }[] = [];
+  for (const [at, item] of questions.entries()) {
+    const answer = answers[at];
+    const picked = [...new Set(answer.picked)];
+    if (picked.some(index => !Number.isInteger(index) || index < 0 || index >= item.options.length)) return null;
+    const other = (answer.other ?? '').trim().slice(0, OTHER_MAX);
+    if (!picked.length && !other) return null;
+    // One choice, unless the question takes several: his own words count as one
+    if (!item.multiSelect && picked.length + (other ? 1 : 0) > 1) return null;
+    out.push({
+      question: item.question,
+      picked: picked.sort((a, b) => a - b).map(index => item.options[index].label),
+      ...(other ? { other } : {}),
+    });
+  }
+  return out;
+}
+
+interface Waiting {
+  conversation: string;
+  questions: QuestionView['questions'];
+  resolve: (result: QuestionResult) => void;
+}
+
+export class Questions {
+  private readonly waiting = new Map<string, Waiting>();
+  private readonly now: () => number;
+  private readonly id: () => string;
+
+  constructor(
+    private readonly deps: {
+      store: Pick<InteractionsStore, 'openedQuestion' | 'settledQuestion'>;
+      now?: () => number;
+      id?: () => string;
+    },
+  ) {
+    this.now = deps.now ?? Date.now;
+    this.id = deps.id ?? (() => `int_${randomBytes(10).toString('hex')}`);
+  }
+
+  /** Puts the questions to him in a window chat and waits for his click, the end of the turn, or ten minutes. */
+  async ask(
+    conversation: string,
+    input: AskAviInput,
+    turn: { signal: AbortSignal; deadline: number; tainted?: boolean },
+  ): Promise<QuestionResult> {
+    if (!/^dc_/.test(conversation))
+      return { status: 'unavailable', reason: 'Question cards show in the Ava window only. Ask him in words.' };
+    const refused = refusal(input);
+    if (refused) return { status: 'unavailable', reason: refused };
+    if (turn.signal.aborted) return { status: 'expired' };
+    if (this.waiting.size >= WAITING_MAX)
+      return { status: 'unavailable', reason: 'Too many questions are waiting for him already.' };
+    const until = Math.min(this.now() + QUESTION_MS, turn.deadline);
+    if (until - this.now() < 60_000)
+      return { status: 'unavailable', reason: 'Too little time is left in this turn to ask him.' };
+    const id = this.id();
+    const questions = cardQuestions(input);
+    try {
+      this.deps.store.openedQuestion({
+        id,
+        chatId: conversation,
+        questions,
+        fromOutside: Boolean(turn.tainted),
+        createdAt: this.now(),
+        expiresAt: until,
+      });
+    } catch {
+      // No record, no card: he could never answer it
+      return { status: 'unavailable', reason: 'The question could not be shown to him. Ask him in words.' };
+    }
+    return new Promise<QuestionResult>(resolve => {
+      const close = (result: QuestionResult, kept: Parameters<InteractionsStore['settledQuestion']>[1]) => {
+        if (!this.waiting.delete(id)) return;
+        turn.signal.removeEventListener('abort', stop);
+        clearTimeout(timer);
+        try {
+          this.deps.store.settledQuestion(id, kept);
+        } catch {
+          // The card may show it open until Ava Brain starts again; his answer still reaches Ava
+        }
+        resolve(result);
+      };
+      const stop = () => close({ status: 'expired' }, { status: 'withdrawn' });
+      const timer = setTimeout(() => close({ status: 'expired' }, { status: 'expired' }), until - this.now());
+      timer.unref?.();
+      turn.signal.addEventListener('abort', stop, { once: true });
+      this.waiting.set(id, {
+        conversation,
+        questions,
+        resolve: result =>
+          close(
+            result,
+            result.status === 'answered' ? { status: 'answered', answers: result.answers } : { status: 'skipped' },
+          ),
+      });
+    });
+  }
+
+  /** His click on the card: his answers, or Skip. False when the card is closed or the answers do not fit it. */
+  answer(
+    conversation: string,
+    id: string,
+    reply: { skip: true } | { skip: false; answers: QuestionAnswer[] },
+  ): boolean {
+    const item = this.waiting.get(id);
+    if (!item || item.conversation !== conversation) return false;
+    if (reply.skip) {
+      item.resolve({ status: 'skipped' });
+      return true;
+    }
+    const answers = answersOf(item.questions, reply.answers);
+    if (!answers) return false;
+    item.resolve({ status: 'answered', answers });
+    return true;
+  }
+}

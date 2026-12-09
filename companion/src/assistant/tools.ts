@@ -1,5 +1,7 @@
 import { denyAnswer, sendCard, serviceCard } from '../permissions/card';
 import type { CostTarget } from '../permissions/card';
+import { askAviInput } from '../interactions/questions';
+import type { Questions } from '../interactions/questions';
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -255,6 +257,8 @@ export function assistantTools(deps: {
   // A window chat's own model (docs/agent-ui/spec.md §3.6): given, Ava may ask to switch it. Only with permissions:
   // the switch happens through the gate's cost card or not at all
   chatModel?: ChatModelForAva;
+  // Question cards (docs/agent-ui/spec.md §3.3): given in a window chat he is watching
+  questions?: Pick<Questions, 'ask'>;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -472,6 +476,16 @@ export function assistantTools(deps: {
         turn.readPrivate = true;
         return deps.capabilities.run(capability.id, input, { signal: turn.signal, conversation: turn.conversation });
       },
+    });
+  }
+  const { questions } = deps;
+  if (questions && !deps.unattended) {
+    tools.ask_avi = tool({
+      description:
+        'Asks him 1 to 4 questions as a card with choices, and waits for his click. Use it when the request can be read in more than one way and a wrong guess would waste his time or do the wrong thing; never for something you can find out or that has an obvious default. Put the choice you would pick first and set recommended. Never ask for a password, a code or a card number. He may skip: then carry on with what you have, or stop and say what is left.',
+      inputSchema: askAviInput,
+      // His answer is his own words: it does not make the turn outside content
+      execute: async input => questions.ask(turn.conversation, input, turn),
     });
   }
   const chatModel = deps.permissions && deps.approvals && !deps.unattended ? deps.chatModel : undefined;

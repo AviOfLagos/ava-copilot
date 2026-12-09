@@ -57,6 +57,12 @@ export const AVA_TOOLS: ToolInfo[] = [
     description: 'Work for later or on a schedule. One planned after reading outside content waits for your Start.',
   },
   {
+    name: 'ask_avi',
+    label: 'Ask you a question',
+    kind: 'read',
+    description: 'A card with choices, when she is not sure what you mean.',
+  },
+  {
     name: 'switch_model',
     label: 'Switch a chat’s model',
     kind: 'change',

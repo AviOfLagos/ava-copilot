@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { AskRecorder } from '../assistant/approvals';
-import { askCardSchema } from '@protocol';
-import type { AskCardView, InteractionView } from '@protocol';
+import { askCardSchema, questionSchema } from '@protocol';
+import type { AskCardView, InteractionView, QuestionView } from '@protocol';
 
 /**
  * Everything that waits for his click, kept (docs/agent-ui/spec.md §3.1): an approval today, a question or a
@@ -48,6 +48,18 @@ interface Row {
   can_job: number | null;
   always_scope: string | null;
   note: string | null;
+  question: string | null;
+}
+
+/** A kept question card, or none when the row has none or it no longer reads as one. */
+function questionOf(kept: string | null): QuestionView | null {
+  if (!kept) return null;
+  try {
+    const question = questionSchema.safeParse(JSON.parse(kept));
+    return question.success ? question.data : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A kept card's words, or none when the row has none or they no longer read as a card. */
@@ -90,6 +102,7 @@ export class InteractionsStore {
       ['can_job', 'INTEGER'],
       ['always_scope', 'TEXT'],
       ['note', 'TEXT'],
+      ['question', 'TEXT'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE interactions ADD COLUMN ${name} ${type}`);
     }
@@ -117,6 +130,51 @@ export class InteractionsStore {
         item.card ? JSON.stringify(item.card) : null,
         item.canJob ? 1 : 0,
         item.alwaysScope ?? null,
+      );
+  }
+
+  /** A question card (§3.3), waiting for his click. */
+  openedQuestion(item: {
+    id: string;
+    chatId: string;
+    questions: QuestionView['questions'];
+    fromOutside: boolean;
+    createdAt: number;
+    expiresAt: number;
+  }): void {
+    const question: QuestionView = { questions: item.questions, ...(item.fromOutside ? { fromOutside: true } : {}) };
+    this.db
+      .prepare(
+        `INSERT INTO interactions (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, question)
+         VALUES (?, ?, 'question', 'open', '', '', 0, ?, ?, ?)`,
+      )
+      .run(item.id, item.chatId, item.createdAt, item.expiresAt, JSON.stringify(question));
+  }
+
+  /** Closes an open question with what he picked, his skip, or its end. */
+  settledQuestion(
+    id: string,
+    outcome:
+      | { status: 'answered'; answers: NonNullable<QuestionView['answers']> }
+      | { status: 'skipped' | 'expired' | 'withdrawn' },
+  ): void {
+    const row = this.db
+      .prepare("SELECT question FROM interactions WHERE id = ? AND kind = 'question' AND status = 'open'")
+      .get(id) as { question: string | null } | undefined;
+    const question = row && questionOf(row.question);
+    if (!question) return;
+    const mine = outcome.status === 'answered' || outcome.status === 'skipped';
+    this.db
+      .prepare(
+        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ?, question = ? WHERE id = ? AND status = 'open'",
+      )
+      .run(
+        outcome.status,
+        this.now(),
+        mine ? 'window' : null,
+        mine ? outcome.status : null,
+        JSON.stringify(outcome.status === 'answered' ? { ...question, answers: outcome.answers } : question),
+        id,
       );
   }
 
@@ -149,38 +207,49 @@ export class InteractionsStore {
         'SELECT * FROM interactions WHERE chat_id = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
       )
       .all(chatId, this.now() - SHOWN_MS, SHOWN_MAX) as unknown as Row[];
-    return rows.reverse().map(row => ({
-      id: row.id,
-      kind: 'approval',
-      origin: { kind: 'chat' },
-      status: row.status as InteractionStatus,
-      createdAt: row.created_at,
-      expiresAt: row.expires_at,
-      settledAt: row.settled_at,
-      approval: {
-        action: row.action,
-        // The code is for typing, so only while it can still be typed
-        code: row.status === 'open' ? row.code : null,
-        canAlways: row.can_always === 1,
-        canJob: row.can_job === 1,
-        ...(row.always_scope ? { alwaysScope: row.always_scope } : {}),
-        ...cardOf(row.card),
-      },
-      answer:
-        row.via && row.choice && row.settled_at !== null
-          ? {
-              via: row.via as InteractionVia,
-              choice: row.choice,
-              at: row.settled_at,
-              ...(row.note ? { note: row.note } : {}),
-            }
-          : null,
-    }));
+    return rows.reverse().flatMap((row): InteractionView[] => {
+      const base = {
+        id: row.id,
+        origin: { kind: 'chat' as const },
+        status: row.status as InteractionStatus,
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        settledAt: row.settled_at,
+        answer:
+          row.via && row.choice && row.settled_at !== null
+            ? {
+                via: row.via as InteractionVia,
+                choice: row.choice,
+                at: row.settled_at,
+                ...(row.note ? { note: row.note } : {}),
+              }
+            : null,
+      };
+      if (row.kind === 'question') {
+        const question = questionOf(row.question);
+        return question ? [{ ...base, kind: 'question', question }] : [];
+      }
+      return [{ ...base, kind: 'approval', approval: approvalOf(row) }];
+    });
   }
 
   deleteChat(chatId: string): void {
     this.db.prepare('DELETE FROM interactions WHERE chat_id = ?').run(chatId);
   }
+}
+
+function approvalOf(row: Row): NonNullable<InteractionView['approval']> {
+  return {
+    ...{
+      action: row.action,
+      // The code is for typing, so only while it can still be typed
+      code: row.status === 'open' ? row.code : null,
+      canAlways: row.can_always === 1,
+      canJob: row.can_job === 1,
+      ...(row.always_scope ? { alwaysScope: row.always_scope } : {}),
+      ...cardOf(row.card),
+    },
+  };
 }
 
 /** What `Approvals` writes through: only a window chat's asks are kept (a WhatsApp ask has no card). */

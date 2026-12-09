@@ -1,4 +1,9 @@
-import { DESKTOP_INTERACTIONS_ROUTES, interactionsAnswerRequestSchema } from '@protocol';
+import {
+  DESKTOP_INTERACTIONS_ROUTES,
+  interactionsAnswerQuestionRequestSchema,
+  interactionsAnswerRequestSchema,
+} from '@protocol';
+import type { Questions } from './questions';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
@@ -8,7 +13,10 @@ import type { Assistant } from '../assistant/loop';
  * His click on a request's card in the window (docs/agent-ui/spec.md §3.1), auth 'desktop'. This route and his typed
  * code are the only ways a request is answered: Ava has no tool that reaches either.
  */
-export function interactionsRoutes(deps: { assistant: Pick<Assistant, 'answerInteraction'> }): Route[] {
+export function interactionsRoutes(deps: {
+  assistant: Pick<Assistant, 'answerInteraction'>;
+  questions?: Pick<Questions, 'answer'>;
+}): Route[] {
   return [
     {
       method: 'POST',
@@ -25,6 +33,23 @@ export function interactionsRoutes(deps: { assistant: Pick<Assistant, 'answerInt
         return json({
           ok: true,
           settled: deps.assistant.answerInteraction(chatId, id, choice, note || undefined),
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_INTERACTIONS_ROUTES.answerQuestion,
+      name: 'interactions.answerQuestion',
+      auth: 'desktop',
+      rate: 'desktop',
+      dedupe: true,
+      handler: async ({ body }) => {
+        const parsed = interactionsAnswerQuestionRequestSchema.safeParse(body);
+        if (!parsed.success) fail('invalid', parsed.error.issues[0]?.message ?? 'The request is not valid.');
+        const { chatId, id, skip, answers } = parsed.data;
+        return json({
+          ok: true,
+          settled: deps.questions?.answer(chatId, id, skip ? { skip: true } : { skip: false, answers }) ?? false,
         });
       },
     },
