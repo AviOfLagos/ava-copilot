@@ -1,4 +1,5 @@
 import type { AskCardView } from '@protocol';
+import { words } from '../permissions/card';
 import { randomBytes, randomInt } from 'node:crypto';
 
 /**
@@ -11,6 +12,10 @@ import { randomBytes, randomInt } from 'node:crypto';
 
 export const APPROVAL_MS = 10 * 60_000;
 const WAITING_MAX = 10;
+// A helper's requests: this many per chat, each for a day at most
+export const PARKED_MAX = 3;
+export const PARKED_MS = 24 * 60 * 60_000;
+export const HELPER_TITLE_MAX = 40;
 // Wrong codes in the conversation before its ask is dropped: four digits are not guessed
 export const WRONG_CODES_MAX = 3;
 
@@ -27,6 +32,8 @@ interface Waiting {
   // His words with a no, or with a yes ("Add note"), for the step's result
   denied: ((note: string) => void) | null;
   noted: ((note: string) => void) | null;
+  // A helper's request, which may wait a day
+  parked: boolean;
   // His "Allow for this job" on the kept card: what to remember until the answer ends (null: not offered)
   job: (() => void) | null;
   // What "Always" would cover when less than the whole tool
@@ -135,10 +142,22 @@ export class Approvals {
   ): Promise<boolean> {
     this.expire();
     if (signal.aborted) return false;
-    if (this.waiting.size >= WAITING_MAX) throw new AskFailed('Too many asks are waiting for him already.');
+    // A helper's request: its title is a model's words (plain text, capped, in quotes on the card), it is never
+    // offered Always or "for this job", and it waits in a quota of its own so it cannot crowd out his chats' asks
+    const origin = options.origin ? { ...options.origin, title: words(options.origin.title, HELPER_TITLE_MAX) } : null;
+    if (origin) options = { ...options, origin, always: undefined, job: undefined };
+    const parked = [...this.waiting.values()].filter(item => item.parked);
+    if (origin) {
+      if (parked.filter(item => item.conversation === conversation).length >= PARKED_MAX)
+        throw new AskFailed('Too many helper requests are waiting for him in this chat already.');
+    } else if (this.waiting.size - parked.length >= WAITING_MAX)
+      throw new AskFailed('Too many asks are waiting for him already.');
     let code = this.code();
     while (this.waiting.has(code)) code = this.code();
-    const until = Math.min(this.now() + (options.waitMs ?? APPROVAL_MS), deadline);
+    const until = Math.min(
+      this.now() + (origin ? Math.min(options.waitMs ?? APPROVAL_MS, PARKED_MS) : APPROVAL_MS),
+      deadline,
+    );
     const minutes = Math.max(1, Math.floor((until - this.now()) / 60_000));
     if (until - this.now() < 60_000) throw new AskFailed('Too little time is left in this turn to ask him.');
     const id = this.id();
@@ -156,6 +175,7 @@ export class Approvals {
         job: options.job ?? null,
         denied: options.denied ?? null,
         noted: options.noted ?? null,
+        parked: Boolean(origin),
         alwaysScope: options.alwaysScope ?? null,
         always: options.always ?? null,
         resolve: approved => {

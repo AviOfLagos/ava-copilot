@@ -64,13 +64,18 @@ export function logSummary(tool: string, input: unknown): string {
 // The most of a call's inputs an ask's words show (a typed code, WhatsApp); the window's card shows them whole
 const SHOWN_MAX = 1500;
 
+// What a helper always has: its words to its chat, which act on nothing
+const HELPER_OWN = new Set(['tell_parent']);
+
 export function gateTools(
   tools: ToolSet,
   deps: {
     permissions: PermissionsStore;
-    approvals?: Approvals;
+    approvals?: Pick<Approvals, 'ask'>;
     turn: GateTurn;
     unattended?: boolean;
+    // A helper's run (docs/agent-ui/spec.md §3.4): only the tools it was given, checked on every call
+    helper?: { envelope: readonly string[] };
     // The chat a cost card would name (its title and model now)
     chat?: () => CostTarget | undefined;
   },
@@ -93,6 +98,11 @@ export function gateTools(
         let reason: PermissionReason | null = null;
         const log = (outcome: Outcome, why: PermissionReason | null = reason) =>
           permissions.log({ conversation: turn.conversation, tool: name, summary, outcome, reason: why });
+        // A helper never runs a tool outside what it was given, whatever its tool list says
+        if (deps.helper && !deps.helper.envelope.includes(name) && !HELPER_OWN.has(name)) {
+          log('not-done', 'helper');
+          return { ok: false, answer: `This helper was not given "${info.label}". Tell its chat what you need.` };
+        }
         const policy = permissions.policy(name);
         const mode = permissions.mode();
         if (policy === 'off') {

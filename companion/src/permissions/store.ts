@@ -63,6 +63,24 @@ export const AVA_TOOLS: ToolInfo[] = [
     description: 'A card with choices, when she is not sure what you mean.',
   },
   {
+    name: 'start_helper',
+    label: 'Start a helper',
+    kind: 'change',
+    description: 'Hands one piece of a chat’s work to a helper that can never do more than the chat.',
+  },
+  {
+    name: 'message_helper',
+    label: 'Write to a helper',
+    kind: 'change',
+    description: 'Gives a finished helper more to do.',
+  },
+  {
+    name: 'tell_parent',
+    label: 'A helper’s note to its chat',
+    kind: 'read',
+    description: 'What a helper tells the chat that started it.',
+  },
+  {
     name: 'switch_model',
     label: 'Switch a chat’s model',
     kind: 'change',

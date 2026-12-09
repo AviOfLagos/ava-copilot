@@ -219,7 +219,7 @@ export class InteractionsStore {
       const base = {
         id: row.id,
         origin: row.origin_id
-          ? { kind: 'helper' as const, id: row.origin_id, title: row.origin_title ?? '' }
+          ? { kind: 'helper' as const, id: row.origin_id, title: (row.origin_title ?? '').slice(0, 40) }
           : { kind: 'chat' as const },
         status: row.status as InteractionStatus,
         createdAt: row.created_at,

@@ -121,8 +121,24 @@ export class HelpersStore {
     ).map(helperOf);
   }
 
-  working(id: string): void {
-    this.db.prepare("UPDATE helpers SET status = 'working', ended_at = NULL WHERE id = ?").run(id);
+  working(id: string): boolean {
+    // Only one that still waits to start: a helper he stopped is never set going again by a late call
+    return (
+      this.db
+        .prepare("UPDATE helpers SET status = 'working', ended_at = NULL WHERE id = ? AND status = 'queued'")
+        .run(id).changes > 0
+    );
+  }
+
+  /** A finished helper he, or its chat, wrote to again: it waits to start. False when it is still at work. */
+  again(id: string): boolean {
+    return (
+      this.db
+        .prepare(
+          "UPDATE helpers SET status = 'queued', ended_at = NULL WHERE id = ? AND status NOT IN ('queued', 'working')",
+        )
+        .run(id).changes > 0
+    );
   }
 
   /** It read the web: kept from then on, whatever else happens to it. */
@@ -130,10 +146,15 @@ export class HelpersStore {
     this.db.prepare('UPDATE helpers SET read_web = 1 WHERE id = ?').run(id);
   }
 
-  end(id: string, status: Exclude<HelperStatus, 'queued' | 'working'>, report: string): void {
-    this.db
-      .prepare('UPDATE helpers SET status = ?, ended_at = ?, report = ? WHERE id = ?')
-      .run(status, this.now(), report.slice(0, REPORT_MAX), id);
+  /** Ends one that was queued or at work; one already ended keeps its first outcome. */
+  end(id: string, status: Exclude<HelperStatus, 'queued' | 'working'>, report: string): boolean {
+    return (
+      this.db
+        .prepare(
+          "UPDATE helpers SET status = ?, ended_at = ?, report = ? WHERE id = ? AND status IN ('queued', 'working')",
+        )
+        .run(status, this.now(), report.slice(0, REPORT_MAX), id).changes > 0
+    );
   }
 
   deleteChat(parentChat: string): void {

@@ -2,6 +2,8 @@ import { denyAnswer, sendCard, serviceCard, withNote } from '../permissions/card
 import type { CostTarget } from '../permissions/card';
 import { askAviInput } from '../interactions/questions';
 import type { Questions } from '../interactions/questions';
+import { HELPER_TOOLS, PER_CHAT_MAX } from '../helpers/manager';
+import type { Helpers } from '../helpers/manager';
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
@@ -230,6 +232,9 @@ function jobTools(jobs: JobsForAva, turn: TurnState, now: () => number): ToolSet
   };
 }
 
+/** What Ava's chat turns may do with helpers. Nothing here answers, approves or withdraws a helper's request. */
+export type HelpersForAva = Pick<Helpers, 'start' | 'message'>;
+
 /** A window chat's model, for the switch Ava may ask for: what a cost card names, and the change itself. */
 export interface ChatModelForAva {
   target: () => CostTarget;
@@ -241,7 +246,7 @@ export function assistantTools(deps: {
   // What Ava remembers about him, shared with the extension (tests may leave it out: one on the store)
   memory?: MemoryBook;
   data?: DataStore;
-  approvals?: Approvals;
+  approvals?: Pick<Approvals, 'ask'>;
   people?: PeopleOnWhatsApp;
   capabilities: Capabilities;
   connectors?: ConnectorsForAva;
@@ -259,6 +264,10 @@ export function assistantTools(deps: {
   chatModel?: ChatModelForAva;
   // Question cards (docs/agent-ui/spec.md §3.3): given in a window chat he is watching
   questions?: Pick<Questions, 'ask'>;
+  // Helpers (docs/agent-ui/spec.md §3.4): given in a window chat, Ava may start one or write to one
+  helpers?: HelpersForAva;
+  // This run IS a helper: only the tools it was given, and its words to its chat
+  helper?: { envelope: readonly string[]; tellParent: (text: string) => void };
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -480,8 +489,39 @@ export function assistantTools(deps: {
       },
     });
   }
+  const { helper, helpers } = deps;
+  if (helper) {
+    // Not even offered what it was not given; the gate refuses them too, on every call
+    for (const name of Object.keys(tools)) if (!helper.envelope.includes(name)) delete tools[name];
+    tools.tell_parent = tool({
+      description:
+        'Tells the chat that started you something worth knowing before you finish (what you found so far, what you are waiting on). Your final answer is your report: do not repeat it here.',
+      inputSchema: z.object({ text: z.string().min(1).max(1500) }),
+      execute: async ({ text }) => {
+        helper.tellParent(text);
+        return { ok: true };
+      },
+    });
+  }
+  if (helpers && !helper && !deps.unattended) {
+    tools.start_helper = tool({
+      description: `Starts a helper: a run of its own for one piece of this chat's work, so several pieces go at once. It knows only the job you write, so write all it needs. It can never do more than this chat can; anything that sends, pays or deletes still asks him, here. It reports back when done, as a message in this chat. Give it only the tools the job needs, from: ${HELPER_TOOLS.join(', ')}. A helper that reads the web cannot then act in the browser or a service: use one helper to look up, another to do. At most ${PER_CHAT_MAX} at a time.`,
+      inputSchema: z.object({
+        title: z.string().min(1).max(40).describe('A few words naming the job, e.g. "Find a dentist"'),
+        job: z.string().min(1).max(4000).describe('Everything the helper must know and do, and what to report back'),
+        needs: z.array(z.string().min(1).max(64)).min(1).max(14).describe('The tool names it needs'),
+      }),
+      execute: async input => helpers.start(turn.conversation, input, turn),
+    });
+    tools.message_helper = tool({
+      description:
+        'Writes again to a helper of this chat that has finished (within a day): it goes on from where it was, with the same limits.',
+      inputSchema: z.object({ id: z.string().regex(/^hp_[a-f0-9]{8,40}$/), text: z.string().min(1).max(4000) }),
+      execute: async ({ id, text }) => helpers.message(turn.conversation, id, text, turn),
+    });
+  }
   const { questions } = deps;
-  if (questions && !deps.unattended) {
+  if (questions && !deps.unattended && !helper) {
     tools.ask_avi = tool({
       description:
         'Asks him 1 to 4 questions as a card with choices, and waits for his click. Use it when the request can be read in more than one way and a wrong guess would waste his time or do the wrong thing; never for something you can find out or that has an obvious default. Put the choice you would pick first and set recommended. Never ask for a password, a code or a card number. He may skip: then carry on with what you have, or stop and say what is left. After this chat has read a web page or a file he can only pick from your choices, so make them cover the likely answers.',
@@ -490,7 +530,7 @@ export function assistantTools(deps: {
       execute: async input => questions.ask(turn.conversation, input, turn),
     });
   }
-  const chatModel = deps.permissions && deps.approvals && !deps.unattended ? deps.chatModel : undefined;
+  const chatModel = deps.permissions && deps.approvals && !deps.unattended && !helper ? deps.chatModel : undefined;
   if (chatModel) {
     tools.switch_model = tool({
       description:
@@ -510,6 +550,7 @@ export function assistantTools(deps: {
         approvals: deps.approvals,
         turn,
         unattended: deps.unattended,
+        helper: helper ? { envelope: helper.envelope } : undefined,
         chat: chatModel ? () => chatModel.target() : undefined,
       })
     : tools;
@@ -520,7 +561,11 @@ export function assistantTools(deps: {
  * first" asks him every time, with the exact inputs; a run that cannot ask (an agent's) or a turn that read a web page
  * is refused. What comes back is outside content.
  */
-export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approvals | undefined, turn: TurnState) {
+export function connectorToolFor(
+  connectors: ConnectorsForAva,
+  approvals: Pick<Approvals, 'ask'> | undefined,
+  turn: TurnState,
+) {
   const offered = connectors.offered();
   if (!offered.length) return null;
   const lines = offered.map(
