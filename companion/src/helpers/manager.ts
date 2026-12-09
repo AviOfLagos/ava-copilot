@@ -87,6 +87,24 @@ export function envelopeFor(
   return { envelope };
 }
 
+/** What of a chat's turn its helper is held to. */
+export interface ParentTurn {
+  readWeb?: boolean;
+  readPrivate?: boolean;
+  tainted?: boolean;
+  knowsHim?: boolean;
+  userText?: string;
+}
+
+/**
+ * A job written in a turn that had read his private things (or knows him, after outside content) may carry them: the
+ * helper then opens only addresses he wrote himself, as that turn would.
+ */
+const carriedFrom = (turn: ParentTurn) => ({
+  readPrivate: Boolean(turn.readPrivate || (turn.knowsHim && turn.tainted)),
+  hisWords: turn.userText ?? '',
+});
+
 interface Running {
   stop: AbortController;
   // Why it was stopped, when it was
@@ -109,7 +127,7 @@ export class Helpers {
   start(
     parentChat: string,
     input: { title: string; job: string; needs: string[] },
-    turn: { readWeb?: boolean },
+    turn: ParentTurn,
   ): { ok: true; id: string; status: 'working' | 'queued'; can: string[] } | { ok: false; answer: string } {
     if (!/^dc_/.test(parentChat)) return { ok: false, answer: 'Helpers start from a chat in the Ava window only.' };
     const allowed = envelopeFor(input.needs, this.deps.permissions);
@@ -129,6 +147,7 @@ export class Helpers {
       status: 'queued',
       // Started by a turn that read the web: what it was told may be the page's words, so it may look up, not act
       readWeb: Boolean(turn.readWeb),
+      ...carriedFrom(turn),
     });
     this.next.set(helper.id, { text: job, first: true });
     this.pump();
@@ -145,7 +164,7 @@ export class Helpers {
     parentChat: string,
     id: string,
     text: string,
-    turn: { readWeb?: boolean },
+    turn: ParentTurn,
   ): { ok: true; status: 'working' | 'queued' } | { ok: false; answer: string } {
     const helper = this.deps.store.get(id);
     if (!helper || helper.parentChat !== parentChat)
@@ -158,7 +177,7 @@ export class Helpers {
     if (mine.length >= PER_CHAT_MAX)
       return { ok: false, answer: `${PER_CHAT_MAX} helpers are at work in this chat already. Wait for one to finish.` };
     if (!this.deps.store.again(id)) return { ok: false, answer: 'That helper is still at work. Wait for its report.' };
-    if (turn.readWeb) this.deps.store.readWeb(id);
+    this.deps.store.carried(id, { readWeb: Boolean(turn.readWeb), ...carriedFrom(turn) });
     this.next.set(id, { text: text.trim().slice(0, JOB_MAX), first: false });
     this.pump();
     return { ok: true, status: this.running.has(id) ? 'working' : 'queued' };

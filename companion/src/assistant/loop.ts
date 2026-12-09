@@ -524,10 +524,11 @@ export class Assistant {
       const history = run.first ? [] : this.deps.store.history(conversation);
       const state: TurnState = {
         conversation,
-        userText: '',
+        // The addresses he wrote in the message that started it (or last wrote to it) are his; the job's are not
+        userText: helper.hisWords,
         tainted: true,
         readWeb: helper.readWeb,
-        readPrivate: false,
+        readPrivate: helper.readPrivate,
         knowsHim: false,
         signal: run.signal,
         // Its own time is kept by the manager; a request it files may wait a day

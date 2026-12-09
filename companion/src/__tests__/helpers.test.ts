@@ -362,6 +362,18 @@ describe('Helpers: what the gate holds them to (docs/agent-ui/spec.md §3.4)', (
     expect(interactions.forChat(CHAT)).toEqual([]);
   });
 
+  it('a helper whose chat had read his private things opens only addresses he wrote himself', () => {
+    const test = setup();
+    test.helpers.start(CHAT, job(), { readPrivate: true, userText: 'Check https://example.com/a for me' });
+    test.helpers.start(CHAT, job(), { tainted: true, knowsHim: true, userText: '' });
+    test.helpers.start(CHAT, job(), { knowsHim: true, userText: 'hello' });
+    expect(test.runs.map(run => [run.helper.readPrivate, run.helper.hisWords])).toEqual([
+      [true, 'Check https://example.com/a for me'],
+      [true, ''],
+      [false, 'hello'],
+    ]);
+  });
+
   it('a helper started by a turn that read the web starts as a look-up helper', async () => {
     const test = setup();
     test.helpers.start(CHAT, job({ needs: ['use_connector'] }), { readWeb: true });
