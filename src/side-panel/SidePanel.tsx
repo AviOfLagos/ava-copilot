@@ -65,6 +65,7 @@ import { PendingWorkspaceOffers } from './workspaces/MakeWorkspaceButton';
 import { CallTaskCards } from './call-tasks/CallTaskCards';
 import RecordingBar from './recordings/RecordingBar';
 import WhatsNewCard from './update/WhatsNewCard';
+import { useNotificationTarget } from './notifications/useNotificationTarget';
 import TabStart from './threads/TabStart';
 import { loadUi, panelTabId, saveUi, useTabThread } from './threads/tabPanel';
 
@@ -767,6 +768,22 @@ const SidePanel = () => {
     post({ type: 'thread_delete', threadId: id });
     if (id === threadId) setThreadId(null);
   };
+
+  // A notification's click: the chat with its waiting card, the Inbox item, or a place (notifications/)
+  useNotificationTarget(
+    {
+      panelTab: PANEL_TAB,
+      openThread: async id => {
+        if (!(await threadStore.get(id))) return false;
+        handleSelect(id);
+        setPlace('chat');
+        setDrawerOpen(false);
+        return true;
+      },
+      go: next => go(next as Place),
+    },
+    t('notif_target_chatGone'),
+  );
 
   // A chat the background asked to show, e.g. the morning brief after its notification was clicked
   useEffect(() => {

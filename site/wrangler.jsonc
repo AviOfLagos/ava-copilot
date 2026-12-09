@@ -1,0 +1,14 @@
+// ava.nexprove.com on Cloudflare Workers (static assets only, no server code).
+// Deploy: pnpm build && npx wrangler@4 deploy   (from site/). Vercel is no longer used for the site.
+// The custom domain is attached to the Worker in Cloudflare, not configured here.
+{
+  "$schema": "https://unpkg.com/wrangler@4.172.1/config-schema.json",
+  "name": "ava-site",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
