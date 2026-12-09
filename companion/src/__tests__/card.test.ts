@@ -500,7 +500,7 @@ describe('Cost cards (docs/agent-ui/spec.md §3.6)', () => {
           return { ok: true };
         },
       });
-    const turn = {
+    const turn: { conversation: string; signal: AbortSignal; deadline: number; tainted?: boolean; auto?: boolean } = {
       conversation: CHAT,
       signal: new AbortController().signal,
       deadline: Date.now() + 300_000,
@@ -520,7 +520,7 @@ describe('Cost cards (docs/agent-ui/spec.md §3.6)', () => {
       const all = interactions.forChat(CHAT);
       return { running, request: all.length > before ? all.at(-1)! : null };
     };
-    return { permissions, approvals, ran, call };
+    return { permissions, approvals, ran, call, turn };
   }
 
   it('asks every time, with Allow once only: no rule, no Auto mode and no setting skips it', async () => {
@@ -563,6 +563,19 @@ describe('Cost cards (docs/agent-ui/spec.md §3.6)', () => {
     const third = await alone.call('switch_model', { model: 'gpt-large' });
     expect(third.request).toBeNull();
     expect(await third.running).toMatchObject({ ok: false });
+    // A repeating job is refused after outside content too
+    const job = await tainted.call('give_ava_task', { title: 'x', repeat: 'daily' });
+    expect(job.request).toBeNull();
+    expect(await job.running).toMatchObject({ ok: false });
     expect([...tainted.ran, ...off.ran, ...alone.ran]).toEqual([]);
+  });
+
+  it('his yes does not count once the turn has read outside content while the card waited', async () => {
+    const { approvals, ran, call, turn } = setup();
+    const { running, request } = await call('switch_model', { model: 'gpt-large' });
+    turn.tainted = true;
+    approvals.decideById(CHAT, request!.id, 'once');
+    expect(await running).toMatchObject({ ok: false });
+    expect(ran).toEqual([]);
   });
 });

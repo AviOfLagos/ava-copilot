@@ -1,4 +1,4 @@
-import { denyAnswer, sendCard, serviceCard } from '../permissions/card';
+import { denyAnswer, sendCard, serviceCard, withNote } from '../permissions/card';
 import type { CostTarget } from '../permissions/card';
 import { tool } from 'ai';
 import type { ToolSet } from 'ai';
@@ -418,6 +418,8 @@ export function assistantTools(deps: {
         // His phonebook's name, never the model's
         const who = inBook ? `${known!.name} (+${number})` : `+${number} (not in your phonebook)`;
         let why = '';
+        // His note with a yes, given back with the result
+        let said = '';
         let allowed: boolean;
         try {
           allowed = await approvals.ask(
@@ -425,7 +427,7 @@ export function assistantTools(deps: {
             `Send a WhatsApp message to ${who}, with these words:\n${quoted(text)}`,
             turn.signal,
             turn.deadline,
-            { card: sendCard(who, text), denied: note => void (why = note) },
+            { card: sendCard(who, text), denied: note => void (why = note), noted: note => void (said = note) },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { sent: false, answer: `Could not ask him: ${error.message}` };
@@ -441,7 +443,7 @@ export function assistantTools(deps: {
         try {
           await people.send(number, inBook ? known!.name : `+${number}`, text);
           turn.sent.push(`Sent to ${who}: ${text.slice(0, 200)}`);
-          return { sent: true };
+          return withNote({ sent: true }, said);
         } catch (error) {
           return { sent: false, answer: `Could not send: ${plainToolError(error)}` };
         }
@@ -479,7 +481,8 @@ export function assistantTools(deps: {
     tools.switch_model = tool({
       description:
         'Moves this chat to another model of his provider, from his next message. Only when he asked for a stronger, faster or cheaper model. He is always asked first, with the change shown.',
-      inputSchema: z.object({ model: z.string().regex(/^[\w.:/-]{1,100}$/) }),
+      // No longer than the card shows whole
+      inputSchema: z.object({ model: z.string().regex(/^[\w.:/-]{1,60}$/) }),
       execute: async ({ model }) => {
         if (model === chatModel.target().model) return { ok: false, answer: 'This chat already uses that model.' };
         chatModel.set(model);
@@ -518,6 +521,8 @@ export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approv
       args: z.record(z.string(), z.unknown()).default({}),
     }),
     execute: async ({ connector, tool: name, args }) => {
+      // His note with a yes, given back with the result
+      let said = '';
       // Looked up again: he may have changed it since the turn began
       const item = connectors.offered().find(entry => entry.id === connector && entry.tool === name);
       if (!item) return { ok: false, answer: 'That is not a tool he allowed in Ava. He can allow it in Connections.' };
@@ -545,7 +550,11 @@ export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approv
             `Use "${name}" on ${item.name}, with these inputs:\n${quoted(inputs)}`,
             turn.signal,
             turn.deadline,
-            { card: serviceCard(name, item.name, inputs), denied: note => void (why = note) },
+            {
+              card: serviceCard(name, item.name, inputs),
+              denied: note => void (why = note),
+              noted: note => void (said = note),
+            },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { ok: false, answer: `Could not ask him: ${error.message}` };
@@ -568,7 +577,7 @@ export function connectorToolFor(connectors: ConnectorsForAva, approvals: Approv
           hash: item.hash,
           approved: item.policy === 'approve',
         });
-        return { ok: !result.isError, answer: result.text };
+        return withNote({ ok: !result.isError, answer: result.text }, said);
       } catch (error) {
         return { ok: false, answer: plainToolError(error) };
       }
