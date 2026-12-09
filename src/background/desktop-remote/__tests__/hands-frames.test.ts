@@ -121,6 +121,21 @@ describe('LiveDescriber.frame', () => {
     }
   });
 
+  it('takes no small picture either while he has control', async () => {
+    const capture = vi.fn(async () => FRAME);
+    const live = new LiveDescriber({
+      getThread: async id => ({ id, boundTabIds: [7], status: 'running' }) as ThreadRecord,
+      messages: async () => [],
+      isPaused: () => true,
+      currentTab: () => 7,
+      tab: async () => ({ title: 'Weather', url: 'https://weather.example/', active: true, windowId: 3 }),
+      capture,
+      now: () => 0,
+    });
+    expect((await live.describe('t'))?.thumb).toBeNull();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
   it('drops a picture over the size cap, and one taken as he paused', async () => {
     expect(
       await describer({ taken: `data:image/jpeg;base64,${'A'.repeat(BROWSER_FRAME_MAX)}` }).live.frame('t'),
