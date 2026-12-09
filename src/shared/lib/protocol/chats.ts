@@ -111,6 +111,54 @@ export const chatToolStepSchema = z.object({
 });
 export type ChatToolStep = z.infer<typeof chatToolStepSchema>;
 
+/** A helper of a chat as the window shows it (docs/agent-ui/spec.md §3.4). `can` and `cant` are Ava Brain's words. */
+export const HELPER_STATUSES = ['queued', 'working', 'done', 'failed', 'stopped', 'expired', 'interrupted'] as const;
+export const helperViewSchema = z.object({
+  id: z.string(),
+  // A model's words: shown in quotes, after fixed words
+  title: z.string().max(40),
+  status: z.enum(HELPER_STATUSES),
+  can: z.string(),
+  cant: z.string(),
+  startedAt: z.number(),
+  endedAt: z.number().nullable(),
+  // One of its requests waits for his click
+  needsYou: z.boolean(),
+  // When that request was asked, for the one reminder
+  askedAt: z.number().nullable().default(null),
+});
+export type HelperView = z.infer<typeof helperViewSchema>;
+const helperId = z.string().regex(/^hp_[a-f0-9]{8,40}$/);
+export const DESKTOP_HELPERS_ROUTES = {
+  get: '/desktop/v1/helpers/get',
+  stop: '/desktop/v1/helpers/stop',
+  message: '/desktop/v1/helpers/message',
+} as const;
+export const helpersGetRequestSchema = z.object({ chatId, id: helperId });
+export const helpersGetReplySchema = z.object({
+  ok: z.literal(true),
+  helper: helperViewSchema,
+  job: z.string(),
+  report: z.string().nullable(),
+  messages: z.array(z.object({ role: z.enum(['chat', 'helper']), text: z.string(), at: z.number() })),
+});
+export type HelperDetail = z.infer<typeof helpersGetReplySchema>;
+// No id: every helper of the chat
+export const helpersStopRequestSchema = z.object({ requestId, chatId, id: helperId.optional() });
+export const helpersStopReplySchema = z.object({ ok: z.literal(true), stopped: z.number() });
+export const helpersMessageRequestSchema = z.object({
+  requestId,
+  chatId,
+  id: helperId,
+  text: z.string().trim().min(1).max(4000),
+});
+// `note`: why it was not sent, in plain words
+export const helpersMessageReplySchema = z.object({
+  ok: z.literal(true),
+  sent: z.boolean(),
+  note: z.string().nullable(),
+});
+
 export const chatListItemSchema = z.object({
   id: chatId,
   title: z.string(),
@@ -120,6 +168,8 @@ export const chatListItemSchema = z.object({
   model: z.string().nullable(),
   // The sites the chat is about, newest first (#213); an older Ava Brain sends none
   sites: z.array(z.string()).default([]),
+  // Its helpers at work or ended in the last day, for the rows under it; an older Ava Brain sends none
+  helpers: z.array(helperViewSchema).optional(),
 });
 export type ChatListItem = z.infer<typeof chatListItemSchema>;
 export const chatsListReplySchema = z.object({ ok: z.literal(true), chats: z.array(chatListItemSchema) });
@@ -313,6 +363,8 @@ export const chatsLiveReplySchema = z.object({
   // The same asks as kept records, with the closed ones of the last day; an older Ava Brain sends none (then the
   // window shows the ask as a plain note, and "YES <code>" answers it)
   interactions: z.array(interactionSchema).optional(),
+  // The chat's helpers at work or ended in the last day; an older Ava Brain sends none
+  helpers: z.array(helperViewSchema).optional(),
 });
 export const chatsSendReplySchema = z.object({ ok: z.literal(true), browserOpen: z.boolean() });
 export const chatsOkReplySchema = z.object({ ok: z.literal(true) });

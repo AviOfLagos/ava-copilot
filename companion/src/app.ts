@@ -56,7 +56,9 @@ import { askRecorder, InteractionsStore } from './interactions/store';
 import { interactionsRoutes } from './interactions/routes';
 import { Questions } from './interactions/questions';
 import { Helpers } from './helpers/manager';
+import { helpersRoutes } from './helpers/routes';
 import { HelpersStore } from './helpers/store';
+import { shownHelpers } from './helpers/view';
 import { PermissionsStore } from './permissions/store';
 import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
@@ -375,6 +377,21 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     now,
   });
   assistant.setHelpers(helpers);
+  // Which of a chat's helpers have a request waiting for him
+  const helpersWaiting = (chatId: string) => {
+    const waiting = new Map<string, number>();
+    for (const item of interactions.forChat(chatId)) {
+      if (item.status !== 'open' || item.origin.kind !== 'helper' || !item.origin.id) continue;
+      // Its oldest waiting request
+      waiting.set(item.origin.id, Math.min(item.createdAt, waiting.get(item.origin.id) ?? item.createdAt));
+    }
+    return waiting;
+  };
+  const helperViews = (chatId: string) => {
+    const mine = helpers.forChat(chatId);
+    return mine.length ? shownHelpers(mine, helpersWaiting(chatId), now()) : [];
+  };
+  server.add(...helpersRoutes({ helpers, store: avaStore, waiting: helpersWaiting }));
   server.add(
     ...chatsRoutes({
       chats: chatsStore,
@@ -384,6 +401,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       interactions,
       questions,
       helpers,
+      helperViews,
       now,
     }),
   );

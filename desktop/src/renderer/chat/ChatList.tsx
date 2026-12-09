@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChatListItem } from '@protocol';
 import type { Chats } from './useChats';
 import { windowChatId } from '../chat';
+import { helperName, helperState } from './helpers-text';
 
 /**
  * His chats (docs/desktop-chat-parity.md), as Claude's sidebar: search, pinned first, then newest; each one opens,
@@ -65,6 +66,7 @@ function Row({ item, current, chats }: { item: ChatListItem; current: boolean; c
       </li>
     );
   }
+  const helpers = item.helpers ?? [];
   return (
     <li className={`chat-item${current ? ' chat-item-current' : ''}`}>
       <button
@@ -128,6 +130,26 @@ function Row({ item, current, chats }: { item: ChatListItem; current: boolean; c
           {confirming ? 'Delete for good?' : 'Delete'}
         </button>
       </span>
+      {helpers.length ? (
+        <ul className="chat-helpers" aria-label={`Helpers of ${item.title}`}>
+          {helpers.map(helper => {
+            const state = helperState(helper);
+            return (
+              <li key={helper.id}>
+                <button
+                  type="button"
+                  className="chat-helper"
+                  title="Open the chat this helper works for"
+                  onClick={() => void chats.open(item.id)}>
+                  <span className={`helper-dot helper-dot-${state.tone}`} aria-hidden="true" />
+                  <span className="helper-title">{helperName(helper)}</span>
+                  <span className={`helper-state helper-state-${state.tone}`}>{state.words}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </li>
   );
 }

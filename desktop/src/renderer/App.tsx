@@ -27,6 +27,7 @@ import {
   applyReplies,
   askedBefore,
   chatRows,
+  groupHelperRows,
   clearFix,
   emptyChat,
   lastAnswer,
@@ -53,6 +54,7 @@ import type { Queued, Queues } from './chat/queue';
 const YES_CODE = /^\s*yes[\s,.:!-]*\d{4}/i;
 import { QueuedList } from './chat/QueuedList';
 import { AskCard } from './chat/AskCard';
+import { HelpersCard } from './chat/HelpersCard';
 import { QuestionCard } from './chat/QuestionCard';
 import { AvaMark, LiveTurn, Message } from './chat/Message';
 import { greeting, STARTERS } from './chat/starters';
@@ -1012,7 +1014,29 @@ export function App() {
                   )}
                 </div>
               ) : (
-                chatRows(chat.lines, chats.requests).map((row, at, rows) => {
+                groupHelperRows(chatRows(chat.lines, chats.requests)).map((row, at, rows) => {
+                  if (row.kind === 'helpers') {
+                    return (
+                      <details key={`helpers-${row.rows[0].line.id}`} className="helper-group">
+                        <summary>Received {row.rows.length} messages from helpers</summary>
+                        {row.rows.map(item => (
+                          <Message
+                            key={lineKey(item.index, item.line)}
+                            line={item.line}
+                            voice={voice}
+                            speakKey={lineKey(item.index, item.line)}
+                            busy={chat.working}
+                            canAskAgain={false}
+                            latest={false}
+                            onEdit={() => undefined}
+                            onAskAgain={askAgain}
+                            onBranch={() => undefined}
+                            onRetry={retry}
+                          />
+                        ))}
+                      </details>
+                    );
+                  }
                   if (row.kind === 'request' && row.request.kind === 'question') {
                     return <QuestionCard key={row.request.id} request={row.request} onAnswer={chats.answerQuestion} />;
                   }
@@ -1069,6 +1093,7 @@ export function App() {
                   </p>
                 </div>
               ) : null}
+              <HelpersCard helpers={chats.helpers} actions={chats.helperActions} />
               <BrowserLive chatId={chat.chatId} working={chat.working} />
               {chat.working ? (
                 <LiveTurn

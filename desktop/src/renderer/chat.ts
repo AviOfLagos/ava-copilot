@@ -352,7 +352,35 @@ export function repliesTo(lines: ChatLine[], request: string, since: number): st
 }
 
 /** What the chat shows, in order: its lines, and the requests that wait or waited for his click. */
-export type ChatRow = { kind: 'line'; line: ChatLine; index: number } | { kind: 'request'; request: InteractionView };
+export type ChatRow =
+  | { kind: 'line'; line: ChatLine; index: number }
+  | { kind: 'request'; request: InteractionView }
+  // Several helper messages in a row, shown folded under "Received N messages"
+  | { kind: 'helpers'; rows: { line: ChatLine; index: number }[] };
+
+const fromHelper = (row: ChatRow): row is { kind: 'line'; line: ChatLine; index: number } =>
+  row.kind === 'line' && row.line.role === 'note' && row.line.helper !== undefined;
+
+/** Two or more helper messages in a row become one folded row (docs/agent-ui/spec.md §3.4). */
+export function groupHelperRows(rows: ChatRow[]): ChatRow[] {
+  const grouped: ChatRow[] = [];
+  let run: { line: ChatLine; index: number }[] = [];
+  const close = () => {
+    if (run.length === 1) grouped.push({ kind: 'line', ...run[0] });
+    else if (run.length) grouped.push({ kind: 'helpers', rows: run });
+    run = [];
+  };
+  for (const row of rows) {
+    if (fromHelper(row)) {
+      run.push({ line: row.line, index: row.index });
+      continue;
+    }
+    close();
+    grouped.push(row);
+  }
+  close();
+  return grouped;
+}
 
 /**
  * The chat's lines with its kept requests in their place by time (docs/agent-ui/spec.md §3.1). `requests` is null when
