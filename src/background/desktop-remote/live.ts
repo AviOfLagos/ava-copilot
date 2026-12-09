@@ -94,7 +94,8 @@ export class LiveDescriber {
       steps,
       page,
       thumb:
-        page && tab?.active && tab.windowId !== undefined && tabId !== null
+        // No picture while he has control: Ava is not watching what he types
+        page && !this.deps.isPaused(threadId) && tab?.active && tab.windowId !== undefined && tabId !== null
           ? await this.thumb(threadId, tab.windowId, tabId)
           : null,
     };
@@ -136,27 +137,30 @@ export async function captureSmall(
   width = THUMB_WIDTH,
   max = BROWSER_THUMB_MAX,
 ): Promise<string | null> {
+  // Only the tab that shows can be pictured. It is checked before and after: if he switched tabs at either end, the
+  // picture may be of another page, and it is dropped
+  const showing = async () => (await chrome.tabs.query({ active: true, windowId }))[0]?.id;
+  if ((await showing()) !== tabId) return null;
   const full = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 60 });
-  // He may have switched tabs since it was checked: a picture of any page but the task's is dropped
-  const [showing] = await chrome.tabs.query({ active: true, windowId });
-  if (showing?.id !== tabId) return null;
+  if ((await showing()) !== tabId) return null;
   const bitmap = await createImageBitmap(await (await fetch(full)).blob());
-  const scale = Math.min(1, width / bitmap.width);
-  const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
-  canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  // A busy page may not fit at the first quality: tried once more, smaller, then given up
-  let url: string | null = null;
-  for (const quality of [0.6, 0.35]) {
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    url = `data:image/jpeg;base64,${btoa(binary)}`;
-    if (url.length <= max) break;
-    url = null;
+  try {
+    const scale = Math.min(1, width / bitmap.width);
+    const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // A busy page may not fit at the first quality: tried once more, smaller, then given up
+    for (const quality of [0.6, 0.35]) {
+      const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const url = `data:image/jpeg;base64,${btoa(binary)}`;
+      if (url.length <= max) return url;
+    }
+    return null;
+  } finally {
+    bitmap.close();
   }
-  bitmap.close();
-  return url;
 }
 
 /** Brings a task's tab to the front in its window, and the window to the front. */

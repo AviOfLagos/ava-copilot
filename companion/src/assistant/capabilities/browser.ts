@@ -103,10 +103,11 @@ export class BrowserHands {
   frame(id: string, frame: string): boolean {
     this.seenAt = this.now();
     const item = this.waiting.get(id);
-    if (!item || item.paused) return false;
+    // Kept only while he is watching its card and Ava has control
+    if (!item || !this.watched(item)) return false;
     item.frame = frame;
     item.frameAt = this.now();
-    return this.watched(item);
+    return true;
   }
 
   connected(): boolean {
@@ -142,7 +143,9 @@ export class BrowserHands {
     this.seenAt = this.now();
     for (const { id, progress } of items) {
       const item = this.waiting.get(id);
-      if (item) item.progress = progress;
+      if (!item) continue;
+      // While he has control no new picture is kept, whatever the browser sent: the one from before stays
+      item.progress = item.paused ? { ...progress, thumb: item.progress?.thumb ?? null } : progress;
     }
   }
 

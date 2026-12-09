@@ -53,6 +53,21 @@ describe('Frames for the live card (docs/agent-ui/spec.md §3.5)', () => {
     expect(hands.frame(id, THUMB)).toBe(true);
   });
 
+  it('keeps no small picture taken while he has control, so none can be the last one kept', async () => {
+    const { hands, id, run, ended } = setup();
+    const progress = (thumb: string | null) => ({
+      id,
+      progress: { status: 'running' as const, activity: '', steps: [], page: { title: 'W', site: 'w.example' }, thumb },
+    });
+    hands.progress([progress(FRAME)]);
+    hands.command(id, 'pause');
+    hands.progress([progress(THUMB)]);
+    expect(hands.live(CHAT)[0].progress?.thumb).toBe(FRAME);
+    hands.command(id, 'stop');
+    await run;
+    expect(ended[0].frame).toBe(FRAME);
+  });
+
   it('sends the window a frame once: the one it already has is left out', () => {
     const { hands, id } = setup();
     hands.watch(id);

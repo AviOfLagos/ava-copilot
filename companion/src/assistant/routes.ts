@@ -137,7 +137,7 @@ export function assistantRoutes(deps: {
       path: CAPABILITY_ROUTES.browserFrame,
       name: 'capabilities.browserFrame',
       auth: 'api',
-      rate: 'browserLive',
+      rate: 'browserFrames',
       dedupe: false,
       maxBodyBytes: 260_000,
       async handler({ body }) {
@@ -150,7 +150,7 @@ export function assistantRoutes(deps: {
       path: DESKTOP_BROWSER_ROUTES.watch,
       name: 'desktop.browserWatch',
       auth: 'desktop',
-      rate: 'browserLive',
+      rate: 'browserFrames',
       dedupe: false,
       async handler({ body }) {
         return json({ ok: true, found: deps.browser.watch(parse(desktopBrowserWatchRequestSchema, body).id) });

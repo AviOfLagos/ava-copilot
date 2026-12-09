@@ -98,6 +98,7 @@ export function BrowserLive({
 
   // Another chat: its pictures and cards are its own
   useEffect(() => {
+    setLive(null);
     setFrames({});
     setSeen({});
     endedKey.current = '';
@@ -108,7 +109,8 @@ export function BrowserLive({
   // has control, the browser sends its picture about once a second. Anything else, and it stops by itself in 5 s
   const watched = (live?.tasks ?? []).filter(task => seen[task.id] && watchable(task)).map(task => task.id);
   const watchedKey = watched.join(' ');
-  watchingRef.current = watched.length > 0;
+  // A hidden window asks for nothing and reads slowly
+  watchingRef.current = watched.length > 0 && document.visibilityState === 'visible';
   useEffect(() => {
     if (!watchedKey) return;
     const ids = watchedKey.split(' ');
@@ -134,7 +136,10 @@ export function BrowserLive({
       }
       const reply = await callView(
         DESKTOP_BROWSER_ROUTES.live,
-        { conversation: chatId },
+        {
+          conversation: chatId,
+          have: Object.fromEntries(Object.entries(framesRef.current).map(([task, kept]) => [task, kept.at])),
+        },
         desktopBrowserLiveReplySchema,
       );
       if (chatRef.current === chatId) take(reply);
