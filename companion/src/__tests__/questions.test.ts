@@ -63,6 +63,8 @@ describe('Question cards (docs/agent-ui/spec.md §3.3)', () => {
     expect(refusal({ questions: [one({ options: [option('My password is…'), option('No')] })] })).toBeTruthy();
     expect(refusal({ questions: [one({ options: [option('Yes'), option('yes ')] })] })).toMatch(/read the same/);
     expect(refusal({ questions: [one({ options: [option('Yes'), option('Other')] })] })).toMatch(/Other/);
+    expect(refusal({ questions: [one({ options: [option('Yes'), option('Other…')] })] })).toMatch(/Other/);
+    expect(refusal({ questions: [one({ question: 'Which token should Ava use?' })] })).toBeTruthy();
     expect(refusal({ questions: [one()] })).toBeNull();
     // Ordinary words that only look close are fine
     expect(refusal({ questions: [one({ question: 'Which topic should the post cover?' })] })).toBeNull();

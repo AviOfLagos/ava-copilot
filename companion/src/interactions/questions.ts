@@ -51,10 +51,11 @@ export const SEEN_MS = 15_000;
 
 // A question may never fish for a secret: those go in the vault, typed by him where they are used
 const SECRET =
-  /\b(pass ?words?|pass ?codes?|pass ?phrases?|otps?|cvv|cvc|(security|verification|login|sign[- ]?in|sms|2fa|2[- ]step|one[- ]time|auth\w*|\d[- ]digit) ?codes?|(card|account|routing|social security|passport|national id|bvn|nin) ?(numbers?|no\.?|details)|credit card|ssn|(api|secret|private|access) ?keys?|seed (phrases?|words)|mnemonic|recovery (phrases?|codes?)|maiden name|contrase[nñ]a|mot de passe|passwort|senha)\b/i;
-// Words that are ordinary on their own ("pin this chat", "keep tokens low") and a secret only when asked for
-const SECRET_ASKED =
-  /\b(your|my|his|the|enter|type|paste|share|send|give|what(?: is|'s|’s)?)\b[^?.!]{0,24}\b(pin|pin code|tokens?|secrets?|credentials?|log ?in details)\b/i;
+  /\b(pass ?words?|pass ?codes?|pass ?phrases?|otps?|cvv|cvc|(security|verification|login|sign[- ]?in|sms|2fa|2[- ]step|one[- ]time|auth\w*|\d[- ]digit) ?codes?|(card|account|routing|social security|passport|national id|bvn|nin) ?(numbers?|no\.?|details)|credit card|ssn|(api|secret|private|access) ?keys?|seed (phrases?|words)|mnemonic|recovery (phrases?|codes?)|maiden name|pins?|tokens?|secrets?|credentials?|log ?in details|contrase[nñ]a|mot de passe|passwort|senha)\b/i;
+// Ordinary phrases that hold one of those words and ask for nothing ("pin this chat", "tokens under 4k"): taken out
+// before the check. Everything else with the word in it is refused: the list allows, it never decides a refusal
+const HARMLESS =
+  /\bpin (this|that|it|the (chat|note|message|tab))\b|\b(under|over|fewer|more|max|input|output) tokens?\b|\btokens? (limit|budget|count|usage|under|over)\b|\bsecret santa\b/gi;
 // A word that mixes alphabets (Latin with Cyrillic or Greek) is written to look like another word
 const MIXED = /(?=[\p{L}]*\p{Script=Latin})(?=[\p{L}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}]+/u;
 
@@ -65,13 +66,11 @@ const SECRET_SQUASHED =
 /** Whether words, as the card would show them, ask for a secret. Best effort: the card has its own rules too. */
 export function asksSecret(shown: string): boolean {
   // What `visible()` wrote out as \u{..} was put there to hide or split a word
-  const plain = shown.replace(/\\u\{[0-9a-f]+\}/g, '').toLowerCase();
-  return (
-    SECRET.test(plain) ||
-    SECRET_ASKED.test(plain) ||
-    MIXED.test(plain) ||
-    SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''))
-  );
+  const plain = shown
+    .replace(/\\u\{[0-9a-f]+\}/g, '')
+    .toLowerCase()
+    .replace(HARMLESS, ' ');
+  return SECRET.test(plain) || MIXED.test(plain) || SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''));
 }
 
 /** Why these questions may not be asked, or null. */
@@ -87,7 +86,7 @@ export function refusal(input: AskAviInput): string | null {
   for (const item of input.questions) {
     const labels = item.options.map(option => words(option.label, 60).toLowerCase());
     if (new Set(labels).size !== labels.length) return 'Two choices of one question read the same.';
-    if (labels.some(label => !label || label === 'other'))
+    if (labels.some(label => !label || /^other\b(?!\s+\p{L}{3,})/u.test(label)))
       return 'Leave "Other" out and give every choice a label: the card adds Other itself.';
   }
   return null;
