@@ -13605,6 +13605,12 @@
   "options_kb_stale_never": {
     "message": "Nunca"
   },
+  "notif_target_chatGone": {
+    "message": "Esse chat não existe mais. Aqui está o que ainda espera por você na Caixa de entrada."
+  },
+  "notif_target_itemGone": {
+    "message": "Esse item não está mais na Caixa de entrada: foi respondido, concluído ou removido. Aqui está o que ainda não foi lido."
+  },
   "workspace_product_changedElsewhere": {
     "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
   }

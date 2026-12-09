@@ -10,6 +10,7 @@ import InboxRow from './InboxRow';
 import { sourceLabel, sourcesOf } from './meta';
 import WhatsAppView, { SneakPeek } from './whatsapp/WhatsAppView';
 import { Button } from '../components/ui/button';
+import { focusWaitingAction, onInboxItemAsked, peekInboxItem, takeInboxItem } from '../notifications/pending';
 
 /** The user's workspaces, kept current as settings change them. Local to this place: see meta.ts. */
 function useWorkspaceNames(): Workspace[] {
@@ -83,7 +84,12 @@ function FilterSelect({
 
 /** The Inbox place: filters over the list, or one item open on its own. */
 export default function InboxPlace({ api }: { api: PanelApi }) {
-  const items = useLive(() => db.inbox.toArray(), [], [] as InboxItem[]);
+  // `ready` once the database has answered, so an item asked for is not taken for gone before the list is read
+  const inbox = useLive(() => db.inbox.toArray().then(list => ({ list, ready: true })), [], {
+    list: [] as InboxItem[],
+    ready: false,
+  });
+  const items = inbox.list;
   const agents = useLive(() => db.agents.toArray(), [], [] as AgentProfile[]);
   const workspaces = useWorkspaceNames();
 
@@ -94,6 +100,28 @@ export default function InboxPlace({ api }: { api: PanelApi }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [whatsapp, setWhatsapp] = useState<'catchup' | 'bulk' | null>(null);
+  // A notification's click asked for one item (../notifications): it opens with its action focused, or, when it is
+  // gone, the Inbox says so over what is unread
+  const [asked, setAsked] = useState(peekInboxItem);
+  const [gone, setGone] = useState<string | null>(null);
+  useEffect(() => onInboxItemAsked(() => setAsked(peekInboxItem())), []);
+  useEffect(() => {
+    if (!asked || !inbox.ready) return;
+    takeInboxItem(asked);
+    setAsked(null);
+    const item = asked.id ? items.find(entry => entry.id === asked.id) : undefined;
+    setWhatsapp(null);
+    if (item) {
+      setGone(null);
+      openItemRow(item);
+      focusWaitingAction();
+    } else {
+      setOpenId(null);
+      setStatus('unread');
+      setGone(asked.note ?? t('notif_target_itemGone'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, inbox]);
 
   const filtered = useMemo(
     () =>
@@ -128,6 +156,7 @@ export default function InboxPlace({ api }: { api: PanelApi }) {
   const snooze = (item: InboxItem, until: number) => api.post({ type: 'inbox_snooze', id: item.id, until });
   const openItemRow = (item: InboxItem) => {
     setOpenId(item.id);
+    setGone(null);
     if (item.status === 'unread') markRead(item);
   };
 
@@ -168,6 +197,11 @@ export default function InboxPlace({ api }: { api: PanelApi }) {
           {unreadTotal > 0 ? t('inbox_intro_unread', [String(unreadTotal)]) : t('inbox_intro_clear')}
         </p>
       </header>
+      {gone && (
+        <p role="status" className="glass rounded-xl px-3 py-2 text-[12.5px]">
+          {gone}
+        </p>
+      )}
 
       {error && (
         <div role="alert" className="border-destructive/40 bg-destructive/10 rounded-xl border px-3 py-2 text-[12.5px]">

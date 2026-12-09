@@ -225,7 +225,9 @@ test('the other two start the same way, each with its own personality', async ()
   });
   await session.panel.evaluate(() => document.querySelector('[data-team-create]').click());
   const made = await until(async () => {
-    const agents = (await table('agents')).filter(agent => ['growth_marketing', 'growth_social'].includes(agent.template));
+    const agents = (await table('agents')).filter(agent =>
+      ['growth_marketing', 'growth_social'].includes(agent.template),
+    );
     return agents.length === 2 ? agents : null;
   }, 'the two drafts');
   const by = Object.fromEntries(made.map(agent => [agent.template, agent]));
@@ -285,6 +287,75 @@ test('a sorted bug waits in the Inbox as a P0 issue, and a customer email is sen
     'the issue opened',
   );
   await snap('issue-open');
+});
+
+test('a notification’s click opens the item that needs the user, or says it is gone', async () => {
+  const held = await session.panel.evaluate(
+    async () => (await chrome.storage.session.get('os-notifications-held-log'))['os-notifications-held-log'] ?? [],
+  );
+  const issue = held.find(entry => entry.id.includes('customer_issue'));
+  assert.equal(issue?.target?.kind, 'inbox', 'the issue’s notification opens its Inbox item');
+  // What the click does (src/background/notices/click.ts), while the panel shows something else
+  const click = target =>
+    session.panel.evaluate(
+      target => chrome.storage.session.set({ 'open-target': { ...target, at: Date.now() } }),
+      target,
+    );
+  await openMenuItem('New chat', '');
+  await click(issue.target);
+  await until(
+    () =>
+      session.panel.evaluate(
+        () =>
+          document.body.innerText.includes('Label: from-customer') &&
+          Boolean(document.querySelector('[data-needs-you-look]')),
+      ),
+    'the issue open, its Approve shown',
+  );
+  // Approve is in view but not focused: one stray Return would approve an issue he has not read
+  assert.equal(
+    await session.panel.evaluate(() => document.activeElement?.hasAttribute('data-needs-you-look') ?? false),
+    false,
+  );
+  await snap('notification-click-item');
+
+  // Opened from cold: with no panel open, the click is left for the panel, which takes it when it loads
+  const panelUrl = session.panel.url();
+  await session.panel.goto('about:blank');
+  await extension.options.evaluate(
+    target => chrome.storage.session.set({ 'open-target': { ...target, at: Date.now() } }),
+    issue.target,
+  );
+  await session.panel.goto(panelUrl);
+  await until(
+    () => session.panel.evaluate(() => document.body.innerText.includes('Label: from-customer')),
+    'the issue open after the panel opened',
+  );
+
+  // An item that is gone says so, over what is unread
+  await click({ kind: 'inbox', itemId: 'answered|already' });
+  await until(
+    () => session.panel.evaluate(() => document.body.innerText.includes('not in the Inbox any more')),
+    'the gone note',
+  );
+
+  // A chat: it opens; a chat that is gone says so and shows the Inbox
+  const [chat] = await readThreads(session.panel);
+  await click({ kind: 'thread', threadId: chat.id });
+  await until(
+    () => session.panel.evaluate(title => document.body.innerText.includes(title.slice(0, 20)), chat.title ?? ''),
+    'the chat open',
+  );
+  await click({ kind: 'thread', threadId: 'gone-chat' });
+  await until(
+    () => session.panel.evaluate(() => document.body.innerText.includes('That chat is not here any more')),
+    'the chat gone note',
+  );
+  assert.deepEqual(
+    await session.panel.evaluate(async () => (await chrome.storage.session.get('open-target'))['open-target'] ?? null),
+    null,
+    'each click is taken once',
+  );
 });
 
 test('the Marketing Manager drafts outreach that waits, says "not set" for the sender, and skips an unsubscribed address', async () => {
@@ -417,7 +488,9 @@ test("the morning brief has a Team section from the morning's standup", async ()
   await session.panel.reload();
   await until(() => session.panel.evaluate(() => document.body.innerText.includes('Team · Rocket Shop')), 'the brief');
   await session.panel.evaluate(() =>
-    [...document.querySelectorAll('strong, b, p')].find(el => el.textContent.includes('Team · Rocket Shop'))?.scrollIntoView(),
+    [...document.querySelectorAll('strong, b, p')]
+      .find(el => el.textContent.includes('Team · Rocket Shop'))
+      ?.scrollIntoView(),
   );
   await snap('brief-team');
 });
