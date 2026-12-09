@@ -103,6 +103,7 @@ export interface ParentTurn {
 const carriedFrom = (turn: ParentTurn) => ({
   readPrivate: Boolean(turn.readPrivate || (turn.knowsHim && turn.tainted)),
   hisWords: turn.userText ?? '',
+  knowsHim: Boolean(turn.knowsHim),
 });
 
 interface Running {
@@ -231,11 +232,17 @@ export class Helpers {
     // Time at work: the clock stands still while a request waits for him
     let worked = 0;
     let since: number | null = this.now();
+    // Several requests may wait at once: the clock starts again only when none does
+    let waits = 0;
     const pause = () => {
+      waits += 1;
       if (since !== null) worked += this.now() - since;
       since = null;
     };
-    const resume = () => void (since ??= this.now());
+    const resume = () => {
+      waits = Math.max(0, waits - 1);
+      if (!waits) since ??= this.now();
+    };
     const tick = setInterval(() => {
       if (worked + (since === null ? 0 : this.now() - since) <= WORK_MS) return;
       running.why ??= 'budget';

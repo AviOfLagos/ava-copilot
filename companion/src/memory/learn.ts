@@ -118,7 +118,7 @@ export class ChatLearner {
       const last = messages.at(-1)?.id ?? 0;
       if (last <= upto) continue;
       const said = messages
-        .filter(message => message.role === 'user' && message.id > upto)
+        .filter(message => message.role === 'user' && !message.from && message.id > upto)
         .map(message => message.text);
       if (said.join('').trim().length < LEARN_CHARS_MIN) {
         this.deps.settings.setSetting(UPTO(chat.id), String(last));

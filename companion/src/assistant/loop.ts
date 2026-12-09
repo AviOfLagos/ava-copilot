@@ -63,7 +63,7 @@ export interface AssistantDeps {
   // Question cards in a window chat (docs/agent-ui/spec.md §3.3)
   questions?: Questions;
   // Helpers a window chat may start (docs/agent-ui/spec.md §3.4); set once the manager exists
-  helpers?: HelpersForAva;
+  helpers?: HelpersForAva & { forChat?: (chatId: string) => { id: string }[] };
   // Ava's own connectors (docs/desktop-app.md §7.12)
   connectors?: ConnectorsForAva;
   people?: PeopleOnWhatsApp;
@@ -137,6 +137,7 @@ export interface AgentTurn {
 }
 
 /** What the chat's turn is told of a helper that ended. */
+const TELL_MAX = 5;
 const HELPER_ENDED: Record<string, string> = {
   done: 'It finished.',
   failed: 'It could not finish.',
@@ -478,7 +479,7 @@ export class Assistant {
    * One agent run (D7c): its instructions in place of his words, no history, nothing that sends. It is unattended, so
    * it counts as outside content from the start; its answer is returned, not kept in a conversation.
    */
-  setHelpers(helpers: HelpersForAva): void {
+  setHelpers(helpers: HelpersForAva & { forChat?: (chatId: string) => { id: string }[] }): void {
     this.deps.helpers = helpers;
   }
 
@@ -497,6 +498,12 @@ export class Assistant {
       return;
     }
     void this.answer(helper.parentChat, text, undefined, [], from).catch(() => {
+      // The chat was deleted meanwhile: nothing is kept for it
+      if (
+        this.deps.helpers?.forChat &&
+        !this.deps.helpers.forChat(helper.parentChat).some(mine => mine.id === helper.id)
+      )
+        return;
       // The turn failed before the report was kept: keep it, so it is not lost
       const kept = chats
         .messages(helper.parentChat)
@@ -522,6 +529,7 @@ export class Assistant {
     try {
       const model = await this.languageModel(helper.parentChat);
       const history = run.first ? [] : this.deps.store.history(conversation);
+      let told = 0;
       const state: TurnState = {
         conversation,
         // The addresses he wrote in the message that started it (or last wrote to it) are his; the job's are not
@@ -529,7 +537,7 @@ export class Assistant {
         tainted: true,
         readWeb: helper.readWeb,
         readPrivate: helper.readPrivate,
-        knowsHim: false,
+        knowsHim: helper.knowsHim,
         signal: run.signal,
         // Its own time is kept by the manager; a request it files may wait a day
         deadline: this.now() + 25 * 60 * 60_000,
@@ -571,13 +579,17 @@ export class Assistant {
           permissions,
           helper: {
             envelope: helper.envelope,
-            tellParent: text =>
+            tellParent: text => {
+              // A few words on the way, not a flood into its chat
+              if (++told > TELL_MAX) return false;
               chats.addFromHelper(
                 helper.parentChat,
                 { id: helper.id, title: helper.title },
                 text.slice(0, 1500),
                 this.now(),
-              ),
+              );
+              return true;
+            },
           },
         }),
         stopWhen: stepCountIs(HELPER_STEPS),
@@ -886,8 +898,10 @@ export class Assistant {
       // A file he attached may come from anywhere: what it says is held to the outside-content rules
       tainted,
       // A report from a helper that read the web is the web's words: nothing acts on them in this turn
-      readWeb: Boolean(from?.readWeb),
-      readPrivate: Boolean(summary?.tainted) || rows.some(row => row.tainted),
+      // A helper is outside content from its first word, and may have read anything it was given: nothing acts on
+      // its report in this turn, and only addresses he wrote are opened
+      readWeb: Boolean(from),
+      readPrivate: Boolean(from) || Boolean(summary?.tainted) || rows.some(row => row.tainted),
       knowsHim: false,
       signal,
       deadline,
