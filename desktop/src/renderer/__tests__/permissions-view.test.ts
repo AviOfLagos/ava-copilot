@@ -1,13 +1,72 @@
 import { describe, expect, it } from 'vitest';
-import { parseAsk } from '../chat/AskCard';
-import { calendarState, outcomeLabel, placeLabel, reasonsLine } from '../views/settings-permissions/text';
+import type { InteractionView } from '@protocol';
+import { outcomeText } from '../chat/AskCard';
+import { chatRows } from '../chat';
+import type { ChatLine } from '../chat';
+import { calendarState, outcomeLabel, placeLabel, reasonsLine, ruleUse } from '../views/settings-permissions/text';
 
 describe('Permissions in the window', () => {
-  it('reads an ask note as a card: what Ava would do, with its inputs, and the code', () => {
-    const text =
-      'Ava asks before she does this:\nKeep a note, with:\n{"note":"likes tea"}\n\nReply YES 0420 to allow it, or NO 0420. The code works once, for 10 minutes.';
-    expect(parseAsk(text)).toEqual({ action: 'Keep a note, with:\n{"note":"likes tea"}', code: '0420' });
-    expect(parseAsk('Waiting for your click in the browser.')).toBeNull();
+  const request = (over: Partial<InteractionView> = {}): InteractionView => ({
+    id: 'int_aaaaaaaa01',
+    kind: 'approval',
+    origin: { kind: 'chat' },
+    status: 'open',
+    createdAt: 150,
+    expiresAt: 150 + 600_000,
+    settledAt: null,
+    approval: { action: 'Keep a note, with:\n{"note":"likes tea"}', code: '0420', canAlways: true },
+    answer: null,
+    ...over,
+  });
+  const you = (at: number): ChatLine => ({ id: `y${at}`, role: 'you', text: 'hi', at });
+  const askNote: ChatLine = { id: 'n1', role: 'note', tone: 'hold', text: 'Reply YES 0420', at: 151, ask: true };
+
+  it('puts a kept request in its place by time, as a card in place of the ask’s words', () => {
+    const rows = chatRows([you(100), askNote, you(200)], [request()]);
+    expect(rows.map(row => (row.kind === 'request' ? row.request.id : row.line.id))).toEqual([
+      'y100',
+      'int_aaaaaaaa01',
+      'y200',
+    ]);
+    // Asked after the newest line: the card comes last
+    expect(chatRows([you(100)], [request({ createdAt: 500 })]).at(-1)).toMatchObject({ kind: 'request' });
+  });
+
+  it('keeps the ask as a plain note when Ava Brain keeps no records (an older one)', () => {
+    const rows = chatRows([you(100), askNote], null);
+    expect(rows).toEqual([
+      { kind: 'line', line: you(100), index: 0 },
+      { kind: 'line', line: askNote, index: 1 },
+    ]);
+  });
+
+  it('says what became of a request, so the card reads the same after a reload', () => {
+    const at = 1_000;
+    expect(outcomeText(request({ status: 'answered', answer: { via: 'window', choice: 'once', at } }))).toBe(
+      'You allowed it once.',
+    );
+    expect(outcomeText(request({ status: 'answered', answer: { via: 'window', choice: 'always', at } }))).toMatch(
+      /always.*Settings › Permissions/,
+    );
+    expect(outcomeText(request({ status: 'denied', answer: { via: 'typed-code', choice: 'deny', at } }))).toBe(
+      'You said no.',
+    );
+    expect(outcomeText(request({ status: 'expired', settledAt: at }))).toMatch(/^Ran out at .*Nothing was done\.$/);
+    expect(outcomeText(request({ status: 'withdrawn' }))).toMatch(/Nothing was done/);
+  });
+
+  it('says what a job answer and a site rule did, in plain words', () => {
+    const at = 1_000;
+    expect(outcomeText(request({ status: 'answered', answer: { via: 'window', choice: 'job', at } }))).toBe(
+      'You allowed it until Ava finished that answer.',
+    );
+    const rule = { tool: 'read_web_page', label: 'Read a web page', scope: 'example.com', createdAt: 0, uses: 0 };
+    expect(ruleUse({ ...rule, lastUsedAt: null })).toBe('Not used yet');
+    expect(ruleUse({ ...rule, uses: 1, lastUsedAt: 86_400_000 * 9.5 }, 86_400_000 * 10)).toBe(
+      'Used 1 time, last today',
+    );
+    expect(ruleUse({ ...rule, uses: 4, lastUsedAt: 0 }, 86_400_000 * 3)).toBe('Used 4 times, last 3 days ago');
+    expect(reasonsLine({ job: 2 })).toBe('2 went ahead: allowed for that job');
   });
 
   it('says what happened and where, in plain words', () => {

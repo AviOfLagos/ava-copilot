@@ -1,0 +1,294 @@
+// A request that waits for his click is a card made from the record Ava Brain keeps (docs/agent-ui/spec.md §3.1):
+// his click reaches Ava Brain by the request's id, and the card says what became of it after the window reloads.
+// The built window (pnpm build) runs in Chrome for Testing with a stand-in for the bridge and for Ava Brain.
+//   cd desktop && pnpm build && node --test e2e/ask-card.e2e.mjs
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import puppeteer from 'puppeteer-core';
+import { findChrome } from '../../e2e/harness.mjs';
+
+const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'renderer');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
+const CHAT = 'dc_abcdefgh12345678';
+
+let server;
+let browser;
+let base;
+
+before(async () => {
+  if (!fs.existsSync(path.join(dist, 'index.html')))
+    throw new Error('desktop/dist/renderer is missing. Run `pnpm build` in desktop/ first.');
+  server = http.createServer((request, response) => {
+    const file = path.join(dist, decodeURIComponent(new URL(request.url, 'http://x').pathname));
+    if (!file.startsWith(dist) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    fs.createReadStream(file).pipe(response);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${server.address().port}/index.html`;
+  browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: ['--no-first-run'] });
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+/**
+ * The window on one chat. `brain` is what the stand-in Ava Brain keeps: its requests, and the clicks it was sent. It
+ * lives in sessionStorage, so it outlives a reload as Ava Brain does. `records: false` is an older Ava Brain.
+ */
+async function openWindow({ requests, records = true, lines = [] }) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1200, height: 900 });
+  await page.evaluateOnNewDocument(
+    (chatId, initial, withRecords, shown) => {
+      if (!sessionStorage.getItem('brain')) {
+        sessionStorage.setItem('brain', JSON.stringify({ requests: initial, clicks: [] }));
+        localStorage.setItem('ava-desktop-chat', JSON.stringify({ chatId, lines: shown }));
+      }
+      const brain = () => JSON.parse(sessionStorage.getItem('brain'));
+      const keep = next => sessionStorage.setItem('brain', JSON.stringify(next));
+      const replies = {
+        '/desktop/v1/chats/list': () => ({
+          ok: true,
+          chats: [{ id: chatId, title: 'Notes', pinned: false, updatedAt: 1, messages: 1, model: null, sites: [] }],
+        }),
+        '/desktop/v1/chats/get': () => ({
+          ok: true,
+          chat: {
+            id: chatId,
+            title: 'Notes',
+            pinned: false,
+            model: null,
+            auto: false,
+            messages: [{ id: 1, role: 'user', text: 'Note that I like tea', at: 1000, tools: [], attachments: [] }],
+            summary: null,
+            busy: false,
+          },
+        }),
+        '/desktop/v1/chats/live': () => ({
+          ok: true,
+          busy: false,
+          live: null,
+          asks: [],
+          ...(withRecords ? { interactions: brain().requests } : {}),
+        }),
+        '/desktop/v1/interactions/answer': body => {
+          const state = brain();
+          const request = state.requests.find(item => item.id === body.id && item.status === 'open');
+          state.clicks.push({ chatId: body.chatId, id: body.id, choice: body.choice });
+          if (request) {
+            request.status = body.choice === 'deny' ? 'denied' : 'answered';
+            request.settledAt = Date.now();
+            request.approval.code = null;
+            request.answer = { via: 'window', choice: body.choice, at: request.settledAt };
+          }
+          keep(state);
+          return { ok: true, settled: Boolean(request) };
+        },
+      };
+      const known = {
+        brainStatus: async () => ({
+          state: 'on',
+          version: '0.0.0',
+          browserOpen: false,
+          whatsapp: 'off',
+          queued: 0,
+          assistantReady: true,
+        }),
+        ready: async () => ({ firstRun: false }),
+        replies: async () => ({ replies: [], restarted: false }),
+        systemDark: async () => false,
+        appearance: async () => ({ theme: 'dark', textScale: 100, density: 'comfortable' }),
+        view: async (route, body) => {
+          const reply = replies[route];
+          return reply ? { ok: true, data: reply(body) } : { ok: false, message: 'Not in this test.' };
+        },
+        onOpenTarget: () => () => {},
+        onLive: () => () => {},
+        onTextSize: () => () => {},
+        onSystemTheme: () => () => {},
+      };
+      window.ava = new Proxy(known, {
+        get: (target, name) => (name in target ? target[name] : async () => null),
+      });
+    },
+    CHAT,
+    requests,
+    records,
+    lines,
+  );
+  await page.goto(base);
+  return page;
+}
+
+const request = (over = {}) => ({
+  id: 'int_aaaaaaaa01',
+  kind: 'approval',
+  origin: { kind: 'chat' },
+  status: 'open',
+  createdAt: Date.now() - 5_000,
+  expiresAt: Date.now() + 600_000,
+  settledAt: null,
+  approval: { action: 'Keep a note, with:\n{"note":"likes tea"}', code: '0420', canAlways: true },
+  answer: null,
+  ...over,
+});
+
+const card = '.ask-card[data-request="int_aaaaaaaa01"]';
+const text = (page, selector) => page.$eval(selector, node => node.textContent);
+const click = (page, label) =>
+  page.evaluate(
+    (selector, name) =>
+      [...document.querySelectorAll(`${selector} button`)].find(button => button.textContent.trim() === name).click(),
+    card,
+    label,
+  );
+
+test('a waiting request is a card with what Ava would do; Allow once reaches Ava Brain by its id', async () => {
+  const page = await openWindow({ requests: [request()] });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.match(await text(page, card), /Ava asks before she does this: Keep a note/);
+  assert.match(await text(page, `${card} pre`), /"note":"likes tea"/);
+  assert.match(await text(page, card), /or type YES 0420/);
+  await click(page, 'Allow once');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  assert.match(await text(page, card), /You allowed it once\./);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.deepEqual(clicks, [{ chatId: CHAT, id: 'int_aaaaaaaa01', choice: 'once' }]);
+
+  // The window reloads: the card is still there and says what became of it, with nothing left to click
+  await page.reload();
+  await page.waitForSelector(card, { timeout: 15000 });
+  assert.match(await text(page, card), /You allowed it once\./);
+  assert.equal(await page.$(`${card} button`), null);
+  assert.doesNotMatch(await text(page, card), /YES 0420/);
+  await page.close();
+});
+
+test('a request that ran out says so and offers no buttons', async () => {
+  const page = await openWindow({
+    requests: [
+      request({
+        status: 'expired',
+        settledAt: Date.now() - 1000,
+        approval: { action: 'Keep a note', code: null, canAlways: false },
+      }),
+    ],
+  });
+  await page.waitForSelector(card, { timeout: 15000 });
+  assert.match(await text(page, card), /Ran out at .*Nothing was done\./);
+  assert.equal(await page.$(`${card} button`), null);
+  await page.close();
+});
+
+test('Always allow shows only where the request offers it', async () => {
+  const page = await openWindow({
+    requests: [request({ approval: { action: 'Send a WhatsApp message', code: '0420', canAlways: false } })],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
+  assert.deepEqual(labels, ['Allow once', 'Deny']);
+  await page.close();
+});
+
+test('with an older Ava Brain (no records) the ask stays a plain note he answers by typing', async () => {
+  const note = {
+    id: 'n1',
+    role: 'note',
+    tone: 'hold',
+    text: 'Ava asks before she does this:\nKeep a note\n\nReply YES 0420 to allow it, or NO 0420.',
+    at: Date.now(),
+    ask: true,
+  };
+  const page = await openWindow({ requests: [], records: false, lines: [note] });
+  await page.waitForFunction(() => document.body.textContent.includes('Reply YES 0420'), { timeout: 15000 });
+  assert.equal(await page.$('.ask-card'), null);
+  await page.close();
+});
+
+test('with records, the ask’s words are left out: the card says them once', async () => {
+  const note = { id: 'n1', role: 'note', tone: 'hold', text: 'Reply YES 0420 to allow it.', at: Date.now(), ask: true };
+  const page = await openWindow({ requests: [request()], lines: [note] });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.equal(await page.evaluate(() => document.body.textContent.includes('Reply YES 0420 to allow it.')), false);
+  await page.close();
+});
+
+test('a request with the card’s words shows the sentence, what happens, where, who asked, the payload and why', async () => {
+  const long = 'y'.repeat(3000);
+  const page = await openWindow({
+    requests: [
+      request({
+        approval: {
+          action: 'Remove a note, with:\n{"id":12}',
+          code: '0420',
+          canAlways: false,
+          card: {
+            ask: 'Allow Ava to remove one of her notes?',
+            effect: 'Removes the note.',
+            final: true,
+            where: 'Her notes, on this Mac',
+            payload: `{"id":12,"why":"${long}"}`,
+            payloadCut: false,
+            why: 'Paying, deleting and sharing always need your OK.',
+          },
+        },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.equal(await text(page, `${card} .ask-card-ask`), 'Allow Ava to remove one of her notes?');
+  const facts = await text(page, `${card} .ask-card-facts`);
+  assert.match(facts, /What happensRemoves the note\. This can’t be undone\./);
+  assert.match(facts, /WhereHer notes, on this Mac/);
+  assert.match(facts, /Asked byYou, in this chat/);
+  // The whole payload is there, in a box that scrolls and takes the keyboard
+  assert.equal((await text(page, `${card} pre`)).includes(long), true);
+  assert.equal(
+    await page.$eval(`${card} pre`, node => node.tabIndex === 0 && node.scrollHeight > node.clientHeight),
+    true,
+  );
+  assert.match(
+    await text(page, `${card} .ask-card-why`),
+    /Why Ava asks: Paying, deleting and sharing always need your OK\./,
+  );
+  const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
+  assert.deepEqual(labels, ['Allow once', 'Deny']);
+  // For a look at the card: SHOT=/path/card.png
+  if (process.env.SHOT) await (await page.$(card)).screenshot({ path: process.env.SHOT });
+  await page.close();
+});
+
+test('a card offers "for this job" and Always for one site where the request does; the click sends "job"', async () => {
+  const page = await openWindow({
+    requests: [
+      request({
+        approval: {
+          action: 'Read a web page, with:\n{"url":"https://example.com/a"}',
+          code: '0420',
+          canAlways: true,
+          canJob: true,
+          alwaysScope: 'example.com',
+        },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
+  assert.deepEqual(labels, ['Allow once', 'Allow for this job', 'Always allow on example.com', 'Deny']);
+  await click(page, 'Allow for this job');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  assert.match(await text(page, card), /You allowed it until Ava finished that answer\./);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.equal(clicks[0].choice, 'job');
+  await page.close();
+});

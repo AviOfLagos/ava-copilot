@@ -382,6 +382,11 @@ export class Assistant {
     return this.deps.approvals?.decide(conversation, code, decision) ?? false;
   }
 
+  /** His click on a kept request's card in a window chat (docs/agent-ui/spec.md §3.1). */
+  answerInteraction(conversation: string, id: string, decision: Decision): boolean {
+    return this.deps.approvals?.decideById(conversation, id, decision) ?? false;
+  }
+
   /** Whether a turn is running or waiting in this conversation. */
   busyWith(conversation: string): boolean {
     return this.busy.has(conversation);

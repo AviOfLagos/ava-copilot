@@ -45,10 +45,12 @@ const SCRIPT = `on run argv
 end run`;
 
 export function validateAsk(req: AskRequest): string | null {
-  if (!req.purpose.trim() || req.purpose.length > MAX_PURPOSE_LENGTH) return `purpose must be 1 to ${MAX_PURPOSE_LENGTH} characters`;
+  if (!req.purpose.trim() || req.purpose.length > MAX_PURPOSE_LENGTH)
+    return `purpose must be 1 to ${MAX_PURPOSE_LENGTH} characters`;
   if (!req.steps.length || req.steps.length > MAX_STEPS) return `give 1 to ${MAX_STEPS} steps`;
   for (const [i, step] of req.steps.entries()) {
-    if (!step.text.trim() || step.text.length > MAX_STEP_LENGTH) return `step ${i + 1} must be 1 to ${MAX_STEP_LENGTH} characters`;
+    if (!step.text.trim() || step.text.length > MAX_STEP_LENGTH)
+      return `step ${i + 1} must be 1 to ${MAX_STEP_LENGTH} characters`;
     if (UNSAFE.test(step.text)) return `step ${i + 1} contains control or invisible characters`;
   }
   if (UNSAFE.test(req.purpose)) return 'purpose contains control or invisible characters';
@@ -61,29 +63,47 @@ export function dialogText(req: AskRequest): string {
   return `${req.agent} asks: ${req.purpose.trim()}\n\n${steps}\n\nPress Done when finished, or I can't.`;
 }
 
-export async function askHuman(req: AskRequest, runner: ProcessRunner, now: () => number = Date.now): Promise<AskResult> {
+export async function askHuman(
+  req: AskRequest,
+  runner: ProcessRunner,
+  now: () => number = Date.now,
+): Promise<AskResult> {
   const invalid = validateAsk(req);
   if (invalid) throw new Error(invalid);
   const secs = Math.min(Math.max(Math.round(req.timeoutSeconds ?? 600), 15), 1800);
   const title = `Ava: ${req.agent} needs you`;
   const started = now();
-  const result = await runner('/usr/bin/osascript', ['-e', SCRIPT, title, dialogText(req), String(secs), req.purpose.trim()], {
-    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, LANG: 'en_US.UTF-8' },
-    timeoutMs: (secs + 30) * 1000,
-  });
+  const result = await runner(
+    '/usr/bin/osascript',
+    ['-e', SCRIPT, title, dialogText(req), String(secs), req.purpose.trim()],
+    {
+      env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, LANG: 'en_US.UTF-8' },
+      timeoutMs: (secs + 30) * 1000,
+    },
+  );
   const seconds = Math.round((now() - started) / 1000);
   const said = result.stdout.trim();
   if (said === 'Done') return { answer: 'done', seconds, message: 'Avi pressed Done' };
   if (said === "I can't") return { answer: 'cant', seconds, message: "Avi pressed I can't" };
-  if (said === 'timeout' || result.timedOut) return { answer: 'timeout', seconds, message: `no answer in ${secs} seconds` };
+  if (said === 'timeout' || result.timedOut)
+    return { answer: 'timeout', seconds, message: `no answer in ${secs} seconds` };
   throw new Error(`the dialog could not be shown (${result.stderr.trim().slice(0, 200) || `exit ${result.code}`})`);
 }
 
 /** A notification only, no wait (text passed as arguments, never spliced into the script). */
 export async function notifyAvi(title: string, body: string, runner: ProcessRunner): Promise<void> {
   const clean = (t: string, n: number) => t.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, n);
-  await runner('/usr/bin/osascript', ['-e', 'on run argv\n  display notification (item 2 of argv) with title (item 1 of argv)\nend run', clean(title, 80), clean(body, 200)], {
-    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, LANG: 'en_US.UTF-8' },
-    timeoutMs: 10_000,
-  });
+  await runner(
+    '/usr/bin/osascript',
+    [
+      '-e',
+      'on run argv\n  display notification (item 2 of argv) with title (item 1 of argv)\nend run',
+      clean(title, 80),
+      clean(body, 200),
+    ],
+    {
+      env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME, LANG: 'en_US.UTF-8' },
+      timeoutMs: 10_000,
+    },
+  );
 }

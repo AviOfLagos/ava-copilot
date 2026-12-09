@@ -57,7 +57,16 @@ async function main(): Promise<void> {
   // `#!/usr/bin/env node` scripts (pnpm, vercel) find node
   const env = {
     ...process.env,
-    PATH: [dirname(command), dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':'),
+    PATH: [
+      dirname(command),
+      dirname(process.execPath),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
+    ].join(':'),
   };
   const out: Buffer[] = [];
   const err: Buffer[] = [];
@@ -103,7 +112,13 @@ async function main(): Promise<void> {
     if (process.ppid !== parent) stopGroup();
   }, 1000);
   const result = await new Promise<{ code: number; signal: string | null; error?: string }>(resolve => {
-    child.on('error', error => resolve({ code: 127, signal: null, error: `cannot start the command (${(error as NodeJS.ErrnoException).code ?? 'error'})` }));
+    child.on('error', error =>
+      resolve({
+        code: 127,
+        signal: null,
+        error: `cannot start the command (${(error as NodeJS.ErrnoException).code ?? 'error'})`,
+      }),
+    );
     // On exit, not close: a daemon the command left behind may hold the pipes open forever. Give the pipes a moment
     // to drain, then go on.
     child.on('exit', (code, signal) => {
@@ -144,7 +159,18 @@ async function main(): Promise<void> {
 // Never throw raw: node's own error text can quote environment values. Exit as soon as the report is written.
 main()
   .catch(() => {
-    emit({ marker: MASK_MARKER, exitCode: 70, signal: null, stdout: '', stderr: '', masked: {}, unmasked: [], truncated: false, timedOut: false, error: 'the masker failed (details withheld: they may contain values)' });
+    emit({
+      marker: MASK_MARKER,
+      exitCode: 70,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      masked: {},
+      unmasked: [],
+      truncated: false,
+      timedOut: false,
+      error: 'the masker failed (details withheld: they may contain values)',
+    });
     process.exitCode = 70;
   })
   .finally(() => process.exit());
