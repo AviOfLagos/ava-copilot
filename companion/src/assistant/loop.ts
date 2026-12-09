@@ -739,6 +739,17 @@ export class Assistant {
             timeZone: this.timeZone,
             turn: state,
             permissions: this.deps.permissions,
+            chatModel: {
+              target: () => {
+                const meta = chats.meta(conversation);
+                return {
+                  id: conversation,
+                  title: meta.title || 'New chat',
+                  model: meta.model ?? this.model().model?.model ?? 'the model in Settings',
+                };
+              },
+              set: next => chats.setModel(conversation, next),
+            },
           }),
           stopWhen: stepCountIs(TURN_STEPS),
           abortSignal: signal,

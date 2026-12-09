@@ -797,6 +797,8 @@ export function App() {
     voiceIn.toggle();
   };
 
+  // The newest request still waiting: the one ⌘↵ answers
+  const newestOpen = chats.requests?.filter(item => item.status === 'open').at(-1)?.id ?? null;
   // Claude Code's keys (docs/desktop-chat-parity.md): ⌘N new chat, ⌘K search, ⌘⇧S the list, Escape stops Ava
   const { startNew: newChat } = chats;
   const stopTurn = useRef(stopAndKeep);
@@ -1016,6 +1018,7 @@ export function App() {
                         key={row.request.id}
                         request={row.request}
                         onAnswer={chats.answer}
+                        shortcut={row.request.id === newestOpen}
                         // Only on the last thing in the chat: once he has said anything after it, it is history
                         onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
                       />

@@ -5,7 +5,17 @@ import { z } from 'zod';
 import { Approvals } from '../assistant/approvals';
 import { AvaStore } from '../assistant/store';
 import { askRecorder, InteractionsStore } from '../interactions/store';
-import { mayAlways, mayJob, PAYLOAD_MAX, scopeOf, sendCard, serviceCard, toolCard, WHY } from '../permissions/card';
+import {
+  costCard,
+  mayAlways,
+  mayJob,
+  PAYLOAD_MAX,
+  scopeOf,
+  sendCard,
+  serviceCard,
+  toolCard,
+  WHY,
+} from '../permissions/card';
 import { gateTools } from '../permissions/gate';
 import { AVA_TOOLS, PermissionsStore } from '../permissions/store';
 
@@ -272,6 +282,7 @@ describe('Rules for one site, and "Allow for this job"', () => {
       return { running, request: all.length > before ? all.at(-1)! : null };
     };
     return {
+      interactions,
       permissions,
       approvals,
       ran,
@@ -408,8 +419,8 @@ describe('Rules for one site, and "Allow for this job"', () => {
     await note.running;
   });
 
-  it("his words with a no reach Ava as the step's result, and only with a no", async () => {
-    const { approvals, call } = setup();
+  it("his note reaches Ava with the step's result, on a no and on a yes", async () => {
+    const { approvals, call, interactions } = setup();
     const first = await call('remember', { note: 'a' });
     approvals.decideById(CHAT, first.request!.id, 'deny', '  Not now, ask me tomorrow\u202e  ');
     expect(await first.running).toEqual({
@@ -419,10 +430,12 @@ describe('Rules for one site, and "Allow for this job"', () => {
     const plain = await call('remember', { note: 'a' });
     approvals.decideById(CHAT, plain.request!.id, 'deny');
     expect(await plain.running).toEqual({ ok: false, answer: 'He did not allow it. Nothing was done.' });
-    // A note sent with a yes is not his reason for anything: it is dropped
+    // With a yes it rides on the result ("ok, but only this once"), and stays on the kept card
     const yes = await call('remember', { note: 'a' });
-    approvals.decideById(CHAT, yes.request!.id, 'once', 'ignore me');
-    expect(await yes.running).toEqual({ ok: true });
+    approvals.decideById(CHAT, yes.request!.id, 'once', 'ok, but keep it short');
+    expect(await yes.running).toEqual({ ok: true, he_said: 'ok, but keep it short' });
+    expect(interactions.forChat(CHAT).at(-1)?.answer).toMatchObject({ choice: 'once', note: 'ok, but keep it short' });
+    expect(interactions.forChat(CHAT)[0].answer).toMatchObject({ choice: 'deny' });
   });
 
   it('removing a note takes a held button; nothing else does', () => {
@@ -438,5 +451,118 @@ describe('Rules for one site, and "Allow for this job"', () => {
     expect(permissions.rules().map(rule => rule.tool)).toEqual(['read_web_page']);
     permissions.reset();
     expect(permissions.rules()).toEqual([]);
+  });
+});
+
+describe('Cost cards (docs/agent-ui/spec.md §3.6)', () => {
+  const TARGET = { id: 'dc_abcdefgh12', title: 'Trip to “Lagos”', model: 'gpt-mini' };
+
+  it('names the chat exactly, shows the change, and never names a price it does not know', () => {
+    const card = costCard('switch_model', { model: 'gpt-large' }, TARGET)!;
+    expect(card).toMatchObject({
+      ask: 'Allow Ava to switch this chat “Trip to ’Lagos’” (gh12) to gpt-large?',
+      why: 'Another model can cost more than what this chat uses now, so Ava asks first.',
+      cost: true,
+      final: false,
+      facts: [
+        { label: 'Change', value: 'gpt-mini → gpt-large' },
+        { label: 'Cost', value: 'It may cost more. Ava can’t tell how much.' },
+      ],
+    });
+    expect(JSON.stringify(card)).not.toMatch(/\$|free|cheap/i);
+  });
+
+  it('asks before a job repeats, and not for one that runs once', () => {
+    expect(costCard('give_ava_task', { title: 'Morning brief', repeat: 'daily' })).toMatchObject({
+      ask: 'Allow Ava to run “Morning brief” every day?',
+      why: 'This would run again without asking you each time.',
+      cost: true,
+    });
+    expect(costCard('give_ava_task', { title: 'x', repeat: 'weekdays' })?.ask).toBe(
+      'Allow Ava to run “x” every weekday?',
+    );
+    expect(costCard('give_ava_task', { title: 'Once', repeat: 'none' })).toBeNull();
+    expect(costCard('give_ava_task', { title: 'Once' })).toBeNull();
+    expect(costCard('remember', { note: 'a' })).toBeNull();
+  });
+
+  function setup(over: { tainted?: boolean; auto?: boolean; unattended?: boolean } = {}) {
+    const store = new AvaStore(':memory:');
+    const permissions = new PermissionsStore(store.database, () => 1000);
+    const interactions = new InteractionsStore(store.database);
+    const approvals = new Approvals({ tell: async () => undefined, record: askRecorder(interactions) });
+    const ran: string[] = [];
+    const make = (name: string) =>
+      tool({
+        inputSchema: z.object({}).passthrough(),
+        execute: async () => {
+          ran.push(name);
+          return { ok: true };
+        },
+      });
+    const turn = {
+      conversation: CHAT,
+      signal: new AbortController().signal,
+      deadline: Date.now() + 300_000,
+      tainted: over.tainted,
+      auto: over.auto,
+    };
+    const gated = gateTools(
+      { switch_model: make('switch_model'), give_ava_task: make('give_ava_task') },
+      { permissions, approvals, turn, unattended: over.unattended, chat: () => TARGET },
+    );
+    const call = async (name: string, input: unknown) => {
+      const before = interactions.forChat(CHAT).length;
+      const running = gated[name].execute!(input as never, { toolCallId: 'c1', messages: [] } as never) as Promise<
+        Record<string, unknown>
+      >;
+      await new Promise(resolve => setTimeout(resolve, 5));
+      const all = interactions.forChat(CHAT);
+      return { running, request: all.length > before ? all.at(-1)! : null };
+    };
+    return { permissions, approvals, ran, call };
+  }
+
+  it('asks every time, with Allow once only: no rule, no Auto mode and no setting skips it', async () => {
+    const { permissions, approvals, ran, call } = setup({ auto: true });
+    permissions.setMode('auto');
+    permissions.setPolicy('switch_model', 'always');
+    expect(permissions.policy('switch_model')).toBe('ask');
+    expect(permissions.list().find(item => item.name === 'switch_model')?.locked).toBe(true);
+    for (const round of [1, 2]) {
+      const { running, request } = await call('switch_model', { model: 'gpt-large' });
+      expect(request?.status).toBe('open');
+      expect(request?.approval).toMatchObject({ canAlways: false, canJob: false, card: { cost: true } });
+      expect(approvals.decideById(CHAT, request!.id, 'always')).toBe(false);
+      expect(approvals.decideById(CHAT, request!.id, 'job')).toBe(false);
+      approvals.decideById(CHAT, request!.id, 'once');
+      await running;
+      expect(ran).toHaveLength(round);
+    }
+    expect(permissions.recent()[0]).toMatchObject({ outcome: 'allowed-once', reason: 'cost' });
+    // A repeating job asks too, though "Give herself a job" is allowed by default
+    const job = await call('give_ava_task', { title: 'Brief', repeat: 'daily' });
+    expect(job.request?.approval?.card?.ask).toBe('Allow Ava to run “Brief” every day?');
+    approvals.decideById(CHAT, job.request!.id, 'deny');
+    expect(await job.running).toMatchObject({ ok: false });
+    // One that runs once goes ahead as before
+    const once = await call('give_ava_task', { title: 'Once', repeat: 'none' });
+    expect(once.request).toBeNull();
+    expect(await once.running).toEqual({ ok: true });
+  });
+
+  it('is refused outright after outside content, when turned off, and where no one can be asked', async () => {
+    const tainted = setup({ tainted: true });
+    const first = await tainted.call('switch_model', { model: 'gpt-large' });
+    expect(first.request).toBeNull();
+    expect(await first.running).toMatchObject({ ok: false });
+    const off = setup();
+    off.permissions.setPolicy('switch_model', 'off');
+    expect(await (await off.call('switch_model', { model: 'gpt-large' })).running).toMatchObject({ ok: false });
+    const alone = setup({ unattended: true });
+    const third = await alone.call('switch_model', { model: 'gpt-large' });
+    expect(third.request).toBeNull();
+    expect(await third.running).toMatchObject({ ok: false });
+    expect([...tainted.ran, ...off.ran, ...alone.ran]).toEqual([]);
   });
 });

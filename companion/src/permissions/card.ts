@@ -15,6 +15,8 @@ export const WHY = {
   send: 'Sending always needs your OK.',
   risky: 'Paying, deleting and sharing always need your OK.',
   web: 'This chat read outside content, so Ava checks with you.',
+  cost: 'Another model can cost more than what this chat uses now, so Ava asks first.',
+  repeat: 'This would run again without asking you each time.',
   rule: (label: string) => `You set “${label}” to Ask first.`,
   service: (tool: string, service: string) => `You set “${tool}” on ${service} to ask first.`,
 } as const;
@@ -159,6 +161,63 @@ export function toolCard(tool: string, input: unknown, context: { tainted?: bool
 /** His words with a no, as the step's result: his, so they may guide what Ava does next. */
 export const denyAnswer = (note: string, done = 'Nothing was done.') =>
   note ? `He did not allow it. He said: “${visible(note)}”. ${done}` : `He did not allow it. ${done}`;
+
+const REPEATS: Record<string, string> = { daily: 'every day', weekdays: 'every weekday', weekly: 'every week' };
+
+/** What Ava knows of the chat a cost card names: its title, and the model it uses now. */
+export interface CostTarget {
+  id: string;
+  title: string;
+  model: string;
+}
+
+/**
+ * A cost card (docs/agent-ui/spec.md §3.6), or null when the call is not one: a step that costs more or repeats, on
+ * a named target. Decided here from a fixed list; a model never decides that a step is free. Ava Brain keeps no
+ * price list, so the cost line never names a number.
+ */
+export function costCard(tool: string, input: unknown, target?: CostTarget): AskCardView | null {
+  const value = (input ?? {}) as Input;
+  if (tool === 'switch_model') {
+    const to = words(value.model, 60) || 'another model';
+    // The chat by its title and the end of its id, so he can match it in the list
+    const named = target ? `this chat “${words(target.title, 60)}” (${target.id.slice(-4)})` : 'this chat';
+    return {
+      ask: `Allow Ava to switch ${named} to ${to}?`,
+      effect: 'From your next message this chat uses that model. You can change it back in the chat’s Model menu.',
+      final: false,
+      where: null,
+      payload: '',
+      payloadCut: false,
+      why: WHY.cost,
+      cost: true,
+      facts: [
+        { label: 'Change', value: `${target ? words(target.model, 60) : 'the model now'} → ${to}` },
+        { label: 'Cost', value: 'It may cost more. Ava can’t tell how much.' },
+      ],
+    };
+  }
+  if (tool === 'give_ava_task' && typeof value.repeat === 'string' && REPEATS[value.repeat]) {
+    const title = words(value.title);
+    return {
+      ask: `Allow Ava to run ${title ? `“${title}”` : 'a job'} ${REPEATS[value.repeat]}?`,
+      effect: 'She does it on her own each time, without asking. You can stop it in Tasks.',
+      final: false,
+      where: 'Ava’s own jobs',
+      ...payloadOf(JSON.stringify(value, null, 1)),
+      why: WHY.repeat,
+      cost: true,
+      facts: [{ label: 'Cost', value: 'Each run uses your model. Ava can’t tell how much.' }],
+    };
+  }
+  return null;
+}
+
+/** His words with a yes, added to the step's result: his, so they may guide what Ava does next. */
+export const withNote = (result: unknown, note: string): unknown =>
+  note && result && typeof result === 'object' && !Array.isArray(result)
+    ? { ...result, he_said: visible(note) }
+    : result;
 
 /** A WhatsApp message, asked about with its exact words. `who` is his phonebook's name, never the model's. */
 export function sendCard(who: string, text: string): AskCardView {

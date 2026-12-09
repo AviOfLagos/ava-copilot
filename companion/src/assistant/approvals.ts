@@ -24,8 +24,9 @@ interface Waiting {
   card: AskCardView | null;
   // The ask's words show its inputs whole: an older window's card, drawn from the words, may then offer "always"
   whole: boolean;
-  // His words with a no ("tell Ava why"), for the step's result
+  // His words with a no, or with a yes ("Add note"), for the step's result
   denied: ((note: string) => void) | null;
+  noted: ((note: string) => void) | null;
   // His "Allow for this job" on the kept card: what to remember until the answer ends (null: not offered)
   job: (() => void) | null;
   // What "Always" would cover when less than the whole tool
@@ -50,8 +51,8 @@ export class AskFailed extends Error {}
 
 /** How an ask ended, for its kept record. */
 export type AskOutcome =
-  | { status: 'answered'; via: 'window' | 'typed-code'; choice: 'once' | 'job' | 'always' }
-  | { status: 'denied'; via: 'window' | 'typed-code'; choice: 'deny' | 'wrong-codes' }
+  | { status: 'answered'; via: 'window' | 'typed-code'; choice: 'once' | 'job' | 'always'; note?: string }
+  | { status: 'denied'; via: 'window' | 'typed-code'; choice: 'deny' | 'wrong-codes'; note?: string }
   | { status: 'expired' }
   | { status: 'withdrawn' };
 
@@ -114,6 +115,7 @@ export class Approvals {
       always?: () => void;
       job?: () => void;
       denied?: (note: string) => void;
+      noted?: (note: string) => void;
       alwaysScope?: string | null;
       card?: AskCardView;
       wordsCut?: boolean;
@@ -141,6 +143,7 @@ export class Approvals {
         whole: !options.wordsCut,
         job: options.job ?? null,
         denied: options.denied ?? null,
+        noted: options.noted ?? null,
         alwaysScope: options.alwaysScope ?? null,
         always: options.always ?? null,
         resolve: approved => {
@@ -242,13 +245,14 @@ export class Approvals {
     if (decision === 'job' && !(fromCard && item.job)) return false;
     if (decision === 'always') item.always!();
     if (decision === 'job') item.job!();
-    if (decision === 'deny' && note.trim()) item.denied?.(note.trim().slice(0, 200));
+    const said = note.trim().slice(0, 200);
+    if (said) (decision === 'deny' ? item.denied : item.noted)?.(said);
     this.settle(
       code,
       decision !== 'deny',
       decision === 'deny'
-        ? { status: 'denied', via: 'window', choice: 'deny' }
-        : { status: 'answered', via: 'window', choice: decision },
+        ? { status: 'denied', via: 'window', choice: 'deny', ...(said ? { note: said } : {}) }
+        : { status: 'answered', via: 'window', choice: decision, ...(said ? { note: said } : {}) },
     );
     return true;
   }
