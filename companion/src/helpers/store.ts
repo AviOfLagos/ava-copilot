@@ -28,6 +28,9 @@ export interface Helper {
   readPrivate: boolean;
   // His own message in the turn that started it, or last wrote to it: the addresses in it are his
   hisWords: string;
+  // Its job was written by a chat that had his memory in front of it: once the helper has read anything from
+  // outside, it opens only addresses he wrote
+  knowsHim: boolean;
 }
 
 export const REPORT_MAX = 1500;
@@ -46,6 +49,7 @@ interface Row {
   read_web: number;
   read_private: number;
   his_words: string;
+  knows_him: number;
 }
 
 const helperOf = (row: Row): Helper => ({
@@ -61,6 +65,7 @@ const helperOf = (row: Row): Helper => ({
   readWeb: row.read_web === 1,
   readPrivate: row.read_private === 1,
   hisWords: row.his_words,
+  knowsHim: row.knows_him === 1,
 });
 
 export class HelpersStore {
@@ -81,7 +86,8 @@ export class HelpersStore {
         report TEXT,
         read_web INTEGER NOT NULL DEFAULT 0,
         read_private INTEGER NOT NULL DEFAULT 0,
-        his_words TEXT NOT NULL DEFAULT ''
+        his_words TEXT NOT NULL DEFAULT '',
+        knows_him INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS helpers_parent ON helpers (parent_chat, started_at);
     `);
@@ -94,14 +100,23 @@ export class HelpersStore {
   create(
     helper: Pick<
       Helper,
-      'id' | 'parentChat' | 'title' | 'job' | 'envelope' | 'status' | 'readWeb' | 'readPrivate' | 'hisWords'
+      | 'id'
+      | 'parentChat'
+      | 'title'
+      | 'job'
+      | 'envelope'
+      | 'status'
+      | 'readWeb'
+      | 'readPrivate'
+      | 'hisWords'
+      | 'knowsHim'
     >,
   ): Helper {
     this.db
       .prepare(
         `INSERT INTO helpers
-           (id, parent_chat, title, job, envelope, status, started_at, read_web, read_private, his_words)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, parent_chat, title, job, envelope, status, started_at, read_web, read_private, his_words, knows_him)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         helper.id,
@@ -114,6 +129,7 @@ export class HelpersStore {
         helper.readWeb ? 1 : 0,
         helper.readPrivate ? 1 : 0,
         helper.hisWords.slice(0, 4000),
+        helper.knowsHim ? 1 : 0,
       );
     return this.get(helper.id)!;
   }
@@ -160,12 +176,12 @@ export class HelpersStore {
   }
 
   /** Written to again by a turn of its chat: what that turn had read counts for the helper from now on. */
-  carried(id: string, from: { readWeb: boolean; readPrivate: boolean; hisWords: string }): void {
+  carried(id: string, from: { readWeb: boolean; readPrivate: boolean; hisWords: string; knowsHim: boolean }): void {
     this.db
       .prepare(
-        'UPDATE helpers SET read_web = MAX(read_web, ?), read_private = MAX(read_private, ?), his_words = ? WHERE id = ?',
+        'UPDATE helpers SET read_web = MAX(read_web, ?), read_private = MAX(read_private, ?), his_words = ?, knows_him = MAX(knows_him, ?) WHERE id = ?',
       )
-      .run(from.readWeb ? 1 : 0, from.readPrivate ? 1 : 0, from.hisWords.slice(0, 4000), id);
+      .run(from.readWeb ? 1 : 0, from.readPrivate ? 1 : 0, from.hisWords.slice(0, 4000), from.knowsHim ? 1 : 0, id);
   }
 
   /** It read the web: kept from then on, whatever else happens to it. */

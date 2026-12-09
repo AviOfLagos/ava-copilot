@@ -267,7 +267,7 @@ export function assistantTools(deps: {
   // Helpers (docs/agent-ui/spec.md §3.4): given in a window chat, Ava may start one or write to one
   helpers?: HelpersForAva;
   // This run IS a helper: only the tools it was given, and its words to its chat
-  helper?: { envelope: readonly string[]; tellParent: (text: string) => void };
+  helper?: { envelope: readonly string[]; tellParent: (text: string) => boolean | void };
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -355,7 +355,10 @@ export function assistantTools(deps: {
       inputSchema: z.object({ url: z.url().max(2000) }),
       execute: async ({ url }) => {
         const his = inHisWords(url, turn.userText);
-        if ((turn.readPrivate || (turn.knowsHim && turn.tainted)) && !his) {
+        // A helper is outside content from its first word, but its job came from its chat: what it knows of him is held
+        // back once it has read anything from outside
+        const mayCarry = turn.knowsHim && (deps.helper ? turn.readWeb : turn.tainted);
+        if ((turn.readPrivate || mayCarry) && !his) {
           return {
             ok: false,
             error:
@@ -498,8 +501,9 @@ export function assistantTools(deps: {
         'Tells the chat that started you something worth knowing before you finish (what you found so far, what you are waiting on). Your final answer is your report: do not repeat it here.',
       inputSchema: z.object({ text: z.string().min(1).max(1500) }),
       execute: async ({ text }) => {
-        helper.tellParent(text);
-        return { ok: true };
+        return helper.tellParent(text) !== false
+          ? { ok: true }
+          : { ok: false, answer: 'That is enough on the way. Put the rest in your final answer.' };
       },
     });
   }
