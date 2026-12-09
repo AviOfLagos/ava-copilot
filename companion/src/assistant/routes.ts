@@ -1,6 +1,8 @@
 import {
   browserDoneRequestSchema,
   browserFrameRequestSchema,
+  browserPullRequestSchema,
+  browserRequestSettledSchema,
   browserProgressRequestSchema,
   CAPABILITY_ROUTES,
   DESKTOP_BROWSER_ROUTES,
@@ -17,6 +19,7 @@ import type { Route } from '../http/server';
 import type { BrowserHands } from './capabilities/browser';
 import type { BrowserFrames } from './capabilities/browser-frames';
 import type { Capabilities } from './capabilities/capability';
+import type { BrowserRequests } from '../interactions/browser';
 import type { Assistant } from './loop';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -34,6 +37,7 @@ export function assistantRoutes(deps: {
   capabilities: Capabilities;
   browser: BrowserHands;
   browserFrames?: BrowserFrames;
+  browserRequests?: Pick<BrowserRequests, 'settled'>;
 }): Route[] {
   const status = () => ({
     ok: true,
@@ -74,8 +78,10 @@ export function assistantRoutes(deps: {
       name: 'capabilities.browserPull',
       auth: 'api',
       rate: 'desktop',
-      async handler() {
-        return json({ ok: true, ...deps.browser.pull() });
+      async handler({ body }) {
+        // An older extension sends nothing: it takes no answers
+        const can = browserPullRequestSchema.safeParse(body ?? {});
+        return json({ ok: true, ...deps.browser.pull(can.success ? can.data : {}) });
       },
     },
     {
@@ -86,12 +92,17 @@ export function assistantRoutes(deps: {
       rate: 'desktop',
       dedupe: false,
       // 20,000 characters may be 4 bytes each, and JSON escapes make some 6
-      maxBodyBytes: 130_000,
+      maxBodyBytes: 170_000,
       async handler({ body }) {
         const request = parse(browserDoneRequestSchema, body);
         return json({
           ok: true,
-          kept: deps.browser.done(request.id, { ok: request.ok, answer: request.answer, waiting: request.waiting }),
+          kept: deps.browser.done(request.id, {
+            ok: request.ok,
+            answer: request.answer,
+            waiting: request.waiting,
+            request: request.request,
+          }),
         });
       },
     },
@@ -130,6 +141,19 @@ export function assistantRoutes(deps: {
           tasks: deps.browser.live(conversation, have),
           ended,
         });
+      },
+    },
+    {
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserRequestSettled,
+      name: 'capabilities.browserRequestSettled',
+      auth: 'api',
+      rate: 'desktop',
+      dedupe: false,
+      async handler({ body }) {
+        const request = parse(browserRequestSettledSchema, body);
+        deps.browserRequests?.settled(request.id, request.requestId, request.outcome);
+        return json({ ok: true });
       },
     },
     {

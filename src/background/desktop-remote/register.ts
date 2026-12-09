@@ -88,7 +88,13 @@ const live = new LiveDescriber({
 export const browserHands = new BrowserHandsWorker({
   pull: async () => {
     const reply = await companionClient.browserPull();
-    return { tasks: reply.tasks, cancelled: reply.cancelled, commands: reply.commands, watched: reply.watched };
+    return {
+      tasks: reply.tasks,
+      cancelled: reply.cancelled,
+      commands: reply.commands,
+      watched: reply.watched,
+      answers: reply.answers,
+    };
   },
   command: async (threadId, command) => {
     const thread = await threadStore.get(threadId);
@@ -101,6 +107,13 @@ export const browserHands = new BrowserHandsWorker({
     }
     services().threads.pauseRun(threadId, command === 'pause');
   },
+  answer: async (threadId, requestId, approved) => {
+    const thread = await threadStore.get(threadId);
+    // Only a chat Ava Brain started: a click in the app never answers one of his own chats
+    if (thread?.origin !== 'brain') return false;
+    return services().threads.answer(threadId, requestId, approved);
+  },
+  settled: result => companionClient.browserRequestSettled(result),
   describe: id => live.describe(id),
   frame: id => live.frame(id),
   sendFrame: (id, frame) => companionClient.browserFrame({ id, frame }),

@@ -1,6 +1,11 @@
 import type { ThreadMessage, ThreadRecord } from '@extension/storage';
 import { BROWSER_ANSWER_MAX, BROWSER_WATCH_MS } from '@src/shared/lib/protocol/companion';
-import type { BrowserProgress, BrowserTask } from '@src/shared/lib/protocol/companion';
+import type {
+  BrowserProgress,
+  BrowserRequest,
+  BrowserRequestSettled,
+  BrowserTask,
+} from '@src/shared/lib/protocol/companion';
 import { answerOf } from '../whatsapp-remote/bridge';
 import { describeRequest, plainOutside } from '../whatsapp-remote/format';
 
@@ -36,9 +41,20 @@ export interface BrowserHandsDeps {
     cancelled: string[];
     commands?: { id: string; command: BrowserTaskCommand }[];
     watched?: string[];
+    answers?: { id: string; requestId: string; approved: boolean }[];
   }>;
   // Throws when Ava Brain did not take it
-  done: (request: { id: string; ok: boolean; answer: string; waiting?: boolean }) => Promise<unknown>;
+  done: (request: {
+    id: string;
+    ok: boolean;
+    answer: string;
+    waiting?: boolean;
+    request?: BrowserRequest;
+  }) => Promise<unknown>;
+  // His click in the Ava app on a request a task waits on (docs/agent-ui/spec.md §3.5). The gate here owns the
+  // request: false when the chat no longer waits on it (answered in the panel first, or changed)
+  answer?: (threadId: string, requestId: string, approved: boolean) => Promise<boolean>;
+  settled?: (result: BrowserRequestSettled) => Promise<unknown>;
   // Starts a new chat with the task; its id
   startTask: (text: string) => Promise<string>;
   stopTask: (threadId: string) => Promise<unknown>;
@@ -57,6 +73,33 @@ export interface BrowserHandsDeps {
   sendFrame?: (id: string, frame: string) => Promise<{ watched: boolean }>;
 }
 
+/** A waiting request as Ava Brain's card needs it: what the page and the agent said, cut to size, as plain text. */
+export function requestFor(request: ThreadRecord['pendingRequest']): BrowserRequest | null {
+  if (!request) return null;
+  let site: string | null = null;
+  try {
+    const url = new URL(request.pageUrl);
+    site = url.protocol === 'https:' || url.protocol === 'http:' ? url.hostname.slice(0, 200) : null;
+  } catch {
+    site = null;
+  }
+  return {
+    id: request.id.slice(0, 100),
+    mode: request.mode,
+    kind: String(request.kind).slice(0, 40),
+    intent: plainOutside(request.intent || '', 300),
+    target: plainOutside(request.target || '', 200),
+    site,
+    fields: (request.fields ?? [])
+      .slice(0, 12)
+      .map(field => ({ label: plainOutside(field.label || '', 100), value: plainOutside(field.value || '', 300) })),
+    context: plainOutside(request.context || '', 600),
+    repeat: Boolean(request.repeat),
+    // Questions and a higher cost cap are answered in the panel, where their own controls are
+    answerable: request.kind !== 'questions' && request.kind !== 'cap',
+  };
+}
+
 // What the task asks, framed so the chat knows it came from Ava Brain and its answer goes back as text
 export function taskPrompt(task: string): string {
   return `${task}\n\n(This task came from Ava on the Mac. When you are done, answer with what you found, in plain words.)`;
@@ -70,6 +113,8 @@ export class BrowserHandsWorker {
   private readonly watchedUntil = new Map<string, number>();
   private framing = false;
   private frameTurn = 0;
+  // Requests answered from the Ava app, so their leaving "waiting" is not also reported as answered in the panel
+  private readonly answeredHere = new Set<string>();
   // Every change to the state goes through here, one at a time, so none is lost to another
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -95,7 +140,7 @@ export class BrowserHandsWorker {
   }
 
   private async pullOnce(): Promise<void> {
-    const { tasks, cancelled, commands = [], watched = [] } = await this.deps.pull();
+    const { tasks, cancelled, commands = [], watched = [], answers = [] } = await this.deps.pull();
     const now = this.deps.now();
     for (const id of watched) this.watchedUntil.set(id, now + BROWSER_WATCH_MS);
     const known = await this.update(state => {
@@ -119,6 +164,17 @@ export class BrowserHandsWorker {
       await this.deps
         .command(item.threadId, command)
         .catch(error => this.deps.warn('A click on a browser task failed', error));
+    }
+    // His clicks in the app on a waiting request. The chat's own gate decides: the first answer wins there
+    for (const { id, requestId, approved } of answers) {
+      const item = known[id];
+      if (!item || item.answer || cancelled.includes(id) || !this.deps.answer) continue;
+      this.answeredHere.add(requestId);
+      if (this.answeredHere.size > 50) this.answeredHere.delete(this.answeredHere.values().next().value as string);
+      const taken = await this.deps.answer(item.threadId, requestId, approved).catch(() => false);
+      await this.deps
+        .settled?.({ id, requestId, outcome: taken ? (approved ? 'approved' : 'declined') : 'gone' })
+        .catch(error => this.deps.warn('A browser request’s outcome was not sent', error));
     }
     // Answers Ava Brain has not taken yet go again
     for (const [id, item] of Object.entries(known)) if (item.answer && !cancelled.includes(id)) await this.send(id);
@@ -198,12 +254,21 @@ export class BrowserHandsWorker {
   async onThreadUpdate(before: ThreadRecord, changes: Partial<ThreadRecord>): Promise<void> {
     if (!changes.status || changes.status === before.status) return;
     const thread = { ...before, ...changes };
+    // It waited on a request and goes on: answered in the panel here, unless the app's click did it
+    const was = before.status === 'waiting_confirm' ? before.pendingRequest : null;
+    if (was && thread.status === 'running' && !this.answeredHere.has(was.id) && this.deps.settled) {
+      const id = this.idOf(await this.deps.getState(), thread.id);
+      if (id) await this.deps.settled({ id, requestId: was.id, outcome: 'elsewhere' }).catch(() => undefined);
+    }
     if (thread.status === 'waiting_confirm') {
       const id = this.idOf(await this.deps.getState(), thread.id);
       if (id) {
         // Ava Brain frames it for where he is (the window, or WhatsApp)
         const what = describeRequest(thread.pendingRequest);
-        await this.deps.done({ id, ok: true, answer: plainOutside(what, 500), waiting: true }).catch(() => undefined);
+        const request = requestFor(thread.pendingRequest);
+        await this.deps
+          .done({ id, ok: true, answer: plainOutside(what, 500), waiting: true, ...(request ? { request } : {}) })
+          .catch(() => undefined);
       }
       return;
     }

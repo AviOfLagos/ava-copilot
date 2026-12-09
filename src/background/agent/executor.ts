@@ -208,6 +208,11 @@ export class Executor {
     return this.context.isMidForm();
   }
 
+  /** Something the model must know with the next page state it reads (shown until a step goes through). */
+  addNote(note: string): void {
+    this.context.notes.push(note);
+  }
+
   /**
    * Lets a held task (see pause) go on in a fresh page: the model is told once, with the next page state it
    * reads, and the steps that failed on the page it lost do not count against it.

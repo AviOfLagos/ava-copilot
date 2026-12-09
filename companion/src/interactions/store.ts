@@ -52,6 +52,7 @@ interface Row {
   question: string | null;
   origin_id: string | null;
   origin_title: string | null;
+  browser: string | null;
 }
 
 /** A kept question card, or none when the row has none or it no longer reads as one. */
@@ -108,6 +109,7 @@ export class InteractionsStore {
       ['question', 'TEXT'],
       ['origin_id', 'TEXT'],
       ['origin_title', 'TEXT'],
+      ['browser', 'TEXT'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE interactions ADD COLUMN ${name} ${type}`);
     }
@@ -294,7 +296,7 @@ function approvalOf(row: Row): NonNullable<InteractionView['approval']> {
     ...{
       action: row.action,
       // The code is for typing, so only while it can still be typed
-      code: row.status === 'open' ? row.code : null,
+      code: row.status === 'open' && row.code ? row.code : null,
       canAlways: row.can_always === 1,
       canJob: row.can_job === 1,
       ...(row.always_scope ? { alwaysScope: row.always_scope } : {}),
