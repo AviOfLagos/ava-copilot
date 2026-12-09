@@ -61,6 +61,10 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   undoes, `sort.ts` is the pass; plain code, a light model only suggests names and guesses) and `src/side-panel/workspaces`.
   Every writer of a chat's, meeting's, knowledge item's or task's `workspaceId` also writes `workspaceSetBy`; anything `'avi'`
   is never moved except by his own click. Moves and offers are kept in `storage.local` (`workspacePlacement`), not Dexie.
+- Requests that wait for his click in the Ava app (`docs/agent-ui/spec.md`): Ava Brain keeps each ask as a record
+  (`companion/src/interactions`, written by `Approvals` through its `record` hook) and the window draws the card from
+  it (`desktop/src/renderer/chat/AskCard.tsx`, placed by `chatRows`). Only `interactions.answer` (the window) or his
+  typed code settles one; never add a tool that can. `chats.live` still sends `asks` for older windows.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
 - Appearance (theme, text size, density): one record in `src/storage/lib/settings/appearanceSettings.ts`, applied to a page by

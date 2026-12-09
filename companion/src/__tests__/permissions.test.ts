@@ -224,7 +224,9 @@ describe('Permissions', () => {
     const long = broken.remember.execute!({ note: 'y'.repeat(3000) } as never, options).catch(() => undefined);
     await new Promise(resolve => setTimeout(resolve, 5));
     const [ask] = approvals.pending(CHAT);
+    // The ask's words are cut, so a card drawn from them offers no Always (the kept card shows it whole: card.test.ts)
     expect(ask.canAlways).toBe(false);
+    expect(approvals.decide(CHAT, ask.code, 'always')).toBe(false);
     expect(ask.action).toContain('shortened');
     approvals.decide(CHAT, ask.code, 'deny');
     await long;

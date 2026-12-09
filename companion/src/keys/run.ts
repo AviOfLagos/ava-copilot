@@ -106,7 +106,8 @@ export function resolveCommand(command: string, searchPath: string): string {
 /** What the approval prompt will say; throws when offboard would refuse it, before any prompt. */
 export function promptLine(maskPath: string, label: string, exe: string, args: string[]): string {
   const parts = [maskPath, label, exe, ...args];
-  for (const part of parts) if (UNSAFE.test(part)) throw new Error('the command contains control or invisible characters');
+  for (const part of parts)
+    if (UNSAFE.test(part)) throw new Error('the command contains control or invisible characters');
   return parts.map(part => JSON.stringify(part)).join(' ');
 }
 
@@ -132,7 +133,8 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
   const vault = deps.vaultBin ?? VAULT_BIN;
   const home = deps.home ?? process.env.HOME ?? '/';
   const cwd = req.cwd ?? home;
-  if (!PURPOSE.test(req.purpose)) return refuse('purpose may use letters, digits, spaces and . , : ; ! ? \' ( ) / + & @ # % _ - only');
+  if (!PURPOSE.test(req.purpose))
+    return refuse("purpose may use letters, digits, spaces and . , : ; ! ? ' ( ) / + & @ # % _ - only");
   if (!isAbsolute(cwd)) return refuse('cwd must be an absolute path');
   try {
     if (!statSync(cwd).isDirectory()) return refuse(`cwd is not a folder: ${cwd}`);
@@ -141,7 +143,9 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
   }
   try {
     if (fileHash(deps.maskPath) !== deps.expectedMaskHash) {
-      return refuse(`${deps.maskPath} is not the masker this Ava Brain ships (changed on disk). Run \`ava-brain keys install\` again.`);
+      return refuse(
+        `${deps.maskPath} is not the masker this Ava Brain ships (changed on disk). Run \`ava-brain keys install\` again.`,
+      );
     }
   } catch {
     return refuse(`the masker is not installed at ${deps.maskPath}. Run \`ava-brain keys install\`.`);
@@ -149,7 +153,8 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
 
   // Names only: check project/env and --only before Avi sees a prompt
   const list = await deps.runner(vault, ['list', req.project], { env: vaultEnv(home, cwd), timeoutMs: 20_000, cwd });
-  if (list.code !== 0) return refuse(`offboard-vault list failed: ${list.stderr.trim().slice(0, 300) || `exit ${list.code}`}`);
+  if (list.code !== 0)
+    return refuse(`offboard-vault list failed: ${list.stderr.trim().slice(0, 300) || `exit ${list.code}`}`);
   const names = parseList(list.stdout).get(`${req.project}/${req.env}`);
   if (!names?.length) return refuse(`nothing stored for project=${req.project} env=${req.env}`);
   const only = req.only?.length ? req.only : undefined;
@@ -163,7 +168,10 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
   let line: string;
   const label = `${req.agent}: ${req.purpose}`;
   try {
-    exe = resolveCommand(req.command, deps.searchPath ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin');
+    exe = resolveCommand(
+      req.command,
+      deps.searchPath ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    );
     line = promptLine(deps.maskPath, label, exe, req.args ?? []);
   } catch (error) {
     return refuse((error as Error).message);
@@ -176,16 +184,35 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
     );
   }
 
-  const argv = ['run', '--project', req.project, '--env', req.env, ...(only ? ['--only', only.join(',')] : []), '--', deps.maskPath, label, exe, ...(req.args ?? [])];
+  const argv = [
+    'run',
+    '--project',
+    req.project,
+    '--env',
+    req.env,
+    ...(only ? ['--only', only.join(',')] : []),
+    '--',
+    deps.maskPath,
+    label,
+    exe,
+    ...(req.args ?? []),
+  ];
   const timeoutMs = Math.min(Math.max(req.timeoutSeconds ?? 600, 10), 1800) * 1000;
-  const result = await deps.runner(vault, argv, { env: vaultEnv(home, cwd), timeoutMs, cwd, maxOutputBytes: MAX_VAULT_OUTPUT });
+  const result = await deps.runner(vault, argv, {
+    env: vaultEnv(home, cwd),
+    timeoutMs,
+    cwd,
+    maxOutputBytes: MAX_VAULT_OUTPUT,
+  });
 
   const report = parseReport(result.stdout);
   if (!report && hasStarted(result.stdout)) {
     // Approved and started, but the report was lost (time limit or output cap). Never say "nothing ran" here: the
     // agent might run it again (a second deploy).
     return {
-      ...refuse(`approved and started, but the result was lost (${result.timedOut ? 'time limit reached; the command was stopped' : 'too much output'}). Check its effect before running it again.`),
+      ...refuse(
+        `approved and started, but the result was lost (${result.timedOut ? 'time limit reached; the command was stopped' : 'too much output'}). Check its effect before running it again.`,
+      ),
       approved: true,
       ran: true,
       timedOut: result.timedOut,
@@ -206,7 +233,13 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
     ).text;
     const denied = /denied|cancel|not approved/i.test(why);
     return {
-      ...refuse(result.timedOut ? 'no answer to the Touch ID prompt in time; nothing ran' : denied ? `Avi did not approve; nothing ran (${why})` : `nothing ran: ${why || `offboard-vault exit ${result.code}`}`),
+      ...refuse(
+        result.timedOut
+          ? 'no answer to the Touch ID prompt in time; nothing ran'
+          : denied
+            ? `Avi did not approve; nothing ran (${why})`
+            : `nothing ran: ${why || `offboard-vault exit ${result.code}`}`,
+      ),
       timedOut: result.timedOut,
     };
   }
@@ -244,5 +277,7 @@ export function parseReport(stdout: string): MaskReport | null {
 
 /** Did the masker get as far as starting the command? (its first line) */
 export function hasStarted(stdout: string): boolean {
-  return stdout.split('\n').some(line => line.startsWith('{') && line.includes(MASK_MARKER) && line.includes('"started":true'));
+  return stdout
+    .split('\n')
+    .some(line => line.startsWith('{') && line.includes(MASK_MARKER) && line.includes('"started":true'));
 }

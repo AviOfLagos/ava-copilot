@@ -543,6 +543,33 @@ button.starter:hover:not(:disabled) {
   white-space: pre-wrap;
   word-break: break-word;
 }
+.ask-card-ask {
+  font-size: 14px;
+  font-weight: 600;
+}
+.ask-card-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: calc(var(--s) * 0.5) calc(var(--s) * 1.5);
+}
+.ask-card-facts dt {
+  color: var(--color-muted-foreground);
+}
+.ask-card-facts dd {
+  margin: 0;
+}
+.ask-card-label,
+.ask-card-why {
+  font-size: 12px;
+}
+.ask-card-label {
+  color: var(--color-muted-foreground);
+}
+.ask-card-actions button {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .ask-card-actions {
   display: flex;
   flex-wrap: wrap;
