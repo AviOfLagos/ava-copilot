@@ -96,7 +96,8 @@ export function useChats(args: {
     for (const request of newRequests(requests, noticed.current, document.hasFocus(), first)) {
       showMacNotice({
         title: 'Ava needs your OK',
-        body: request.approval?.card?.ask ?? 'Ava asks before she does something.',
+        // Fixed words: a notification shows on a locked screen, and a card can name a person or a number
+        body: 'Ava asks before she does something. Open the chat to answer.',
         tag: `ask-${request.id}`,
         target: { view: 'chat', id: null },
       });
