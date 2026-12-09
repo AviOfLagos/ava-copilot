@@ -84,7 +84,12 @@ async function openWindow({ requests, records = true, lines = [] }) {
         '/desktop/v1/interactions/answer': body => {
           const state = brain();
           const request = state.requests.find(item => item.id === body.id && item.status === 'open');
-          state.clicks.push({ chatId: body.chatId, id: body.id, choice: body.choice });
+          state.clicks.push({
+            chatId: body.chatId,
+            id: body.id,
+            choice: body.choice,
+            ...(body.note ? { note: body.note } : {}),
+          });
           if (request) {
             request.status = body.choice === 'deny' ? 'denied' : 'answered';
             request.settledAt = Date.now();
@@ -109,6 +114,7 @@ async function openWindow({ requests, records = true, lines = [] }) {
         systemDark: async () => false,
         appearance: async () => ({ theme: 'dark', textScale: 100, density: 'comfortable' }),
         view: async (route, body) => {
+          window.__calls = [...(window.__calls ?? []), { route, body }];
           const reply = replies[route];
           return reply ? { ok: true, data: reply(body) } : { ok: false, message: 'Not in this test.' };
         },
@@ -186,7 +192,8 @@ test('a request that ran out says so and offers no buttons', async () => {
   });
   await page.waitForSelector(card, { timeout: 15000 });
   assert.match(await text(page, card), /Ran out at .*Nothing was done\./);
-  assert.equal(await page.$(`${card} button`), null);
+  const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
+  assert.deepEqual(labels, ['Ask again']);
   await page.close();
 });
 
@@ -196,7 +203,7 @@ test('Always allow shows only where the request offers it', async () => {
   });
   await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
   const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
-  assert.deepEqual(labels, ['Allow once', 'Deny']);
+  assert.deepEqual(labels, ['Allow once', 'Deny', 'Tell Ava why']);
   await page.close();
 });
 
@@ -262,7 +269,7 @@ test('a request with the card’s words shows the sentence, what happens, where,
     /Why Ava asks: Paying, deleting and sharing always need your OK\./,
   );
   const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
-  assert.deepEqual(labels, ['Allow once', 'Deny']);
+  assert.deepEqual(labels, ['Allow once', 'Deny', 'Tell Ava why']);
   // For a look at the card: SHOT=/path/card.png
   if (process.env.SHOT) await (await page.$(card)).screenshot({ path: process.env.SHOT });
   await page.close();
@@ -284,11 +291,140 @@ test('a card offers "for this job" and Always for one site where the request doe
   });
   await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
   const labels = await page.$$eval(`${card} button`, buttons => buttons.map(button => button.textContent.trim()));
-  assert.deepEqual(labels, ['Allow once', 'Allow for this job', 'Always allow on example.com', 'Deny']);
+  assert.deepEqual(labels, ['Allow once', 'Allow for this job', 'Always allow on example.com', 'Deny', 'Tell Ava why']);
   await click(page, 'Allow for this job');
   await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
   assert.match(await text(page, card), /You allowed it until Ava finished that answer\./);
   const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
   assert.equal(clicks[0].choice, 'job');
   await page.close();
+});
+
+test('a request near its end counts down; Deny can carry his reason', async () => {
+  const page = await openWindow({ requests: [request({ expiresAt: Date.now() + 95_000 })] });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.match(await text(page, `${card} .ask-card-countdown`), /Closes in 1:\d\d/);
+  await click(page, 'Tell Ava why');
+  await page.waitForSelector(`${card} input.ask-card-note`);
+  await page.type(`${card} input.ask-card-note`, 'Not today');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.deepEqual(clicks, [{ chatId: CHAT, id: 'int_aaaaaaaa01', choice: 'deny', note: 'Not today' }]);
+  await page.close();
+});
+
+test('a request far from its end shows no countdown', async () => {
+  const page = await openWindow({ requests: [request()] });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.equal(await page.$(`${card} .ask-card-countdown`), null);
+  await page.close();
+});
+
+test('a request that ran out offers Ask again, which sends his message into the chat once', async () => {
+  const page = await openWindow({
+    requests: [
+      request({
+        status: 'expired',
+        settledAt: Date.now() - 1000,
+        approval: { action: 'Keep a note, with:\n{}', code: null, canAlways: false },
+      }),
+    ],
+  });
+  await page.waitForSelector(card, { timeout: 15000 });
+  await click(page, 'Ask again');
+  await page.waitForFunction(() => (window.__calls ?? []).some(call => call.route === '/desktop/v1/chats/send'), {
+    timeout: 5000,
+  });
+  const sent = await page.evaluate(() => window.__calls.filter(call => call.route === '/desktop/v1/chats/send'));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.text, 'Please try that again. Your last request ran out before I answered.');
+  assert.equal(await page.$(`${card} button`), null);
+  await page.close();
+});
+
+test('removing for good takes a held button: a click does nothing, a hold allows it', async () => {
+  const page = await openWindow({
+    requests: [
+      request({
+        approval: {
+          action: 'Remove a note, with:\n{"id":12}',
+          code: '0420',
+          canAlways: false,
+          card: {
+            ask: 'Allow Ava to remove one of her notes?',
+            effect: 'Removes the note.',
+            final: true,
+            where: null,
+            payload: '{"id":12}',
+            payloadCut: false,
+            why: 'Paying, deleting and sharing always need your OK.',
+            hold: true,
+          },
+        },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card} .ask-card-hold`, { timeout: 15000 });
+  assert.equal(await text(page, `${card} .ask-card-hold`), 'Hold to allow once');
+  const hold = await page.$(`${card} .ask-card-hold`);
+  await hold.click();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual((await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks, []);
+  // A press let go too soon does nothing
+  const box = await hold.boundingBox();
+  await page.mouse.move(box.x + 10, box.y + 10);
+  await page.mouse.down();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  await page.mouse.up();
+  await new Promise(resolve => setTimeout(resolve, 700));
+  assert.deepEqual((await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks, []);
+  // Held with the keyboard, for as long as it takes
+  await hold.focus();
+  await page.keyboard.down('Enter');
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  await page.keyboard.up('Enter');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.deepEqual(clicks, [{ chatId: CHAT, id: 'int_aaaaaaaa01', choice: 'once' }]);
+  await page.close();
+});
+
+test('a held mouse press allows it; a screen reader gets a plain second step instead of a hold', async () => {
+  const holdCard = {
+    ask: 'Allow Ava to remove one of her notes?',
+    effect: 'Removes the note.',
+    final: true,
+    where: null,
+    payload: '',
+    payloadCut: false,
+    why: 'Paying, deleting and sharing always need your OK.',
+    hold: true,
+  };
+  const approval = { action: 'Remove a note', code: '0420', canAlways: false, card: holdCard };
+  const page = await openWindow({ requests: [request({ approval })] });
+  await page.waitForSelector(`${card} .ask-card-hold`, { timeout: 15000 });
+  const box = await (await page.$(`${card} .ask-card-hold`)).boundingBox();
+  await page.mouse.move(box.x + 10, box.y + 10);
+  await page.mouse.down();
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  await page.mouse.up();
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  assert.equal((await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks[0].choice, 'once');
+  await page.close();
+
+  const reader = await openWindow({ requests: [request({ approval })] });
+  await reader.waitForSelector(`${card} .ask-card-hold`, { timeout: 15000 });
+  // As assistive technology activates a button: a click with no pointer
+  await reader.$eval(`${card} .ask-card-hold`, button => button.click());
+  await reader.waitForFunction(
+    selector => [...document.querySelectorAll(`${selector} button`)].some(b => b.textContent === 'Confirm: allow once'),
+    {},
+    card,
+  );
+  assert.deepEqual((await reader.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks, []);
+  await click(reader, 'Confirm: allow once');
+  await reader.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, card);
+  assert.equal((await reader.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks[0].choice, 'once');
+  await reader.close();
 });

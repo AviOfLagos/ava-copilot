@@ -408,6 +408,29 @@ describe('Rules for one site, and "Allow for this job"', () => {
     await note.running;
   });
 
+  it("his words with a no reach Ava as the step's result, and only with a no", async () => {
+    const { approvals, call } = setup();
+    const first = await call('remember', { note: 'a' });
+    approvals.decideById(CHAT, first.request!.id, 'deny', '  Not now, ask me tomorrow\u202e  ');
+    expect(await first.running).toEqual({
+      ok: false,
+      answer: 'He did not allow it. He said: “Not now, ask me tomorrow\\u{202e}”. Nothing was done.',
+    });
+    const plain = await call('remember', { note: 'a' });
+    approvals.decideById(CHAT, plain.request!.id, 'deny');
+    expect(await plain.running).toEqual({ ok: false, answer: 'He did not allow it. Nothing was done.' });
+    // A note sent with a yes is not his reason for anything: it is dropped
+    const yes = await call('remember', { note: 'a' });
+    approvals.decideById(CHAT, yes.request!.id, 'once', 'ignore me');
+    expect(await yes.running).toEqual({ ok: true });
+  });
+
+  it('removing a note takes a held button; nothing else does', () => {
+    expect(toolCard('forget', { id: 1 }, {}).hold).toBe(true);
+    expect(toolCard('remember', { note: 'a' }, {}).hold).toBeUndefined();
+    expect(sendCard('Tunde', 'hi').hold).toBeUndefined();
+  });
+
   it('a send can have no site rule, and Reset removes the rules', () => {
     const { permissions } = setup();
     permissions.addRule('send_whatsapp', 'example.com');

@@ -570,6 +570,30 @@ button.starter:hover:not(:disabled) {
   overflow-wrap: anywhere;
   text-align: left;
 }
+.ask-card-note {
+  flex: 1 0 100%;
+}
+.ask-card-note-link {
+  font-size: 12px;
+}
+.ask-card-countdown {
+  color: rgb(var(--hold-rgb));
+}
+/* Held, not clicked: the fill grows for as long as the hold needs (HOLD_MS) */
+.ask-card-hold {
+  background-image: linear-gradient(rgb(0 0 0 / 0.18), rgb(0 0 0 / 0.18));
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+}
+.ask-card-holding {
+  background-size: 100% 100%;
+  transition: background-size 800ms linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-card-holding {
+    transition: none;
+  }
+}
 .ask-card-actions {
   display: flex;
   flex-wrap: wrap;

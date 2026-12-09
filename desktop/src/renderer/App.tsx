@@ -1009,9 +1009,17 @@ export function App() {
                   )}
                 </div>
               ) : (
-                chatRows(chat.lines, chats.requests).map(row => {
+                chatRows(chat.lines, chats.requests).map((row, at, rows) => {
                   if (row.kind === 'request') {
-                    return <AskCard key={row.request.id} request={row.request} onAnswer={chats.answer} />;
+                    return (
+                      <AskCard
+                        key={row.request.id}
+                        request={row.request}
+                        onAnswer={chats.answer}
+                        // Only on the last thing in the chat: once he has said anything after it, it is history
+                        onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
+                      />
+                    );
                   }
                   const { line, index } = row;
                   return (

@@ -179,15 +179,16 @@ describe('Requests that wait for his click, kept (docs/agent-ui/spec.md §3.1)',
 });
 
 describe('The window’s answer route', () => {
-  const route = (answerInteraction: (chat: string, id: string, choice: 'once' | 'always' | 'deny') => boolean) =>
-    interactionsRoutes({ assistant: { answerInteraction } })[0];
+  const route = (
+    answerInteraction: (chat: string, id: string, choice: 'once' | 'job' | 'always' | 'deny', note?: string) => boolean,
+  ) => interactionsRoutes({ assistant: { answerInteraction } })[0];
   const call = (handler: ReturnType<typeof route>['handler'], body: unknown) =>
     handler({ body } as Parameters<typeof handler>[0]);
 
   it('is for the window only, and passes his click on as it is', async () => {
     const seen: unknown[] = [];
-    const answer = route((chat, id, choice) => {
-      seen.push([chat, id, choice]);
+    const answer = route((chat, id, choice, note) => {
+      seen.push([chat, id, choice, note]);
       return true;
     });
     expect(answer.auth).toBe('desktop');
@@ -198,7 +199,26 @@ describe('The window’s answer route', () => {
       choice: 'once',
     });
     expect(reply).toMatchObject({ kind: 'json', body: { ok: true, settled: true } });
-    expect(seen).toEqual([[CHAT, 'int_aaaaaaaa01', 'once']]);
+    expect(seen).toEqual([[CHAT, 'int_aaaaaaaa01', 'once', undefined]]);
+    // His reason goes with a no only
+    await call(answer.handler, {
+      requestId: 'rq_12345679',
+      chatId: CHAT,
+      id: 'int_aaaaaaaa01',
+      choice: 'deny',
+      note: 'later',
+    });
+    await call(answer.handler, {
+      requestId: 'rq_12345670',
+      chatId: CHAT,
+      id: 'int_aaaaaaaa01',
+      choice: 'once',
+      note: 'x',
+    });
+    expect(seen.slice(1)).toEqual([
+      [CHAT, 'int_aaaaaaaa01', 'deny', 'later'],
+      [CHAT, 'int_aaaaaaaa01', 'once', undefined],
+    ]);
   });
 
   it('refuses anything that is not a request id, a window chat or one of the three answers', async () => {

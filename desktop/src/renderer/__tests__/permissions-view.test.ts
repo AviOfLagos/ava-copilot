@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InteractionView } from '@protocol';
-import { outcomeText } from '../chat/AskCard';
-import { chatRows } from '../chat';
+import { ASK_AGAIN, closesIn, outcomeText } from '../chat/AskCard';
+import { chatRows, newRequests } from '../chat';
 import type { ChatLine } from '../chat';
 import { calendarState, outcomeLabel, placeLabel, reasonsLine, ruleUse } from '../views/settings-permissions/text';
 
@@ -67,6 +67,36 @@ describe('Permissions in the window', () => {
     );
     expect(ruleUse({ ...rule, uses: 4, lastUsedAt: 0 }, 86_400_000 * 3)).toBe('Used 4 times, last 3 days ago');
     expect(reasonsLine({ job: 2 })).toBe('2 went ahead: allowed for that job');
+  });
+
+  it('counts down only in the last two minutes of an open request', () => {
+    const open = request({ createdAt: 0, expiresAt: 600_000 });
+    expect(closesIn(open, 400_000)).toBeNull();
+    expect(closesIn(open, 500_000)).toBe('Closes in 1:40');
+    expect(closesIn(open, 599_100)).toBe('Closes in 0:01');
+    expect(closesIn(open, 600_000)).toBeNull();
+    expect(closesIn(request({ status: 'expired', expiresAt: 600_000 }), 500_000)).toBeNull();
+  });
+
+  it('asks again with a fixed sentence: nothing a model wrote comes back as his words', () => {
+    expect(ASK_AGAIN).toBe('Please try that again. Your last request ran out before I answered.');
+  });
+
+  it('tells him once of a request that opened while the window was not in front', () => {
+    const told = new Set<string>();
+    const open = request();
+    expect(newRequests([open], told, false).map(item => item.id)).toEqual(['int_aaaaaaaa01']);
+    expect(newRequests([open], told, false)).toEqual([]);
+    // In front: the card tells him, and it is not announced later either
+    const other = request({ id: 'int_aaaaaaaa02' });
+    expect(newRequests([other], told, true)).toEqual([]);
+    expect(newRequests([other], told, false)).toEqual([]);
+    expect(newRequests([request({ id: 'int_aaaaaaaa03', status: 'expired' })], told, false)).toEqual([]);
+    expect(newRequests(null, told, false)).toEqual([]);
+    // What already waited when the chat was first read is not news
+    const waiting = request({ id: 'int_aaaaaaaa04' });
+    expect(newRequests([waiting], told, false, true)).toEqual([]);
+    expect(newRequests([waiting], told, false)).toEqual([]);
   });
 
   it('says what happened and where, in plain words', () => {

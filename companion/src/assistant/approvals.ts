@@ -24,6 +24,8 @@ interface Waiting {
   card: AskCardView | null;
   // The ask's words show its inputs whole: an older window's card, drawn from the words, may then offer "always"
   whole: boolean;
+  // His words with a no ("tell Ava why"), for the step's result
+  denied: ((note: string) => void) | null;
   // His "Allow for this job" on the kept card: what to remember until the answer ends (null: not offered)
   job: (() => void) | null;
   // What "Always" would cover when less than the whole tool
@@ -111,6 +113,7 @@ export class Approvals {
     options: {
       always?: () => void;
       job?: () => void;
+      denied?: (note: string) => void;
       alwaysScope?: string | null;
       card?: AskCardView;
       wordsCut?: boolean;
@@ -137,6 +140,7 @@ export class Approvals {
         card: options.card ?? null,
         whole: !options.wordsCut,
         job: options.job ?? null,
+        denied: options.denied ?? null,
         alwaysScope: options.alwaysScope ?? null,
         always: options.always ?? null,
         resolve: approved => {
@@ -228,7 +232,7 @@ export class Approvals {
    * His click on a window chat's card. Only an ask of that conversation is settled; "always" only where the ask offered
    * it. Returns false when nothing waits under that code there (it ran out, or was answered).
    */
-  decide(conversation: string, code: string, decision: Decision, fromCard = false): boolean {
+  decide(conversation: string, code: string, decision: Decision, fromCard = false, note = ''): boolean {
     this.expire();
     const item = this.waiting.get(code);
     if (!item || item.conversation !== conversation) return false;
@@ -238,6 +242,7 @@ export class Approvals {
     if (decision === 'job' && !(fromCard && item.job)) return false;
     if (decision === 'always') item.always!();
     if (decision === 'job') item.job!();
+    if (decision === 'deny' && note.trim()) item.denied?.(note.trim().slice(0, 200));
     this.settle(
       code,
       decision !== 'deny',
@@ -249,10 +254,10 @@ export class Approvals {
   }
 
   /** His click on a kept request's card (docs/agent-ui/spec.md §3.1): the same rules as `decide`, by its id. */
-  decideById(conversation: string, id: string, decision: Decision): boolean {
+  decideById(conversation: string, id: string, decision: Decision, note?: string): boolean {
     this.expire();
     const item = [...this.waiting.values()].find(candidate => candidate.id === id);
-    return item ? this.decide(conversation, item.code, decision, true) : false;
+    return item ? this.decide(conversation, item.code, decision, true, note ?? '') : false;
   }
 
   private settle(code: string, approved: boolean, outcome: AskOutcome): void {

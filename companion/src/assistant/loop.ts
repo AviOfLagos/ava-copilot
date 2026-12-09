@@ -383,8 +383,8 @@ export class Assistant {
   }
 
   /** His click on a kept request's card in a window chat (docs/agent-ui/spec.md §3.1). */
-  answerInteraction(conversation: string, id: string, decision: Decision): boolean {
-    return this.deps.approvals?.decideById(conversation, id, decision) ?? false;
+  answerInteraction(conversation: string, id: string, decision: Decision, note?: string): boolean {
+    return this.deps.approvals?.decideById(conversation, id, decision, note) ?? false;
   }
 
   /** Whether a turn is running or waiting in this conversation. */

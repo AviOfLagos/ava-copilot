@@ -21,8 +21,11 @@ export function interactionsRoutes(deps: { assistant: Pick<Assistant, 'answerInt
       handler: async ({ body }) => {
         const parsed = interactionsAnswerRequestSchema.safeParse(body);
         if (!parsed.success) fail('invalid', parsed.error.issues[0]?.message ?? 'The request is not valid.');
-        const { chatId, id, choice } = parsed.data;
-        return json({ ok: true, settled: deps.assistant.answerInteraction(chatId, id, choice) });
+        const { chatId, id, choice, note } = parsed.data;
+        return json({
+          ok: true,
+          settled: deps.assistant.answerInteraction(chatId, id, choice, choice === 'deny' ? note : undefined),
+        });
       },
     },
   ];

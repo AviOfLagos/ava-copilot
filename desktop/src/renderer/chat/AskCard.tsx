@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { InteractionView } from '@protocol';
 
 /**
@@ -41,14 +41,103 @@ export function askedBy(request: InteractionView): string {
   return request.origin.kind === 'helper' ? `A helper${name}, started from this chat` : `A job${name}`;
 }
 
+// The card counts down only near the end, so it stays quiet until it matters
+export const COUNTDOWN_MS = 2 * 60_000;
+export const HOLD_MS = 800;
+
+/** "Closes in 1:40" in the request's last two minutes, else null. */
+export function closesIn(request: InteractionView, now: number): string | null {
+  const left = request.expiresAt - now;
+  if (request.status !== 'open' || left <= 0 || left > COUNTDOWN_MS) return null;
+  const seconds = Math.ceil(left / 1000);
+  return `Closes in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/**
+ * What "Ask again" sends into the chat as his message: Ava then starts over and asks afresh. A fixed sentence: nothing
+ * a model wrote (a task's title, a tool's name) may come back as his own words.
+ */
+export const ASK_AGAIN = 'Please try that again. Your last request ran out before I answered.';
+
+/** A button that acts only when held: for what cannot be undone. Works with the mouse, touch, Enter and Space. */
+function HoldButton({ disabled, onHeld, children }: { disabled: boolean; onHeld: () => void; children: string }) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [holding, setHolding] = useState(false);
+  // A screen reader or voice control activates a button with a click and cannot hold: it gets a second, plain step
+  const [confirm, setConfirm] = useState(false);
+  const stop = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    setHolding(false);
+  };
+  const start = () => {
+    if (disabled || timer.current) return;
+    setHolding(true);
+    timer.current = setTimeout(() => {
+      stop();
+      onHeld();
+    }, HOLD_MS);
+  };
+  useEffect(() => stop, []);
+  const key = (event: { key: string; repeat: boolean; preventDefault: () => void }) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (!event.repeat) start();
+  };
+  if (confirm) {
+    return (
+      <button type="button" className="primary" disabled={disabled} onClick={onHeld}>
+        Confirm: {children.toLowerCase()}
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`primary ask-card-hold${holding ? ' ask-card-holding' : ''}`}
+      disabled={disabled}
+      title="Press and hold for a moment"
+      onPointerDown={event => {
+        if (event.button === 0) start();
+      }}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      onKeyDown={key}
+      onKeyUp={stop}
+      onBlur={stop}
+      // A click with no pointer behind it (the keys above never make one) comes from assistive technology
+      onClick={event => {
+        if (event.detail === 0) setConfirm(true);
+      }}>
+      Hold to {children.toLowerCase()}
+    </button>
+  );
+}
+
 export function AskCard({
   request,
   onAnswer,
+  onAskAgain,
 }: {
   request: InteractionView;
   // His click; false when the request had closed meanwhile
-  onAnswer: (id: string, decision: AskDecision) => Promise<boolean>;
+  onAnswer: (id: string, decision: AskDecision, note?: string) => Promise<boolean>;
+  // "Ask again" on a request that ran out: sends his message into the chat (absent: not offered)
+  onAskAgain?: (text: string) => void;
 }) {
+  // The clock, only while a countdown could show
+  const [now, setNow] = useState(() => Date.now());
+  const counting = request.status === 'open';
+  useEffect(() => {
+    if (!counting) return;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [counting]);
+  // "Tell Ava why", opened by the small link beside Deny
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState('');
+  const [asked, setAsked] = useState(false);
   const [sending, setSending] = useState(false);
   // He clicked, and Ava Brain's next read has not said so yet
   const [clicked, setClicked] = useState<AskDecision | 'closed' | null>(null);
@@ -59,11 +148,11 @@ export function AskCard({
   const [title, ...rest] = approval.action.split('\n');
   const inputs = rest.join('\n').trim();
   const open = request.status === 'open' && !clicked;
-  const answer = async (decision: AskDecision) => {
+  const answer = async (decision: AskDecision, why?: string) => {
     setSending(true);
     setFailed(false);
     try {
-      const settled = await onAnswer(request.id, decision);
+      const settled = await onAnswer(request.id, decision, why?.trim() || undefined);
       setClicked(settled ? decision : 'closed');
     } catch {
       // Ava Brain did not hear the click: the request still waits, so the buttons stay
@@ -139,9 +228,15 @@ export function AskCard({
       )}
       {open ? (
         <div className="ask-card-actions">
-          <button type="button" className="primary" disabled={sending} onClick={() => void answer('once')}>
-            Allow once
-          </button>
+          {card?.hold ? (
+            <HoldButton disabled={sending} onHeld={() => void answer('once')}>
+              Allow once
+            </HoldButton>
+          ) : (
+            <button type="button" className="primary" disabled={sending} onClick={() => void answer('once')}>
+              Allow once
+            </button>
+          )}
           {approval.canJob ? (
             <button
               type="button"
@@ -156,13 +251,58 @@ export function AskCard({
               {approval.alwaysScope ? `Always allow on ${approval.alwaysScope}` : 'Always allow'}
             </button>
           ) : null}
-          <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny')}>
+          <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny', note)}>
             Deny
           </button>
-          {approval.code ? <span className="muted ask-card-code">or type YES {approval.code}</span> : null}
+          {noting ? null : (
+            <button
+              type="button"
+              className="link ask-card-note-link"
+              disabled={sending}
+              onClick={() => setNoting(true)}>
+              Tell Ava why
+            </button>
+          )}
+          <span className="muted ask-card-code">
+            {closesIn(request, now) ? <span className="ask-card-countdown">{closesIn(request, now)}</span> : null}
+            {closesIn(request, now) && approval.code ? ' · ' : null}
+            {approval.code ? `or type YES ${approval.code}` : null}
+          </span>
+          {noting ? (
+            <input
+              className="ask-card-note"
+              type="text"
+              maxLength={200}
+              value={note}
+              // eslint-disable-next-line jsx-a11y/no-autofocus
+              autoFocus
+              aria-label="Tell Ava why you are saying no"
+              placeholder="Why not? Then press Deny (or Enter)"
+              onChange={event => setNote(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !sending) void answer('deny', note);
+              }}
+            />
+          ) : null}
         </div>
       ) : (
-        <div className="muted ask-card-done">{done}</div>
+        <div className="muted ask-card-done">
+          {done}
+          {request.status === 'expired' && onAskAgain && !asked ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  setAsked(true);
+                  onAskAgain(ASK_AGAIN);
+                }}>
+                Ask again
+              </button>
+            </>
+          ) : null}
+        </div>
       )}
       {open && failed ? (
         <div className="muted ask-card-done" role="alert">
