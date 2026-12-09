@@ -75,6 +75,13 @@ describe('What he is told about helpers', () => {
     expect(helperNotices(list([helper({ status: 'done', endedAt: 5 })]), memory, 300, 'dc_aaaaaaaa01')).toEqual([]);
   });
 
+  it('never reminds again for a request it already reminded for, after the window restarts', () => {
+    const memory = noticeMemory([['hp_00000001', 1000]]);
+    const asking = helper({ needsYou: true, askedAt: 1000 });
+    helperNotices(list([asking]), memory, 2000, null);
+    expect(helperNotices(list([asking]), memory, 1000 + 2 * REMIND_MS, null)).toEqual([]);
+  });
+
   it('uses fixed words with nothing a model wrote', () => {
     for (const kind of ['asks', 'reminder', 'ended'] as const) {
       const words = noticeWords(kind);

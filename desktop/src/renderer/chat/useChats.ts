@@ -93,6 +93,28 @@ export interface Chats {
   setAuto: (on: boolean) => Promise<void>;
 }
 
+const REMINDED_KEY = 'ava-helper-reminded';
+function readReminded(): [string, number][] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(REMINDED_KEY) ?? '[]');
+    return Array.isArray(kept)
+      ? kept.filter(
+          (item): item is [string, number] =>
+            Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'number',
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+function keepReminded(reminded: Map<string, number>): void {
+  try {
+    localStorage.setItem(REMINDED_KEY, JSON.stringify([...reminded].slice(-50)));
+  } catch {
+    // No storage: he may be reminded once more after a restart
+  }
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
 
 export function useChats(args: {
@@ -112,6 +134,8 @@ export function useChats(args: {
   const [asks, setAsks] = useState<PendingAskView[] | null>(null);
   const [requests, setRequests] = useState<InteractionView[] | null>(null);
   const [helpers, setHelpers] = useState<HelperView[]>([]);
+  const helpersRef = useRef(helpers);
+  helpersRef.current = helpers;
   // A request that opened while he was looking elsewhere: one Mac notification each, its click opens the chat
   const noticed = useRef(new Set<string>());
   const noticedFor = useRef<string | null>(null);
@@ -136,9 +160,14 @@ export function useChats(args: {
   const shown = useRef(new Map<string, ChatState['lines']>());
   chatRef.current = chat;
 
+  const listWhole = useRef(false);
   const refreshList = useCallback(() => {
     void callView(DESKTOP_CHATS_ROUTES.list, { query }, chatsListReplySchema)
-      .then(reply => setList(reply.chats))
+      .then(reply => {
+        // Only a whole list says which helpers there are: a search leaves chats out
+        listWhole.current = !query;
+        setList(reply.chats);
+      })
       .catch(() => undefined);
   }, [query]);
 
@@ -188,8 +217,9 @@ export function useChats(args: {
       if (chatRef.current.chatId === chatId && read === requestsRead.current) {
         setRequests(reply.interactions ?? null);
         setHelpers(reply.helpers ?? []);
-        // A helper's report woke Ava in this chat: follow that turn as any other
-        if (reply.busy && !chatRef.current.working)
+        // A helper's report woke Ava in this chat: follow that turn as any other. Only where a helper was at work,
+        // so a turn that is just ending is not taken for a new one
+        if (reply.busy && !chatRef.current.working && helpersRef.current.some(helperActive))
           setChat(current => (current.chatId === chatId ? { ...current, working: true } : current));
       }
     } catch {
@@ -272,7 +302,6 @@ export function useChats(args: {
       setAsks(null);
       setRequests(null);
       setHelpers([]);
-      setHelpers([]);
       setMeta(null);
       setChat(current => {
         // Lines Ava Brain does not keep (answers from the browser, notes) wait here for when he comes back
@@ -293,6 +322,7 @@ export function useChats(args: {
     setLive(null);
     setAsks(null);
     setRequests(null);
+    setHelpers([]);
     setMeta(null);
     setChat(current => {
       shown.current.set(current.chatId, current.lines);
@@ -450,22 +480,31 @@ export function useChats(args: {
   const helpersAtWork = helpers.some(helperActive);
   useEffect(() => {
     if (!active || chat.working || !helpersAtWork) return;
-    const timer = setInterval(() => void readRequests(), HELPERS_MS);
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void readRequests();
+    }, HELPERS_MS);
     return () => clearInterval(timer);
   }, [active, chat.working, helpersAtWork, readRequests]);
   // A helper ended or changed: the chat as kept (its message is there now), and the rows under the chats
   const helpersKey = helpers.map(helper => `${helper.id}:${helper.status}`).join(' ');
   const lastHelpersKey = useRef(helpersKey);
+  const helpersKeyChat = useRef(chat.chatId);
   useEffect(() => {
+    // Another chat was opened: its helpers are not news
+    const moved = helpersKeyChat.current !== chat.chatId;
+    helpersKeyChat.current = chat.chatId;
     if (lastHelpersKey.current === helpersKey) return;
     lastHelpersKey.current = helpersKey;
+    if (moved || !helpersKey) return;
     refreshList();
     if (!chatRef.current.working) void refresh();
-  }, [helpersKey, refresh, refreshList]);
+  }, [helpersKey, chat.chatId, refresh, refreshList]);
 
   // Every chat's helpers, from the list: a request that opened, the one reminder, an end
-  const helperMemory = useRef(noticeMemory());
+  const helperMemory = useRef(noticeMemory(readReminded()));
   useEffect(() => {
+    // Before the first whole list there is nothing to compare with: what already waits is not news
+    if (!listWhole.current) return;
     const watching = document.hasFocus() ? chat.chatId : null;
     for (const notice of helperNotices(list, helperMemory.current, Date.now(), watching)) {
       showMacNotice({
@@ -473,6 +512,8 @@ export function useChats(args: {
         tag: `helper-${notice.kind}-${notice.helper.id}`,
         target: { view: 'chat', id: notice.chatId },
       });
+      // One reminder means one, across restarts of the window too
+      if (notice.kind === 'reminder') keepReminded(helperMemory.current.reminded);
     }
   }, [list, chat.chatId]);
 

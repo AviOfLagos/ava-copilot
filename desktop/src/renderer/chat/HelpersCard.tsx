@@ -42,7 +42,12 @@ function HelperOpen({ helper, actions }: { helper: HelperView; actions: HelperAc
     setNote(problem);
     if (!problem) setText('');
   };
-  if (!detail) return <p className="muted helper-open">Reading…</p>;
+  if (!detail)
+    return (
+      <p className="muted helper-open" role="status">
+        Reading…
+      </p>
+    );
   return (
     <div className="helper-open">
       <p className="helper-label">Its job, as Ava wrote it</p>
@@ -143,6 +148,7 @@ export function HelpersCard({ helpers, actions }: { helpers: HelperView[]; actio
                     type="button"
                     className="ghost small"
                     aria-expanded={shown}
+                    aria-controls={`helper-${helper.id}`}
                     aria-label={`${shown ? 'Close' : 'Open'} ${helperName(helper)}`}
                     onClick={() => setOpen(shown ? null : helper.id)}>
                     {shown ? 'Close' : 'Open'}
@@ -152,7 +158,7 @@ export function HelpersCard({ helpers, actions }: { helpers: HelperView[]; actio
               <p className="helper-can">
                 {helper.can} · {helper.cant}
               </p>
-              {shown ? <HelperOpen helper={helper} actions={actions} /> : null}
+              <div id={`helper-${helper.id}`}>{shown ? <HelperOpen helper={helper} actions={actions} /> : null}</div>
             </li>
           );
         })}

@@ -60,9 +60,9 @@ export interface NoticeMemory {
   first: boolean;
 }
 
-export const noticeMemory = (): NoticeMemory => ({
+export const noticeMemory = (reminded: [string, number][] = []): NoticeMemory => ({
   asked: new Map(),
-  reminded: new Map(),
+  reminded: new Map(reminded),
   active: new Set(),
   first: true,
 });

@@ -93,8 +93,13 @@ export function chatsRoutes(deps: {
       return json({
         ok: true,
         chats: listed.map(item => {
-          const helpers = views(item.id);
-          return helpers.length ? { ...item, helpers } : item;
+          // A read that fails leaves the chat listed without its helpers
+          try {
+            const helpers = views(item.id);
+            return helpers.length ? { ...item, helpers } : item;
+          } catch {
+            return item;
+          }
         }),
       });
     }),
