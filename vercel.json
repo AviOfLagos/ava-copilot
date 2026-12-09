@@ -1,0 +1,4 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "ignoreCommand": "git diff --quiet ${VERCEL_GIT_PREVIOUS_SHA:-HEAD^} HEAD -- site src public/_locales package.json pnpm-lock.yaml CHANGELOG.md companion/package.json vercel.json || exit 1"
+}
