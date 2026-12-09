@@ -88,8 +88,12 @@ export function useChats(args: {
   const [requests, setRequests] = useState<InteractionView[] | null>(null);
   // A request that opened while he was looking elsewhere: one Mac notification each, its click opens the chat
   const noticed = useRef(new Set<string>());
+  const noticedFor = useRef<string | null>(null);
   useEffect(() => {
-    for (const request of newRequests(requests, noticed.current, document.hasFocus())) {
+    if (requests === null) return;
+    const first = noticedFor.current !== chat.chatId;
+    noticedFor.current = chat.chatId;
+    for (const request of newRequests(requests, noticed.current, document.hasFocus(), first)) {
       showMacNotice({
         title: 'Ava needs your OK',
         body: request.approval?.card?.ask ?? 'Ava asks before she does something.',
@@ -97,7 +101,7 @@ export function useChats(args: {
         target: { view: 'chat', id: null },
       });
     }
-  }, [requests]);
+  }, [requests, chat.chatId]);
   const [problem, setProblem] = useState<string | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [loadedId, setLoadedId] = useState<string | null>(null);

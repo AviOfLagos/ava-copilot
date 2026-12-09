@@ -53,16 +53,18 @@ export function closesIn(request: InteractionView, now: number): string | null {
   return `Closes in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-/** What "Ask again" sends into the chat as his message: Ava then starts over and asks afresh. */
-export function askAgainText(request: InteractionView): string {
-  const what = request.approval?.card?.ask ?? request.approval?.action.split('\n')[0] ?? '';
-  return `Please do that again. You asked: “${what.replace(/, with:$/, '')}” and it ran out before I answered.`;
-}
+/**
+ * What "Ask again" sends into the chat as his message: Ava then starts over and asks afresh. A fixed sentence: nothing
+ * a model wrote (a task's title, a tool's name) may come back as his own words.
+ */
+export const ASK_AGAIN = 'Please try that again. Your last request ran out before I answered.';
 
 /** A button that acts only when held: for what cannot be undone. Works with the mouse, touch, Enter and Space. */
 function HoldButton({ disabled, onHeld, children }: { disabled: boolean; onHeld: () => void; children: string }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [holding, setHolding] = useState(false);
+  // A screen reader or voice control activates a button with a click and cannot hold: it gets a second, plain step
+  const [confirm, setConfirm] = useState(false);
   const stop = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
@@ -82,18 +84,32 @@ function HoldButton({ disabled, onHeld, children }: { disabled: boolean; onHeld:
     event.preventDefault();
     if (!event.repeat) start();
   };
+  if (confirm) {
+    return (
+      <button type="button" className="primary" disabled={disabled} onClick={onHeld}>
+        Confirm: {children.toLowerCase()}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
       className={`primary ask-card-hold${holding ? ' ask-card-holding' : ''}`}
       disabled={disabled}
-      aria-label={`${children}: press and hold`}
-      onPointerDown={start}
+      title="Press and hold for a moment"
+      onPointerDown={event => {
+        if (event.button === 0) start();
+      }}
       onPointerUp={stop}
       onPointerLeave={stop}
+      onPointerCancel={stop}
       onKeyDown={key}
       onKeyUp={stop}
-      onBlur={stop}>
+      onBlur={stop}
+      // A click with no pointer behind it (the keys above never make one) comes from assistive technology
+      onClick={event => {
+        if (event.detail === 0) setConfirm(true);
+      }}>
       Hold to {children.toLowerCase()}
     </button>
   );
@@ -248,7 +264,8 @@ export function AskCard({
             </button>
           )}
           <span className="muted ask-card-code">
-            {closesIn(request, now) ? <span className="ask-card-countdown">{closesIn(request, now)} · </span> : null}
+            {closesIn(request, now) ? <span className="ask-card-countdown">{closesIn(request, now)}</span> : null}
+            {closesIn(request, now) && approval.code ? ' · ' : null}
             {approval.code ? `or type YES ${approval.code}` : null}
           </span>
           {noting ? (
@@ -279,7 +296,7 @@ export function AskCard({
                 className="ghost"
                 onClick={() => {
                   setAsked(true);
-                  onAskAgain(askAgainText(request));
+                  onAskAgain(ASK_AGAIN);
                 }}>
                 Ask again
               </button>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InteractionView } from '@protocol';
-import { askAgainText, closesIn, outcomeText } from '../chat/AskCard';
+import { ASK_AGAIN, closesIn, outcomeText } from '../chat/AskCard';
 import { chatRows, newRequests } from '../chat';
 import type { ChatLine } from '../chat';
 import { calendarState, outcomeLabel, placeLabel, reasonsLine, ruleUse } from '../views/settings-permissions/text';
@@ -78,10 +78,8 @@ describe('Permissions in the window', () => {
     expect(closesIn(request({ status: 'expired', expiresAt: 600_000 }), 500_000)).toBeNull();
   });
 
-  it('asks again in his own words, naming what ran out', () => {
-    expect(askAgainText(request())).toBe(
-      'Please do that again. You asked: “Keep a note” and it ran out before I answered.',
-    );
+  it('asks again with a fixed sentence: nothing a model wrote comes back as his words', () => {
+    expect(ASK_AGAIN).toBe('Please try that again. Your last request ran out before I answered.');
   });
 
   it('tells him once of a request that opened while the window was not in front', () => {
@@ -95,6 +93,10 @@ describe('Permissions in the window', () => {
     expect(newRequests([other], told, false)).toEqual([]);
     expect(newRequests([request({ id: 'int_aaaaaaaa03', status: 'expired' })], told, false)).toEqual([]);
     expect(newRequests(null, told, false)).toEqual([]);
+    // What already waited when the chat was first read is not news
+    const waiting = request({ id: 'int_aaaaaaaa04' });
+    expect(newRequests([waiting], told, false, true)).toEqual([]);
+    expect(newRequests([waiting], told, false)).toEqual([]);
   });
 
   it('says what happened and where, in plain words', () => {

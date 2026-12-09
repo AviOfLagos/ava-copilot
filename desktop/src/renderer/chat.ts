@@ -362,8 +362,10 @@ export function newRequests(
   requests: InteractionView[] | null,
   told: Set<string>,
   focused: boolean,
+  // The first read of a chat: what already waits there is not news
+  first = false,
 ): InteractionView[] {
   const fresh = (requests ?? []).filter(request => request.status === 'open' && !told.has(request.id));
   for (const request of fresh) told.add(request.id);
-  return focused ? [] : fresh;
+  return focused || first ? [] : fresh;
 }
