@@ -3,6 +3,7 @@ import { db, localDay, personalityStore, threadStore, workspaceStore } from '@ex
 import type { AgentTaskState, KnowledgeItem, RunRecord, ThreadRecord } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
+import { t } from '@extension/i18n';
 import { toAppError } from '@extension/shared';
 import { BROWSER_FRAME_MAX, DESKTOP_TEXT_MAX } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
@@ -114,6 +115,7 @@ export const browserHands = new BrowserHandsWorker({
     return services().threads.answer(threadId, requestId, approved);
   },
   settled: result => companionClient.browserRequestSettled(result),
+  declinedNote: subject => t('gate_declinedByUser', [subject]),
   describe: id => live.describe(id),
   frame: id => live.frame(id),
   sendFrame: (id, frame) => companionClient.browserFrame({ id, frame }),

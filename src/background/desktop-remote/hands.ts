@@ -55,6 +55,8 @@ export interface BrowserHandsDeps {
   // request: false when the chat no longer waits on it (answered in the panel first, or changed)
   answer?: (threadId: string, requestId: string, approved: boolean) => Promise<boolean>;
   settled?: (result: BrowserRequestSettled) => Promise<unknown>;
+  // The note a chat gets when he says no to a step, for its subject: how a task that ended on his "no" is told apart
+  declinedNote?: (subject: string) => string;
   // Starts a new chat with the task; its id
   startTask: (text: string) => Promise<string>;
   stopTask: (threadId: string) => Promise<unknown>;
@@ -117,6 +119,9 @@ export class BrowserHandsWorker {
   private readonly answeredHere = new Map<string, BrowserRequestSettled['outcome']>();
   // Every change to the state goes through here, one at a time, so none is lost to another
   private queue: Promise<unknown> = Promise.resolve();
+
+  // What each chat last asked him for, to tell Ava Brain when a task ended because he said no
+  private readonly asked = new Map<string, string>();
 
   constructor(private readonly deps: BrowserHandsDeps) {}
 
@@ -288,6 +293,8 @@ export class BrowserHandsWorker {
     if (thread.status === 'waiting_confirm') {
       const id = this.idOf(await this.deps.getState(), thread.id);
       if (id) {
+        const subject = thread.pendingRequest?.target || thread.pendingRequest?.intent;
+        if (subject) this.asked.set(thread.id, subject);
         // Ava Brain frames it for where he is (the window, or WhatsApp)
         const what = describeRequest(thread.pendingRequest);
         const request = requestFor(thread.pendingRequest);
@@ -309,21 +316,42 @@ export class BrowserHandsWorker {
     if (thread.status === 'error' && thread.failure?.retryAt) return;
     const id = this.idOf(await this.deps.getState(), thread.id);
     if (!id) return;
+    const messages = thread.status === 'error' ? [] : await this.deps.messages(thread.id);
+    const refused = thread.status === 'error' ? null : this.refusedIn(thread.id, messages);
+    this.asked.delete(thread.id);
     const answer =
       thread.status === 'error'
         ? { ok: false, answer: plainOutside(thread.error?.message || 'The browser task stopped with an error.', 300) }
-        : {
-            ok: true,
-            answer: (
-              answerOf(await this.deps.messages(thread.id))?.content ?? 'The browser finished without an answer.'
-            ).slice(0, BROWSER_ANSWER_MAX),
-          };
+        : refused
+          ? // His "no" is the result: the planner's earlier words would read as if the step was done
+            { ok: false, answer: plainOutside(`The user said no to this step, so it was not done: ${refused}`, 300) }
+          : {
+              ok: true,
+              answer: (answerOf(messages)?.content ?? 'The browser finished without an answer.').slice(
+                0,
+                BROWSER_ANSWER_MAX,
+              ),
+            };
     await this.update(state => {
       const item = state.tasks[id];
       if (!item) return { state, result: null };
       return { state: { tasks: { ...state.tasks, [id]: { ...item, answer } } }, result: null };
     });
     await this.send(id);
+  }
+
+  /** The step he said no to in this turn, if the chat's last request ended that way. */
+  private refusedIn(threadId: string, messages: ThreadMessage[]): string | null {
+    const subject = this.asked.get(threadId);
+    if (!subject || !this.deps.declinedNote) return null;
+    const note = this.deps.declinedNote(subject);
+    let lastUser = -1;
+    messages.forEach((message, index) => {
+      if (message.actor === 'user') lastUser = index;
+    });
+    return messages.slice(lastUser + 1).some(message => message.actor === 'system' && message.content === note)
+      ? subject
+      : null;
   }
 
   /** Sends a kept answer; forgets the task only once Ava Brain took it. */

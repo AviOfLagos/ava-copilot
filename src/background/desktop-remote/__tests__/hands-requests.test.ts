@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ConfirmRequest, ThreadRecord } from '@extension/storage';
+import type { ConfirmRequest, ThreadMessage, ThreadRecord } from '@extension/storage';
 import type { BrowserRequestSettled } from '@src/shared/lib/protocol/companion';
 import { BrowserHandsWorker, DEFAULT_HANDS_STATE, requestFor } from '../hands';
 import type { HandsState } from '../hands';
@@ -21,7 +21,7 @@ type Answer = { id: string; requestId: string; approved: boolean };
 
 function worker(
   answersByPull: Answer[][],
-  options: { taken?: boolean; settled?: boolean; thread?: Partial<ThreadRecord> } = {},
+  options: { taken?: boolean; settled?: boolean; thread?: Partial<ThreadRecord>; messages?: ThreadMessage[] } = {},
 ) {
   let state: HandsState = DEFAULT_HANDS_STATE;
   let pull = 0;
@@ -39,7 +39,8 @@ function worker(
     stopTask: async () => undefined,
     getThread: async id =>
       ({ id, status: 'waiting_confirm', pendingRequest: REQUEST, ...options.thread }) as ThreadRecord,
-    messages: async () => [],
+    messages: async () => options.messages ?? [],
+    declinedNote: subject => `Declined: ${subject}`,
     getState: async () => state,
     setState: async next => {
       state = next;
@@ -116,6 +117,32 @@ describe('a waiting request, answered from the Ava app (docs/agent-ui/spec.md §
     await test.hands.poll();
     await test.hands.onThreadUpdate({ ...waiting, ...asks } as ThreadRecord, { status: 'running' });
     expect(test.settled).toHaveBeenCalledWith({ id: TASK.id, requestId: 'req-1', outcome: 'elsewhere' });
+  });
+
+  const said = (actor: string, content: string) => ({ actor, content }) as ThreadMessage;
+
+  it('a task that ended on his "no" is told as not done, not as the planner’s earlier words', async () => {
+    const test = worker([[]], {
+      messages: [said('user', 'Send the note'), said('planner', 'I will send it.'), said('system', 'Declined: Send')],
+    });
+    await test.hands.poll();
+    await test.hands.onThreadUpdate({ id: 'thread-1', status: 'running' } as ThreadRecord, { ...waiting, ...asks });
+    await test.hands.onThreadUpdate({ ...waiting, ...asks } as ThreadRecord, { status: 'idle' });
+    expect(test.done).toHaveBeenLastCalledWith({
+      id: TASK.id,
+      ok: false,
+      answer: 'The user said no to this step, so it was not done: Send',
+    });
+  });
+
+  it('a task that went on after his "yes" answers as before', async () => {
+    const test = worker([[]], {
+      messages: [said('user', 'Send the note'), said('system', 'Approved: Send'), said('planner', 'Sent.')],
+    });
+    await test.hands.poll();
+    await test.hands.onThreadUpdate({ id: 'thread-1', status: 'running' } as ThreadRecord, { ...waiting, ...asks });
+    await test.hands.onThreadUpdate({ ...waiting, ...asks } as ThreadRecord, { status: 'idle' });
+    expect(test.done).toHaveBeenLastCalledWith({ id: TASK.id, ok: true, answer: 'Sent.' });
   });
 
   it('ignores a click for a task it does not have', async () => {
