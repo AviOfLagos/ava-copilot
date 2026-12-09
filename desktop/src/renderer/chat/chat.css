@@ -771,7 +771,7 @@ button.chat-open {
   font-size: 11.5px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--color-muted, inherit);
+  opacity: 0.75;
 }
 .helpers-rows,
 .helper-log,

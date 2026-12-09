@@ -352,9 +352,9 @@ export function repliesTo(lines: ChatLine[], request: string, since: number): st
 }
 
 /** What the chat shows, in order: its lines, and the requests that wait or waited for his click. */
+export type PlainRow = { kind: 'line'; line: ChatLine; index: number } | { kind: 'request'; request: InteractionView };
 export type ChatRow =
-  | { kind: 'line'; line: ChatLine; index: number }
-  | { kind: 'request'; request: InteractionView }
+  | PlainRow
   // Several helper messages in a row, shown folded under "Received N messages"
   | { kind: 'helpers'; rows: { line: ChatLine; index: number }[] };
 
@@ -362,7 +362,7 @@ const fromHelper = (row: ChatRow): row is { kind: 'line'; line: ChatLine; index:
   row.kind === 'line' && row.line.role === 'note' && row.line.helper !== undefined;
 
 /** Two or more helper messages in a row become one folded row (docs/agent-ui/spec.md §3.4). */
-export function groupHelperRows(rows: ChatRow[]): ChatRow[] {
+export function groupHelperRows(rows: PlainRow[]): ChatRow[] {
   const grouped: ChatRow[] = [];
   let run: { line: ChatLine; index: number }[] = [];
   const close = () => {
@@ -387,8 +387,8 @@ export function groupHelperRows(rows: ChatRow[]): ChatRow[] {
  * Ava Brain keeps none (an older one): then an ask stays the plain note it was sent as, and "YES <code>" answers it.
  * With records, the ask's words are left out: the card says them.
  */
-export function chatRows(lines: ChatLine[], requests: InteractionView[] | null): ChatRow[] {
-  const rows: ChatRow[] = [];
+export function chatRows(lines: ChatLine[], requests: InteractionView[] | null): PlainRow[] {
+  const rows: PlainRow[] = [];
   const waiting = requests ? [...requests].sort((a, b) => a.createdAt - b.createdAt) : [];
   lines.forEach((line, index) => {
     while (waiting.length && waiting[0].createdAt < line.at) rows.push({ kind: 'request', request: waiting.shift()! });
