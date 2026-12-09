@@ -43,6 +43,7 @@ function Editor({
 }) {
   const [draft, setDraft] = useState(initial);
   const [keywords, setKeywords] = useState(initial.keywords.join(', '));
+  const [problem, setProblem] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The product this workspace sells, if any; null until the user adds one
   const [product, setProduct] = useState<ProductProfile | null>(null);
@@ -71,18 +72,34 @@ function Editor({
   const save = async () => {
     if (!draft.name.trim() || clash) return;
     const id = isNew ? workspaceId(draft.name, taken) : draft.id;
+    setProblem(null);
     await workspaceStore.save({ ...draft, id, keywords: keywords.split(',') });
     // A product with nothing in it is no product
-    if (product && !isEmptyProfile({ ...product, name: '' })) {
-      await productStore.save({ ...product, workspaceId: id, name: product.name.trim() || draft.name.trim() });
-    } else if (hadProduct) {
-      await productStore.remove(id);
+    try {
+      if (product && !isEmptyProfile({ ...product, name: '' })) {
+        await productStore.save({ ...product, workspaceId: id, name: product.name.trim() || draft.name.trim() });
+      } else if (hadProduct) {
+        await productStore.remove(id);
+      }
+    } catch (error) {
+      // Saved somewhere else meanwhile (#178): say so, and keep the form open with his changes
+      setProblem(
+        error instanceof Error && /changed somewhere else/.test(error.message)
+          ? t('workspace_product_changedElsewhere')
+          : String(error),
+      );
+      return;
     }
     onDone();
   };
 
   return (
     <div className="flex flex-col gap-2 px-3 py-3">
+      {problem ? (
+        <p role="alert" className="text-[12px] text-destructive">
+          {problem}
+        </p>
+      ) : null}
       <label className="flex flex-col gap-1 text-[12px]">
         <span className="text-muted-foreground">{t('workspace_name')}</span>
         <input

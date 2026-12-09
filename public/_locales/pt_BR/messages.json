@@ -13610,5 +13610,8 @@
   },
   "notif_target_itemGone": {
     "message": "Esse item não está mais na Caixa de entrada: foi respondido, concluído ou removido. Aqui está o que ainda não foi lido."
+  },
+  "workspace_product_changedElsewhere": {
+    "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
   }
 }

@@ -13610,5 +13610,8 @@
   },
   "notif_target_itemGone": {
     "message": "那個項目已不在收件匣中：它已被回覆、完成或清除。以下是仍未讀的項目。"
+  },
+  "workspace_product_changedElsewhere": {
+    "message": "這個產品剛在別處被修改過。請重新打開並再做一次修改。"
   }
 }
