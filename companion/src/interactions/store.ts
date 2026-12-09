@@ -10,7 +10,7 @@ import type { AskCardView, InteractionView, QuestionView } from '@protocol';
  */
 
 export type InteractionStatus = InteractionView['status'];
-export type InteractionVia = 'window' | 'typed-code';
+export type InteractionVia = 'window' | 'typed-code' | 'panel';
 
 export interface OpenedInteraction {
   id: string;
@@ -141,6 +141,44 @@ export class InteractionsStore {
       );
   }
 
+  /** A browser step's request (§3.5), mirrored from the extension that owns it. No typed code, never Always. */
+  openedBrowser(item: {
+    id: string;
+    chatId: string;
+    handover: boolean;
+    canAnswer: boolean;
+    action: string;
+    card: AskCardView;
+    createdAt: number;
+    expiresAt: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO interactions
+           (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, card, browser)
+         VALUES (?, ?, ?, 'open', ?, '', 0, ?, ?, ?, ?)`,
+      )
+      .run(
+        item.id,
+        item.chatId,
+        item.handover ? 'handover' : 'approval',
+        item.action,
+        item.createdAt,
+        item.expiresAt,
+        JSON.stringify(item.card),
+        JSON.stringify({ handover: item.handover, canAnswer: item.canAnswer }),
+      );
+  }
+
+  /** Every browser request still open is closed: Ava Brain started again and no longer knows their tasks. */
+  withdrawBrowser(): void {
+    this.db
+      .prepare(
+        "UPDATE interactions SET status = 'withdrawn', settled_at = ? WHERE status = 'open' AND browser IS NOT NULL",
+      )
+      .run(this.now());
+  }
+
   /** A question card (§3.3), waiting for his click. */
   openedQuestion(item: {
     id: string;
@@ -239,6 +277,9 @@ export class InteractionsStore {
         const question = questionOf(row.question);
         return question ? [{ ...base, kind: 'question', question }] : [];
       }
+      const browser = browserOf(row.browser);
+      if (browser)
+        return [{ ...base, kind: browser.handover ? 'handover' : 'approval', approval: approvalOf(row), browser }];
       return [{ ...base, kind: 'approval', approval: approvalOf(row) }];
     });
   }
@@ -263,6 +304,16 @@ function approvalOf(row: Row): NonNullable<InteractionView['approval']> {
 }
 
 /** What `Approvals` writes through: only a window chat's asks are kept (a WhatsApp ask has no card). */
+function browserOf(raw: string | null | undefined): { handover: boolean; canAnswer: boolean } | null {
+  if (!raw) return null;
+  try {
+    const kept = JSON.parse(raw) as { handover?: unknown; canAnswer?: unknown };
+    return { handover: kept.handover === true, canAnswer: kept.canAnswer === true };
+  } catch {
+    return null;
+  }
+}
+
 export function askRecorder(interactions: Pick<InteractionsStore, 'opened' | 'settled'>): AskRecorder {
   return {
     opened: ask => {

@@ -317,10 +317,13 @@ export const interactionSchema = z.object({
     })
     .optional(),
   question: questionSchema.optional(),
+  // A browser step's request (§3.5): the extension owns it. `canAnswer` false: only its panel in Brave can answer
+  browser: z.object({ handover: z.boolean(), canAnswer: z.boolean() }).optional(),
   // His answer: only ever his click in the window or his typed code
   answer: z
     .object({
-      via: z.enum(['window', 'typed-code']),
+      // 'panel': answered in the extension's own panel in Brave (a browser step only)
+      via: z.enum(['window', 'typed-code', 'panel']),
       choice: z.string(),
       at: z.number(),
       // His note with the answer, kept on the card
