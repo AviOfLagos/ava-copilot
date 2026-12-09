@@ -2271,6 +2271,9 @@ export const CAPABILITY_ROUTES = {
   browserDone: '/v1/capabilities/browser/done',
   // How a running task is going (docs/desktop-tasks-browser.md, part 1): its steps and page, for the app's live card
   browserProgress: '/v1/capabilities/browser/progress',
+  // A larger picture of a watched task's page (docs/agent-ui/spec.md §3.5): apart from progress, so frames never
+  // fill the progress log
+  browserFrame: '/v1/capabilities/browser/frame',
 } as const;
 export const browserTaskSchema = z.object({
   id: z.string().regex(/^bt_[A-Za-z0-9_-]{8,40}$/),
@@ -2289,7 +2292,18 @@ export const browserPullReplySchema = z.object({
     .array(z.object({ id: browserTaskSchema.shape.id, command: z.enum(['pause', 'resume', 'show']) }))
     .max(100)
     .default([]),
+  // Tasks whose card he is looking at now: the browser sends their picture about once a second for the next
+  // BROWSER_WATCH_MS; an older Ava Brain sends none
+  watched: z.array(browserTaskSchema.shape.id).max(10).default([]),
 });
+export const BROWSER_WATCH_MS = 5000;
+// A frame: a JPEG 960 px wide, 150 KB at most (as base64 text)
+export const BROWSER_FRAME_MAX = 205_000;
+const jpegDataUrl = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+export const browserFrameSchema = z.string().max(BROWSER_FRAME_MAX).regex(jpegDataUrl);
+export const browserFrameRequestSchema = z.object({ id: browserTaskSchema.shape.id, frame: browserFrameSchema });
+// watched: false tells the browser to stop sending for this task (he looked away, paused it, or it ended)
+export const browserFrameReplySchema = z.object({ ok: z.literal(true), watched: z.boolean() });
 export const BROWSER_ANSWER_MAX = 20_000;
 
 // A running browser task as the app shows it. Everything here is what pages said: shown as text, never obeyed
@@ -2319,15 +2333,37 @@ export type BrowserProgressRequest = z.infer<typeof browserProgressRequestSchema
 export const DESKTOP_BROWSER_ROUTES = {
   live: '/desktop/v1/browser/live',
   command: '/desktop/v1/browser/command',
+  // The window's heartbeat while a running task's card is on screen
+  watch: '/desktop/v1/browser/watch',
 } as const;
-export const desktopBrowserLiveRequestSchema = z.object({ conversation: z.string().min(1).max(100) });
+export const desktopBrowserLiveRequestSchema = z.object({
+  conversation: z.string().min(1).max(100),
+  // The frames the window already has, by task id (when each was taken): only a newer one is sent again
+  have: z.record(z.string().max(60), z.number()).optional(),
+});
+export const desktopBrowserWatchRequestSchema = z.object({ id: browserTaskSchema.shape.id });
+export const desktopBrowserWatchReplySchema = z.object({ ok: z.literal(true), found: z.boolean() });
 export const desktopBrowserTaskSchema = z.object({
   id: browserTaskSchema.shape.id,
   task: z.string().max(2000),
   startedAt: z.number(),
   // Null until the browser took it and said how it goes
   progress: browserProgressSchema.nullable(),
+  // The latest frame and when it came; `frame` is left out when the window already has that one
+  frame: browserFrameSchema.nullable().optional(),
+  frameAt: z.number().nullable().optional(),
 });
+// A task that ended, with its last picture (kept with the chat, deleted with it)
+export const desktopBrowserEndedSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  task: z.string().max(2000),
+  startedAt: z.number(),
+  endedAt: z.number(),
+  outcome: z.enum(['finished', 'stopped']),
+  site: z.string().max(200).nullable(),
+  frame: browserFrameSchema.nullable(),
+});
+export type DesktopBrowserEnded = z.infer<typeof desktopBrowserEndedSchema>;
 export type DesktopBrowserTask = z.infer<typeof desktopBrowserTaskSchema>;
 export const desktopBrowserLiveReplySchema = z.object({
   ok: z.literal(true),
@@ -2335,6 +2371,8 @@ export const desktopBrowserLiveReplySchema = z.object({
   // A task in this conversation found the browser away lately: the app offers to open it
   needed: z.boolean(),
   tasks: z.array(desktopBrowserTaskSchema).max(10),
+  // An older Ava Brain sends none
+  ended: z.array(desktopBrowserEndedSchema).max(10).optional(),
 });
 export type DesktopBrowserLiveReply = z.infer<typeof desktopBrowserLiveReplySchema>;
 export const desktopBrowserCommandRequestSchema = z.object({

@@ -72,6 +72,10 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   give a helper a way to start helpers, set jobs or answer a request.
   In the window: `desktop/src/renderer/chat/HelpersCard.tsx` and `helpers-text.ts` (rows under a chat, Open / Stop /
   Message, notices); the can / can't line is made by Ava Brain (`helpers/view.ts`), and a title is always in quotes.
+- The live browser card's picture (`docs/agent-ui/spec.md` §3.5): the window says a running task's card is on screen
+  (`browser/watch`), Ava Brain passes that in the pull (`watched`), and only then the extension sends about one 960 px
+  frame a second (`desktop-remote/hands.ts` `frames`, `live.ts` `frame`). No frame while he has control. Frames stay
+  in memory; the last one is kept with its chat (`capabilities/browser-frames.ts`) and never goes to a model.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
 - Appearance (theme, text size, density): one record in `src/storage/lib/settings/appearanceSettings.ts`, applied to a page by

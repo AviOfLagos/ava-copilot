@@ -1,5 +1,5 @@
 import type { ThreadMessage, ThreadRecord } from '@extension/storage';
-import { BROWSER_ANSWER_MAX } from '@src/shared/lib/protocol/companion';
+import { BROWSER_ANSWER_MAX, BROWSER_WATCH_MS } from '@src/shared/lib/protocol/companion';
 import type { BrowserProgress, BrowserTask } from '@src/shared/lib/protocol/companion';
 import { answerOf } from '../whatsapp-remote/bridge';
 import { describeRequest, plainOutside } from '../whatsapp-remote/format';
@@ -35,6 +35,7 @@ export interface BrowserHandsDeps {
     tasks: BrowserTask[];
     cancelled: string[];
     commands?: { id: string; command: BrowserTaskCommand }[];
+    watched?: string[];
   }>;
   // Throws when Ava Brain did not take it
   done: (request: { id: string; ok: boolean; answer: string; waiting?: boolean }) => Promise<unknown>;
@@ -51,6 +52,9 @@ export interface BrowserHandsDeps {
   command?: (threadId: string, command: BrowserTaskCommand) => Promise<unknown>;
   describe?: (threadId: string) => Promise<BrowserProgress | null>;
   progress?: (items: { id: string; progress: BrowserProgress }[]) => Promise<unknown>;
+  // A watched card (docs/agent-ui/spec.md §3.5): a larger picture of the task's page, and where it goes
+  frame?: (threadId: string) => Promise<string | null>;
+  sendFrame?: (id: string, frame: string) => Promise<{ watched: boolean }>;
 }
 
 // What the task asks, framed so the chat knows it came from Ava Brain and its answer goes back as text
@@ -62,6 +66,10 @@ export class BrowserHandsWorker {
   private pulling: Promise<void> | null = null;
   // An older Ava Brain has no progress route: asked once, then left alone until the worker restarts
   private progressUnknown = false;
+  // Tasks whose card he is looking at, and until when (from the last pull); frames go only for these
+  private readonly watchedUntil = new Map<string, number>();
+  private framing = false;
+  private frameTurn = 0;
   // Every change to the state goes through here, one at a time, so none is lost to another
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -87,8 +95,9 @@ export class BrowserHandsWorker {
   }
 
   private async pullOnce(): Promise<void> {
-    const { tasks, cancelled, commands = [] } = await this.deps.pull();
+    const { tasks, cancelled, commands = [], watched = [] } = await this.deps.pull();
     const now = this.deps.now();
+    for (const id of watched) this.watchedUntil.set(id, now + BROWSER_WATCH_MS);
     const known = await this.update(state => {
       const kept: HandsState['tasks'] = {};
       for (const [id, item] of Object.entries(state.tasks)) if (now - item.at < TASK_KEEP_MS) kept[id] = item;
@@ -135,6 +144,35 @@ export class BrowserHandsWorker {
           })
           .catch(() => undefined);
       }
+    }
+  }
+
+  /**
+   * One frame for one watched task, called about once a second. One per call, in turn: Chrome allows two captures a
+   * second for the whole browser. Nothing is sent for a task nobody watches, one that ended, or one he paused.
+   */
+  async frames(): Promise<void> {
+    const { frame, sendFrame } = this.deps;
+    if (!frame || !sendFrame || this.framing) return;
+    const now = this.deps.now();
+    for (const [id, until] of this.watchedUntil) if (until <= now) this.watchedUntil.delete(id);
+    const fresh = [...this.watchedUntil.keys()];
+    if (!fresh.length) return;
+    this.framing = true;
+    try {
+      const id = fresh[this.frameTurn++ % fresh.length];
+      const item = (await this.deps.getState()).tasks[id];
+      if (!item || item.answer) {
+        this.watchedUntil.delete(id);
+        return;
+      }
+      const taken = await frame(item.threadId).catch(() => null);
+      if (!taken) return;
+      const reply = await sendFrame(id, taken).catch(() => null);
+      // Ava Brain says nobody watches any more (or it is older and has no such route): stop until the next pull
+      if (!reply?.watched) this.watchedUntil.delete(id);
+    } finally {
+      this.framing = false;
     }
   }
 

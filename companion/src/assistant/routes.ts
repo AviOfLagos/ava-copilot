@@ -1,11 +1,13 @@
 import {
   browserDoneRequestSchema,
+  browserFrameRequestSchema,
   browserProgressRequestSchema,
   CAPABILITY_ROUTES,
   DESKTOP_BROWSER_ROUTES,
   DESKTOP_ROUTES,
   desktopBrowserCommandRequestSchema,
   desktopBrowserLiveRequestSchema,
+  desktopBrowserWatchRequestSchema,
   modelSetRequestSchema,
 } from '@protocol';
 import type { z } from 'zod';
@@ -13,6 +15,7 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { BrowserHands } from './capabilities/browser';
+import type { BrowserFrames } from './capabilities/browser-frames';
 import type { Capabilities } from './capabilities/capability';
 import type { Assistant } from './loop';
 
@@ -30,6 +33,7 @@ export function assistantRoutes(deps: {
   assistant: Assistant;
   capabilities: Capabilities;
   browser: BrowserHands;
+  browserFrames?: BrowserFrames;
 }): Route[] {
   const status = () => ({
     ok: true,
@@ -112,13 +116,44 @@ export function assistantRoutes(deps: {
       auth: 'desktop',
       rate: 'browserLive',
       async handler({ body }) {
-        const { conversation } = parse(desktopBrowserLiveRequestSchema, body);
+        const { conversation, have } = parse(desktopBrowserLiveRequestSchema, body);
+        let ended: ReturnType<BrowserFrames['forChat']> = [];
+        try {
+          ended = deps.browserFrames?.forChat(conversation) ?? [];
+        } catch {
+          // The cards of ended tasks are a nicety: the live card never waits on them
+        }
         return json({
           ok: true,
           connected: deps.browser.connected(),
           needed: deps.browser.needed(conversation),
-          tasks: deps.browser.live(conversation),
+          tasks: deps.browser.live(conversation, have),
+          ended,
         });
+      },
+    },
+    {
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserFrame,
+      name: 'capabilities.browserFrame',
+      auth: 'api',
+      rate: 'browserLive',
+      dedupe: false,
+      maxBodyBytes: 260_000,
+      async handler({ body }) {
+        const request = parse(browserFrameRequestSchema, body);
+        return json({ ok: true, watched: deps.browser.frame(request.id, request.frame) });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_BROWSER_ROUTES.watch,
+      name: 'desktop.browserWatch',
+      auth: 'desktop',
+      rate: 'browserLive',
+      dedupe: false,
+      async handler({ body }) {
+        return json({ ok: true, found: deps.browser.watch(parse(desktopBrowserWatchRequestSchema, body).id) });
       },
     },
     {

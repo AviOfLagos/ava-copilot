@@ -4,7 +4,7 @@ import type { AgentTaskState, KnowledgeItem, RunRecord, ThreadRecord } from '@ex
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { toAppError } from '@extension/shared';
-import { DESKTOP_TEXT_MAX } from '@src/shared/lib/protocol/companion';
+import { BROWSER_FRAME_MAX, DESKTOP_TEXT_MAX } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
 import { brainSettingsStore } from '../companion/state';
 import { createLogger } from '../log';
@@ -28,12 +28,13 @@ import { brainKnowledgeSync } from './brain-knowledge-wire';
 import { meetingsSync } from './meetings-wire';
 import { settingsSync } from './settings-sync-stores';
 import type { HandsState } from './hands';
-import { captureSmall, LiveDescriber, showTab } from './live';
+import { captureSmall, FRAME_WIDTH, LiveDescriber, showTab } from './live';
 
 const logger = createLogger('DesktopRemote');
 
 // The window waits on this: a couple of seconds at most before "working" shows
 const POLL_MS = 2000;
+const FRAME_MS = 1000;
 
 const stateStorage = createStorage<DesktopRemoteState>('desktop-remote-state', DEFAULT_DESKTOP_REMOTE_STATE, {
   storageEnum: StorageEnum.Local,
@@ -80,13 +81,14 @@ const live = new LiveDescriber({
   currentTab: id => services().threads.currentTabOf(id),
   tab: id => chrome.tabs.get(id).catch(() => undefined),
   capture: (windowId, tabId) => captureSmall(windowId, tabId),
+  captureFrame: (windowId, tabId) => captureSmall(windowId, tabId, FRAME_WIDTH, BROWSER_FRAME_MAX),
   now: Date.now,
 });
 
 export const browserHands = new BrowserHandsWorker({
   pull: async () => {
     const reply = await companionClient.browserPull();
-    return { tasks: reply.tasks, cancelled: reply.cancelled, commands: reply.commands };
+    return { tasks: reply.tasks, cancelled: reply.cancelled, commands: reply.commands, watched: reply.watched };
   },
   command: async (threadId, command) => {
     const thread = await threadStore.get(threadId);
@@ -100,6 +102,8 @@ export const browserHands = new BrowserHandsWorker({
     services().threads.pauseRun(threadId, command === 'pause');
   },
   describe: id => live.describe(id),
+  frame: id => live.frame(id),
+  sendFrame: (id, frame) => companionClient.browserFrame({ id, frame }),
   progress: items => companionClient.browserProgress({ items }),
   done: request => companionClient.browserDone(request),
   startTask: text => services().threads.send({ threadId: null, text, origin: 'brain' }),
@@ -290,6 +294,8 @@ async function tick(): Promise<void> {
 }
 
 setInterval(() => void tick(), POLL_MS);
+// A watched card's picture, about once a second; it does nothing while no card is watched
+setInterval(() => void browserHands.frames().catch(() => undefined), FRAME_MS);
 // Wakes the service worker after Chrome put it to sleep, so Ava Brain finds the browser again without a click
 const KEEPALIVE_ALARM = 'desktop-remote-keepalive';
 void chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.5 });
