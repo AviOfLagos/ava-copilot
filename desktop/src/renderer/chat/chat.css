@@ -685,3 +685,58 @@ button.chat-open {
 .live-retry {
   color: var(--color-muted-foreground);
 }
+
+/* Ava's question (docs/agent-ui/spec.md §3.3) */
+.question-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.question-card-mark {
+  color: rgb(var(--hold-rgb));
+  font-weight: 600;
+}
+.question-card-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.85em;
+}
+.question-card-step {
+  margin-left: auto;
+}
+.question-card-set {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.question-card-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.question-card-option > span {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.question-card-label {
+  font-weight: 500;
+}
+.question-card-other {
+  margin-top: 4px;
+  width: 100%;
+  resize: vertical;
+}
+.question-card-answers {
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}

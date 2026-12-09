@@ -53,6 +53,7 @@ import type { Queued, Queues } from './chat/queue';
 const YES_CODE = /^\s*yes[\s,.:!-]*\d{4}/i;
 import { QueuedList } from './chat/QueuedList';
 import { AskCard } from './chat/AskCard';
+import { QuestionCard } from './chat/QuestionCard';
 import { AvaMark, LiveTurn, Message } from './chat/Message';
 import { greeting, STARTERS } from './chat/starters';
 import { useChats } from './chat/useChats';
@@ -798,7 +799,7 @@ export function App() {
   };
 
   // The newest request still waiting: the one ⌘↵ answers
-  const newestOpen = chats.requests?.filter(item => item.status === 'open').at(-1)?.id ?? null;
+  const newestOpen = chats.requests?.filter(item => item.status === 'open' && item.approval).at(-1)?.id ?? null;
   // Claude Code's keys (docs/desktop-chat-parity.md): ⌘N new chat, ⌘K search, ⌘⇧S the list, Escape stops Ava
   const { startNew: newChat } = chats;
   const stopTurn = useRef(stopAndKeep);
@@ -1012,6 +1013,9 @@ export function App() {
                 </div>
               ) : (
                 chatRows(chat.lines, chats.requests).map((row, at, rows) => {
+                  if (row.kind === 'request' && row.request.kind === 'question') {
+                    return <QuestionCard key={row.request.id} request={row.request} onAnswer={chats.answerQuestion} />;
+                  }
                   if (row.kind === 'request') {
                     return (
                       <AskCard

@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import { AvaStore } from '../assistant/store';
+import { InteractionsStore } from '../interactions/store';
+import { answersOf, askAviInput, cardQuestions, Questions, refusal } from '../interactions/questions';
+import type { AskAviInput } from '../interactions/questions';
+
+const CHAT = 'dc_abcdefgh12';
+const option = (label: string) => ({ label, description: `Picks ${label}` });
+const one = (over: Partial<AskAviInput['questions'][number]> = {}): AskAviInput['questions'][number] => ({
+  header: 'Day',
+  question: 'Which day suits you?',
+  multiSelect: false,
+  recommended: false,
+  options: [option('Tuesday'), option('Friday')],
+  ...over,
+});
+
+function setup() {
+  const store = new AvaStore(':memory:');
+  const interactions = new InteractionsStore(store.database);
+  let next = 0;
+  const questions = new Questions({ store: interactions, id: () => `int_aaaaaaaa0${++next}` });
+  const stop = new AbortController();
+  const turn = { signal: stop.signal, deadline: Date.now() + 300_000, tainted: false };
+  return { interactions, questions, stop, turn };
+}
+
+describe('Question cards (docs/agent-ui/spec.md §3.3)', () => {
+  it('takes 1 to 4 questions, 2 to 4 options and a header of at most 12 characters', () => {
+    const ok = (questions: unknown) => askAviInput.safeParse({ questions }).success;
+    expect(ok([one()])).toBe(true);
+    expect(ok([])).toBe(false);
+    expect(ok([one(), one(), one(), one(), one()])).toBe(false);
+    expect(ok([one({ options: [option('a')] })])).toBe(false);
+    expect(ok([one({ options: ['a', 'b', 'c', 'd', 'e'].map(option) })])).toBe(false);
+    expect(ok([one({ header: 'x'.repeat(13) })])).toBe(false);
+    expect(ok([one({ header: 'x'.repeat(12) })])).toBe(true);
+  });
+
+  it.each([
+    'What is your bank password?',
+    'Paste the verification code you got?',
+    'Which card number should I use?',
+    'What is your API key?',
+    'What is your PIN?',
+    'Type the OTP?',
+    'What is your pass\u200bword?',
+    'Your p-a-s-s-w-o-r-d?',
+    'Your ｐａｓｓｗｏｒｄ?',
+    'Your pass  word?',
+  ])('refuses a question that asks for a secret: %s', question => {
+    expect(refusal({ questions: [one({ question })] })).toMatch(/may not ask him for a password/);
+  });
+
+  it('refuses a secret in an option, a doubled choice and an "Other" of its own', () => {
+    expect(refusal({ questions: [one({ options: [option('My password is…'), option('No')] })] })).toBeTruthy();
+    expect(refusal({ questions: [one({ options: [option('Yes'), option('yes ')] })] })).toMatch(/read the same/);
+    expect(refusal({ questions: [one({ options: [option('Yes'), option('Other')] })] })).toMatch(/Other/);
+    expect(refusal({ questions: [one()] })).toBeNull();
+    // Ordinary words that only look close are fine
+    expect(refusal({ questions: [one({ question: 'Which topic should the post cover?' })] })).toBeNull();
+  });
+
+  it('makes every word of the card plain text', () => {
+    const [made] = cardQuestions({
+      questions: [one({ question: 'Pick “one”‮ now?', options: [option('A\nB'), option('C')] })],
+    });
+    expect(made.question).toBe('Pick ’one’\\u{202e} now?');
+    expect(made.options[0].label).toBe('A B');
+  });
+
+  it('maps his picks to labels, and wants an answer for every question', () => {
+    const questions = cardQuestions({ questions: [one(), one({ multiSelect: true, question: 'Which also?' })] });
+    expect(answersOf(questions, [{ picked: [1] }, { picked: [1, 0], other: ' Sunday too ' }])).toEqual([
+      { question: 'Which day suits you?', picked: ['Friday'] },
+      { question: 'Which also?', picked: ['Tuesday', 'Friday'], other: 'Sunday too' },
+    ]);
+    expect(answersOf(questions, [{ picked: [], other: 'Never' }, { picked: [0] }])?.[0]).toEqual({
+      question: 'Which day suits you?',
+      picked: [],
+      other: 'Never',
+    });
+    // One missing, one unanswered, a choice that is not there, two picks where one is asked
+    expect(answersOf(questions, [{ picked: [0] }])).toBeNull();
+    expect(answersOf(questions, [{ picked: [0] }, { picked: [] }])).toBeNull();
+    expect(answersOf(questions, [{ picked: [2] }, { picked: [0] }])).toBeNull();
+    expect(answersOf(questions, [{ picked: [0, 1] }, { picked: [0] }])).toBeNull();
+    expect(answersOf(questions, [{ picked: [0], other: 'and this' }, { picked: [0] }])).toBeNull();
+  });
+
+  it('waits for his click and gives the model the exact shape; the card keeps what he picked', async () => {
+    const { interactions, questions, turn } = setup();
+    const asking = questions.ask(CHAT, { questions: [one({ recommended: true })] }, turn);
+    const [card] = interactions.forChat(CHAT);
+    expect(card).toMatchObject({
+      id: 'int_aaaaaaaa01',
+      kind: 'question',
+      status: 'open',
+      question: {
+        questions: [{ header: 'Day', recommended: true, options: [{ label: 'Tuesday' }, { label: 'Friday' }] }],
+      },
+    });
+    expect(card.approval).toBeUndefined();
+    // Another chat cannot answer it, nor answers that do not fit
+    expect(questions.answer('dc_zzzzzzzz99', card.id, { skip: true })).toBe(false);
+    expect(questions.answer(CHAT, card.id, { skip: false, answers: [] })).toBe(false);
+    expect(questions.answer(CHAT, card.id, { skip: false, answers: [{ picked: [1] }] })).toBe(true);
+    expect(await asking).toEqual({
+      status: 'answered',
+      answers: [{ question: 'Which day suits you?', picked: ['Friday'] }],
+    });
+    // Answered once
+    expect(questions.answer(CHAT, card.id, { skip: true })).toBe(false);
+    expect(interactions.forChat(CHAT)[0]).toMatchObject({
+      status: 'answered',
+      answer: { via: 'window', choice: 'answered' },
+      question: { answers: [{ picked: ['Friday'] }] },
+    });
+  });
+
+  it('a skip is its own result', async () => {
+    const { interactions, questions, turn } = setup();
+    const asking = questions.ask(CHAT, { questions: [one()] }, turn);
+    expect(questions.answer(CHAT, 'int_aaaaaaaa01', { skip: true })).toBe(true);
+    expect(await asking).toEqual({ status: 'skipped' });
+    expect(interactions.forChat(CHAT)[0]).toMatchObject({ status: 'skipped', answer: { choice: 'skipped' } });
+  });
+
+  it('runs out with the turn, and when he stops Ava', async () => {
+    const { interactions, questions, stop, turn } = setup();
+    const asking = questions.ask(CHAT, { questions: [one()] }, turn);
+    stop.abort();
+    expect(await asking).toEqual({ status: 'expired' });
+    expect(interactions.forChat(CHAT)[0]).toMatchObject({ status: 'withdrawn', answer: null });
+    expect(questions.answer(CHAT, 'int_aaaaaaaa01', { skip: true })).toBe(false);
+    // Too little of the turn left to read a card
+    const late = setup();
+    late.turn.deadline = Date.now() + 5_000;
+    expect(await late.questions.ask(CHAT, { questions: [one()] }, late.turn)).toMatchObject({ status: 'unavailable' });
+  });
+
+  it('is for the window only, never asks for a secret, and says when the chat had read outside content', async () => {
+    const { interactions, questions, turn } = setup();
+    expect(await questions.ask('wa:2348000000000', { questions: [one()] }, turn)).toMatchObject({
+      status: 'unavailable',
+    });
+    expect(await questions.ask(CHAT, { questions: [one({ question: 'Your password?' })] }, turn)).toMatchObject({
+      status: 'unavailable',
+      reason: expect.stringMatching(/password/),
+    });
+    expect(interactions.forChat(CHAT)).toEqual([]);
+    turn.tainted = true;
+    const asking = questions.ask(CHAT, { questions: [one()] }, turn);
+    const [card] = interactions.forChat(CHAT);
+    expect(card.question?.fromOutside).toBe(true);
+    // After outside content he types nothing into the card: a choice, or skip
+    expect(questions.answer(CHAT, card.id, { skip: false, answers: [{ picked: [], other: 'my words' }] })).toBe(false);
+    expect(questions.answer(CHAT, card.id, { skip: false, answers: [{ picked: [0] }] })).toBe(true);
+    expect(await asking).toMatchObject({ status: 'answered' });
+    // Also when the content arrived while the card waited
+    turn.tainted = false;
+    const second = questions.ask(CHAT, { questions: [one()] }, turn);
+    const open = interactions.forChat(CHAT).at(-1)!;
+    turn.tainted = true;
+    expect(questions.answer(CHAT, open.id, { skip: false, answers: [{ picked: [], other: 'x' }] })).toBe(false);
+    expect(questions.answer(CHAT, open.id, { skip: true })).toBe(true);
+    expect(await second).toEqual({ status: 'skipped' });
+  });
+});

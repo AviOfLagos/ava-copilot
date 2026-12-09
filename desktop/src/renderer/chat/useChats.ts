@@ -12,7 +12,15 @@ import {
   chatsSendReplySchema,
   DESKTOP_CHATS_ROUTES,
 } from '@protocol';
-import type { ChatAttachment, ChatListItem, ChatLive, ChatView, InteractionView, PendingAskView } from '@protocol';
+import type {
+  ChatAttachment,
+  ChatListItem,
+  ChatLive,
+  ChatView,
+  InteractionView,
+  PendingAskView,
+  QuestionAnswer,
+} from '@protocol';
 import { showMacNotice } from '../views/notify';
 import { callView } from '../views/ui';
 import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId, newRequests } from '../chat';
@@ -45,6 +53,8 @@ export interface Chats {
   requests: InteractionView[] | null;
   // His click on a request's card; false when it had closed
   answer: (id: string, decision: 'once' | 'job' | 'always' | 'deny', note?: string) => Promise<boolean>;
+  // His answer to a question card, or his skip; false when it had closed or did not fit
+  answerQuestion: (id: string, reply: { skip: true } | { skip: false; answers: QuestionAnswer[] }) => Promise<boolean>;
   // A plain sentence when something he clicked did not work
   problem: string | null;
   clearProblem: () => void;
@@ -417,11 +427,26 @@ export function useChats(args: {
     [readRequests],
   );
 
+  const answerQuestion = useCallback(
+    async (id: string, reply: { skip: true } | { skip: false; answers: QuestionAnswer[] }) => {
+      const chatId = chatRef.current.chatId;
+      const sent = await callView(
+        DESKTOP_INTERACTIONS_ROUTES.answerQuestion,
+        { requestId: requestId(), chatId, id, skip: reply.skip, answers: reply.skip ? [] : reply.answers },
+        interactionsAnswerReplySchema,
+      );
+      void readRequests();
+      return sent.settled;
+    },
+    [readRequests],
+  );
+
   return {
     branch,
     asks,
     requests,
     answer,
+    answerQuestion,
     list,
     query,
     setQuery,

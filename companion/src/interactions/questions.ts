@@ -51,14 +51,26 @@ export const OTHER_MAX = 500;
 const SECRET =
   /\b(pass ?words?|pass ?codes?|pass ?phrases?|pins?|otps?|cvv|cvc|(security|verification|login|2fa|one[- ]time|auth\w*) ?codes?|(card|account|routing|social security|passport|national id|bvn|nin) ?(numbers?|no\.?)|ssn|(api|secret|private|access) ?keys?|tokens?|seed phrases?|recovery (phrases?|codes?)|secrets?|credentials?)\b/i;
 
+// The same with the spaces and marks taken out ("p-a-s-s w.o.r.d"): only words long enough not to turn up by chance
+const SECRET_SQUASHED =
+  /password|passcode|passphrase|verificationcode|securitycode|onetimecode|cardnumber|accountnumber|apikey|secretkey|privatekey|seedphrase|recoveryphrase|recoverycode/;
+
+/** Whether words, as the card would show them, ask for a secret. Best effort: the card has its own rules too. */
+export function asksSecret(shown: string): boolean {
+  // What `visible()` wrote out as \u{..} was put there to hide or split a word
+  const plain = shown.replace(/\\u\{[0-9a-f]+\}/g, '').toLowerCase();
+  return SECRET.test(plain) || SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''));
+}
+
 /** Why these questions may not be asked, or null. */
 export function refusal(input: AskAviInput): string | null {
-  const all = input.questions.flatMap(item => [
+  // Checked on the very words the card shows, not on what the model sent
+  const all = cardQuestions(input).flatMap(item => [
     item.header,
     item.question,
     ...item.options.flatMap(option => [option.label, option.description]),
   ]);
-  if (all.some(text => SECRET.test(text.normalize('NFKC'))))
+  if (all.some(asksSecret))
     return 'A question may not ask him for a password, a code, a key or a card or ID number. He keeps those in Settings › Keys; say what you need and he will add it there.';
   for (const item of input.questions) {
     const labels = item.options.map(option => words(option.label, 60).toLowerCase());
@@ -87,6 +99,8 @@ export function cardQuestions(input: AskAviInput): QuestionView['questions'] {
 export function answersOf(
   questions: QuestionView['questions'],
   answers: QuestionAnswer[],
+  // After outside content there is no "Other": he picks from the choices or skips, and types nothing into the card
+  noOther = false,
 ): { question: string; picked: string[]; other?: string }[] | null {
   if (answers.length !== questions.length) return null;
   const out: { question: string; picked: string[]; other?: string }[] = [];
@@ -95,6 +109,7 @@ export function answersOf(
     const picked = [...new Set(answer.picked)];
     if (picked.some(index => !Number.isInteger(index) || index < 0 || index >= item.options.length)) return null;
     const other = (answer.other ?? '').trim().slice(0, OTHER_MAX);
+    if (other && noOther) return null;
     if (!picked.length && !other) return null;
     // One choice, unless the question takes several: his own words count as one
     if (!item.multiSelect && picked.length + (other ? 1 : 0) > 1) return null;
@@ -108,6 +123,8 @@ export function answersOf(
 }
 
 interface Waiting {
+  // Whether the turn has read outside content, asked at the time of his click
+  tainted: () => boolean;
   conversation: string;
   questions: QuestionView['questions'];
   resolve: (result: QuestionResult) => void;
@@ -133,6 +150,7 @@ export class Questions {
   async ask(
     conversation: string,
     input: AskAviInput,
+    // The turn itself, not a copy: whether it has read outside content is asked again when he answers
     turn: { signal: AbortSignal; deadline: number; tainted?: boolean },
   ): Promise<QuestionResult> {
     if (!/^dc_/.test(conversation))
@@ -177,6 +195,7 @@ export class Questions {
       timer.unref?.();
       turn.signal.addEventListener('abort', stop, { once: true });
       this.waiting.set(id, {
+        tainted: () => Boolean(turn.tainted),
         conversation,
         questions,
         resolve: result =>
@@ -200,7 +219,7 @@ export class Questions {
       item.resolve({ status: 'skipped' });
       return true;
     }
-    const answers = answersOf(item.questions, reply.answers);
+    const answers = answersOf(item.questions, reply.answers, item.tainted());
     if (!answers) return false;
     item.resolve({ status: 'answered', answers });
     return true;

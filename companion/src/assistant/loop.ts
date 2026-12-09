@@ -9,6 +9,7 @@ import { redact } from '../log';
 import type { KeyStore } from '../workflows/keys';
 import type { ConnectorsForAva } from '../connectors/hub';
 import type { Approvals } from './approvals';
+import type { Questions } from '../interactions/questions';
 import type { Capabilities } from './capabilities/capability';
 import type { DataStore } from '../data/store';
 import type { AvaStore } from './store';

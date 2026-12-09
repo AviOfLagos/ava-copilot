@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InteractionView } from '@protocol';
+import { answered, questionOutcome, replyOf, startPicks } from '../chat/QuestionCard';
 import { ASK_AGAIN, closesIn, outcomeText } from '../chat/AskCard';
 import { chatRows, newRequests } from '../chat';
 import type { ChatLine } from '../chat';
@@ -122,5 +123,72 @@ describe('Permissions in the window', () => {
     expect(reasonsLine({ asked: 3, rule: 12, tainted: 1, unknown: 4 })).toBe(
       '12 went ahead on your Always allow · 3 asked you first · 1 not done: read outside content',
     );
+  });
+});
+
+describe('Question card (docs/agent-ui/spec.md §3.3)', () => {
+  const asked = (over: Record<string, unknown> = {}): InteractionView => ({
+    id: 'int_aaaaaaaa09',
+    kind: 'question',
+    origin: { kind: 'chat' },
+    status: 'open',
+    createdAt: 1000,
+    expiresAt: 601_000,
+    settledAt: null,
+    answer: null,
+    question: {
+      questions: [
+        {
+          header: 'Day',
+          question: 'Which day?',
+          multiSelect: false,
+          recommended: true,
+          options: [
+            { label: 'Tuesday', description: '' },
+            { label: 'Friday', description: '' },
+          ],
+        },
+        {
+          header: 'Also',
+          question: 'What else?',
+          multiSelect: true,
+          recommended: true,
+          options: [
+            { label: 'Tea', description: '' },
+            { label: 'Cake', description: '' },
+          ],
+        },
+      ],
+    },
+    ...over,
+  });
+
+  it('preselects the first choice only where Ava recommends it, and never for pick-many', () => {
+    expect(startPicks(asked()).map(pick => pick.picked)).toEqual([[0], []]);
+  });
+
+  it('counts a question as answered by a choice, or by Other with words', () => {
+    expect(answered({ picked: [1], other: false, text: '' })).toBe(true);
+    expect(answered({ picked: [], other: false, text: '' })).toBe(false);
+    expect(answered({ picked: [], other: true, text: '  ' })).toBe(false);
+    expect(answered({ picked: [], other: true, text: 'Sunday' })).toBe(true);
+  });
+
+  it('sends his picks by place, and Other only when ticked', () => {
+    expect(
+      replyOf([
+        { picked: [1], other: false, text: 'left over' },
+        { picked: [1, 0], other: true, text: ' Biscuits ' },
+      ]),
+    ).toEqual([{ picked: [1] }, { picked: [0, 1], other: 'Biscuits' }]);
+  });
+
+  it('says what became of it', () => {
+    expect(questionOutcome(asked({ status: 'skipped' }))).toBe('You skipped this.');
+    expect(questionOutcome(asked({ status: 'answered' }))).toBe('You answered.');
+    expect(questionOutcome(asked({ status: 'expired', settledAt: 601_000 }))).toMatch(
+      /^Ran out at .*without an answer\.$/,
+    );
+    expect(questionOutcome(asked({ status: 'withdrawn' }))).toBe('Ava stopped before you answered.');
   });
 });
