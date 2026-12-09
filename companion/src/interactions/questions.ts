@@ -65,12 +65,18 @@ const SECRET_SQUASHED =
 
 /** Whether words, as the card would show them, ask for a secret. Best effort: the card has its own rules too. */
 export function asksSecret(shown: string): boolean {
-  // What `visible()` wrote out as \u{..} was put there to hide or split a word
-  const plain = shown
-    .replace(/\\u\{[0-9a-f]+\}/g, '')
-    .toLowerCase()
-    .replace(HARMLESS, ' ');
-  return SECRET.test(plain) || MIXED.test(plain) || SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''));
+  // What `visible()` wrote out as \\u{..} was put there to hide or split a word
+  const plain = shown.replace(/\\u\{[0-9a-f]+\}/g, '').toLowerCase();
+  if (MIXED.test(plain) || SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''))) return true;
+  // The words are never changed before they are checked. A match is let go only when it lies wholly inside one of
+  // the harmless phrases; any other match refuses
+  const harmless = [...plain.matchAll(HARMLESS)].map(found => [found.index, found.index + found[0].length]);
+  for (const found of plain.matchAll(new RegExp(SECRET.source, 'gi'))) {
+    const from = found.index;
+    const to = from + found[0].length;
+    if (!harmless.some(([start, end]) => from >= start && to <= end)) return true;
+  }
+  return false;
 }
 
 /** Why these questions may not be asked, or null. */

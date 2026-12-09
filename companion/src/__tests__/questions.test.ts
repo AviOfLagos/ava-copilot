@@ -65,6 +65,9 @@ describe('Question cards (docs/agent-ui/spec.md §3.3)', () => {
     expect(refusal({ questions: [one({ options: [option('Yes'), option('Other')] })] })).toMatch(/Other/);
     expect(refusal({ questions: [one({ options: [option('Yes'), option('Other…')] })] })).toMatch(/Other/);
     expect(refusal({ questions: [one({ question: 'Which token should Ava use?' })] })).toBeTruthy();
+    // A harmless phrase lets only itself through, not a secret beside it or one it would hide
+    expect(refusal({ questions: [one({ question: 'Pin this chat and type your password?' })] })).toBeTruthy();
+    expect(refusal({ questions: [one({ question: 'Pin this chat with your PIN?' })] })).toBeTruthy();
     expect(refusal({ questions: [one()] })).toBeNull();
     // Ordinary words that only look close are fine
     expect(refusal({ questions: [one({ question: 'Which topic should the post cover?' })] })).toBeNull();
