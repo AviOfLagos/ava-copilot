@@ -13604,5 +13604,8 @@
   },
   "options_kb_stale_never": {
     "message": "永不"
+  },
+  "workspace_product_changedElsewhere": {
+    "message": "這個產品剛在別處被修改過。請重新打開並再做一次修改。"
   }
 }
