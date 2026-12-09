@@ -476,6 +476,14 @@ test('⌘↵ allows the newest waiting request once, and only that one', async (
   const page = await openWindow({ requests: [older, newer] });
   await page.waitForSelector('[data-request="int_aaaaaaaa02"].ask-card-open', { timeout: 15000 });
   await page.bringToFront();
+  // While he types a message, ⌘↵ is not an answer to the card
+  await page.focus('textarea');
+  await page.keyboard.down('Meta');
+  await page.keyboard.press('Enter');
+  await page.keyboard.up('Meta');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual((await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks, []);
+  await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.down('Meta');
   await page.keyboard.press('Enter');
   await page.keyboard.up('Meta');

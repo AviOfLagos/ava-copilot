@@ -148,7 +148,11 @@ export function AskCard({
   const approval = request.approval;
   const card = approval?.card;
   const open = request.status === 'open' && !clicked;
+  const busy = useRef(false);
   const answer = async (decision: AskDecision) => {
+    // One answer at a time, however fast the keys or clicks come
+    if (busy.current) return;
+    busy.current = true;
     setSending(true);
     setFailed(false);
     try {
@@ -159,9 +163,11 @@ export function AskCard({
       // Ava Brain did not hear the click: the request still waits, so the buttons stay
       setFailed(true);
     }
+    busy.current = false;
     setSending(false);
   };
   // ⌘↵ = Allow once, only while this window has the keyboard: typing in another app can never approve
+  const root = useRef<HTMLDivElement>(null);
   const live = useRef(answer);
   live.current = answer;
   const keyed = Boolean(approval) && shortcut && open && !sending && !card?.hold;
@@ -169,6 +175,12 @@ export function AskCard({
     if (!keyed) return;
     const keys = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' || !event.metaKey || event.repeat || !document.hasFocus()) return;
+      // Never while he types (a message, an edit, a note): there ⌘↵ is his text's own key
+      const at = event.target instanceof HTMLElement ? event.target : null;
+      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))) return;
+      // Only a card he can see whole
+      const box = root.current?.getBoundingClientRect();
+      if (!box || box.top < 0 || box.bottom > window.innerHeight) return;
       event.preventDefault();
       void live.current('once');
     };
@@ -192,6 +204,7 @@ export function AskCard({
               : 'You allowed it once.';
   return (
     <div
+      ref={root}
       className={`ask-card${open ? ' ask-card-open' : ''}`}
       role="group"
       aria-label="Ava asks before she does this"

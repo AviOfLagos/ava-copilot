@@ -118,6 +118,15 @@ export function gateTools(
         // A send asks in its own code, with the exact words; a change in Auto-accept mode goes ahead
         // What costs more or repeats asks whatever is set, in any mode (docs/agent-ui/spec.md §3.6)
         const cost = costCard(name, input, deps.chat?.());
+        // Outside content may not set anything that costs more or repeats
+        const costRefused = () => Boolean(cost) && Boolean(turn.tainted);
+        if (costRefused()) {
+          log('not-done', 'tainted');
+          return {
+            ok: false,
+            answer: `This turn read outside content, so "${info.label}" is not done in it. Tell him what you found and let him ask again in a new message.`,
+          };
+        }
         const asks =
           Boolean(cost) || (policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change'));
         let outcome: Outcome = 'ran';
@@ -236,6 +245,15 @@ export function gateTools(
           if (!allowed) {
             log('denied');
             return { ok: false, answer: denyAnswer(denyNote) };
+          }
+          // The turn read outside content while his card waited (another step of the same answer): his yes was for
+          // the turn as it was
+          if (costRefused() || refusesAnyway(name, info.kind, turn)) {
+            log('not-done', 'tainted');
+            return {
+              ok: false,
+              answer: `This turn read outside content while he was asked, so "${info.label}" was not done. Tell him what you found and let him ask again in a new message.`,
+            };
           }
           outcome = always ? 'allowed-always' : forThisJob ? 'allowed-job' : 'allowed-once';
         }
