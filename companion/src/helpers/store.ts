@@ -1,0 +1,142 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+/**
+ * Ava's helpers (docs/agent-ui/spec.md §3.4): a piece of a chat's work done on the side, by a run of its own that can
+ * never do more than the chat could. One row each in ava.db, so what a helper was allowed and what became of it
+ * outlive a restart.
+ */
+
+export type HelperStatus = 'queued' | 'working' | 'done' | 'failed' | 'stopped' | 'expired' | 'interrupted';
+export const ACTIVE: HelperStatus[] = ['queued', 'working'];
+
+export interface Helper {
+  id: string;
+  parentChat: string;
+  // Written by a model: shown in quotes, capped
+  title: string;
+  job: string;
+  // The tools it may use: what it asked for, of what its chat could use when it started
+  envelope: string[];
+  status: HelperStatus;
+  startedAt: number;
+  endedAt: number | null;
+  // Its last words, at most REPORT_MAX
+  report: string | null;
+  // It read the web or a service's answer: what it says may not make its chat act in the turn that reads it
+  readWeb: boolean;
+}
+
+export const REPORT_MAX = 1500;
+export const TITLE_MAX = 40;
+
+interface Row {
+  id: string;
+  parent_chat: string;
+  title: string;
+  job: string;
+  envelope: string;
+  status: string;
+  started_at: number;
+  ended_at: number | null;
+  report: string | null;
+  read_web: number;
+}
+
+const helperOf = (row: Row): Helper => ({
+  id: row.id,
+  parentChat: row.parent_chat,
+  title: row.title,
+  job: row.job,
+  envelope: JSON.parse(row.envelope) as string[],
+  status: row.status as HelperStatus,
+  startedAt: row.started_at,
+  endedAt: row.ended_at,
+  report: row.report,
+  readWeb: row.read_web === 1,
+});
+
+export class HelpersStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly now: () => number = Date.now,
+  ) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS helpers (
+        id TEXT PRIMARY KEY,
+        parent_chat TEXT NOT NULL,
+        title TEXT NOT NULL,
+        job TEXT NOT NULL,
+        envelope TEXT NOT NULL,
+        status TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        report TEXT,
+        read_web INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS helpers_parent ON helpers (parent_chat, started_at);
+    `);
+    // Ava Brain started again: no run is behind these rows any more, and none starts again by itself
+    db.prepare("UPDATE helpers SET status = 'interrupted', ended_at = ? WHERE status IN ('queued', 'working')").run(
+      this.now(),
+    );
+  }
+
+  create(helper: Pick<Helper, 'id' | 'parentChat' | 'title' | 'job' | 'envelope' | 'status' | 'readWeb'>): Helper {
+    this.db
+      .prepare(
+        `INSERT INTO helpers (id, parent_chat, title, job, envelope, status, started_at, read_web)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        helper.id,
+        helper.parentChat,
+        helper.title,
+        helper.job,
+        JSON.stringify(helper.envelope),
+        helper.status,
+        this.now(),
+        helper.readWeb ? 1 : 0,
+      );
+    return this.get(helper.id)!;
+  }
+
+  get(id: string): Helper | null {
+    const row = this.db.prepare('SELECT * FROM helpers WHERE id = ?').get(id) as unknown as Row | undefined;
+    return row ? helperOf(row) : null;
+  }
+
+  forChat(parentChat: string): Helper[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM helpers WHERE parent_chat = ? ORDER BY started_at, rowid')
+        .all(parentChat) as unknown as Row[]
+    ).map(helperOf);
+  }
+
+  active(): Helper[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM helpers WHERE status IN ('queued', 'working') ORDER BY started_at, rowid")
+        .all() as unknown as Row[]
+    ).map(helperOf);
+  }
+
+  working(id: string): void {
+    this.db.prepare("UPDATE helpers SET status = 'working', ended_at = NULL WHERE id = ?").run(id);
+  }
+
+  /** It read the web: kept from then on, whatever else happens to it. */
+  readWeb(id: string): void {
+    this.db.prepare('UPDATE helpers SET read_web = 1 WHERE id = ?').run(id);
+  }
+
+  end(id: string, status: Exclude<HelperStatus, 'queued' | 'working'>, report: string): void {
+    this.db
+      .prepare('UPDATE helpers SET status = ?, ended_at = ?, report = ? WHERE id = ?')
+      .run(status, this.now(), report.slice(0, REPORT_MAX), id);
+  }
+
+  deleteChat(parentChat: string): void {
+    this.db.prepare('DELETE FROM helpers WHERE parent_chat = ?').run(parentChat);
+  }
+}
