@@ -21,7 +21,7 @@ export function LookSection() {
       .finally(reload);
   };
   return (
-    <Section title="Look" hint="The same in this window and in Chrome.">
+    <Section title="Look" hint="The same in this window and in your browser.">
       {problem ? <div className="note note-error">{problem}</div> : null}
       <RecordStatus loaded={loaded} note={note}>
         {value => {

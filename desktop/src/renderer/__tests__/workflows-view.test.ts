@@ -120,7 +120,7 @@ describe('Workflows and Skills views', () => {
   });
 
   it('says when the browser has not sent anything, or not lately', () => {
-    expect(freshness({ receivedAt: null }, 0, 'workflows')).toMatch(/workflows are kept by Ava in Chrome/);
+    expect(freshness({ receivedAt: null }, 0, 'workflows')).toMatch(/workflows are kept by Ava in your browser/);
     expect(freshness({ receivedAt: 0 }, 60_000, 'skills')).toBeNull();
     expect(freshness({ receivedAt: 0 }, 10 * 60_000, 'skills')).toMatch(/10 minutes ago/);
   });

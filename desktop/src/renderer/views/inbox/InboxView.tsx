@@ -1,7 +1,7 @@
 import { ArrowLeft, Inbox } from 'lucide-react';
-import { DESKTOP_WORK_ROUTES, desktopInboxViewReplySchema } from '@protocol';
+import { DESKTOP_WORK_ROUTES, desktopInboxReadAllReplySchema, desktopInboxViewReplySchema } from '@protocol';
 import type { DesktopInboxItem } from '@protocol';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
 import { callView, Empty, Page, Status, useView } from '../ui';
@@ -9,6 +9,8 @@ import './work.css';
 import { PENDING, ago, filterInbox, freshness, inboxWaiting, sourceLabel, waitsForAnswer } from './work-text';
 import type { InboxFilter } from './work-text';
 import { Icon } from '../../icons';
+import { useFocusRequest } from '../focus';
+import { focusOutcome } from './work-text';
 
 // What the rail's badge shows between reads
 let waiting: number | null = null;
@@ -38,10 +40,46 @@ export function InboxView({ active }: ViewProps) {
     if (loaded.state === 'ok') keepInboxCount(loaded.data.items);
   }, [loaded]);
 
+  // A notification's click (views/focus.ts): the item opens, marked, with its action focused. Answered from a read
+  // made after the click, so an item newer than the page's last read is not taken for gone
+  const { request, done } = useFocusRequest('inbox');
+  const [gone, setGone] = useState(false);
+  const [marked, setMarked] = useState<{ id: string; act: boolean } | null>(null);
+  const before = useRef<unknown>(null);
+  useEffect(() => {
+    if (!request) return;
+    before.current = loaded;
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.seq]);
+  useEffect(() => {
+    if (!request || loaded === before.current || loaded.state === 'loading') return;
+    if (loaded.state === 'error') return done();
+    const outcome = focusOutcome(loaded.data.items, request.id);
+    setGone(outcome.kind === 'gone');
+    setFilter(outcome.kind === 'item' ? 'all' : 'unread');
+    setOpenId(outcome.kind === 'item' ? outcome.item.id : null);
+    const fromClick = request.source === 'click';
+    setMarked(outcome.kind === 'item' ? { id: outcome.item.id, act: fromClick } : null);
+    if (fromClick && outcome.kind === 'item' && outcome.item.status === 'unread') void set(outcome.item.id, 'read');
+    done();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, loaded]);
+
   const set = async (id: string, status: 'unread' | 'read' | 'done') => {
     setError(null);
     try {
       await callView(DESKTOP_WORK_ROUTES.inboxSet, { id, status }, setReply);
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+    reload();
+  };
+
+  const readAll = async () => {
+    setError(null);
+    try {
+      await callView(DESKTOP_WORK_ROUTES.inboxReadAll, {}, desktopInboxReadAllReplySchema);
     } catch (failure) {
       setError((failure as Error).message);
     }
@@ -60,7 +98,11 @@ export function InboxView({ active }: ViewProps) {
                 item={open}
                 now={now}
                 error={error}
-                onBack={() => setOpenId(null)}
+                marked={marked?.id === open.id ? (marked.act ? 'act' : 'show') : null}
+                onBack={() => {
+                  setOpenId(null);
+                  setMarked(null);
+                }}
                 onSet={status => void set(open.id, status)}
               />
             );
@@ -70,8 +112,24 @@ export function InboxView({ active }: ViewProps) {
             <>
               <header className="work-head">
                 <h1>Inbox</h1>
-                <p className="muted">{data.unread > 0 ? `${data.unread} unread.` : 'Nothing waiting right now.'}</p>
+                <p className="muted">
+                  {data.unread > 0 ? `${data.unread} unread.` : 'Nothing waiting right now.'}
+                  {data.unread > 1 ? (
+                    <>
+                      {' '}
+                      <button type="button" className="link" onClick={() => void readAll()}>
+                        Mark all read
+                      </button>
+                    </>
+                  ) : null}
+                </p>
               </header>
+              {gone ? (
+                <div className="note note-wide" role="status">
+                  That item is not in the Inbox any more: it was answered, done or cleared. Here is what is still
+                  unread.
+                </div>
+              ) : null}
               {note ? <div className="note note-wide">{note}</div> : null}
               {error ? <div className="note note-error note-wide">{error}</div> : null}
               <div className="chips work-filters" role="group" aria-label="Show">
@@ -87,7 +145,10 @@ export function InboxView({ active }: ViewProps) {
                     type="button"
                     className={filter === value ? 'chip chip-on' : 'chip'}
                     aria-pressed={filter === value}
-                    onClick={() => setFilter(value)}>
+                    onClick={() => {
+                      setFilter(value);
+                      setGone(false);
+                    }}>
                     {label}
                   </button>
                 ))}
@@ -140,22 +201,36 @@ function InboxDetail({
   item,
   now,
   error,
+  marked,
   onBack,
   onSet,
 }: {
   item: DesktopInboxItem;
   now: number;
   error: string | null;
+  // Opened from a notification ('act': its action focused so Return does it) or an ava:// link ('show': only marked)
+  marked: 'act' | 'show' | null;
   onBack: () => void;
   onSet: (status: 'unread' | 'done') => void;
 }) {
+  const action = useRef<HTMLButtonElement | null>(null);
+  const answer = useRef<HTMLDivElement | null>(null);
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (!marked) return;
+    const target = marked === 'act' ? (action.current ?? answer.current) : heading.current;
+    target?.scrollIntoView({ block: 'center' });
+    target?.focus();
+  }, [marked, item.id]);
   return (
-    <article className="work-detail">
+    <article className={marked ? 'work-detail work-marked' : 'work-detail'} data-item-id={item.id}>
       <button type="button" className="ghost" onClick={onBack}>
         <Icon icon={ArrowLeft} size={14} />
         Back
       </button>
-      <h1>{item.title}</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        {item.title}
+      </h1>
       <p className="muted">
         {sourceLabel(item.from)} · {ago(item.updatedAt, now)}
         {item.priority === 'high' ? ' · High priority' : ''}
@@ -165,13 +240,13 @@ function InboxDetail({
       {/* From outside: shown as text, never as markup */}
       {item.body ? <p className="work-body">{item.body}</p> : null}
       {waitsForAnswer(item) ? (
-        <div className="note note-hold note-wide">
+        <div className="note note-hold note-wide" ref={answer} tabIndex={-1}>
           This waits for your answer. Approve or Decline it in the browser’s Inbox, where Ava checks what it would do.
         </div>
       ) : (
         <div className="actions">
           {item.status !== 'done' ? (
-            <button type="button" className="primary" onClick={() => onSet('done')}>
+            <button type="button" className="primary" ref={action} onClick={() => onSet('done')}>
               Mark done
             </button>
           ) : null}

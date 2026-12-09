@@ -1,4 +1,4 @@
-import type { ChatToolStep, ChatView, DesktopReply } from '@protocol';
+import type { ChatToolStep, ChatView, DesktopReply, InteractionView } from '@protocol';
 
 /**
  * The window's conversation, as plain data: what the owner sent, Ava's answers, and short notes ("waits for your
@@ -24,6 +24,8 @@ export type ChatLine =
       text: string;
       at: number;
       fix?: 'model';
+      // Ava's ask as words ("Reply YES 1234"): shown only when Ava Brain keeps no record of it to make a card from
+      ask?: true;
       mid?: undefined;
     };
 
@@ -118,7 +120,7 @@ export function applyReplies(state: ChatState, replies: DesktopReply[], restarte
       case 'ask':
         next = {
           ...next,
-          lines: keep([...next.lines, { id, role: 'note', tone: 'hold', text: reply.text, at: reply.at }]),
+          lines: keep([...next.lines, { id, role: 'note', tone: 'hold', text: reply.text, at: reply.at, ask: true }]),
         };
         break;
       case 'error':
@@ -330,4 +332,24 @@ export function repliesTo(lines: ChatLine[], request: string, since: number): st
     after.push(line.text);
   }
   return after.length ? after.join('\n') : null;
+}
+
+/** What the chat shows, in order: its lines, and the requests that wait or waited for his click. */
+export type ChatRow = { kind: 'line'; line: ChatLine; index: number } | { kind: 'request'; request: InteractionView };
+
+/**
+ * The chat's lines with its kept requests in their place by time (docs/agent-ui/spec.md §3.1). `requests` is null when
+ * Ava Brain keeps none (an older one): then an ask stays the plain note it was sent as, and "YES <code>" answers it.
+ * With records, the ask's words are left out: the card says them.
+ */
+export function chatRows(lines: ChatLine[], requests: InteractionView[] | null): ChatRow[] {
+  const rows: ChatRow[] = [];
+  const waiting = requests ? [...requests].sort((a, b) => a.createdAt - b.createdAt) : [];
+  lines.forEach((line, index) => {
+    while (waiting.length && waiting[0].createdAt < line.at) rows.push({ kind: 'request', request: waiting.shift()! });
+    if (requests && line.role === 'note' && line.ask) return;
+    rows.push({ kind: 'line', line, index });
+  });
+  for (const request of waiting) rows.push({ kind: 'request', request });
+  return rows;
 }

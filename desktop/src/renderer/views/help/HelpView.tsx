@@ -142,7 +142,7 @@ export function HelpView({ active, go }: ViewProps) {
 
       <Section
         title={SECTIONS.browser}
-        hint="Chrome lets only the extension do these. The app shows how they are, and the panel does them.">
+        hint="The browser lets only Ava’s extension do these. The app shows how they are, and the panel does them.">
         {BROWSER_ONLY.map(item => (
           <div key={item.title} className="row-line">
             <div className="row-words">

@@ -45,6 +45,8 @@ export function assistantRoutes(deps: {
       auth: 'desktop',
       rate: 'desktop',
       async handler() {
+        // Read the kept key once, so "kept" here means the Keychain has it now (#349)
+        await deps.assistant.modelKey().catch(() => null);
         return json(status());
       },
     },

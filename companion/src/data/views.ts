@@ -107,6 +107,16 @@ export function workViewRoutes(deps: { store: DataStore; now: () => number }): R
       const item = store.requestEdit({ kind: 'inbox', status: request.status }, request.id, now());
       return json({ ok: true, item: inboxView(item, store.pending('inbox', item.id)) });
     }),
+    route(DESKTOP_WORK_ROUTES.inboxReadAll, 'desktop.inboxReadAll', async () => {
+      // Each one is his edit, as one click on it would be; the extension takes them in batches
+      let marked = 0;
+      for (const item of store.list('inbox')) {
+        if (item.facts.status !== 'unread') continue;
+        store.requestEdit({ kind: 'inbox', status: 'read' }, item.id, now());
+        marked += 1;
+      }
+      return json({ ok: true, marked });
+    }),
     route(DESKTOP_WORK_ROUTES.tasksList, 'desktop.tasks', async () =>
       json({
         ok: true,

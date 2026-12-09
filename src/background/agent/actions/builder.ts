@@ -334,6 +334,8 @@ export class ActionBuilder {
           this.context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_OK, msg);
           return new ActionResult({ extractedContent: msg, includeInMemory: true });
         } catch (error) {
+          // Not clickable yet and nothing was committed: no effect happened, so the navigator may try once more (#270)
+          if (error instanceof NotActionableError && review.commit === null) throw error;
           const msg =
             error instanceof NotActionableError
               ? error.detail

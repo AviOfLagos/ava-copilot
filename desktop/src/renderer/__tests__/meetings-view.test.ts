@@ -12,7 +12,21 @@ import {
   statusLine,
   taskStatusLabel,
   transcriptCut,
+  hasNoNotes,
+  meetingTitle,
 } from '../views/meetings/meetings-text';
+
+describe('meeting names and empty notes (#352)', () => {
+  it('calls a Meet call code a Google Meet call, and keeps a real title', () => {
+    expect(meetingTitle({ title: 'Meet - abc-defg-hij', platform: 'meet' })).toBe('Google Meet call');
+    expect(meetingTitle({ title: 'Weekly review', platform: 'meet' })).toBe('Weekly review');
+  });
+  it('knows a meeting with nothing transcribed has no notes', () => {
+    expect(hasNoNotes({ status: 'done', snippet: 'Nothing was transcribed.' })).toBe(true);
+    expect(hasNoNotes({ status: 'failed', snippet: '' })).toBe(true);
+    expect(hasNoNotes({ status: 'done', snippet: 'We agreed to ship Friday.' })).toBe(false);
+  });
+});
 
 // Made-up meetings only: the repo is public
 const at = (day: number, hour: number) => new Date(2026, 10, day, hour, 0).getTime();

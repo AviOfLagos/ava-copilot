@@ -47,7 +47,7 @@ export const skillsStore = (db: DatabaseSync) =>
 /** Checks his workflow change against the browser's last picture; throws a plain sentence when it cannot be made. */
 export function checkWorkflowChange(change: WorkflowsChange, mirror: WorkflowsMirror | null): void {
   const workflow = mirror?.workflows.find(item => item.id === change.id);
-  if (!workflow) fail('not_found', 'The browser has no such workflow. Open Chrome so the list is current.');
+  if (!workflow) fail('not_found', 'The browser has no such workflow. Open your browser so the list is current.');
   if (workflow.status === 'draft') {
     fail('invalid', `"${workflow.name}" is still a draft: click Create on it in the browser first. Drafts never run.`);
   }
@@ -59,7 +59,7 @@ export function checkWorkflowChange(change: WorkflowsChange, mirror: WorkflowsMi
 /** Checks his skill change; an edit is only of a skill he wrote, made on the copy he saw, and with his second click. */
 export function checkSkillChange(change: SkillsChange, mirror: SkillsMirror | null, confirmed: boolean): void {
   const skill = mirror?.skills.find(item => item.id === change.id);
-  if (!skill) fail('not_found', 'The browser has no such skill. Open Chrome so the list is current.');
+  if (!skill) fail('not_found', 'The browser has no such skill. Open your browser so the list is current.');
   if (change.kind === 'enabled') {
     if (change.enabled && skill.awaitingReview) {
       fail(

@@ -8,7 +8,7 @@ import { callView } from '../ui';
  * One look for the window and the extension (docs/appearance.md, docs/desktop-port.md §1). The window keeps its own
  * copy (the main process's appearance.json) so it paints at once; the shared record in Ava Brain is the one both
  * change. As in the extension's sync, the copy last made shared is kept: a window copy that differs from it was
- * changed here (the header's Look menu) and is sent; otherwise a different shared record was changed in Chrome and
+ * changed here (the header's Look menu) and is sent; otherwise a different shared record was changed in your browser and
  * is taken.
  */
 

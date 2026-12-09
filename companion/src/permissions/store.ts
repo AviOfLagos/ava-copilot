@@ -88,6 +88,8 @@ export type Outcome =
   | 'ran'
   | 'allowed-once'
   | 'allowed-always'
+  // His "Allow for this job": this call, and the like until Ava finishes the answer
+  | 'allowed-job'
   // Went ahead without asking: the chat is in Auto mode (#211)
   | 'auto-approved'
   | 'denied'
@@ -132,6 +134,14 @@ export class PermissionsStore {
         outcome TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS tool_rules (
+        tool TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        uses INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (tool, scope)
+      );
     `);
     // Why each call went as it did (#176); a log from before has none
     const columns = db.prepare('PRAGMA table_info(permission_log)').all() as { name: string }[];
@@ -184,9 +194,64 @@ export class PermissionsStore {
       .run(tool, policy, this.now());
   }
 
+  /**
+   * His "Always allow" for one part of a tool (docs/agent-ui/spec.md §3.2): a site, not the whole tool. The tool's own
+   * rule stays "Ask first"; a call inside the scope goes ahead.
+   */
+  addRule(tool: string, scope: string): void {
+    if (toolInfo(tool).kind === 'send') return;
+    this.db
+      .prepare('INSERT INTO tool_rules (tool, scope, created_at) VALUES (?, ?, ?) ON CONFLICT(tool, scope) DO NOTHING')
+      .run(tool, scope, this.now());
+  }
+
+  /** Whether a scoped rule of his covers the call. */
+  allows(tool: string, scope: string): boolean {
+    return Boolean(this.db.prepare('SELECT 1 FROM tool_rules WHERE tool = ? AND scope = ?').get(tool, scope));
+  }
+
+  /** A call went ahead on a scoped rule and ran: counted, so Settings shows which rules are in use. */
+  used(tool: string, scope: string): void {
+    this.db
+      .prepare('UPDATE tool_rules SET uses = uses + 1, last_used_at = ? WHERE tool = ? AND scope = ?')
+      .run(this.now(), tool, scope);
+  }
+
+  removeRule(tool: string, scope: string): void {
+    this.db.prepare('DELETE FROM tool_rules WHERE tool = ? AND scope = ?').run(tool, scope);
+  }
+
+  rules(): {
+    tool: string;
+    label: string;
+    scope: string;
+    createdAt: number;
+    lastUsedAt: number | null;
+    uses: number;
+  }[] {
+    const rows = this.db
+      .prepare('SELECT tool, scope, created_at, last_used_at, uses FROM tool_rules ORDER BY created_at DESC')
+      .all() as unknown as {
+      tool: string;
+      scope: string;
+      created_at: number;
+      last_used_at: number | null;
+      uses: number;
+    }[];
+    return rows.map(row => ({
+      tool: row.tool,
+      label: toolInfo(row.tool).label,
+      scope: row.scope,
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+      uses: row.uses,
+    }));
+  }
+
   /** Every rule back to how Ava came. */
   reset(): void {
     this.db.exec('DELETE FROM tool_permissions');
+    this.db.exec('DELETE FROM tool_rules');
     this.setMode('ask');
   }
 

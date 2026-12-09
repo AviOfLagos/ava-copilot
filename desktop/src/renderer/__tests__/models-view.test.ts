@@ -68,7 +68,7 @@ describe('the Models view', () => {
   });
 
   it('says when the browser’s picture is old, and what Ava on this Mac uses', () => {
-    expect(freshness(reply({ receivedAt: null }), 0)).toContain('kept by Ava in Chrome');
+    expect(freshness(reply({ receivedAt: null }), 0)).toContain('kept by Ava in your browser');
     expect(freshness(reply(), 1000 + 60_000)).toBeNull();
     expect(freshness(reply(), 1000 + 10 * 60_000)).toContain('10 minutes ago');
     const model = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' };

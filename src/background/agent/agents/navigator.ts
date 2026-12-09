@@ -31,6 +31,15 @@ import { HistoryTreeProcessor } from '@src/background/browser/dom/history/servic
 import { AgentStepRecord } from '../history';
 import { type DOMHistoryElement } from '@src/background/browser/dom/history/view';
 import { carriesOutsideContent, markTainted } from '@src/background/gate/taint';
+import { NotActionableError } from '@src/background/control/actionable';
+import {
+  classifyFailure,
+  FailureBreaker,
+  failureLine,
+  RETRYABLE,
+  RETRY_DELAY_MS,
+  SAFE_TO_RETRY,
+} from '@src/background/control/failures';
 
 const logger = createLogger('NavigatorAgent');
 
@@ -152,6 +161,8 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
   private actionRegistry: NavigatorActionRegistry;
   private jsonSchema: JSONSchema7;
   private _stateHistory: BrowserStateHistory | null = null;
+  // Failures by action and reason in this task (#270): the third identical one tells the model to change course
+  private failures = new FailureBreaker();
 
   constructor(
     actionRegistry: NavigatorActionRegistry,
@@ -364,6 +375,34 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
     }
   }
 
+  /**
+   * Runs an action, and once more a moment later when it failed only because the element was not there or not ready
+   * yet (#270): the page may still be drawing. Only for actions that cannot do anything twice, and never for a failure
+   * that may have gone through.
+   */
+  private async callWithOneRetry(actionName: string, call: () => Promise<ActionResult>): Promise<ActionResult> {
+    try {
+      return await call();
+    } catch (error) {
+      // Retried: a typed "not actionable" failure, and an element not found. A click throws them only before it acts
+      // (a commit's failure after its approval is returned, never thrown); typing clears the field first, so a second
+      // try ends the same. The action reads the page afresh, so an element the page was still drawing, or had disabled
+      // for a moment, is found the second time.
+      const reason = classifyFailure(error);
+      const retryable = error instanceof NotActionableError || reason === 'element_not_found';
+      if (!retryable || !RETRYABLE.has(reason) || !SAFE_TO_RETRY.has(actionName) || this.context.stopped) throw error;
+      logger.info('Trying the action once more', actionName, reason);
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+      if (this.context.paused || this.context.stopped) throw error;
+      return await call();
+    }
+  }
+
+  /** A follow-up task in the same chat: failures of the last one no longer count (#270). */
+  resetFailures(): void {
+    this.failures.reset();
+  }
+
   private async runActions(actions: Record<string, unknown>[]): Promise<ActionResult[]> {
     const results: ActionResult[] = [];
     let errCount = 0;
@@ -418,7 +457,7 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
           }
         }
 
-        const result = await actionInstance.call(actionArgs);
+        const result = await this.callWithOneRetry(actionName, () => actionInstance.call(actionArgs));
         if (result === undefined) {
           throw new Error(`Action ${actionName} returned undefined`);
         }
@@ -433,6 +472,11 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
             logger.info('Result', result);
           }
         }
+        if (result.error) {
+          // A failure the action returned instead of throwing gets its reason and count too (#270)
+          const reason = classifyFailure(result.error);
+          result.error = failureLine(reason, result.error, this.failures.record(actionName, reason));
+        } else this.failures.succeeded(actionName);
         results.push(result);
 
         // check if the task is paused or stopped
@@ -460,9 +504,12 @@ export class NavigatorAgent extends BaseAgent<z.ZodType<NavigatorOutput>, Naviga
         if (errCount > 3) {
           throw new Error('Too many errors in actions');
         }
+        // The model gets the reason and what it means, and is told to stop after the same failure three times (#270)
+        const reason = classifyFailure(error);
+        const count = this.failures.record(actionName, reason);
         results.push(
           new ActionResult({
-            error: errorMessage,
+            error: failureLine(reason, errorMessage, count),
             isDone: false,
             includeInMemory: true,
           }),

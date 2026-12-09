@@ -93,7 +93,7 @@ export function MemoryView({ active }: ViewProps) {
               )}
               {data.shared ? null : (
                 <div className="note note-wide">
-                  Open Ava Copilot in Chrome once, paired with this app, to bring your memory here. Until then, what Ava
+                  Open Ava in your browser once, paired with this app, to bring your memory here. Until then, what Ava
                   keeps stays in this app, and moves in then.
                 </div>
               )}

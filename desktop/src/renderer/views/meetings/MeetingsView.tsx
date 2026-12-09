@@ -11,7 +11,9 @@ import {
   askWords,
   byDay,
   dayLabel,
+  hasNoNotes,
   meetingMeta,
+  meetingTitle,
   meetingsFreshness,
   statusLine,
   taskStatusLabel,
@@ -59,8 +61,8 @@ export function MeetingsView({ active, ask }: ViewProps) {
       <header className="work-head">
         <h1>Meetings</h1>
         <p className="muted">
-          Notes from your calls. They are taken in the browser: on a call, click the Ava icon in Chrome and Take meeting
-          notes. Each meeting shows here once it ends.
+          Notes from your calls. They are taken in the browser: on a call, click the Ava icon in your browser and Take
+          meeting notes. Each meeting shows here once it ends.
         </p>
       </header>
       <input
@@ -82,7 +84,7 @@ export function MeetingsView({ active, ask }: ViewProps) {
                   <Empty icon={Video} title={query ? `No meeting mentions “${query}”` : 'No meetings yet'}>
                     {query
                       ? 'Try another word from the call.'
-                      : 'Join a call in Chrome and click the Ava icon: she takes the notes, and they show up here when it ends.'}
+                      : 'Join a call in your browser and click the Ava icon: she takes the notes, and they show up here when it ends.'}
                   </Empty>
                 ) : null
               ) : (
@@ -115,15 +117,16 @@ export function MeetingsView({ active, ask }: ViewProps) {
 }
 
 function MeetingRow({ meeting, onOpen }: { meeting: DesktopMeetingEntry; onOpen: () => void }) {
+  const empty = hasNoNotes(meeting);
   return (
     <li>
-      <button type="button" className="work-item" onClick={onOpen}>
+      <button type="button" className={empty ? 'work-item muted' : 'work-item'} onClick={onOpen}>
         <span className="work-words">
-          <span className="work-title">{meeting.title}</span>
+          <span className="work-title">{meetingTitle(meeting)}</span>
           <span className="work-meta muted">{meetingMeta(meeting)}</span>
-          {meeting.snippet ? <span className="work-meta muted work-clip">{meeting.snippet}</span> : null}
+          {meeting.snippet && !empty ? <span className="work-meta muted work-clip">{meeting.snippet}</span> : null}
         </span>
-        {meeting.status === 'failed' ? <span className="chip">No notes</span> : null}
+        {empty ? <span className="chip">No notes</span> : null}
         {meeting.actions ? (
           <span className="chip">
             {meeting.actions} {meeting.actions === 1 ? 'task' : 'tasks'}
@@ -146,7 +149,7 @@ function MeetingDetail({ id, onBack, ask }: { id: string; onBack: () => void; as
       <Status loaded={loaded}>
         {({ meeting }) => (
           <>
-            <h1>{meeting.title}</h1>
+            <h1>{meetingTitle(meeting)}</h1>
             <p className="muted">
               {dayLabel(meeting.startedAt, Date.now())} · {meetingMeta(meeting)}
             </p>

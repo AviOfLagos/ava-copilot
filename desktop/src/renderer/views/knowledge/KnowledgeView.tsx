@@ -7,7 +7,7 @@ import { Empty, Page, Status, useView } from '../ui';
 import '../inbox/work.css';
 import './knowledge.css';
 import { freshness } from '../inbox/work-text';
-import { askWords, kindLabel, kindsOf, safeUrl } from './knowledge-text';
+import { askWords, kindLabel, kindsOf, safeUrl, shortDate, tidyTitle } from './knowledge-text';
 import { SourcesPanel } from './SourcesPanel';
 import { Icon } from '../../icons';
 
@@ -143,7 +143,7 @@ function SavedTab({ active }: { active: boolean }) {
                 <Empty icon={BookOpen} title={query ? `Nothing about “${query}”` : 'Nothing saved yet'}>
                   {query
                     ? 'Try another word. Ava searches chats, meeting notes, pages and files.'
-                    : 'Finished chats and meeting notes are added on their own. In Chrome, you can save any page here too.'}
+                    : 'Finished chats and meeting notes are added on their own. In your browser, you can save any page here too.'}
                 </Empty>
               ) : (
                 <>
@@ -172,11 +172,11 @@ function EntryRow({ item, onOpen }: { item: DesktopKnowledgeEntry; onOpen: () =>
     <li>
       <button type="button" className="work-item" onClick={onOpen}>
         <span className="work-words">
-          <span className="work-title">{item.title}</span>
+          <span className="work-title">{tidyTitle(item.title)}</span>
           {item.snippet ? <span className="work-meta muted work-clip">{item.snippet}</span> : null}
         </span>
         <span className="chip">{kindLabel(item.from)}</span>
-        {item.date ? <span className="muted work-when">{item.date}</span> : null}
+        {item.date ? <span className="muted work-when">{shortDate(item.date)}</span> : null}
       </button>
     </li>
   );
@@ -195,7 +195,7 @@ function ItemDetail({ id, onBack }: { id: string; onBack: () => void }) {
           const url = safeUrl(item.url);
           return (
             <>
-              <h1>{item.title}</h1>
+              <h1>{tidyTitle(item.title)}</h1>
               <p className="muted">
                 {kindLabel(item.from)}
                 {item.date ? ` · ${item.date}` : ''}

@@ -2250,6 +2250,8 @@ export const modelStatusReplySchema = z.object({
   ok: z.literal(true),
   model: assistantModelSchema.nullable(),
   keySet: z.boolean(),
+  // Marked kept, but the Keychain no longer has it: type it again (#349)
+  keyMissing: z.boolean().optional(),
   ready: z.boolean(),
   capabilities: z.array(capabilityStatusSchema),
 });
@@ -2812,6 +2814,8 @@ export type BrainOwnKnowledgeReply = z.infer<typeof brainOwnKnowledgeReplySchema
 export const DESKTOP_WORK_ROUTES = {
   inboxList: '/desktop/v1/inbox/list',
   inboxSet: '/desktop/v1/inbox/set',
+  // Every unread item read at once (#352)
+  inboxReadAll: '/desktop/v1/inbox/read-all',
   tasksList: '/desktop/v1/tasks/list',
   tasksSet: '/desktop/v1/tasks/set',
   peopleList: '/desktop/v1/people/list',
@@ -2843,6 +2847,7 @@ export const desktopInboxViewReplySchema = z.object({
   approvals: z.number().int(),
 });
 export type DesktopInboxViewReply = z.infer<typeof desktopInboxViewReplySchema>;
+export const desktopInboxReadAllReplySchema = z.object({ ok: z.literal(true), marked: z.number().int() });
 export const desktopInboxSetRequestSchema = z.object({
   id: z.string().min(1).max(200),
   status: z.enum(BRAIN_INBOX_EDIT_STATUSES),

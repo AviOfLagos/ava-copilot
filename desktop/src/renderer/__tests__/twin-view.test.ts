@@ -60,6 +60,10 @@ describe('the Twin page’s words', () => {
     expect(learnedLine({ settings, counts, model } as never)).toBe(
       'Learned from 21 messages of yours to 3 people. Style version 2.',
     );
+    // Messages read, no style made yet: never "nothing learned" above a filled "How you write" (#352)
+    expect(learnedLine({ settings, counts, model: null } as never)).toBe(
+      'Learned from 21 messages of yours to 3 people.',
+    );
   });
 
   it('describes a source and when it was read', () => {

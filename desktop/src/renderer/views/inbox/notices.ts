@@ -1,4 +1,5 @@
 import type { DesktopInboxItem } from '@protocol';
+import type { OpenTarget } from '../../../shared/targets';
 
 /**
  * Mac notifications for the Inbox (docs/desktop-parity.md, Notifications): a new approval, which waits for his click,
@@ -23,6 +24,8 @@ export interface Notice {
   title: string;
   body: string;
   tag: string;
+  // What its click opens: the one item, or the Inbox's unread for several
+  target: OpenTarget;
 }
 
 const waitsForHim = (item: DesktopInboxItem, browserOpen: boolean) =>
@@ -53,11 +56,13 @@ export function inboxNotice(
           title: first.kind === 'approval' ? 'Ava needs your OK' : 'Ava: needs you',
           body: first.title.slice(0, TITLE_MAX),
           tag: `inbox:${first.id}`,
+          target: { view: 'inbox', id: first.id },
         }
       : {
           title: approvals ? 'Ava needs your OK' : 'Ava: needs you',
           body: `${fresh.length} things wait in the Inbox${approvals ? `, ${approvals} for your OK` : ''}.`,
           tag: 'inbox:many',
+          target: { view: 'inbox', id: null },
         };
   return { notice, state: { seen, lastAt: now } };
 }

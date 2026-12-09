@@ -146,8 +146,8 @@ function WorkflowList({
       {notes}
       {workflows.length === 0 ? (
         <Empty icon={Workflow} title="No workflows yet">
-          Ask Ava in Chrome for one, like “every Monday, sum up last week’s sales”. She draws it for you to check, and
-          nothing runs until you click Create.
+          Ask Ava in your browser for one, like “every Monday, sum up last week’s sales”. She draws it for you to check,
+          and nothing runs until you click Create.
         </Empty>
       ) : (
         <>

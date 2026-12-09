@@ -193,7 +193,7 @@ export function Settings({
         { providerId: browserProvider.id, model: chosen.model, fromBrowser: true },
         okSchema,
       );
-      setNote({ tone: 'ok', text: 'Asked Chrome for the key. Ava switches as soon as Chrome sends it.' });
+      setNote({ tone: 'ok', text: 'Asked your browser for the key. Ava switches as soon as your browser sends it.' });
     } catch (error) {
       setNote({ tone: 'error', text: (error as Error).message });
     }
@@ -220,8 +220,15 @@ export function Settings({
           : 'Set the model Ava thinks with. Until then, chat waits for the browser.'}
       </p>
       {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
+      {status.keyMissing && preset.needsKey && !note ? (
+        <div className="note note-error">
+          The key for {current?.model ?? 'this model'} is no longer in the Keychain. Paste it below and save.
+        </div>
+      ) : null}
       {waitingKey ? (
-        <div className="note note-hold">Waiting for Chrome to send the key. Open Chrome if it is closed.</div>
+        <div className="note note-hold">
+          Waiting for your browser to send the key. Open your browser if it is closed.
+        </div>
       ) : keyNote && Date.now() - keyNote.at < 10 * 60_000 ? (
         <div className={`note note-${keyNote.ok ? 'ok' : 'error'}`}>{keyNote.text}</div>
       ) : null}
@@ -303,7 +310,7 @@ export function Settings({
             />
             {KEY_FROM[provider] ? <span className="muted">{`From ${KEY_FROM[provider]}.`}</span> : null}
             {browserProvider ? (
-              <span className="muted">{`Or use the ${browserProvider.name} key Chrome already has: the button below.`}</span>
+              <span className="muted">{`Or use the ${browserProvider.name} key your browser already has: the button below.`}</span>
             ) : null}
           </label>
         ) : (
@@ -315,7 +322,7 @@ export function Settings({
           </button>
           {preset.needsKey && browserProvider ? (
             <button type="button" className="ghost" disabled={busy || waitingKey} onClick={() => void takeChromeKey()}>
-              {`Use the ${browserProvider.name} key saved in Chrome`}
+              {`Use the ${browserProvider.name} key saved in your browser`}
             </button>
           ) : null}
           {current && !inline ? (

@@ -33,7 +33,7 @@ function useSettingsList(): { loaded: Loaded<z.infer<typeof desktopSettingsListR
 }
 
 export const NOT_SENT_YET =
-  'These settings come from Ava Copilot in Chrome. Open Chrome with Ava Copilot paired to Ava Brain, and they show here.';
+  'These settings come from Ava in your browser. Open your browser with Ava paired to Ava Brain, and they show here.';
 
 /** Reads every shared record and changes them one at a time. */
 export function useSettingsRecord(name: SettingsRecordName): {

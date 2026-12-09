@@ -45,7 +45,7 @@ export function BrainConnectors({ active }: { active: boolean }) {
   return (
     <Section
       title={BRAIN_SECTION}
-      hint="Ava uses these on this Mac, with Chrome closed. Your tokens and sign-ins stay in Ava, locked with a key in your Keychain.">
+      hint="Ava uses these on this Mac, with your browser closed. Your tokens and sign-ins stay in Ava, locked with a key in your Keychain.">
       {note ? <div className={`note note-${note.tone}`}>{note.text}</div> : null}
       {asking ? (
         <div className="note note-hold conn-ask" role="alertdialog" aria-label="Confirm more access">

@@ -5,6 +5,7 @@ import {
   permissionsLogRequestSchema,
   permissionsModeRequestSchema,
   permissionsResetRequestSchema,
+  permissionsRuleRemoveRequestSchema,
   permissionsToolRequestSchema,
 } from '@protocol';
 import { fail } from '../errors';
@@ -38,7 +39,8 @@ export function permissionsRoutes(deps: {
     handler,
     ...extra,
   });
-  const view = () => json({ ok: true, mode: permissions.mode(), tools: permissions.list() });
+  const view = () =>
+    json({ ok: true, mode: permissions.mode(), tools: permissions.list(), rules: permissions.rules() });
   return [
     route(DESKTOP_PERMISSIONS_ROUTES.read, 'permissions.read', async () => view()),
     route(
@@ -69,6 +71,16 @@ export function permissionsRoutes(deps: {
       async ({ body }) => {
         parse(permissionsResetRequestSchema, body);
         permissions.reset();
+        return view();
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_PERMISSIONS_ROUTES.ruleRemove,
+      'permissions.ruleRemove',
+      async ({ body }) => {
+        const { tool, scope } = parse(permissionsRuleRemoveRequestSchema, body);
+        permissions.removeRule(tool, scope);
         return view();
       },
       { dedupe: true },

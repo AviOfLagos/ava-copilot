@@ -8,10 +8,11 @@ import {
   jobSchema,
 } from '@protocol';
 import type { Job } from '@protocol';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { BrowserLive } from '../../BrowserLive';
 import { callView, Empty, useView } from '../ui';
+import { useFocusRequest } from '../focus';
 import { jobChip, nextLine, runLine, scheduleFrom, scheduleLine, sortJobs } from './jobs-text';
 import type { JobWhen } from './jobs-text';
 
@@ -42,6 +43,30 @@ export function AvaJobs({
   useEffect(() => {
     if (draft) setAdding(true);
   }, [draft]);
+
+  // A notification's click (views/focus.ts): the task opens, marked, its first action focused; or it is gone.
+  // Answered from a read made after the click
+  const { request, done } = useFocusRequest('tasks');
+  const [marked, setMarked] = useState<{ id: string; act: boolean } | null>(null);
+  const [gone, setGone] = useState(false);
+  const before = useRef<unknown>(null);
+  useEffect(() => {
+    if (!request) return;
+    before.current = loaded;
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request?.seq]);
+  useEffect(() => {
+    if (!request || loaded === before.current || loaded.state === 'loading') return;
+    if (loaded.state === 'ok' && request.id) {
+      const found = loaded.data.jobs.some(job => job.id === request.id);
+      setOpenId(found ? request.id : null);
+      setMarked(found ? { id: request.id, act: request.source === 'click' } : null);
+      setGone(!found);
+    }
+    done();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, loaded]);
 
   const command = async (id: string, which: Command) => {
     setError(null);
@@ -77,6 +102,11 @@ export function AvaJobs({
         </div>
       ) : null}
       {error ? <div className="note note-error note-wide">{error}</div> : null}
+      {gone && !open ? (
+        <div className="note note-wide" role="status">
+          That task is not here any more: it was deleted or finished long ago. Here is what Ava is doing now.
+        </div>
+      ) : null}
       {adding ? (
         <NewJob
           draft={draft}
@@ -92,11 +122,16 @@ export function AvaJobs({
         <JobDetail
           job={open}
           now={now}
-          onBack={() => setOpenId(null)}
+          marked={marked?.id === open.id ? (marked.act ? 'act' : 'show') : null}
+          onBack={() => {
+            setOpenId(null);
+            setMarked(null);
+            setGone(false);
+          }}
           onCommand={which => void command(open.id, which)}
         />
       ) : jobs.length === 0 ? (
-        <Empty icon={Repeat} title="Ava is free">
+        <Empty icon={Repeat} title="Ava is free" compact>
           Give her a task with the button above, or ask in the chat: “every weekday at 9, check my inbox for invoices”.
         </Empty>
       ) : (
@@ -168,14 +203,23 @@ function JobRow({
 function JobDetail({
   job,
   now,
+  marked,
   onBack,
   onCommand,
 }: {
   job: Job;
   now: number;
+  // Opened from a notification ('act': its first action focused) or an ava:// link ('show': only marked)
+  marked: 'act' | 'show' | null;
   onBack: () => void;
   onCommand: (which: Command) => void;
 }) {
+  const card = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!marked || !card.current) return;
+    card.current.scrollIntoView({ block: 'center' });
+    if (marked === 'act') card.current.querySelector<HTMLButtonElement>('.browser-live-actions button')?.focus();
+  }, [marked, job.id]);
   const { loaded } = useView(DESKTOP_JOB_ROUTES.get, desktopJobReplySchema, {
     body: { id: job.id },
     everyMs: job.status === 'running' ? 2000 : 6000,
@@ -183,7 +227,7 @@ function JobDetail({
   const runs = loaded.state === 'ok' ? loaded.data.runs : [];
   const repeating = job.schedule !== null && job.schedule.kind !== 'once';
   return (
-    <div className="card job-detail">
+    <div className={marked ? 'card job-detail job-marked' : 'card job-detail'} ref={card} data-job-id={job.id}>
       <button type="button" className="ghost" onClick={onBack}>
         ← All of Ava’s tasks
       </button>
