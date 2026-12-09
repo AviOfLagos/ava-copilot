@@ -138,7 +138,8 @@ export function gateTools(
           };
         }
         const asks =
-          Boolean(cost) || (policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change'));
+          Boolean(cost) || // A helper borrows no mode of his that skips an ask
+          (policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change' && !deps.helper));
         let outcome: Outcome = 'ran';
         // His words with a yes ("Add note"), given to Ava with the step's result
         let allowNote = '';

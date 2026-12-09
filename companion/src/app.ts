@@ -55,6 +55,8 @@ import { chatsRoutes } from './chats/routes';
 import { askRecorder, InteractionsStore } from './interactions/store';
 import { interactionsRoutes } from './interactions/routes';
 import { Questions } from './interactions/questions';
+import { Helpers } from './helpers/manager';
+import { HelpersStore } from './helpers/store';
 import { PermissionsStore } from './permissions/store';
 import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
@@ -363,8 +365,27 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
+  // Ava's helpers (docs/agent-ui/spec.md §3.4): started by a window chat, never able to do more than it
+  const helpers = new Helpers({
+    store: new HelpersStore(avaStore.database, now),
+    permissions: permissionsStore,
+    approvals,
+    run: run => assistant.runHelper(run),
+    report: helper => assistant.helperReport(helper),
+    now,
+  });
+  assistant.setHelpers(helpers);
   server.add(
-    ...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, interactions, questions, now }),
+    ...chatsRoutes({
+      chats: chatsStore,
+      assistant,
+      channel: desktop,
+      store: avaStore,
+      interactions,
+      questions,
+      helpers,
+      now,
+    }),
   );
   server.add(...interactionsRoutes({ assistant, questions }));
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));

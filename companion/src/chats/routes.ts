@@ -17,6 +17,7 @@ import {
 } from '@protocol';
 import type { InteractionsStore } from '../interactions/store';
 import type { Questions } from '../interactions/questions';
+import type { Helpers } from '../helpers/manager';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -49,6 +50,8 @@ export function chatsRoutes(deps: {
   interactions?: Pick<InteractionsStore, 'forChat' | 'deleteChat'>;
   // Told which chat a window that can draw question cards is showing
   questions?: Pick<Questions, 'seen'>;
+  // A chat's helpers end with his Stop there, and go with the chat
+  helpers?: Pick<Helpers, 'stopAll' | 'deleteChat'>;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -170,7 +173,9 @@ export function chatsRoutes(deps: {
         const { chatId } = parse(chatIdRequestSchema, body);
         // A message gone to the browser is no longer waited for: a late answer is not kept
         withBrowser.delete(chatId);
-        return json({ ok: true, stopped: assistant.stop(chatId) });
+        // His Stop in a chat stops its helpers too: their open requests are withdrawn with them
+        const helpers = deps.helpers?.stopAll(chatId) ?? 0;
+        return json({ ok: true, stopped: assistant.stop(chatId) + helpers });
       },
       { dedupe: false },
     ),
@@ -228,6 +233,7 @@ export function chatsRoutes(deps: {
         const { chatId } = parse(chatsRemoveRequestSchema, body);
         idle(chatId);
         withBrowser.delete(chatId);
+        deps.helpers?.deleteChat(chatId);
         chats.delete(chatId);
         deps.interactions?.deleteChat(chatId);
         return json({ ok: true });
