@@ -484,7 +484,7 @@ export function assistantTools(deps: {
   if (questions && !deps.unattended) {
     tools.ask_avi = tool({
       description:
-        'Asks him 1 to 4 questions as a card with choices, and waits for his click. Use it when the request can be read in more than one way and a wrong guess would waste his time or do the wrong thing; never for something you can find out or that has an obvious default. Put the choice you would pick first and set recommended. Never ask for a password, a code or a card number. He may skip: then carry on with what you have, or stop and say what is left.',
+        'Asks him 1 to 4 questions as a card with choices, and waits for his click. Use it when the request can be read in more than one way and a wrong guess would waste his time or do the wrong thing; never for something you can find out or that has an obvious default. Put the choice you would pick first and set recommended. Never ask for a password, a code or a card number. He may skip: then carry on with what you have, or stop and say what is left. After this chat has read a web page or a file he can only pick from your choices, so make them cover the likely answers.',
       inputSchema: askAviInput,
       // His answer is his own words: it does not make the turn outside content
       execute: async input => questions.ask(turn.conversation, input, turn),

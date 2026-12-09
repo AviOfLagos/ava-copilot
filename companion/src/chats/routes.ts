@@ -16,6 +16,7 @@ import {
   DESKTOP_TEXT_MAX,
 } from '@protocol';
 import type { InteractionsStore } from '../interactions/store';
+import type { Questions } from '../interactions/questions';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -46,6 +47,8 @@ export function chatsRoutes(deps: {
   store?: Pick<AvaStore, 'add'>;
   // The kept record of each ask and what became of it
   interactions?: Pick<InteractionsStore, 'forChat' | 'deleteChat'>;
+  // Told which chat a window that can draw question cards is showing
+  questions?: Pick<Questions, 'seen'>;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -138,7 +141,8 @@ export function chatsRoutes(deps: {
       DESKTOP_CHATS_ROUTES.live,
       'chats.live',
       async ({ body }) => {
-        const { chatId, version } = parse(chatsLiveRequestSchema, body);
+        const { chatId, version, cards } = parse(chatsLiveRequestSchema, body);
+        if (cards?.includes('question')) deps.questions?.seen(chatId);
         const live = assistant.live.get(chatId);
         const busy = assistant.busyWith(chatId);
         // Asks waiting for his click in this chat (docs/desktop-chat-parity.md, PR 2)

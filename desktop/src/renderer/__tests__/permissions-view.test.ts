@@ -172,6 +172,8 @@ describe('Question card (docs/agent-ui/spec.md §3.3)', () => {
     expect(answered({ picked: [], other: false, text: '' })).toBe(false);
     expect(answered({ picked: [], other: true, text: '  ' })).toBe(false);
     expect(answered({ picked: [], other: true, text: 'Sunday' })).toBe(true);
+    // Other ticked but left empty does not undo the choices he picked
+    expect(answered({ picked: [0], other: true, text: '' })).toBe(true);
   });
 
   it('sends his picks by place, and Other only when ticked', () => {

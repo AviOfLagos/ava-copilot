@@ -70,7 +70,12 @@ export const chatsSendRequestSchema = z
 
 export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
 export const chatIdRequestSchema = z.object({ chatId });
-export const chatsLiveRequestSchema = z.object({ chatId, version: z.number().int().nonnegative().default(0) });
+export const chatsLiveRequestSchema = z.object({
+  chatId,
+  version: z.number().int().nonnegative().default(0),
+  // What this window can draw beyond a permission card: Ava only asks a question where one is on screen
+  cards: z.array(z.enum(['question'])).optional(),
+});
 // A new chat with this one's messages up to this one (Claude Code's fork)
 export const chatsBranchRequestSchema = z.object({ requestId, chatId, messageId: z.number().int().positive() });
 export const chatsBranchReplySchema = z.object({ ok: z.literal(true), chatId: z.string(), copied: z.number() });

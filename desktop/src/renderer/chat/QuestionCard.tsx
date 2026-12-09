@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { InteractionView, QuestionAnswer } from '@protocol';
 import { closesIn } from './AskCard';
 
@@ -20,7 +20,7 @@ interface Pick {
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /** Whether one question has an answer: a choice, or "Other" with words in it. */
-export const answered = (pick: Pick): boolean => (pick.other ? pick.text.trim().length > 0 : pick.picked.length > 0);
+export const answered = (pick: Pick): boolean => pick.picked.length > 0 || (pick.other && pick.text.trim().length > 0);
 
 /** What the window sends for his picks. */
 export const replyOf = (picks: Pick[]): QuestionAnswer[] =>
@@ -66,6 +66,13 @@ export function QuestionCard({
   const [done, setDone] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const busy = useRef(false);
+  // Moving between questions puts the keyboard, and a screen reader, on the new one
+  const legend = useRef<HTMLLegendElement>(null);
+  const moved = useRef(false);
+  useEffect(() => {
+    if (moved.current) legend.current?.focus();
+    moved.current = true;
+  }, [at]);
   const question = request.question;
   if (!question) return null;
   const { questions } = question;
@@ -78,7 +85,7 @@ export function QuestionCard({
     try {
       const settled = await onAnswer(request.id, reply);
       if (settled) setDone(reply.skip ? 'You skipped this.' : 'You answered.');
-      else setFailed('Ava did not take that answer: the question may have closed. Pick a choice, or skip.');
+      else setFailed('Ava did not take that answer. If you typed your own, pick a choice instead, or skip.');
     } catch {
       setFailed('That did not reach Ava Brain. Try again.');
     }
@@ -134,7 +141,7 @@ export function QuestionCard({
         ) : null}
       </div>
       <fieldset className="question-card-set" disabled={sending}>
-        <legend id={title} className="ask-card-ask">
+        <legend id={title} className="ask-card-ask" tabIndex={-1} ref={legend}>
           {item.question}
         </legend>
         {item.multiSelect ? <div className="muted">Pick any that fit.</div> : null}
