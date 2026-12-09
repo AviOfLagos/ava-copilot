@@ -10,7 +10,10 @@
     "types": [],
     "paths": {
       "@app/*": ["../src/*"],
-      "@extension/ui": ["./src/lib/cn.ts"]
+      "@extension/ui": ["./src/lib/cn.ts"],
+      "@extension/storage": ["./src/lib/storage.ts"],
+      // Only for the type check: the dictation hook is imported for its types, so the site never bundles it
+      "@extension/shared": ["../src/shared/lib/audio-devices/index.ts"]
     }
   }
 }

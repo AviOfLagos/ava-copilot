@@ -4,6 +4,38 @@ import { sortUnplaced } from '../sort';
 import type { SuggestModel } from '../suggest';
 import { HARBOR, item, ORCHID, person, rig } from './fixtures';
 
+describe('things placed before who placed them was recorded (#178)', () => {
+  it('are marked his once, so no rule moves them', async () => {
+    const deps = rig([item('1', 'orchid launch plan', { workspaceId: 'harbor', setBy: null })]);
+    await sortUnplaced(deps);
+    expect(deps.source.at('1')).toMatchObject({ workspaceId: 'harbor', setBy: 'avi' });
+    expect((await deps.state()).legacyStamped).toBe(true);
+  });
+
+  it('marks the rest next time when a pass stopped part way', async () => {
+    const deps = rig([
+      item('1', 'a', { workspaceId: 'harbor', setBy: null }),
+      item('2', 'b', { workspaceId: 'harbor', setBy: null }),
+    ]);
+    const write = deps.source.set.bind(deps.source);
+    let writes = 0;
+    deps.source.set = async (...args) => {
+      if (++writes === 2) throw new Error('the browser closed');
+      return write(...args);
+    };
+    await expect(sortUnplaced(deps)).rejects.toThrow();
+    expect((await deps.state()).legacyStamped).toBeFalsy();
+    deps.source.set = write;
+    await sortUnplaced(deps);
+    expect(deps.source.at('2')).toMatchObject({ setBy: 'avi' });
+    expect((await deps.state()).legacyStamped).toBe(true);
+    // Not again: what he leaves unmarked later is not his by this rule
+    deps.source.set(item('1', 'x').ref, 'harbor', null);
+    await sortUnplaced(deps);
+    expect(deps.source.at('1')).toMatchObject({ setBy: null });
+  });
+});
+
 const noModel = (): SuggestModel => ({ suggest: vi.fn(async () => null), guess: vi.fn(async () => []) });
 
 describe('the sorting pass: rule moves', () => {
