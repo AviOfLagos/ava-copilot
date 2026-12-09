@@ -84,6 +84,11 @@ export class BrowserHands {
     return this.takesAnswers && this.connected();
   }
 
+  /** The extension said what became of a request: its click need not go again. */
+  answerSettled(id: string, requestId: string): void {
+    this.answers = this.answers.filter(item => item.id !== id || item.requestId !== requestId);
+  }
+
   /** His click on a browser request's card: kept for the extension's next pull. */
   answerRequest(id: string, requestId: string, approved: boolean): void {
     this.answers = [
@@ -160,11 +165,10 @@ export class BrowserHands {
   } {
     this.seenAt = this.now();
     this.takesAnswers = can.answers === true;
-    // A click goes once, and only for a task still waiting here
-    const answers = this.answers
-      .filter(item => this.now() - item.at < COMMAND_KEEP_MS && this.waiting.has(item.id))
-      .map(({ id, requestId, approved }) => ({ id, requestId, approved }));
-    this.answers = [];
+    // A click goes with every pull until the extension says what became of it (a reply can be lost), for a while,
+    // and only for a task still waiting here. The extension applies it once
+    this.answers = this.answers.filter(item => this.now() - item.at < COMMAND_KEEP_MS && this.waiting.has(item.id));
+    const answers = this.answers.map(({ id, requestId, approved }) => ({ id, requestId, approved }));
     const tasks: BrowserTask[] = [];
     for (const item of this.waiting.values()) {
       if (item.takenAt && this.now() - item.takenAt < BROWSER_RESEND_MS) continue;

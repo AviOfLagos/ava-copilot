@@ -152,6 +152,7 @@ export function assistantRoutes(deps: {
       dedupe: false,
       async handler({ body }) {
         const request = parse(browserRequestSettledSchema, body);
+        deps.browser.answerSettled(request.id, request.requestId);
         deps.browserRequests?.settled(request.id, request.requestId, request.outcome);
         return json({ ok: true });
       },

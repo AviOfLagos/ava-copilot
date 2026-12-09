@@ -81,6 +81,35 @@ describe('a browser step that waits for him, as a card', () => {
     expect(store.forChat(CHAT)[0].status).toBe('answered');
   });
 
+  it('uses the extension’s own kinds, and a delete or a purchase must be held', () => {
+    expect(browserCard(request({ kind: 'purchase' }))).toMatchObject({
+      ask: 'Allow Ava to buy this in your browser?',
+      final: true,
+      hold: true,
+    });
+    expect(browserCard(request({ kind: 'delete' })).hold).toBe(true);
+    expect(browserCard(request({ kind: 'permission' })).ask).toMatch(/change who has access/);
+    expect(browserCard(request({ kind: 'send' })).hold).toBeUndefined();
+  });
+
+  it('does not believe "he allowed it" for a click it never passed on, and a second click cannot flip the first', () => {
+    const { store, requests, send } = setup();
+    requests.opened(task, request());
+    const id = store.forChat(CHAT)[0].id;
+    requests.settled('bt_1', 'req-1', 'approved');
+    expect(store.forChat(CHAT)[0].status).toBe('withdrawn');
+    requests.opened(task, request({ id: 'req-2' }));
+    const second = store.forChat(CHAT)[1].id;
+    expect(requests.answer(CHAT, second, false)).toBe(true);
+    expect(requests.answer(CHAT, second, true)).toBe(false);
+    expect(requests.answer(CHAT, second, false)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalledWith('bt_1', 'req-2', true);
+    requests.settled('bt_1', 'req-9', 'declined');
+    expect(store.forChat(CHAT)[1].status).toBe('open');
+    expect(id).not.toBe(second);
+  });
+
   it('refuses a click from another chat, and one for a card only the panel can answer', () => {
     const { store, requests, send } = setup();
     requests.opened(task, request({ kind: 'questions', mode: 'needs_user', answerable: false }));
@@ -152,7 +181,7 @@ describe('the route his click takes', () => {
 });
 
 describe('his click on its way to the extension', () => {
-  it('goes out once with the next pull, only for a task still waiting, and only to an extension that takes it', () => {
+  it('goes out with each pull until settled, only for a task still waiting, and only to an extension that takes it', () => {
     let at = 1000;
     const hands = new BrowserHands(
       () => at,
@@ -167,7 +196,11 @@ describe('his click on its way to the extension', () => {
     const { tasks } = hands.pull({ answers: true });
     hands.answerRequest(tasks[0].id, 'req-1', true);
     hands.answerRequest('bt_unknown', 'req-1', true);
-    expect(hands.pull({ answers: true }).answers).toEqual([{ id: tasks[0].id, requestId: 'req-1', approved: true }]);
+    const click = [{ id: tasks[0].id, requestId: 'req-1', approved: true }];
+    // Sent until the extension says what became of it: a lost reply does not lose his click
+    expect(hands.pull({ answers: true }).answers).toEqual(click);
+    expect(hands.pull({ answers: true }).answers).toEqual(click);
+    hands.answerSettled(tasks[0].id, 'req-1');
     expect(hands.pull({ answers: true }).answers).toEqual([]);
     // An older extension says nothing: no card can be answered through it
     at += 1;

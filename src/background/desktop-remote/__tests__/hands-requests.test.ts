@@ -19,7 +19,10 @@ const REQUEST: ConfirmRequest = {
 };
 type Answer = { id: string; requestId: string; approved: boolean };
 
-function worker(answersByPull: Answer[][], options: { taken?: boolean; settled?: boolean } = {}) {
+function worker(
+  answersByPull: Answer[][],
+  options: { taken?: boolean; settled?: boolean; thread?: Partial<ThreadRecord> } = {},
+) {
   let state: HandsState = DEFAULT_HANDS_STATE;
   let pull = 0;
   const done = vi.fn<(request: unknown) => Promise<{ ok: boolean }>>(async () => ({ ok: true }));
@@ -34,7 +37,8 @@ function worker(answersByPull: Answer[][], options: { taken?: boolean; settled?:
     done,
     startTask: async () => 'thread-1',
     stopTask: async () => undefined,
-    getThread: async id => ({ id, status: 'waiting_confirm', pendingRequest: REQUEST }) as ThreadRecord,
+    getThread: async id =>
+      ({ id, status: 'waiting_confirm', pendingRequest: REQUEST, ...options.thread }) as ThreadRecord,
     messages: async () => [],
     getState: async () => state,
     setState: async next => {
@@ -77,9 +81,33 @@ describe('a waiting request, answered from the Ava app (docs/agent-ui/spec.md §
   });
 
   it('says "gone" when the panel answered first: the click runs nothing', async () => {
+    const test = worker([[], [{ id: TASK.id, requestId: 'req-1', approved: true }]], {
+      taken: false,
+      thread: { status: 'running', pendingRequest: null },
+    });
+    await test.hands.poll();
+    await test.hands.poll();
+    expect(test.settled).toHaveBeenCalledWith({ id: TASK.id, requestId: 'req-1', outcome: 'gone' });
+  });
+
+  it('a click that could not be applied yet is tried again, not called gone', async () => {
     const test = worker([[], [{ id: TASK.id, requestId: 'req-1', approved: true }]], { taken: false });
     await test.hands.poll();
     await test.hands.poll();
+    expect(test.settled).not.toHaveBeenCalled();
+    test.answer.mockResolvedValue(true);
+    await test.hands.poll();
+    expect(test.settled).toHaveBeenCalledWith({ id: TASK.id, requestId: 'req-1', outcome: 'approved' });
+    // Ava Brain sends the click again (its reply was lost): applied once, the outcome said again
+    await test.hands.poll();
+    expect(test.answer).toHaveBeenCalledTimes(2);
+    expect(test.settled).toHaveBeenCalledTimes(2);
+  });
+
+  it('a fresh run of the chat is not "answered in the panel"', async () => {
+    const test = worker([[]]);
+    await test.hands.poll();
+    await test.hands.onThreadUpdate({ ...waiting, ...asks } as ThreadRecord, { status: 'running', runStartedAt: 5 });
     expect(test.settled).toHaveBeenCalledWith({ id: TASK.id, requestId: 'req-1', outcome: 'gone' });
   });
 

@@ -32,16 +32,18 @@ const HANDOVER: Record<string, { ask: string; effect: string }> = {
   },
 };
 
+// The extension's gate kinds (src/storage/lib/settings/gateSettings.ts `COMMIT_KINDS`), and a connector's tool
 const KIND: Record<string, string> = {
   send: 'send this',
-  post: 'post this',
+  publish: 'publish this',
   submit: 'submit this form',
   delete: 'delete this',
-  publish: 'publish this',
-  buy: 'buy this',
-  permissions: 'change these permissions',
-  commit: 'commit this',
+  purchase: 'buy this',
+  permission: 'change who has access',
+  tool: 'use a connected tool',
 };
+// Cannot be undone: said on the card, and Allow once must be held
+const FINAL = new Set(['delete', 'purchase']);
 
 /** The card's words, made here from the extension's request. */
 export function browserCard(request: BrowserRequest): AskCardView {
@@ -67,7 +69,8 @@ export function browserCard(request: BrowserRequest): AskCardView {
   return {
     ask: `Allow Ava to ${KIND[request.kind] ?? 'do this step'} in your browser?`,
     effect: target ? `She presses “${target}” on the page.` : 'She does this step on the page.',
-    final: request.kind === 'delete' || request.kind === 'buy',
+    final: FINAL.has(request.kind),
+    ...(FINAL.has(request.kind) ? { hold: true } : {}),
     where,
     payload: visible(request.context).slice(0, 500),
     payloadCut: request.context.length > 500,
@@ -84,6 +87,8 @@ interface Open {
   requestId: string;
   chatId: string;
   answerable: boolean;
+  // The click this Ava Brain passed on (none yet: undefined)
+  sent?: boolean;
 }
 
 export interface BrowserRequestsDeps {
@@ -104,7 +109,8 @@ export class BrowserRequests {
   constructor(private readonly deps: BrowserRequestsDeps) {
     this.now = deps.now ?? Date.now;
     this.id = deps.id ?? (() => `${BROWSER_ID}${randomBytes(8).toString('hex')}`);
-    // After a restart nothing here knows which task a card was for: they close, and the extension asks again
+    // After a restart nothing here knows which task a card was for (its turn is gone too): the cards close, and the
+    // step can still be answered in the panel in Brave
     deps.interactions.withdrawBrowser();
   }
 
@@ -148,6 +154,10 @@ export class BrowserRequests {
   answer(chatId: string, interactionId: string, approved: boolean): boolean {
     const item = this.open.get(interactionId);
     if (!item || item.chatId !== chatId || !item.answerable) return false;
+    // The first click is the one passed on: a second cannot turn a no into a yes on its way
+    if (item.sent !== undefined && item.sent !== approved) return false;
+    // The same click again (the first may not have reached Brave) goes again
+    item.sent = approved;
     this.deps.send(item.taskId, item.requestId, approved);
     return true;
   }
@@ -156,8 +166,9 @@ export class BrowserRequests {
   settled(taskId: string, requestId: string, outcome: 'approved' | 'declined' | 'gone' | 'elsewhere'): void {
     const item = [...this.open.values()].find(open => open.taskId === taskId && open.requestId === requestId);
     if (!item) return;
-    if (outcome === 'approved') this.close(item.interactionId, 'answered', 'window', 'once');
-    else if (outcome === 'declined') this.close(item.interactionId, 'denied', 'window', 'deny');
+    // "He allowed it in the window" is only believed for a click this Ava Brain passed on
+    if (outcome === 'approved' && item.sent === true) this.close(item.interactionId, 'answered', 'window', 'once');
+    else if (outcome === 'declined' && item.sent === false) this.close(item.interactionId, 'denied', 'window', 'deny');
     else if (outcome === 'elsewhere') this.close(item.interactionId, 'answered', 'panel', 'panel');
     else this.close(item.interactionId, 'withdrawn', null);
   }

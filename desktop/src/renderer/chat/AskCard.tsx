@@ -52,6 +52,8 @@ export function askedBy(request: InteractionView): string {
 // The card counts down only near the end, so it stays quiet until it matters
 export const COUNTDOWN_MS = 2 * 60_000;
 export const HOLD_MS = 800;
+// How long "Sent to Brave." stands before the card can be answered again
+export const BROWSER_WAIT_MS = 12_000;
 
 /** "Closes in 1:40" in the request's last two minutes, else null. */
 export function closesIn(request: InteractionView, now: number): string | null {
@@ -155,6 +157,13 @@ export function AskCard({
   const [failed, setFailed] = useState(false);
   const approval = request.approval;
   const card = approval?.card;
+  // A browser step's click is only passed on. If Brave has not said what became of it, the buttons come back
+  const pending = Boolean(request.browser) && request.status === 'open' && clicked !== null;
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setClicked(null), BROWSER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
   const open = request.status === 'open' && !clicked;
   const busy = useRef(false);
   const answer = async (decision: AskDecision) => {

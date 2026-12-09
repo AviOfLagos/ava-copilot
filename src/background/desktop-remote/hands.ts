@@ -114,7 +114,7 @@ export class BrowserHandsWorker {
   private framing = false;
   private frameTurn = 0;
   // Requests answered from the Ava app, so their leaving "waiting" is not also reported as answered in the panel
-  private readonly answeredHere = new Set<string>();
+  private readonly answeredHere = new Map<string, BrowserRequestSettled['outcome']>();
   // Every change to the state goes through here, one at a time, so none is lost to another
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -169,11 +169,34 @@ export class BrowserHandsWorker {
     for (const { id, requestId, approved } of answers) {
       const item = known[id];
       if (!item || item.answer || cancelled.includes(id) || !this.deps.answer) continue;
-      this.answeredHere.add(requestId);
-      if (this.answeredHere.size > 50) this.answeredHere.delete(this.answeredHere.values().next().value as string);
-      const taken = await this.deps.answer(item.threadId, requestId, approved).catch(() => false);
+      // Ava Brain sends a click until it hears the outcome: applied once, the outcome said again
+      let outcome = this.answeredHere.get(requestId);
+      if (!outcome) {
+        // Marked before it is applied, so the chat going on is not also reported as answered in the panel
+        this.answeredHere.set(requestId, 'gone');
+        let taken: boolean;
+        try {
+          taken = await this.deps.answer(item.threadId, requestId, approved);
+        } catch (error) {
+          // Not applied and not refused: the click comes again with the next pull
+          this.answeredHere.delete(requestId);
+          this.deps.warn('A click on a browser request was not applied', error);
+          continue;
+        }
+        if (!taken) {
+          // The chat may not have written its request down yet: still waiting on it means "try again", not "gone"
+          const thread = await this.deps.getThread(item.threadId).catch(() => null);
+          if (thread?.status === 'waiting_confirm' && thread.pendingRequest?.id === requestId) {
+            this.answeredHere.delete(requestId);
+            continue;
+          }
+        }
+        outcome = taken ? (approved ? 'approved' : 'declined') : 'gone';
+        this.answeredHere.set(requestId, outcome);
+        if (this.answeredHere.size > 50) this.answeredHere.delete(this.answeredHere.keys().next().value as string);
+      }
       await this.deps
-        .settled?.({ id, requestId, outcome: taken ? (approved ? 'approved' : 'declined') : 'gone' })
+        .settled?.({ id, requestId, outcome })
         .catch(error => this.deps.warn('A browser request’s outcome was not sent', error));
     }
     // Answers Ava Brain has not taken yet go again
@@ -258,7 +281,9 @@ export class BrowserHandsWorker {
     const was = before.status === 'waiting_confirm' ? before.pendingRequest : null;
     if (was && thread.status === 'running' && !this.answeredHere.has(was.id) && this.deps.settled) {
       const id = this.idOf(await this.deps.getState(), thread.id);
-      if (id) await this.deps.settled({ id, requestId: was.id, outcome: 'elsewhere' }).catch(() => undefined);
+      // A fresh run of the chat (a retry) also leaves "waiting", and then nothing was answered
+      const outcome = 'runStartedAt' in changes ? 'gone' : 'elsewhere';
+      if (id) await this.deps.settled({ id, requestId: was.id, outcome }).catch(() => undefined);
     }
     if (thread.status === 'waiting_confirm') {
       const id = this.idOf(await this.deps.getState(), thread.id);
