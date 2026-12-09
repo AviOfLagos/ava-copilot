@@ -46,10 +46,17 @@ export type QuestionResult =
 export const QUESTION_MS = 10 * 60_000;
 const WAITING_MAX = 5;
 export const OTHER_MAX = 500;
+// The window reads its open chat several times a second: this long without a read and no one is looking
+export const SEEN_MS = 15_000;
 
 // A question may never fish for a secret: those go in the vault, typed by him where they are used
 const SECRET =
-  /\b(pass ?words?|pass ?codes?|pass ?phrases?|pins?|otps?|cvv|cvc|(security|verification|login|2fa|one[- ]time|auth\w*) ?codes?|(card|account|routing|social security|passport|national id|bvn|nin) ?(numbers?|no\.?)|ssn|(api|secret|private|access) ?keys?|tokens?|seed phrases?|recovery (phrases?|codes?)|secrets?|credentials?)\b/i;
+  /\b(pass ?words?|pass ?codes?|pass ?phrases?|otps?|cvv|cvc|(security|verification|login|sign[- ]?in|sms|2fa|2[- ]step|one[- ]time|auth\w*|\d[- ]digit) ?codes?|(card|account|routing|social security|passport|national id|bvn|nin) ?(numbers?|no\.?|details)|credit card|ssn|(api|secret|private|access) ?keys?|seed (phrases?|words)|mnemonic|recovery (phrases?|codes?)|maiden name|contrase[nñ]a|mot de passe|passwort|senha)\b/i;
+// Words that are ordinary on their own ("pin this chat", "keep tokens low") and a secret only when asked for
+const SECRET_ASKED =
+  /\b(your|my|his|the|enter|type|paste|share|send|give|what(?: is|'s|’s)?)\b[^?.!]{0,24}\b(pin|pin code|tokens?|secrets?|credentials?|log ?in details)\b/i;
+// A word that mixes alphabets (Latin with Cyrillic or Greek) is written to look like another word
+const MIXED = /(?=[\p{L}]*\p{Script=Latin})(?=[\p{L}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}]+/u;
 
 // The same with the spaces and marks taken out ("p-a-s-s w.o.r.d"): only words long enough not to turn up by chance
 const SECRET_SQUASHED =
@@ -59,7 +66,12 @@ const SECRET_SQUASHED =
 export function asksSecret(shown: string): boolean {
   // What `visible()` wrote out as \u{..} was put there to hide or split a word
   const plain = shown.replace(/\\u\{[0-9a-f]+\}/g, '').toLowerCase();
-  return SECRET.test(plain) || SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''));
+  return (
+    SECRET.test(plain) ||
+    SECRET_ASKED.test(plain) ||
+    MIXED.test(plain) ||
+    SECRET_SQUASHED.test(plain.replace(/[^\p{L}\p{N}]/gu, ''))
+  );
 }
 
 /** Why these questions may not be asked, or null. */
@@ -75,7 +87,7 @@ export function refusal(input: AskAviInput): string | null {
   for (const item of input.questions) {
     const labels = item.options.map(option => words(option.label, 60).toLowerCase());
     if (new Set(labels).size !== labels.length) return 'Two choices of one question read the same.';
-    if (labels.some(label => !label || /^other\b/.test(label)))
+    if (labels.some(label => !label || label === 'other'))
       return 'Leave "Other" out and give every choice a label: the card adds Other itself.';
   }
   return null;
@@ -132,6 +144,8 @@ interface Waiting {
 
 export class Questions {
   private readonly waiting = new Map<string, Waiting>();
+  // When a window that can draw the card last read each chat
+  private readonly shown = new Map<string, number>();
   private readonly now: () => number;
   private readonly id: () => string;
 
@@ -155,6 +169,9 @@ export class Questions {
   ): Promise<QuestionResult> {
     if (!/^dc_/.test(conversation))
       return { status: 'unavailable', reason: 'Question cards show in the Ava window only. Ask him in words.' };
+    // No window that can draw the card has this chat open: a card no one sees would only hold the answer up
+    if (this.now() - (this.shown.get(conversation) ?? -Infinity) > SEEN_MS)
+      return { status: 'unavailable', reason: 'His Ava window is not showing this chat. Ask him in words.' };
     const refused = refusal(input);
     if (refused) return { status: 'unavailable', reason: refused };
     if (turn.signal.aborted) return { status: 'expired' };
@@ -201,10 +218,26 @@ export class Questions {
         resolve: result =>
           close(
             result,
-            result.status === 'answered' ? { status: 'answered', answers: result.answers } : { status: 'skipped' },
+            result.status === 'answered'
+              ? {
+                  status: 'answered',
+                  // His own words went to Ava and are in her answer: the card keeps only that he gave some
+                  answers: result.answers.map(answer => ({
+                    question: answer.question,
+                    picked: answer.picked,
+                    ...(answer.other ? { other: 'your own answer' } : {}),
+                  })),
+                }
+              : { status: 'skipped' },
           ),
       });
     });
+  }
+
+  /** A window that draws question cards has just read this chat. */
+  seen(conversation: string): void {
+    if (this.shown.size > 200) this.shown.clear();
+    this.shown.set(conversation, this.now());
   }
 
   /** His click on the card: his answers, or Skip. False when the card is closed or the answers do not fit it. */

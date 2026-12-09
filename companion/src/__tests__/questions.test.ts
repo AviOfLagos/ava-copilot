@@ -20,6 +20,8 @@ function setup() {
   const interactions = new InteractionsStore(store.database);
   let next = 0;
   const questions = new Questions({ store: interactions, id: () => `int_aaaaaaaa0${++next}` });
+  // His window has the chat open
+  questions.seen(CHAT);
   const stop = new AbortController();
   const turn = { signal: stop.signal, deadline: Date.now() + 300_000, tainted: false };
   return { interactions, questions, stop, turn };
@@ -44,6 +46,11 @@ describe('Question cards (docs/agent-ui/spec.md §3.3)', () => {
     'What is your API key?',
     'What is your PIN?',
     'Type the OTP?',
+    'What is the 6-digit code?',
+    'Paste the SMS code?',
+    'Your credit card details?',
+    'Your раssword?',
+    'Share your API token?',
     'What is your pass\u200bword?',
     'Your p-a-s-s-w-o-r-d?',
     'Your ｐａｓｓｗｏｒｄ?',
@@ -59,6 +66,14 @@ describe('Question cards (docs/agent-ui/spec.md §3.3)', () => {
     expect(refusal({ questions: [one()] })).toBeNull();
     // Ordinary words that only look close are fine
     expect(refusal({ questions: [one({ question: 'Which topic should the post cover?' })] })).toBeNull();
+    for (const question of [
+      'Pin this chat or archive it?',
+      'Keep tokens under 4k?',
+      'Secret Santa list: which group?',
+      'Which country should it cover?',
+    ])
+      expect(refusal({ questions: [one({ question })] })).toBeNull();
+    expect(refusal({ questions: [one({ options: [option('Nigeria'), option('Other country')] })] })).toBeNull();
   });
 
   it('makes every word of the card plain text', () => {
@@ -137,6 +152,20 @@ describe('Question cards (docs/agent-ui/spec.md §3.3)', () => {
     const late = setup();
     late.turn.deadline = Date.now() + 5_000;
     expect(await late.questions.ask(CHAT, { questions: [one()] }, late.turn)).toMatchObject({ status: 'unavailable' });
+  });
+
+  it('asks only where a window that draws the card has the chat open', async () => {
+    const store = new AvaStore(':memory:');
+    let now = 1_000_000;
+    const questions = new Questions({ store: new InteractionsStore(store.database, () => now), now: () => now });
+    const turn = { signal: new AbortController().signal, deadline: now + 300_000 };
+    expect(await questions.ask(CHAT, { questions: [one()] }, turn)).toMatchObject({
+      status: 'unavailable',
+      reason: expect.stringMatching(/not showing this chat/),
+    });
+    questions.seen(CHAT);
+    now += 60_000;
+    expect(await questions.ask(CHAT, { questions: [one()] }, turn)).toMatchObject({ status: 'unavailable' });
   });
 
   it('is for the window only, never asks for a secret, and says when the chat had read outside content', async () => {

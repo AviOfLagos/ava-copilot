@@ -36,6 +36,9 @@ import type { ChatState } from '../chat';
 const LIVE_MS = 300;
 const LIST_MS = 15_000;
 
+// The cards this window draws beyond a permission card, told to Ava Brain with every read
+const CARDS: ['question'] = ['question'];
+
 export const requestId = () => `rq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
 export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary' | 'auto'>;
@@ -163,7 +166,11 @@ export function useChats(args: {
     const chatId = chatRef.current.chatId;
     const read = ++requestsRead.current;
     try {
-      const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version: 0 }, chatsLiveReplySchema);
+      const reply = await callView(
+        DESKTOP_CHATS_ROUTES.live,
+        { chatId, version: 0, cards: CARDS },
+        chatsLiveReplySchema,
+      );
       // A newer read (this one's or the live turn's) already answered: an older reply is not shown over it
       if (chatRef.current.chatId === chatId && read === requestsRead.current) setRequests(reply.interactions ?? null);
     } catch {
@@ -199,7 +206,11 @@ export function useChats(args: {
     const chatId = chat.chatId;
     const read = async () => {
       try {
-        const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version }, chatsLiveReplySchema);
+        const reply = await callView(
+          DESKTOP_CHATS_ROUTES.live,
+          { chatId, version, cards: CARDS },
+          chatsLiveReplySchema,
+        );
         if (stopped || chatRef.current.chatId !== chatId) return;
         setAsks(reply.asks);
         requestsRead.current += 1;
