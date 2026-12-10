@@ -21,6 +21,7 @@ export interface OpenedInteraction {
   canJob?: boolean;
   alwaysScope?: string | null;
   card?: AskCardView | null;
+  origin?: { kind: 'helper'; id: string; title: string } | null;
   createdAt: number;
   expiresAt: number;
 }
@@ -49,6 +50,8 @@ interface Row {
   always_scope: string | null;
   note: string | null;
   question: string | null;
+  origin_id: string | null;
+  origin_title: string | null;
 }
 
 /** A kept question card, or none when the row has none or it no longer reads as one. */
@@ -103,6 +106,8 @@ export class InteractionsStore {
       ['always_scope', 'TEXT'],
       ['note', 'TEXT'],
       ['question', 'TEXT'],
+      ['origin_id', 'TEXT'],
+      ['origin_title', 'TEXT'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE interactions ADD COLUMN ${name} ${type}`);
     }
@@ -116,8 +121,9 @@ export class InteractionsStore {
     this.db
       .prepare(
         `INSERT INTO interactions
-           (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, card, can_job, always_scope)
-         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, chat_id, kind, status, action, code, can_always, created_at, expires_at, card, can_job, always_scope,
+            origin_id, origin_title)
+         VALUES (?, ?, 'approval', 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         item.id,
@@ -130,6 +136,8 @@ export class InteractionsStore {
         item.card ? JSON.stringify(item.card) : null,
         item.canJob ? 1 : 0,
         item.alwaysScope ?? null,
+        item.origin?.id ?? null,
+        item.origin?.title ?? null,
       );
   }
 
@@ -210,7 +218,9 @@ export class InteractionsStore {
     return rows.reverse().flatMap((row): InteractionView[] => {
       const base = {
         id: row.id,
-        origin: { kind: 'chat' as const },
+        origin: row.origin_id
+          ? { kind: 'helper' as const, id: row.origin_id, title: (row.origin_title ?? '').slice(0, 40) }
+          : { kind: 'chat' as const },
         status: row.status as InteractionStatus,
         createdAt: row.created_at,
         expiresAt: row.expires_at,
@@ -266,6 +276,7 @@ export function askRecorder(interactions: Pick<InteractionsStore, 'opened' | 'se
         canJob: ask.canJob,
         alwaysScope: ask.alwaysScope,
         card: ask.card,
+        origin: ask.origin,
         createdAt: ask.createdAt,
         expiresAt: ask.expiresAt,
       });

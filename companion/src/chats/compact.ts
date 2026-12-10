@@ -21,6 +21,7 @@ export interface HistoryRow {
   role: 'user' | 'assistant';
   text: string;
   tainted: boolean;
+  helper?: true;
 }
 
 /** Whether this chat should be summarised before the next turn. */
@@ -56,7 +57,8 @@ export async function compactChat(args: {
   const before = args.chats.summary(args.chatId);
   const transcript = [
     ...(before ? [`Summary of what came before:\n${before.text}`] : []),
-    ...older.map(row => `${row.role === 'user' ? 'Avi' : 'Ava'}: ${row.text}`),
+    // A helper's words are never put down as his
+    ...older.map(row => `${row.helper ? 'A helper' : row.role === 'user' ? 'Avi' : 'Ava'}: ${row.text}`),
   ].join('\n\n');
   const { text } = await generateText({
     model: args.model,

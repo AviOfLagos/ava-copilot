@@ -1,4 +1,5 @@
 import type { AskCardView } from '@protocol';
+import { words } from '../permissions/card';
 import { randomBytes, randomInt } from 'node:crypto';
 
 /**
@@ -11,6 +12,10 @@ import { randomBytes, randomInt } from 'node:crypto';
 
 export const APPROVAL_MS = 10 * 60_000;
 const WAITING_MAX = 10;
+// A helper's requests: this many per chat, each for a day at most
+export const PARKED_MAX = 3;
+export const PARKED_MS = 24 * 60 * 60_000;
+export const HELPER_TITLE_MAX = 40;
 // Wrong codes in the conversation before its ask is dropped: four digits are not guessed
 export const WRONG_CODES_MAX = 3;
 
@@ -27,6 +32,8 @@ interface Waiting {
   // His words with a no, or with a yes ("Add note"), for the step's result
   denied: ((note: string) => void) | null;
   noted: ((note: string) => void) | null;
+  // A helper's request, which may wait a day
+  parked: boolean;
   // His "Allow for this job" on the kept card: what to remember until the answer ends (null: not offered)
   job: (() => void) | null;
   // What "Always" would cover when less than the whole tool
@@ -57,6 +64,13 @@ export type AskOutcome =
   | { status: 'withdrawn' };
 
 /** Keeps each ask and what became of it, so its card outlives the window (interactions/store.ts). */
+/** Who asked, when it was not the chat itself: one of its helpers, named in quotes on the card. */
+export interface AskOrigin {
+  kind: 'helper';
+  id: string;
+  title: string;
+}
+
 export interface AskRecorder {
   opened(ask: {
     id: string;
@@ -67,6 +81,8 @@ export interface AskRecorder {
     canJob: boolean;
     alwaysScope: string | null;
     card: AskCardView | null;
+    // A helper of the chat asked, not the chat itself (docs/agent-ui/spec.md §3.4)
+    origin: AskOrigin | null;
     createdAt: number;
     expiresAt: number;
   }): void;
@@ -119,14 +135,29 @@ export class Approvals {
       alwaysScope?: string | null;
       card?: AskCardView;
       wordsCut?: boolean;
+      origin?: AskOrigin;
+      // How long it may wait when that is not the usual ten minutes (a helper's request: a day)
+      waitMs?: number;
     } = {},
   ): Promise<boolean> {
     this.expire();
     if (signal.aborted) return false;
-    if (this.waiting.size >= WAITING_MAX) throw new AskFailed('Too many asks are waiting for him already.');
+    // A helper's request: its title is a model's words (plain text, capped, in quotes on the card), it is never
+    // offered Always or "for this job", and it waits in a quota of its own so it cannot crowd out his chats' asks
+    const origin = options.origin ? { ...options.origin, title: words(options.origin.title, HELPER_TITLE_MAX) } : null;
+    if (origin) options = { ...options, origin, always: undefined, job: undefined };
+    const parked = [...this.waiting.values()].filter(item => item.parked);
+    if (origin) {
+      if (parked.filter(item => item.conversation === conversation).length >= PARKED_MAX)
+        throw new AskFailed('Too many helper requests are waiting for him in this chat already.');
+    } else if (this.waiting.size - parked.length >= WAITING_MAX)
+      throw new AskFailed('Too many asks are waiting for him already.');
     let code = this.code();
     while (this.waiting.has(code)) code = this.code();
-    const until = Math.min(this.now() + APPROVAL_MS, deadline);
+    const until = Math.min(
+      this.now() + (origin ? Math.min(options.waitMs ?? APPROVAL_MS, PARKED_MS) : APPROVAL_MS),
+      deadline,
+    );
     const minutes = Math.max(1, Math.floor((until - this.now()) / 60_000));
     if (until - this.now() < 60_000) throw new AskFailed('Too little time is left in this turn to ask him.');
     const id = this.id();
@@ -144,6 +175,7 @@ export class Approvals {
         job: options.job ?? null,
         denied: options.denied ?? null,
         noted: options.noted ?? null,
+        parked: Boolean(origin),
         alwaysScope: options.alwaysScope ?? null,
         always: options.always ?? null,
         resolve: approved => {
@@ -167,6 +199,7 @@ export class Approvals {
         canJob: Boolean(options.job),
         alwaysScope: options.alwaysScope ?? null,
         card: options.card ?? null,
+        origin: options.origin ?? null,
         createdAt: this.now(),
         expiresAt: until,
       }),
@@ -174,7 +207,14 @@ export class Approvals {
     try {
       await this.deps.tell(
         conversation,
-        `Ava asks before she does this:\n${action}\n\nReply YES ${code} to allow it, or NO ${code}. The code works once, for ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        `${
+          // Fixed words, with the helper's own title in quotes: it can never read as Ava or as anyone else
+          options.origin
+            ? `Request from helper “${options.origin.title}”. It asks before it does this:`
+            : 'Ava asks before she does this:'
+        }\n${action}\n\nReply YES ${code} to allow it, or NO ${code}. The code works once, for ${
+          minutes >= 120 ? `${Math.floor(minutes / 60)} hours` : `${minutes} minute${minutes === 1 ? '' : 's'}`
+        }.`,
       );
     } catch (error) {
       this.settle(code, false, { status: 'withdrawn' });

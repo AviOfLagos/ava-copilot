@@ -26,6 +26,8 @@ export type ChatLine =
       fix?: 'model';
       // Ava's ask as words ("Reply YES 1234"): shown only when Ava Brain keeps no record of it to make a card from
       ask?: true;
+      // What one of the chat's helpers said (kept by Ava Brain): its title, shown in quotes after fixed words
+      helper?: string;
       mid?: undefined;
     };
 
@@ -217,26 +219,41 @@ const SAME_MS = 5 * 60_000;
  */
 export function fromStored(state: ChatState, view: ChatView): ChatState {
   const stored: ChatLine[] = view.messages.map(message =>
-    message.role === 'user'
+    message.from
       ? {
+          // Never his bubble: a helper's words, as plain text under fixed words
           id: `s${message.id}`,
-          role: 'you',
+          role: 'note',
+          tone: 'info',
           text: message.text,
           at: message.at,
-          mid: message.id,
-          ...(message.attachments.length ? { attachments: message.attachments } : {}),
+          helper: message.from.title,
         }
-      : {
-          id: `s${message.id}`,
-          role: 'ava',
-          text: message.text,
-          at: message.at,
-          mid: message.id,
-          tools: message.tools,
-        },
+      : message.role === 'user'
+        ? {
+            id: `s${message.id}`,
+            role: 'you',
+            text: message.text,
+            at: message.at,
+            mid: message.id,
+            ...(message.attachments.length ? { attachments: message.attachments } : {}),
+          }
+        : {
+            id: `s${message.id}`,
+            role: 'ava',
+            text: message.text,
+            at: message.at,
+            mid: message.id,
+            tools: message.tools,
+          },
   );
   const sameChat = state.chatId === view.id;
-  const local = sameChat ? state.lines.filter(line => line.mid === undefined && line.id !== SUMMARY_ID) : [];
+  const local = sameChat
+    ? state.lines.filter(
+        line =>
+          line.mid === undefined && line.id !== SUMMARY_ID && !(line.role === 'note' && line.helper !== undefined),
+      )
+    : [];
   const unmatched = local.filter(line => {
     if (line.role === 'note') return true;
     // His words or an answer Ava Brain now keeps: the kept one shows

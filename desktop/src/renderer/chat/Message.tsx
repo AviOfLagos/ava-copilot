@@ -200,6 +200,7 @@ export function Message({
       <div
         className={`note note-${line.tone}${line.id === 'summary' ? ' note-summary' : ''}`}
         role={line.tone === 'error' ? 'alert' : undefined}>
+        {line.helper !== undefined ? <strong className="note-from">Message from helper “{line.helper}”</strong> : null}
         {line.text}
       </div>
     );

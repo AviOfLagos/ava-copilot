@@ -58,6 +58,7 @@ const REASONS: [string, string][] = [
   ['auto', 'went ahead in Auto mode'],
   ['job', 'went ahead: allowed for that job'],
   ['cost', 'asked: could cost more or repeat'],
+  ['helper', 'refused: a helper was not given this'],
   ['asked', 'asked you first'],
   ['send-asks', 'a message, so asked you'],
   ['too-long', 'asked; too long to allow always'],

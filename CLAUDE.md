@@ -65,6 +65,11 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   (`companion/src/interactions`, written by `Approvals` through its `record` hook) and the window draws the card from
   it (`desktop/src/renderer/chat/AskCard.tsx`, placed by `chatRows`). Only `interactions.answer` (the window) or his
   typed code settles one; never add a tool that can. `chats.live` still sends `asks` for older windows.
+- Helpers (`docs/agent-ui/spec.md` §3.4): `companion/src/helpers` (`manager.ts` starts, limits and ends them; the model
+  loop runs one in `Assistant.runHelper`). A helper has only the tools it was given (`envelopeFor`, re-checked by
+  `gateTools` on every call), is outside content from its first word, files its requests in its chat (never Always, a
+  day at most) and its report comes back as a marked message (`ChatsStore.addFromHelper`), never as his words. Do not
+  give a helper a way to start helpers, set jobs or answer a request.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
 - Appearance (theme, text size, density): one record in `src/storage/lib/settings/appearanceSettings.ts`, applied to a page by

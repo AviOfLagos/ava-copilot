@@ -740,3 +740,9 @@ button.chat-open {
   list-style: none;
   overflow-wrap: anywhere;
 }
+
+/* A helper's words to its chat: quoted under fixed words, never a bubble of his */
+.note-from {
+  display: block;
+  margin-bottom: 2px;
+}

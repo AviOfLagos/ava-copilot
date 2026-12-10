@@ -133,6 +133,8 @@ export const chatMessageSchema = z.object({
   attachments: z.array(
     z.object({ name: z.string(), kind: z.enum(['text', 'image']), mime: z.string(), size: z.number() }),
   ),
+  // Not his words: what one of the chat's helpers said (docs/agent-ui/spec.md §3.4). Shown as a quote, never as him
+  from: z.object({ kind: z.literal('helper'), id: z.string(), title: z.string() }).optional(),
 });
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 
@@ -398,6 +400,7 @@ export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
  * - rule: his "Always allow" answered; default: Ava's own default let it run (no rule of his);
  * - asked: no rule, so he was asked; send-asks: a message to someone always asks, whatever is set;
  * - job: his "Allow for this job" earlier in the same answer let it go ahead;
+ * - helper: refused, a helper was not given this tool;
  * - cost: asked because it costs more or would repeat (no rule or mode skips that);
  * - auto: Auto mode let it go ahead; too-long: asked, and "Always" was not offered (inputs too long to show whole);
  * - tainted: refused, the turn read outside content; unattended: refused, the run could not ask him;
@@ -412,6 +415,7 @@ export const PERMISSION_REASONS = [
   'too-long',
   'job',
   'cost',
+  'helper',
   'tainted',
   'unattended',
   'off',
