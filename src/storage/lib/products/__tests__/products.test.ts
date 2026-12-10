@@ -26,6 +26,23 @@ afterEach(() => vi.unstubAllEnvs());
 
 const blank = () => emptyProductProfile({ id: 'acme', name: 'Acme' });
 
+describe('saving a product (#178)', () => {
+  it('refuses a save over a version another page changed, and keeps another workspace’s save', async () => {
+    const first = await productStore.save({ ...blank(), oneLiner: 'One' });
+    // Another page saved the same product since this one read it
+    await productStore.save({ ...first, oneLiner: 'Two' });
+    await expect(productStore.save({ ...first, oneLiner: 'Three' })).rejects.toThrow(/changed somewhere else/);
+    expect((await productStore.forWorkspace('acme'))?.oneLiner).toBe('Two');
+    // Two workspaces saved together: both stay
+    await Promise.all([
+      productStore.save({ ...emptyProductProfile({ id: 'b1', name: 'B1' }), oneLiner: 'b1' }),
+      productStore.save({ ...emptyProductProfile({ id: 'b2', name: 'B2' }), oneLiner: 'b2' }),
+    ]);
+    const all = await productStore.all();
+    expect([all.b1?.oneLiner, all.b2?.oneLiner]).toEqual(['b1', 'b2']);
+  });
+});
+
 describe('cleanProductProfile', () => {
   it('trims, drops blanks and repeats, and cuts long text', () => {
     const clean = cleanProductProfile({

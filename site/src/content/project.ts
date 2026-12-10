@@ -3,7 +3,7 @@
  * only read from here. Status is honest: 'live' ships in the current build, 'preview' ships but is still rough (the
  * app calls it a sneak peek), 'planned' is not built yet. Sources: docs/task.md and docs/roadmap.md in the repo.
  */
-import { ASSISTANT, COMPANION, PRODUCT } from './site';
+import { ASSISTANT, COMPANION, PRODUCT, VERSION } from './site';
 
 export type Status = 'live' | 'preview' | 'planned';
 
@@ -1326,7 +1326,7 @@ export const widgetCopy = {
   },
   update: {
     title: 'Update available',
-    version: 'Version 0.2.7',
+    version: `Version ${VERSION}`,
     notes: ['Ava in WhatsApp groups', 'Pictures, files and join codes on WhatsApp'],
     commandLabel: 'Run this, then reload:',
     reload: 'Reload',

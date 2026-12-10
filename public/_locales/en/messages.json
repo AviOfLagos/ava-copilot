@@ -13604,5 +13604,14 @@
   },
   "options_kb_stale_never": {
     "message": "Never"
+  },
+  "notif_target_chatGone": {
+    "message": "That chat is not here any more. Here is what still waits for you in the Inbox."
+  },
+  "notif_target_itemGone": {
+    "message": "That item is not in the Inbox any more: it was answered, done or cleared. Here is what is still unread."
+  },
+  "workspace_product_changedElsewhere": {
+    "message": "This product was changed somewhere else a moment ago. Open it again and redo the change."
   }
 }
