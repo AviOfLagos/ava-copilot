@@ -211,7 +211,7 @@ export default function ThreadBar({
               </Button>
             )}
             {thread.error.kind !== 'failed' && (
-              <Button size="sm" variant="destructive" onClick={onContinue}>
+              <Button size="sm" variant="destructive" onClick={onContinue} data-needs-you-action>
                 {thread.error.kind === 'tab_closed' ? t('threads_reopenContinue') : t('threads_continue')}
               </Button>
             )}

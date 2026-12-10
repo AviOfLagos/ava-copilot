@@ -1,5 +1,6 @@
 // Every Wave 2 feature's background registration, imported synchronously at startup (MV3 listeners must
 // exist in the first tick). Each stream fills its own file.
+import './notices/click';
 import './workflows/register';
 import './agents/register';
 import './inbox/register';
