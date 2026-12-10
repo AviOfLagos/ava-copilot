@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  settleCutShort,
   acceptOffer,
   dismissOffer,
   INBOX_UNDO_MS,
@@ -29,6 +30,63 @@ describe('moveItems', () => {
       { kind: 'task', id: '2', fromWorkspaceId: 'harbor', fromSetBy: 'rule', toSetBy: 'rule' },
     ]);
     expect(deps.source.at('1')).toMatchObject({ workspaceId: 'orchid', setBy: 'rule' });
+  });
+
+  it('keeps an undo when it stops part way, and the undo puts back only what moved (#178)', async () => {
+    const deps = rig([item('1', 'a'), item('2', 'b')]);
+    const write = deps.source.set.bind(deps.source);
+    let writes = 0;
+    deps.source.set = async (...args) => {
+      if (++writes === 2) throw new Error('the browser closed');
+      return write(...args);
+    };
+    const refs = [
+      { kind: 'task' as const, id: '1' },
+      { kind: 'task' as const, id: '2' },
+    ];
+    await expect(moveItems(deps, { refs, workspace: ORCHID, by: 'rule', setBy: 'rule' })).rejects.toThrow();
+    const [move] = (await deps.state()).moves;
+    expect(move.items.map(each => each.id)).toEqual(['1', '2']);
+    // Not told in the brief while it is not settled
+    expect(move.pending).toBe(true);
+    expect(await deps.placement.unreportedRuleMoves()).toEqual([]);
+    deps.source.set = write;
+    expect(await undoMove(deps, move.id, INBOX_UNDO_MS)).toMatchObject({ ok: true, restored: 1, left: 1 });
+    expect(deps.source.at('1')).toMatchObject({ workspaceId: null });
+    expect(deps.source.at('2')).toMatchObject({ workspaceId: null });
+  });
+
+  it('settles a move cut short to what really moved, then the brief tells it (#178)', async () => {
+    const deps = rig([item('1', 'a'), item('2', 'b')]);
+    const write = deps.source.set.bind(deps.source);
+    let writes = 0;
+    deps.source.set = async (...args) => {
+      if (++writes === 2) throw new Error('the browser closed');
+      return write(...args);
+    };
+    const refs = [
+      { kind: 'task' as const, id: '1' },
+      { kind: 'task' as const, id: '2' },
+    ];
+    await expect(moveItems(deps, { refs, workspace: ORCHID, by: 'rule', setBy: 'rule' })).rejects.toThrow();
+    deps.source.set = write;
+    await settleCutShort(deps);
+    const [move] = await deps.placement.unreportedRuleMoves();
+    expect(move.items.map(each => each.id)).toEqual(['1']);
+    expect(move.pending).toBeUndefined();
+  });
+
+  it('keeps no undo for a move whose every write was refused', async () => {
+    const deps = rig([item('1', 'a')]);
+    deps.source.set = async () => false;
+    const { move } = await moveItems(deps, {
+      refs: [{ kind: 'task', id: '1' }],
+      workspace: ORCHID,
+      by: 'rule',
+      setBy: 'rule',
+    });
+    expect(move).toBeNull();
+    expect((await deps.state()).moves).toEqual([]);
   });
 
   it('never moves a thing Avi placed for a rule or for Ava', async () => {

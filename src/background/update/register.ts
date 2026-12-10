@@ -16,6 +16,9 @@ import { isNewerVersion } from './semver';
 import { updateSettingsStore, updateStatusStore } from './state';
 import type { UpdateStatus } from './state';
 import { showNotification } from '../notices/os';
+import type { NotificationTarget } from '../notices/targets';
+
+const PANEL: NotificationTarget = { kind: 'panel' };
 
 const logger = createLogger('Update');
 
@@ -38,13 +41,18 @@ async function refreshToolbarTitle(status: UpdateStatus): Promise<void> {
 async function notifyOnce(version: string): Promise<void> {
   const status = await updateStatusStore.getStatus();
   if (status.notifiedVersion === version) return;
-  await showNotification(`update:${version}`, {
-    type: 'basic',
-    iconUrl: chrome.runtime.getURL('icon-128.png'),
-    title: t('update_notify_title', [t('app_metadata_name'), version]),
-    message: t('update_notify_body'),
-    priority: 1,
-  }).catch(() => {});
+  await showNotification(
+    `update:${version}`,
+    {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icon-128.png'),
+      title: t('update_notify_title', [t('app_metadata_name'), version]),
+      message: t('update_notify_body'),
+      priority: 1,
+    },
+    // The panel's home, where the update card is
+    PANEL,
+  ).catch(() => {});
   await updateStatusStore.update({ notifiedVersion: version });
 }
 
@@ -106,13 +114,18 @@ export async function noteUpdated(previousVersion: string | undefined, now = Dat
   const current = chrome.runtime.getManifest().version;
   if (!previousVersion || !isNewerVersion(current, previousVersion)) return false;
   await updateStatusStore.update({ justUpdated: { from: previousVersion, to: current, at: now } });
-  await showNotification(`updated:${current}`, {
-    type: 'basic',
-    iconUrl: chrome.runtime.getURL('icon-128.png'),
-    title: t('whatsnew_notify_title', [t('app_metadata_name'), current]),
-    message: t('whatsnew_notify_body'),
-    priority: 1,
-  }).catch(() => {});
+  await showNotification(
+    `updated:${current}`,
+    {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icon-128.png'),
+      title: t('whatsnew_notify_title', [t('app_metadata_name'), current]),
+      message: t('whatsnew_notify_body'),
+      priority: 1,
+    },
+    // The panel's home, where "What's new" is
+    PANEL,
+  ).catch(() => {});
   await runCheck({ manual: true });
   return true;
 }

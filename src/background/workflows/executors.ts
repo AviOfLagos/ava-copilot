@@ -28,6 +28,7 @@ import { hostAllowed, parseSpec } from './spec';
 import type { NodeOf, NodeType } from './spec';
 import { compactJson, truncate } from './template';
 import { showNotification } from '../notices/os';
+import type { NotificationTarget } from '../notices/targets';
 
 /**
  * What each kind of step does in the extension. The engine decides when they run and how failures are
@@ -532,13 +533,18 @@ export function notifyExecutor(): StepExecutor {
     taints: false,
     async execute({ params, run, workflow }) {
       const node = params as unknown as NodeOf<'out.notify'>;
-      await showNotification(`workflow:${run.id}:${node.id}`, {
-        type: 'basic',
-        iconUrl: chrome.runtime.getURL('icon-128.png'),
-        title: plain(node.title, 80) || workflow.name,
-        message: plain(node.message, 300) || workflow.name,
-        priority: 1,
-      });
+      await showNotification(
+        `workflow:${run.id}:${node.id}`,
+        {
+          type: 'basic',
+          iconUrl: chrome.runtime.getURL('icon-128.png'),
+          title: plain(node.title, 80) || workflow.name,
+          message: plain(node.message, 300) || workflow.name,
+          priority: 1,
+        },
+        // A routine's own note: its click opens the routines, where its runs are
+        { kind: 'place', place: 'workflows' } satisfies NotificationTarget,
+      );
       emitNotice({
         kind: 'routine',
         title: plain(node.title, 80) || workflow.name,
