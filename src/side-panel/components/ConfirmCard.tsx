@@ -181,7 +181,13 @@ export default function ConfirmCard({ request, onAnswer, isDarkMode }: ConfirmCa
             {request.always ? t('gate_card_allowOnce') : t('gate_card_confirm')}
           </HoldButton>
         ) : (
-          <Button variant="default" size="lg" className="flex-[1.4]" onClick={() => onAnswer(true)}>
+          <Button
+            variant="default"
+            size="lg"
+            className="flex-[1.4]"
+            onClick={() => onAnswer(true)}
+            // What a notification's click focuses (../notifications/pending.ts)
+            data-needs-you-action>
             {t('gate_card_continue')}
           </Button>
         )}

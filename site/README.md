@@ -187,7 +187,17 @@ puppeteer-core and a local Brave, Chrome, Chromium or Edge (`CHROME_PATH` to pic
 deletes the card templates from `dist/`. No network, no third-party service. Where there is no browser it keeps the
 committed images from `public/og/`; refresh those with `pnpm og:update` after changing the cards.
 
-## Deploy (Vercel; nothing is deployed from here)
+## Deploy (Cloudflare Workers)
+
+Since 2026-12-09 ava.nexprove.com is served by the Cloudflare Worker `ava-site` (static assets only;
+`wrangler.jsonc`, headers in `public/_headers`). Deploy from this folder:
+
+    pnpm build && npx wrangler@4 deploy
+
+Vercel (`nex-copilot`) is retired for the site: its git deploys are off and it no longer serves the domain, so
+`vercel deploy` here spends the team's daily Vercel quota for nothing. The notes below are kept for reference.
+
+### Former Vercel setup
 
 - Project root directory: `site`. Keep "Include files outside the root directory in the Build Step" on: the site
   imports `../src` and `../public/_locales`.

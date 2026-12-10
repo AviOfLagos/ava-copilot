@@ -39,6 +39,8 @@ export interface WorkspaceMove {
   undoneAt: number | null;
   // When the brief told Avi about it (rule moves are told once)
   reportedAt: number | null;
+  // Written before anything moved and not yet settled to what did (#178): never told in the brief
+  pending?: boolean;
 }
 
 export type OfferKind = 'guess' | 'wrong' | 'sheet';
@@ -72,6 +74,8 @@ export interface PlacementState {
   declined: string[];
   // "kind:id" → when the model last guessed it (so the same thing is not asked about every day)
   guessed: Record<string, number>;
+  // Things placed before anyone recorded who placed them were marked his, once (#178)
+  legacyStamped?: boolean;
 }
 
 export const emptyPlacementState = (): PlacementState => ({ moves: [], offers: [], declined: [], guessed: {} });
@@ -141,6 +145,34 @@ export function createPlacementStore(backing: PlacementBacking, now: () => numbe
       return (await this.state()).moves.find(move => move.id === id);
     },
 
+    /** The things a move really moved, once it has moved them; a move that moved nothing and made nothing goes. */
+    settleMove(id: string, items: WorkspaceMove['items']): Promise<WorkspaceMove | undefined> {
+      return change(state => {
+        const index = state.moves.findIndex(item => item.id === id);
+        if (index < 0) return undefined;
+        const move = state.moves[index];
+        if (items.length === 0 && !move.createdWorkspace) {
+          state.moves.splice(index, 1);
+          return undefined;
+        }
+        move.items = items;
+        delete move.pending;
+        return { ...move };
+      });
+    },
+
+    /** The legacy things are marked his (#178); set once the marking finished, so a pass cut short runs again. */
+    markLegacyStamped(): Promise<void> {
+      return change(state => {
+        state.legacyStamped = true;
+      });
+    },
+
+    /** Moves written and never settled: the pass that made them stopped part way. */
+    async pendingMoves(): Promise<WorkspaceMove[]> {
+      return (await this.state()).moves.filter(move => move.pending === true);
+    },
+
     /** Marks a move undone, once. Returns the move when this call did it, else undefined. */
     markUndone(id: string): Promise<WorkspaceMove | undefined> {
       return change(state => {
@@ -154,7 +186,12 @@ export function createPlacementStore(backing: PlacementBacking, now: () => numbe
     /** Rule moves the brief has not told Avi about yet (and he has not undone). */
     async unreportedRuleMoves(): Promise<WorkspaceMove[]> {
       return (await this.state()).moves.filter(
-        move => move.by === 'rule' && move.reportedAt === null && move.undoneAt === null && move.items.length > 0,
+        move =>
+          move.by === 'rule' &&
+          move.reportedAt === null &&
+          move.undoneAt === null &&
+          !move.pending &&
+          move.items.length > 0,
       );
     },
 
