@@ -81,6 +81,18 @@ async function openWindow({ requests, records = true, lines = [] }) {
           asks: [],
           ...(withRecords ? { interactions: brain().requests } : {}),
         }),
+        '/desktop/v1/interactions/answer-question': body => {
+          const state = brain();
+          const request = state.requests.find(item => item.id === body.id && item.status === 'open');
+          state.clicks.push({ id: body.id, skip: body.skip, answers: body.answers });
+          if (request) {
+            request.status = body.skip ? 'skipped' : 'answered';
+            request.settledAt = Date.now();
+            request.answer = { via: 'window', choice: request.status, at: request.settledAt };
+          }
+          keep(state);
+          return { ok: true, settled: Boolean(request) };
+        },
         '/desktop/v1/interactions/answer': body => {
           const state = brain();
           const request = state.requests.find(item => item.id === body.id && item.status === 'open');
@@ -492,4 +504,109 @@ test('⌘↵ allows the newest waiting request once, and only that one', async (
   const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
   assert.deepEqual(clicks, [{ chatId: CHAT, id: 'int_aaaaaaaa02', choice: 'once' }]);
   await page.close();
+});
+
+const asked = (over = {}) => ({
+  id: 'int_aaaaaaaa05',
+  kind: 'question',
+  origin: { kind: 'chat' },
+  status: 'open',
+  createdAt: Date.now() - 5_000,
+  expiresAt: Date.now() + 600_000,
+  settledAt: null,
+  answer: null,
+  question: {
+    questions: [
+      {
+        header: 'Day',
+        question: 'Which day suits you?',
+        multiSelect: false,
+        recommended: false,
+        options: [
+          { label: 'Tuesday', description: 'The 14th, 10:00' },
+          { label: 'Friday', description: 'The 17th, 15:30' },
+        ],
+      },
+      {
+        header: 'Bring',
+        question: 'What should Ava add to the invite?',
+        multiSelect: true,
+        recommended: false,
+        options: [
+          { label: 'The address', description: '' },
+          { label: 'A reminder', description: '' },
+        ],
+      },
+    ],
+  },
+  ...over,
+});
+const qcard = '[data-request="int_aaaaaaaa05"]';
+const buttons = page =>
+  page.$$eval(`${qcard} button`, all =>
+    all.map(button => `${button.textContent.trim()}${button.disabled ? ' (off)' : ''}`),
+  );
+const press = (page, label) =>
+  page.evaluate(
+    (selector, name) =>
+      [...document.querySelectorAll(`${selector} button`)].find(button => button.textContent.trim() === name).click(),
+    qcard,
+    label,
+  );
+
+test('a question card asks one at a time; Submit stays off until every question has an answer', async () => {
+  const page = await openWindow({ requests: [asked()] });
+  await page.waitForSelector(`${qcard}.ask-card-open`, { timeout: 15000 });
+  const top = await text(page, `${qcard} .question-card-top`);
+  assert.match(top, /Needs your input/);
+  assert.match(top, /Question 1 of 2/);
+  assert.match(await text(page, qcard), /Which day suits you\?/);
+  assert.match(await text(page, qcard), /The 14th, 10:00/);
+  // Nothing is picked for him, and Other is added by Ava
+  assert.deepEqual(await buttons(page), ['Next (off)', 'Skip']);
+  assert.equal(await page.$$eval(`${qcard} input[type=radio]`, all => all.length), 3);
+  await page.click(`${qcard} label:nth-of-type(2) input`);
+  assert.deepEqual(await buttons(page), ['Next', 'Skip']);
+  await press(page, 'Next');
+  await page.waitForFunction(
+    selector => document.querySelector(selector).textContent.includes('Question 2 of 2'),
+    {},
+    qcard,
+  );
+  assert.deepEqual(await buttons(page), ['Back', 'Submit (off)', 'Skip']);
+  // Other with no words is not an answer
+  await page.click(`${qcard} label:nth-of-type(3) input`);
+  assert.deepEqual(await buttons(page), ['Back', 'Submit (off)', 'Skip']);
+  await page.type(`${qcard} textarea`, 'Parking info');
+  await page.click(`${qcard} label:nth-of-type(1) input`);
+  assert.deepEqual(await buttons(page), ['Back', 'Submit', 'Skip']);
+  await press(page, 'Submit');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, qcard);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.deepEqual(clicks, [
+    { id: 'int_aaaaaaaa05', skip: false, answers: [{ picked: [1] }, { picked: [0], other: 'Parking info' }] },
+  ]);
+  assert.match(await text(page, qcard), /You answered\./);
+  await page.close();
+});
+
+test('a question can be skipped; after outside content there is no Other; a model’s words stay plain text', async () => {
+  const page = await openWindow({ requests: [asked()] });
+  await page.waitForSelector(`${qcard}.ask-card-open`, { timeout: 15000 });
+  await press(page, 'Skip');
+  await page.waitForFunction(selector => !document.querySelector(`${selector}.ask-card-open`), {}, qcard);
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.deepEqual(clicks, [{ id: 'int_aaaaaaaa05', skip: true, answers: [] }]);
+  assert.match(await text(page, qcard), /You skipped this\./);
+  await page.close();
+
+  const question = asked().question;
+  question.questions[0].question = 'See [here](https://evil.example) <b>now</b>?';
+  const outside = await openWindow({ requests: [asked({ question: { ...question, fromOutside: true } })] });
+  await outside.waitForSelector(`${qcard}.ask-card-open`, { timeout: 15000 });
+  assert.equal(await outside.$$eval(`${qcard} input[type=radio]`, all => all.length), 2);
+  assert.match(await text(outside, qcard), /read outside content/);
+  assert.match(await text(outside, qcard), /See \[here\]\(https:\/\/evil\.example\) <b>now<\/b>\?/);
+  assert.equal(await outside.$$eval(`${qcard} a, ${qcard} b`, all => all.length), 0);
+  await outside.close();
 });

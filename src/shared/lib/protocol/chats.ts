@@ -70,7 +70,12 @@ export const chatsSendRequestSchema = z
 
 export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
 export const chatIdRequestSchema = z.object({ chatId });
-export const chatsLiveRequestSchema = z.object({ chatId, version: z.number().int().nonnegative().default(0) });
+export const chatsLiveRequestSchema = z.object({
+  chatId,
+  version: z.number().int().nonnegative().default(0),
+  // What this window can draw beyond a permission card: Ava only asks a question where one is on screen
+  cards: z.array(z.enum(['question'])).optional(),
+});
 // A new chat with this one's messages up to this one (Claude Code's fork)
 export const chatsBranchRequestSchema = z.object({ requestId, chatId, messageId: z.number().int().positive() });
 export const chatsBranchReplySchema = z.object({ ok: z.literal(true), chatId: z.string(), copied: z.number() });
@@ -198,6 +203,39 @@ export const askCardSchema = z.object({
     .optional(),
 });
 export type AskCardView = z.infer<typeof askCardSchema>;
+/** Questions Ava puts to him (docs/agent-ui/spec.md §3.3): the words are a model's, shown as plain text. */
+export const questionSchema = z.object({
+  questions: z
+    .array(
+      z.object({
+        header: z.string(),
+        question: z.string(),
+        multiSelect: z.boolean(),
+        // The first option is the one Ava would pick
+        recommended: z.boolean(),
+        options: z
+          .array(z.object({ label: z.string(), description: z.string() }))
+          .min(2)
+          .max(4),
+      }),
+    )
+    .min(1)
+    .max(4),
+  // The chat had read outside content when Ava asked: the card says so
+  fromOutside: z.boolean().optional(),
+  // What he answered, once he has
+  answers: z
+    .array(z.object({ question: z.string(), picked: z.array(z.string()), other: z.string().optional() }))
+    .optional(),
+});
+export type QuestionView = z.infer<typeof questionSchema>;
+// One question's answer from the window: the options he picked, by place, and his own words for "Other"
+export const questionAnswerSchema = z.object({
+  picked: z.array(z.number().int().min(0).max(3)).max(4),
+  other: z.string().trim().max(500).optional(),
+});
+export type QuestionAnswer = z.infer<typeof questionAnswerSchema>;
+
 export const interactionSchema = z.object({
   id: z.string(),
   kind: z.enum(['approval', 'question', 'handover']),
@@ -226,6 +264,7 @@ export const interactionSchema = z.object({
       card: askCardSchema.optional(),
     })
     .optional(),
+  question: questionSchema.optional(),
   // His answer: only ever his click in the window or his typed code
   answer: z
     .object({
@@ -239,7 +278,18 @@ export const interactionSchema = z.object({
 });
 export type InteractionView = z.infer<typeof interactionSchema>;
 
-export const DESKTOP_INTERACTIONS_ROUTES = { answer: '/desktop/v1/interactions/answer' } as const;
+export const DESKTOP_INTERACTIONS_ROUTES = {
+  answer: '/desktop/v1/interactions/answer',
+  answerQuestion: '/desktop/v1/interactions/answer-question',
+} as const;
+export const interactionsAnswerQuestionRequestSchema = z.object({
+  requestId,
+  chatId,
+  id: z.string().regex(/^int_[a-z0-9]{8,40}$/),
+  // Skip, or an answer for every question in order
+  skip: z.boolean(),
+  answers: z.array(questionAnswerSchema).max(4).default([]),
+});
 export const interactionsAnswerRequestSchema = z.object({
   requestId,
   chatId,

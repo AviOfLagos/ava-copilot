@@ -54,6 +54,7 @@ import { desktopRoutes } from './desktop/routes';
 import { chatsRoutes } from './chats/routes';
 import { askRecorder, InteractionsStore } from './interactions/store';
 import { interactionsRoutes } from './interactions/routes';
+import { Questions } from './interactions/questions';
 import { PermissionsStore } from './permissions/store';
 import { permissionsRoutes } from './permissions/routes';
 import { ChatsStore } from './chats/store';
@@ -329,7 +330,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const permissionsStore = new PermissionsStore(avaStore.database, now);
   // One content-free line per model run, always on and kept on this Mac (#179)
   const runLog = new RunLog(avaStore.database);
+  const questions = new Questions({ store: interactions, now });
   const assistant = new Assistant({
+    questions,
     memory: memoryBook,
     chats: chatsStore,
     permissions: permissionsStore,
@@ -360,8 +363,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
-  server.add(...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, interactions, now }));
-  server.add(...interactionsRoutes({ assistant }));
+  server.add(
+    ...chatsRoutes({ chats: chatsStore, assistant, channel: desktop, store: avaStore, interactions, questions, now }),
+  );
+  server.add(...interactionsRoutes({ assistant, questions }));
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);

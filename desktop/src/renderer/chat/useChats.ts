@@ -12,7 +12,15 @@ import {
   chatsSendReplySchema,
   DESKTOP_CHATS_ROUTES,
 } from '@protocol';
-import type { ChatAttachment, ChatListItem, ChatLive, ChatView, InteractionView, PendingAskView } from '@protocol';
+import type {
+  ChatAttachment,
+  ChatListItem,
+  ChatLive,
+  ChatView,
+  InteractionView,
+  PendingAskView,
+  QuestionAnswer,
+} from '@protocol';
 import { showMacNotice } from '../views/notify';
 import { callView } from '../views/ui';
 import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId, newRequests } from '../chat';
@@ -27,6 +35,9 @@ import type { ChatState } from '../chat';
 // While a turn runs, how often its words are read
 const LIVE_MS = 300;
 const LIST_MS = 15_000;
+
+// The cards this window draws beyond a permission card, told to Ava Brain with every read
+const CARDS: ['question'] = ['question'];
 
 export const requestId = () => `rq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -45,6 +56,8 @@ export interface Chats {
   requests: InteractionView[] | null;
   // His click on a request's card; false when it had closed
   answer: (id: string, decision: 'once' | 'job' | 'always' | 'deny', note?: string) => Promise<boolean>;
+  // His answer to a question card, or his skip; false when it had closed or did not fit
+  answerQuestion: (id: string, reply: { skip: true } | { skip: false; answers: QuestionAnswer[] }) => Promise<boolean>;
   // A plain sentence when something he clicked did not work
   problem: string | null;
   clearProblem: () => void;
@@ -153,7 +166,11 @@ export function useChats(args: {
     const chatId = chatRef.current.chatId;
     const read = ++requestsRead.current;
     try {
-      const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version: 0 }, chatsLiveReplySchema);
+      const reply = await callView(
+        DESKTOP_CHATS_ROUTES.live,
+        { chatId, version: 0, cards: CARDS },
+        chatsLiveReplySchema,
+      );
       // A newer read (this one's or the live turn's) already answered: an older reply is not shown over it
       if (chatRef.current.chatId === chatId && read === requestsRead.current) setRequests(reply.interactions ?? null);
     } catch {
@@ -189,7 +206,11 @@ export function useChats(args: {
     const chatId = chat.chatId;
     const read = async () => {
       try {
-        const reply = await callView(DESKTOP_CHATS_ROUTES.live, { chatId, version }, chatsLiveReplySchema);
+        const reply = await callView(
+          DESKTOP_CHATS_ROUTES.live,
+          { chatId, version, cards: CARDS },
+          chatsLiveReplySchema,
+        );
         if (stopped || chatRef.current.chatId !== chatId) return;
         setAsks(reply.asks);
         requestsRead.current += 1;
@@ -417,11 +438,26 @@ export function useChats(args: {
     [readRequests],
   );
 
+  const answerQuestion = useCallback(
+    async (id: string, reply: { skip: true } | { skip: false; answers: QuestionAnswer[] }) => {
+      const chatId = chatRef.current.chatId;
+      const sent = await callView(
+        DESKTOP_INTERACTIONS_ROUTES.answerQuestion,
+        { requestId: requestId(), chatId, id, skip: reply.skip, answers: reply.skip ? [] : reply.answers },
+        interactionsAnswerReplySchema,
+      );
+      void readRequests();
+      return sent.settled;
+    },
+    [readRequests],
+  );
+
   return {
     branch,
     asks,
     requests,
     answer,
+    answerQuestion,
     list,
     query,
     setQuery,

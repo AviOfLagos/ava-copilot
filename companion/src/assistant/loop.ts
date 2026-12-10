@@ -9,6 +9,7 @@ import { redact } from '../log';
 import type { KeyStore } from '../workflows/keys';
 import type { ConnectorsForAva } from '../connectors/hub';
 import type { Approvals } from './approvals';
+import type { Questions } from '../interactions/questions';
 import type { Capabilities } from './capabilities/capability';
 import type { DataStore } from '../data/store';
 import type { AvaStore } from './store';
@@ -54,6 +55,8 @@ export interface AssistantDeps {
   capabilities: Capabilities;
   fetch: typeof fetch;
   approvals?: Approvals;
+  // Question cards in a window chat (docs/agent-ui/spec.md §3.3)
+  questions?: Questions;
   // Ava's own connectors (docs/desktop-app.md §7.12)
   connectors?: ConnectorsForAva;
   people?: PeopleOnWhatsApp;
@@ -739,6 +742,7 @@ export class Assistant {
             timeZone: this.timeZone,
             turn: state,
             permissions: this.deps.permissions,
+            questions: this.deps.questions,
             chatModel: {
               target: () => {
                 const meta = chats.meta(conversation);

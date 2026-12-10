@@ -70,7 +70,7 @@ export function mayJob(tool: string): boolean {
   return mayAlways(tool) && !SCOPED.has(tool);
 }
 
-const words = (value: unknown, max = 80): string => {
+export const words = (value: unknown, max = 80): string => {
   if (typeof value !== 'string') return '';
   // Every kind of quote mark becomes one that cannot close the sentence's own; letters that look blank are dropped
   const flat = visible(value.normalize('NFKC').replace(/\s+/g, ' ').trim())
