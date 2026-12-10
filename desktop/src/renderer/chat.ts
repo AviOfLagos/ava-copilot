@@ -1,4 +1,4 @@
-import type { ChatToolStep, ChatView, DesktopReply, InteractionView } from '@protocol';
+import type { ChatToolStep, ChatView, DesktopBrowserEnded, DesktopReply, InteractionView } from '@protocol';
 
 /**
  * The window's conversation, as plain data: what the owner sent, Ava's answers, and short notes ("waits for your
@@ -356,7 +356,28 @@ export type PlainRow = { kind: 'line'; line: ChatLine; index: number } | { kind:
 export type ChatRow =
   | PlainRow
   // Several helper messages in a row, shown folded under "Received N messages"
-  | { kind: 'helpers'; rows: { line: ChatLine; index: number }[] };
+  | { kind: 'helpers'; rows: { line: ChatLine; index: number }[] }
+  // A browser task that ended, with its last picture (docs/agent-ui/spec.md §3.5)
+  | { kind: 'browser'; ended: DesktopBrowserEnded };
+
+const rowAt = (row: ChatRow): number =>
+  row.kind === 'line'
+    ? row.line.at
+    : row.kind === 'request'
+      ? row.request.createdAt
+      : row.kind === 'helpers'
+        ? row.rows[0].line.at
+        : row.ended.startedAt;
+
+/** Each ended browser task's card goes where the task started: after what he asked, before what came next. */
+export function withBrowserCards(rows: ChatRow[], ended: DesktopBrowserEnded[]): ChatRow[] {
+  const out = [...rows];
+  for (const item of [...ended].sort((a, b) => a.startedAt - b.startedAt)) {
+    const at = out.findIndex(row => rowAt(row) > item.startedAt);
+    out.splice(at === -1 ? out.length : at, 0, { kind: 'browser', ended: item });
+  }
+  return out;
+}
 
 const fromHelper = (row: ChatRow): row is { kind: 'line'; line: ChatLine; index: number } =>
   row.kind === 'line' && row.line.role === 'note' && row.line.helper !== undefined;

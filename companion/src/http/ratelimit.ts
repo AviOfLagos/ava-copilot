@@ -25,6 +25,9 @@ export const RATE_RULES = {
   // The app's live browser card and the extension's progress for it: their own bucket, so a busy card never makes
   // the browser's pull wait (a refused pull reads as the browser being away)
   browserLive: { capacity: 60, perMinute: 240 },
+  // A watched card's pictures and the window's heartbeat for them: apart, so a second of pictures never takes a
+  // pull's or a click's place
+  browserFrames: { capacity: 120, perMinute: 480 },
   // The Keys MCP processes (#61): an ask_human waits on its answer every two seconds
   keys: { capacity: 60, perMinute: 300 },
   // Ava stopping or leaving a call: a bucket of its own, so a busy minute never holds it back

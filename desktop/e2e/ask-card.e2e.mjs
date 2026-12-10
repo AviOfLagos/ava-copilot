@@ -45,11 +45,11 @@ after(async () => {
  * The window on one chat. `brain` is what the stand-in Ava Brain keeps: its requests, and the clicks it was sent. It
  * lives in sessionStorage, so it outlives a reload as Ava Brain does. `records: false` is an older Ava Brain.
  */
-async function openWindow({ requests, records = true, lines = [], helpers = [], messages = null }) {
+async function openWindow({ requests, records = true, lines = [], helpers = [], messages = null, live = null }) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1200, height: 900 });
   await page.evaluateOnNewDocument(
-    (chatId, initial, withRecords, shown, helpersAtStart, kept) => {
+    (chatId, initial, withRecords, shown, helpersAtStart, kept, browserLive) => {
       if (!sessionStorage.getItem('brain')) {
         sessionStorage.setItem('brain', JSON.stringify({ requests: initial, clicks: [], helpers: helpersAtStart }));
         localStorage.setItem('ava-desktop-chat', JSON.stringify({ chatId, lines: shown }));
@@ -95,6 +95,12 @@ async function openWindow({ requests, records = true, lines = [], helpers = [], 
           ...(withRecords ? { interactions: brain().requests } : {}),
           helpers: brain().helpers,
         }),
+        ...(browserLive
+          ? {
+              '/desktop/v1/browser/live': () => ({ ok: true, connected: true, needed: false, ...browserLive }),
+              '/desktop/v1/browser/watch': () => ({ ok: true, found: true }),
+            }
+          : {}),
         '/desktop/v1/helpers/get': body => ({
           ok: true,
           helper: brain().helpers.find(item => item.id === body.id),
@@ -184,6 +190,7 @@ async function openWindow({ requests, records = true, lines = [], helpers = [], 
     lines,
     helpers,
     messages,
+    live,
   );
   await page.goto(base);
   return page;
@@ -749,5 +756,84 @@ test('Open shows a helper’s job and words as plain text, and he can write to o
   await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('brain')).clicks.length === 1);
   const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
   assert.deepEqual(clicks, [{ message: 'hp_00000001', text: 'And one more?' }]);
+  await page.close();
+});
+
+const FRAME = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==';
+const browserTask = (status, over = {}) => ({
+  id: 'bt_abcdefghij',
+  task: 'Read the weather page',
+  startedAt: Date.now() - 20_000,
+  progress: {
+    status,
+    activity: 'Reading the forecast',
+    steps: ['Opened weather.example', 'Reading the forecast'],
+    page: { title: 'Weather <b>today</b>', site: 'weather.example' },
+    thumb: null,
+  },
+  frame: FRAME,
+  frameAt: Date.now(),
+  ...over,
+});
+const watchCalls = page =>
+  page.evaluate(() => (window.__calls ?? []).filter(call => call.route === '/desktop/v1/browser/watch').length);
+
+test('a running browser task shows its picture as Live, says it is watched, and opens large', async () => {
+  const page = await openWindow({ requests: [], live: { tasks: [browserTask('running')], ended: [] } });
+  await page.waitForSelector('.browser-live-picture img', { timeout: 15000 });
+  assert.equal(await text(page, '.browser-chip'), 'Live');
+  assert.match(await text(page, '.browser-live'), /weather\.example · Brave on your Mac/);
+  // A page's title is plain text
+  assert.match(await text(page, '.browser-live-title'), /Weather <b>today<\/b>/);
+  assert.equal(await page.$$eval('.browser-live b', all => all.length), 0);
+  await page.waitForFunction(() => (window.__calls ?? []).some(call => call.route === '/desktop/v1/browser/watch'), {
+    timeout: 15000,
+  });
+  // The window tells Ava Brain which frame it has, so the same one is not sent twice
+  await page.waitForFunction(
+    () =>
+      (window.__calls ?? []).some(
+        call => call.route === '/desktop/v1/browser/live' && typeof call.body.have?.bt_abcdefghij === 'number',
+      ),
+    { timeout: 15000 },
+  );
+  await page.evaluate(() => document.querySelector('.browser-expand').click());
+  await page.waitForSelector('dialog.browser-expanded[open]', { timeout: 15000 });
+  assert.match(await text(page, 'dialog.browser-expanded'), /Opened weather\.example/);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog.browser-expanded'));
+  await page.close();
+});
+
+test('while he has control the card is amber and the window does not ask for pictures', async () => {
+  const page = await openWindow({ requests: [], live: { tasks: [browserTask('paused')], ended: [] } });
+  await page.waitForSelector('.browser-live-picture img', { timeout: 15000 });
+  assert.equal(await text(page, '.browser-chip'), 'You have control');
+  assert.equal(await page.$$eval('.browser-chip-hold', all => all.length), 1);
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  assert.equal(await watchCalls(page), 0);
+  await page.close();
+});
+
+test('a task that ended keeps its last picture in the chat and offers nothing to run', async () => {
+  const ended = {
+    id: 'bt_abcdefghij',
+    task: 'Read the weather page',
+    startedAt: 1500,
+    endedAt: 43_500,
+    outcome: 'finished',
+    site: 'weather.example',
+    frame: FRAME,
+  };
+  const page = await openWindow({ requests: [], live: { tasks: [], ended: [ended] } });
+  await page.waitForSelector('.browser-ended img', { timeout: 15000 });
+  const words = await text(page, '.browser-ended');
+  assert.match(words, /Used your browser/);
+  assert.match(words, /Finished after 42 s/);
+  assert.deepEqual(await page.$$eval('.browser-ended button', all => all.map(button => button.textContent.trim())), [
+    'Expand',
+  ]);
+  assert.equal(await watchCalls(page), 0);
+  if (process.env.AVA_SHOT) await page.screenshot({ path: process.env.AVA_SHOT });
   await page.close();
 });

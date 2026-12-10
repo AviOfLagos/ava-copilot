@@ -1,5 +1,10 @@
 import type { ThreadMessage, ThreadRecord } from '@extension/storage';
-import { BROWSER_STEP_MAX, BROWSER_STEPS_MAX, BROWSER_THUMB_MAX } from '@src/shared/lib/protocol/companion';
+import {
+  BROWSER_FRAME_MAX,
+  BROWSER_STEP_MAX,
+  BROWSER_STEPS_MAX,
+  BROWSER_THUMB_MAX,
+} from '@src/shared/lib/protocol/companion';
 import type { BrowserProgress } from '@src/shared/lib/protocol/companion';
 
 /**
@@ -11,6 +16,8 @@ import type { BrowserProgress } from '@src/shared/lib/protocol/companion';
 // A new picture of the page at most this often (Chrome allows two captures a second for the whole browser)
 export const THUMB_EVERY_MS = 4000;
 const THUMB_WIDTH = 480;
+// The larger picture sent about once a second while he watches the card (docs/agent-ui/spec.md §3.5)
+export const FRAME_WIDTH = 960;
 
 export interface LiveDeps {
   getThread: (threadId: string) => Promise<ThreadRecord | undefined>;
@@ -20,6 +27,8 @@ export interface LiveDeps {
   tab: (tabId: number) => Promise<{ title?: string; url?: string; active?: boolean; windowId?: number } | undefined>;
   // A JPEG data URL of the window's showing tab, small; null when it cannot be taken
   capture: (windowId: number, tabId: number) => Promise<string | null>;
+  // The same, 960 px wide, for a watched card; left out where frames are not sent
+  captureFrame?: (windowId: number, tabId: number) => Promise<string | null>;
   now: () => number;
 }
 
@@ -85,10 +94,28 @@ export class LiveDescriber {
       steps,
       page,
       thumb:
-        page && tab?.active && tab.windowId !== undefined && tabId !== null
+        // No picture while he has control: Ava is not watching what he types
+        page && !this.deps.isPaused(threadId) && tab?.active && tab.windowId !== undefined && tabId !== null
           ? await this.thumb(threadId, tab.windowId, tabId)
           : null,
     };
+  }
+
+  /**
+   * One larger picture of the task's page, for a card he is watching. Null while he has control (Ava is not watching
+   * what he types), while the task's tab is not the one showing in its window, and for anything that is not a web page.
+   */
+  async frame(threadId: string): Promise<string | null> {
+    if (!this.deps.captureFrame || this.deps.isPaused(threadId)) return null;
+    const thread = await this.deps.getThread(threadId);
+    if (!thread) return null;
+    const tabId = this.deps.currentTab(threadId) ?? thread.boundTabIds[0] ?? null;
+    const tab = tabId === null ? undefined : await this.deps.tab(tabId).catch(() => undefined);
+    if (tabId === null || !tab?.active || tab.windowId === undefined || !siteOf(tab.url)) return null;
+    const taken = await this.deps.captureFrame(tab.windowId, tabId).catch(() => null);
+    // He paused while it was taken: it is dropped
+    if (!taken || taken.length > BROWSER_FRAME_MAX || this.deps.isPaused(threadId)) return null;
+    return taken;
   }
 
   private async thumb(threadId: string, windowId: number, tabId: number): Promise<string | null> {
@@ -104,21 +131,36 @@ export class LiveDescriber {
 }
 
 /** The showing tab of a window as a small JPEG data URL (Chrome APIs; the service worker has OffscreenCanvas). */
-export async function captureSmall(windowId: number, tabId: number): Promise<string | null> {
+export async function captureSmall(
+  windowId: number,
+  tabId: number,
+  width = THUMB_WIDTH,
+  max = BROWSER_THUMB_MAX,
+): Promise<string | null> {
+  // Only the tab that shows can be pictured. It is checked before and after: if he switched tabs at either end, the
+  // picture may be of another page, and it is dropped
+  const showing = async () => (await chrome.tabs.query({ active: true, windowId }))[0]?.id;
+  if ((await showing()) !== tabId) return null;
   const full = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 60 });
-  // He may have switched tabs since it was checked: a picture of any page but the task's is dropped
-  const [showing] = await chrome.tabs.query({ active: true, windowId });
-  if (showing?.id !== tabId) return null;
+  if ((await showing()) !== tabId) return null;
   const bitmap = await createImageBitmap(await (await fetch(full)).blob());
-  const scale = Math.min(1, THUMB_WIDTH / bitmap.width);
-  const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
-  canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.6 });
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:image/jpeg;base64,${btoa(binary)}`;
+  try {
+    const scale = Math.min(1, width / bitmap.width);
+    const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // A busy page may not fit at the first quality: tried once more, smaller, then given up
+    for (const quality of [0.6, 0.35]) {
+      const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const url = `data:image/jpeg;base64,${btoa(binary)}`;
+      if (url.length <= max) return url;
+    }
+    return null;
+  } finally {
+    bitmap.close();
+  }
 }
 
 /** Brings a task's tab to the front in its window, and the window to the front. */

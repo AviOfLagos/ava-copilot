@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { BROWSER_WATCH_MS } from '@protocol';
+import type { EndedBrowserTask } from './browser-frames';
 import type { BrowserProgress, BrowserTask, DesktopBrowserCommand, DesktopBrowserTask } from '@protocol';
 import type { Capability, CapabilityResult } from './capability';
 
@@ -30,6 +32,11 @@ interface Waiting {
   progress: BrowserProgress | null;
   // He paused it or took over: when Ava stops waiting, its chat is left to him rather than stopped
   paused: boolean;
+  // The latest larger picture of its page, kept in memory only while it runs
+  frame: string | null;
+  frameAt: number | null;
+  // His window is looking at its card until then
+  watchedUntil: number;
 }
 
 // "Open Brave" stays offered this long after a task found the browser away
@@ -58,7 +65,50 @@ export class BrowserHands {
   constructor(
     private readonly now: () => number = Date.now,
     private readonly onWaiting: (conversation: string, what: string) => void = () => undefined,
+    // A task ended: its last picture, for its card in the chat
+    private readonly onEnded: (ended: EndedBrowserTask) => void = () => undefined,
   ) {}
+
+  private ended(item: Waiting, outcome: 'finished' | 'stopped'): void {
+    try {
+      this.onEnded({
+        id: item.task.id,
+        conversation: item.task.conversation,
+        task: item.task.task,
+        startedAt: item.task.at,
+        endedAt: this.now(),
+        outcome,
+        site: item.progress?.page?.site ?? null,
+        frame: item.frame ?? item.progress?.thumb ?? null,
+      });
+    } catch {
+      // The card's last picture is a nicety: a task's end never waits on it
+    }
+  }
+
+  private watched(item: Waiting): boolean {
+    // No frames while he has control: Ava is not watching what he types
+    return !item.paused && item.takenAt > 0 && this.now() < item.watchedUntil;
+  }
+
+  /** The window's heartbeat: he is looking at this task's card. False when no task waits under that id. */
+  watch(id: string): boolean {
+    const item = this.waiting.get(id);
+    if (!item) return false;
+    item.watchedUntil = this.now() + BROWSER_WATCH_MS;
+    return true;
+  }
+
+  /** A frame from the browser. False tells it to stop sending (not watched, paused, or gone). */
+  frame(id: string, frame: string): boolean {
+    this.seenAt = this.now();
+    const item = this.waiting.get(id);
+    // Kept only while he is watching its card and Ava has control
+    if (!item || !this.watched(item)) return false;
+    item.frame = frame;
+    item.frameAt = this.now();
+    return true;
+  }
 
   connected(): boolean {
     return this.seenAt > 0 && this.now() - this.seenAt < BROWSER_SEEN_MS;
@@ -69,6 +119,7 @@ export class BrowserHands {
     tasks: BrowserTask[];
     cancelled: string[];
     commands: { id: string; command: 'pause' | 'resume' | 'show' }[];
+    watched: string[];
   } {
     this.seenAt = this.now();
     const tasks: BrowserTask[] = [];
@@ -83,7 +134,8 @@ export class BrowserHands {
       .filter(item => this.now() - item.at < COMMAND_KEEP_MS && this.waiting.has(item.id))
       .map(({ id, command }) => ({ id, command }));
     this.commands = [];
-    return { tasks, cancelled: this.cancelled.map(item => item.id), commands };
+    const watched = [...this.waiting.values()].filter(item => this.watched(item)).map(item => item.task.id);
+    return { tasks, cancelled: this.cancelled.map(item => item.id), commands, watched: watched.slice(0, 10) };
   }
 
   /** How running tasks go, as the browser says. Tasks no longer waiting are left out. */
@@ -91,7 +143,9 @@ export class BrowserHands {
     this.seenAt = this.now();
     for (const { id, progress } of items) {
       const item = this.waiting.get(id);
-      if (item) item.progress = progress;
+      if (!item) continue;
+      // While he has control no new picture is kept, whatever the browser sent: the one from before stays
+      item.progress = item.paused ? { ...progress, thumb: item.progress?.thumb ?? null } : progress;
     }
   }
 
@@ -102,7 +156,7 @@ export class BrowserHands {
   }
 
   /** The conversation's browser tasks, for the app's live card. */
-  live(conversation: string): DesktopBrowserTask[] {
+  live(conversation: string, have: Record<string, number> = {}): DesktopBrowserTask[] {
     return [...this.waiting.values()]
       .filter(item => item.task.conversation === conversation)
       .map(item => ({
@@ -110,6 +164,9 @@ export class BrowserHands {
         task: item.task.task,
         startedAt: item.task.at,
         progress: item.takenAt ? item.progress : null,
+        frameAt: item.frameAt,
+        // The same frame is not sent twice
+        ...(item.frameAt !== null && have[item.task.id] === item.frameAt ? {} : { frame: item.frame }),
       }));
   }
 
@@ -144,6 +201,7 @@ export class BrowserHands {
       return true;
     }
     this.waiting.delete(id);
+    this.ended(item, 'finished');
     item.resolve({ ok: result.ok, answer: result.answer });
     return true;
   }
@@ -157,6 +215,7 @@ export class BrowserHands {
       const end = (answer: string, byHim = false) => {
         const item = this.waiting.get(id);
         if (!item || !this.waiting.delete(id)) return;
+        this.ended(item, 'stopped');
         signal.removeEventListener('abort', stop);
         // The browser stops its chat at the next pull, rather than going on after Ava told him it failed. One he
         // paused or took over stays his, paused in the browser, unless he stopped it himself
@@ -171,6 +230,9 @@ export class BrowserHands {
         stop: () => end('He stopped this browser task himself. Do not start it again unless he asks.', true),
         progress: null,
         paused: false,
+        frame: null,
+        frameAt: null,
+        watchedUntil: 0,
         resolve: result => {
           signal.removeEventListener('abort', stop);
           resolve(result);

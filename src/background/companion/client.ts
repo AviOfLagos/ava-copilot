@@ -55,6 +55,7 @@ import {
   WHATSAPP_ROUTES,
   DESKTOP_ROUTES,
   CAPABILITY_ROUTES,
+  browserFrameReplySchema,
   browserPullReplySchema,
   browserDoneReplySchema,
   BRAIN_AGENT_ROUTES,
@@ -917,6 +918,17 @@ export class CompanionClient {
       body: {},
       schema: browserPullReplySchema,
       timeoutMs: 8000,
+    });
+  }
+
+  /** One larger picture of a watched task's page (docs/agent-ui/spec.md §3.5). */
+  browserFrame(request: { id: string; frame: string }) {
+    return this.call({
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserFrame,
+      body: request,
+      schema: browserFrameReplySchema,
+      timeoutMs: 4000,
     });
   }
 

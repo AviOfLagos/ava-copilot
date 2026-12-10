@@ -55,6 +55,8 @@ export function chatsRoutes(deps: {
   helpers?: Pick<Helpers, 'stopAll' | 'deleteChat'>;
   // A chat's helpers as the window shows them
   helperViews?: (chatId: string) => HelperView[];
+  // What else is kept for a chat goes with it (the last pictures of its browser tasks)
+  onDelete?: (chatId: string) => void;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -255,6 +257,7 @@ export function chatsRoutes(deps: {
         deps.helpers?.deleteChat(chatId);
         chats.delete(chatId);
         deps.interactions?.deleteChat(chatId);
+        deps.onDelete?.(chatId);
         return json({ ok: true });
       },
       { dedupe: true },

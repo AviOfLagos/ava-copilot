@@ -75,6 +75,7 @@ import type { MacWorkflowsDeps } from './workflows/service';
 import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
 import { BrowserHands } from './assistant/capabilities/browser';
+import { BrowserFrames } from './assistant/capabilities/browser-frames';
 import { Capabilities } from './assistant/capabilities/capability';
 import { classifyFailure } from './assistant/failure';
 import { Assistant, plainTurnError, turnErrorFix } from './assistant/loop';
@@ -276,19 +277,25 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // A browser task waiting for his click: the app's window says so (its conversations are the window's chats)
   // Set below, once the loop exists: a job's browser task waiting for his click is said on the job
   let jobRunner: JobRunner | null = null;
-  const browserHands = new BrowserHands(now, (conversation, what) => {
-    const jobId = jobIdOf(conversation);
-    if (jobId) {
-      jobRunner?.waiting(jobId, what);
-      return;
-    }
-    // The window frames it itself; on WhatsApp it is said in full
-    if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
-    else
-      tell(conversation, `A browser task waits for your click in Ava’s panel in your browser: ${what}`).catch(
-        tellFailed('A browser click waiting, on WhatsApp'),
-      );
-  });
+  // The last picture of each ended browser task, kept with its chat (docs/agent-ui/spec.md §3.5)
+  const browserFrames = new BrowserFrames(avaStore.database);
+  const browserHands = new BrowserHands(
+    now,
+    (conversation, what) => {
+      const jobId = jobIdOf(conversation);
+      if (jobId) {
+        jobRunner?.waiting(jobId, what);
+        return;
+      }
+      // The window frames it itself; on WhatsApp it is said in full
+      if (/^dc_/.test(conversation)) desktop.reply(conversation, 'needs_click', what);
+      else
+        tell(conversation, `A browser task waits for your click in Ava’s panel in your browser: ${what}`).catch(
+          tellFailed('A browser click waiting, on WhatsApp'),
+        );
+    },
+    ended => browserFrames.keep(ended),
+  );
   const capabilities = new Capabilities();
   capabilities.register(browserHands.capability());
   // Ava's own connectors (docs/desktop-app.md §7.12): his sign-ins encrypted under a Keychain key
@@ -365,7 +372,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     answer: (conversation, text) => assistant.answer(conversation, text),
     plainError: plainTurnError,
   });
-  server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands }));
+  server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands, browserFrames }));
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
   // Ava's helpers (docs/agent-ui/spec.md §3.4): started by a window chat, never able to do more than it
   const helpers = new Helpers({
@@ -402,6 +409,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       questions,
       helpers,
       helperViews,
+      onDelete: chatId => browserFrames.deleteChat(chatId),
       now,
     }),
   );

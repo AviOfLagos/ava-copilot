@@ -14,13 +14,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChatAttachment, DesktopAgentsView, KeysView, ModelStatusReply } from '@protocol';
+import type { ChatAttachment, DesktopAgentsView, DesktopBrowserEnded, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
 import { nextTextScale } from '../shared/text-size';
 import type { TextSizeChange } from '../shared/text-size';
 import { applyAppearance, cachedAppearance } from './appearance';
-import { BrowserLive } from './BrowserLive';
+import { BrowserEndedCard, BrowserLive } from './BrowserLive';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
 import {
   addSent,
@@ -28,6 +28,7 @@ import {
   askedBefore,
   chatRows,
   groupHelperRows,
+  withBrowserCards,
   clearFix,
   emptyChat,
   lastAnswer,
@@ -439,6 +440,8 @@ export function App() {
   // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
   const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on', windowChat: WINDOW_CHAT });
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
+  // The open chat's ended browser tasks, each with its last picture
+  const [browserEnded, setBrowserEnded] = useState<DesktopBrowserEnded[]>([]);
   const toggleList = useCallback(() => {
     setListOpen(open => {
       localStorage.setItem(CHATS_LIST_KEY, open ? 'closed' : 'open');
@@ -1014,65 +1017,70 @@ export function App() {
                   )}
                 </div>
               ) : (
-                groupHelperRows(chatRows(chat.lines, chats.requests)).map((row, at, rows) => {
-                  if (row.kind === 'helpers') {
+                withBrowserCards(groupHelperRows(chatRows(chat.lines, chats.requests)), browserEnded).map(
+                  (row, at, rows) => {
+                    if (row.kind === 'browser') return <BrowserEndedCard key={row.ended.id} ended={row.ended} />;
+                    if (row.kind === 'helpers') {
+                      return (
+                        <details key={`helpers-${row.rows[0].line.id}`} className="helper-group">
+                          <summary>Received {row.rows.length} messages from helpers</summary>
+                          {row.rows.map(item => (
+                            <Message
+                              key={lineKey(item.index, item.line)}
+                              line={item.line}
+                              voice={voice}
+                              speakKey={lineKey(item.index, item.line)}
+                              busy={chat.working}
+                              canAskAgain={false}
+                              latest={false}
+                              onEdit={() => undefined}
+                              onAskAgain={askAgain}
+                              onBranch={() => undefined}
+                              onRetry={retry}
+                            />
+                          ))}
+                        </details>
+                      );
+                    }
+                    if (row.kind === 'request' && row.request.kind === 'question') {
+                      return (
+                        <QuestionCard key={row.request.id} request={row.request} onAnswer={chats.answerQuestion} />
+                      );
+                    }
+                    if (row.kind === 'request') {
+                      return (
+                        <AskCard
+                          key={row.request.id}
+                          request={row.request}
+                          onAnswer={chats.answer}
+                          shortcut={row.request.id === newestOpen}
+                          // Only on the last thing in the chat: once he has said anything after it, it is history
+                          onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
+                        />
+                      );
+                    }
+                    const { line, index } = row;
                     return (
-                      <details key={`helpers-${row.rows[0].line.id}`} className="helper-group">
-                        <summary>Received {row.rows.length} messages from helpers</summary>
-                        {row.rows.map(item => (
-                          <Message
-                            key={lineKey(item.index, item.line)}
-                            line={item.line}
-                            voice={voice}
-                            speakKey={lineKey(item.index, item.line)}
-                            busy={chat.working}
-                            canAskAgain={false}
-                            latest={false}
-                            onEdit={() => undefined}
-                            onAskAgain={askAgain}
-                            onBranch={() => undefined}
-                            onRetry={retry}
-                          />
-                        ))}
-                      </details>
-                    );
-                  }
-                  if (row.kind === 'request' && row.request.kind === 'question') {
-                    return <QuestionCard key={row.request.id} request={row.request} onAnswer={chats.answerQuestion} />;
-                  }
-                  if (row.kind === 'request') {
-                    return (
-                      <AskCard
-                        key={row.request.id}
-                        request={row.request}
-                        onAnswer={chats.answer}
-                        shortcut={row.request.id === newestOpen}
-                        // Only on the last thing in the chat: once he has said anything after it, it is history
-                        onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
+                      <Message
+                        key={lineKey(index, line)}
+                        line={line}
+                        voice={voice}
+                        speakKey={lineKey(index, line)}
+                        busy={chat.working}
+                        canAskAgain={line.role === 'ava' && line.mid !== undefined && index === chat.lines.length - 1}
+                        latest={line.role === 'ava' && index === lastAvaIndex && !chat.working}
+                        onEdit={(you, words) => {
+                          if (you.mid !== undefined) void editResend(you.mid, words);
+                        }}
+                        onAskAgain={askAgain}
+                        onBranch={branchLine => {
+                          if (branchLine.mid !== undefined) void chats.branch(branchLine.mid);
+                        }}
+                        onRetry={retry}
                       />
                     );
-                  }
-                  const { line, index } = row;
-                  return (
-                    <Message
-                      key={lineKey(index, line)}
-                      line={line}
-                      voice={voice}
-                      speakKey={lineKey(index, line)}
-                      busy={chat.working}
-                      canAskAgain={line.role === 'ava' && line.mid !== undefined && index === chat.lines.length - 1}
-                      latest={line.role === 'ava' && index === lastAvaIndex && !chat.working}
-                      onEdit={(you, words) => {
-                        if (you.mid !== undefined) void editResend(you.mid, words);
-                      }}
-                      onAskAgain={askAgain}
-                      onBranch={branchLine => {
-                        if (branchLine.mid !== undefined) void chats.branch(branchLine.mid);
-                      }}
-                      onRetry={retry}
-                    />
-                  );
-                })
+                  },
+                )
               )}
               {formWanted && !showModelForm ? (
                 <p className="muted chat-fix">
@@ -1094,7 +1102,7 @@ export function App() {
                 </div>
               ) : null}
               <HelpersCard helpers={chats.helpers} actions={chats.helperActions} />
-              <BrowserLive chatId={chat.chatId} working={chat.working} />
+              <BrowserLive chatId={chat.chatId} working={chat.working} onEnded={setBrowserEnded} />
               {chat.working ? (
                 <LiveTurn
                   live={chats.live}
