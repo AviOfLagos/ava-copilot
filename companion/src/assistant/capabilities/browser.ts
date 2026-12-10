@@ -2,7 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { BROWSER_WATCH_MS } from '@protocol';
 import type { EndedBrowserTask } from './browser-frames';
-import type { BrowserProgress, BrowserTask, DesktopBrowserCommand, DesktopBrowserTask } from '@protocol';
+import type {
+  BrowserProgress,
+  BrowserRequest,
+  BrowserTask,
+  DesktopBrowserCommand,
+  DesktopBrowserTask,
+} from '@protocol';
 import type { Capability, CapabilityResult } from './capability';
 
 /**
@@ -60,6 +66,36 @@ export class BrowserHands {
   private commands: { id: string; command: 'pause' | 'resume' | 'show'; at: number }[] = [];
   // Conversations that asked for the browser while it was away, and when: the app offers "Open Brave"
   private readonly refusedAt = new Map<string, number>();
+  // His clicks in the window on a request a task waits on, on their way to the extension that owns it
+  private answers: { id: string; requestId: string; approved: boolean; at: number }[] = [];
+  // Whether the paired extension said it takes such answers (an older one does not)
+  private takesAnswers = false;
+  // A task waits on a request (true: a card shows it), and a task ended
+  private requests: {
+    opened: (task: BrowserTask, request: BrowserRequest) => boolean;
+    ended: (taskId: string) => void;
+  } | null = null;
+
+  setRequests(requests: NonNullable<BrowserHands['requests']>): void {
+    this.requests = requests;
+  }
+
+  canAnswer(): boolean {
+    return this.takesAnswers && this.connected();
+  }
+
+  /** The extension said what became of a request: its click need not go again. */
+  answerSettled(id: string, requestId: string): void {
+    this.answers = this.answers.filter(item => item.id !== id || item.requestId !== requestId);
+  }
+
+  /** His click on a browser request's card: kept for the extension's next pull. */
+  answerRequest(id: string, requestId: string, approved: boolean): void {
+    this.answers = [
+      ...this.answers.filter(item => item.id !== id || item.requestId !== requestId),
+      { id, requestId, approved, at: this.now() },
+    ].slice(-20);
+  }
 
   /** `onWaiting`: a task's chat waits for his click in the Ava panel (the conversation, and what for). */
   constructor(
@@ -70,6 +106,11 @@ export class BrowserHands {
   ) {}
 
   private ended(item: Waiting, outcome: 'finished' | 'stopped'): void {
+    try {
+      this.requests?.ended(item.task.id);
+    } catch {
+      // A card left open closes when Ava Brain starts again
+    }
     try {
       this.onEnded({
         id: item.task.id,
@@ -115,13 +156,19 @@ export class BrowserHands {
   }
 
   /** The extension's pull: tasks not handed over yet (or long enough ago to go again), and those to stop. */
-  pull(): {
+  pull(can: { answers?: boolean } = {}): {
     tasks: BrowserTask[];
     cancelled: string[];
     commands: { id: string; command: 'pause' | 'resume' | 'show' }[];
     watched: string[];
+    answers: { id: string; requestId: string; approved: boolean }[];
   } {
     this.seenAt = this.now();
+    this.takesAnswers = can.answers === true;
+    // A click goes with every pull until the extension says what became of it (a reply can be lost), for a while,
+    // and only for a task still waiting here. The extension applies it once
+    this.answers = this.answers.filter(item => this.now() - item.at < COMMAND_KEEP_MS && this.waiting.has(item.id));
+    const answers = this.answers.map(({ id, requestId, approved }) => ({ id, requestId, approved }));
     const tasks: BrowserTask[] = [];
     for (const item of this.waiting.values()) {
       if (item.takenAt && this.now() - item.takenAt < BROWSER_RESEND_MS) continue;
@@ -135,7 +182,7 @@ export class BrowserHands {
       .map(({ id, command }) => ({ id, command }));
     this.commands = [];
     const watched = [...this.waiting.values()].filter(item => this.watched(item)).map(item => item.task.id);
-    return { tasks, cancelled: this.cancelled.map(item => item.id), commands, watched: watched.slice(0, 10) };
+    return { tasks, cancelled: this.cancelled.map(item => item.id), commands, watched: watched.slice(0, 10), answers };
   }
 
   /** How running tasks go, as the browser says. Tasks no longer waiting are left out. */
@@ -192,12 +239,19 @@ export class BrowserHands {
   }
 
   /** The extension's answer to one task. False when no task waits under that id (it ended or Ava Brain restarted). */
-  done(id: string, result: CapabilityResult & { waiting?: boolean }): boolean {
+  done(id: string, result: CapabilityResult & { waiting?: boolean; request?: BrowserRequest }): boolean {
     this.seenAt = this.now();
     const item = this.waiting.get(id);
     if (!item) return false;
     if (result.waiting) {
-      this.onWaiting(item.task.conversation, result.answer);
+      // With a card in the chat the plain "needs your click" line is not said as well
+      let shown = false;
+      try {
+        shown = Boolean(result.request && this.requests?.opened(item.task, result.request));
+      } catch {
+        shown = false;
+      }
+      if (!shown) this.onWaiting(item.task.conversation, result.answer);
       return true;
     }
     this.waiting.delete(id);

@@ -76,6 +76,11 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   (`browser/watch`), Ava Brain passes that in the pull (`watched`), and only then the extension sends about one 960 px
   frame a second (`desktop-remote/hands.ts` `frames`, `live.ts` `frame`). No frame while he has control. Frames stay
   in memory; the last one is kept with its chat (`capabilities/browser-frames.ts`) and never goes to a model.
+- A browser step that waits for him, in the Ava app (`docs/agent-ui/spec.md` §3.5): the extension's gate owns the request.
+  It goes to Ava Brain with `waiting` (`desktop-remote/hands.ts` `requestFor`), Ava Brain mirrors it as a card
+  (`companion/src/interactions/browser.ts`, ids `int_br…`), and his click there is only passed back in the next pull
+  (`answers`) to `ThreadManager.answer`, where the first answer wins. Never Always, no typed code, and only chats Ava
+  Brain started (`origin: 'brain'`). Giving the page back after a take-over adds `GIVEN_BACK` so the agent looks again.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
 - Appearance (theme, text size, density): one record in `src/storage/lib/settings/appearanceSettings.ts`, applied to a page by

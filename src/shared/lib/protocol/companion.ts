@@ -2274,6 +2274,8 @@ export const CAPABILITY_ROUTES = {
   // A larger picture of a watched task's page (docs/agent-ui/spec.md §3.5): apart from progress, so frames never
   // fill the progress log
   browserFrame: '/v1/capabilities/browser/frame',
+  // What became of a request a task waited on (docs/agent-ui/spec.md §3.5): the extension owns it and says so
+  browserRequestSettled: '/v1/capabilities/browser/request-settled',
 } as const;
 export const browserTaskSchema = z.object({
   id: z.string().regex(/^bt_[A-Za-z0-9_-]{8,40}$/),
@@ -2295,7 +2297,36 @@ export const browserPullReplySchema = z.object({
   // Tasks whose card he is looking at now: the browser sends their picture about once a second for the next
   // BROWSER_WATCH_MS; an older Ava Brain sends none
   watched: z.array(browserTaskSchema.shape.id).max(10).default([]),
+  // His clicks in the window on a request a task waits on: the extension settles it (the first answer wins there)
+  answers: z
+    .array(z.object({ id: browserTaskSchema.shape.id, requestId: z.string().min(1).max(100), approved: z.boolean() }))
+    .max(20)
+    .default([]),
 });
+// What the extension can do, said with each pull; an older extension says nothing
+export const browserPullRequestSchema = z.object({ answers: z.boolean().optional() });
+// A request a task waits on, as the extension's gate made it. Everything in it is what a page or the agent said
+export const browserRequestSchema = z.object({
+  id: z.string().min(1).max(100),
+  mode: z.enum(['commit', 'needs_user']),
+  kind: z.string().max(40),
+  intent: z.string().max(300),
+  target: z.string().max(200),
+  site: z.string().max(200).nullable(),
+  fields: z.array(z.object({ label: z.string().max(100), value: z.string().max(300) })).max(12),
+  context: z.string().max(600),
+  repeat: z.boolean(),
+  // False where only the panel can answer (it asks him questions)
+  answerable: z.boolean(),
+});
+export type BrowserRequest = z.infer<typeof browserRequestSchema>;
+export const browserRequestSettledSchema = z.object({
+  id: browserTaskSchema.shape.id,
+  requestId: z.string().min(1).max(100),
+  // 'elsewhere': answered in the extension's own panel; 'gone': it was no longer waiting
+  outcome: z.enum(['approved', 'declined', 'gone', 'elsewhere']),
+});
+export type BrowserRequestSettled = z.infer<typeof browserRequestSettledSchema>;
 export const BROWSER_WATCH_MS = 5000;
 // A frame: a JPEG 960 px wide, 150 KB at most (as base64 text)
 export const BROWSER_FRAME_MAX = 205_000;
@@ -2387,6 +2418,8 @@ export const browserDoneRequestSchema = z.object({
   answer: z.string().max(BROWSER_ANSWER_MAX),
   // Not the answer yet: the chat waits for his click in the Ava panel, and `answer` says what for
   waiting: z.boolean().optional(),
+  // With `waiting`: the request itself, for its card in the chat (an older extension sends none)
+  request: browserRequestSchema.optional(),
 });
 export type BrowserDoneRequest = z.infer<typeof browserDoneRequestSchema>;
 // kept: false when no task waits under that id any more (it ended, or Ava Brain restarted)

@@ -17,15 +17,23 @@ export function outcomeText(request: InteractionView): string {
   const choice = request.answer?.choice;
   switch (request.status) {
     case 'answered':
+      if (request.browser)
+        return request.answer?.via === 'panel'
+          ? 'You answered it in Brave.'
+          : request.browser.handover
+            ? 'You did it. Ava went on.'
+            : 'You allowed it once.';
       if (choice === 'job') return 'You allowed it until Ava finished that answer.';
       return choice === 'always'
         ? 'You allowed it, always. Change it in Settings › Permissions.'
         : 'You allowed it once.';
     case 'denied':
+      if (request.browser?.handover) return 'You stopped it.';
       return choice === 'wrong-codes' ? 'Closed after three wrong codes. Nothing was done.' : 'You said no.';
     case 'expired':
       return `Ran out at ${time(request.settledAt ?? request.expiresAt)}. Nothing was done.`;
     case 'withdrawn':
+      if (request.browser) return 'This step is over: the task ended or moved on. Nothing was done from here.';
       return 'Ava stopped before you answered. Nothing was done.';
     case 'skipped':
       return 'You skipped it.';
@@ -44,6 +52,8 @@ export function askedBy(request: InteractionView): string {
 // The card counts down only near the end, so it stays quiet until it matters
 export const COUNTDOWN_MS = 2 * 60_000;
 export const HOLD_MS = 800;
+// How long "Sent to Brave." stands before the card can be answered again
+export const BROWSER_WAIT_MS = 12_000;
 
 /** "Closes in 1:40" in the request's last two minutes, else null. */
 export function closesIn(request: InteractionView, now: number): string | null {
@@ -147,6 +157,13 @@ export function AskCard({
   const [failed, setFailed] = useState(false);
   const approval = request.approval;
   const card = approval?.card;
+  // A browser step's click is only passed on. If Brave has not said what became of it, the buttons come back
+  const pending = Boolean(request.browser) && request.status === 'open' && clicked !== null;
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() => setClicked(null), BROWSER_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
   const open = request.status === 'open' && !clicked;
   const busy = useRef(false);
   const answer = async (decision: AskDecision) => {
@@ -170,7 +187,9 @@ export function AskCard({
   const root = useRef<HTMLDivElement>(null);
   const live = useRef(answer);
   live.current = answer;
-  const keyed = Boolean(approval) && shortcut && open && !sending && !card?.hold;
+  // A browser step (§3.5): the extension in Brave owns it. A sign-in or a code is his to do, never a key's
+  const browser = request.browser;
+  const keyed = Boolean(approval) && shortcut && open && !sending && !card?.hold && !browser;
   useEffect(() => {
     if (!keyed) return;
     const keys = (event: KeyboardEvent) => {
@@ -195,13 +214,15 @@ export function AskCard({
       ? outcomeText(request)
       : clicked === 'closed'
         ? 'This ask is closed: it was answered or ran out.'
-        : clicked === 'deny'
-          ? 'You said no.'
-          : clicked === 'always'
-            ? 'You allowed it, always. Change it in Settings › Permissions.'
-            : clicked === 'job'
-              ? 'You allowed it until Ava finishes this answer.'
-              : 'You allowed it once.';
+        : browser
+          ? 'Sent to Brave.'
+          : clicked === 'deny'
+            ? 'You said no.'
+            : clicked === 'always'
+              ? 'You allowed it, always. Change it in Settings › Permissions.'
+              : clicked === 'job'
+                ? 'You allowed it until Ava finishes this answer.'
+                : 'You allowed it once.';
   return (
     <div
       ref={root}
@@ -263,7 +284,29 @@ export function AskCard({
           ) : null}
         </>
       )}
-      {open ? (
+      {open && browser ? (
+        <div className="ask-card-actions">
+          {browser.canAnswer ? (
+            <>
+              {card?.hold ? (
+                <HoldButton disabled={sending} onHeld={() => void answer('once')}>
+                  Allow once
+                </HoldButton>
+              ) : (
+                <button type="button" className="primary" disabled={sending} onClick={() => void answer('once')}>
+                  {browser.handover ? 'I’ve done it' : 'Allow once'}
+                </button>
+              )}
+              <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny')}>
+                {browser.handover ? 'Stop' : 'Deny'}
+              </button>
+              <span className="muted ask-card-code">or answer in Ava’s panel in Brave</span>
+            </>
+          ) : (
+            <span className="muted">Answer this in Ava’s panel in Brave.</span>
+          )}
+        </div>
+      ) : open ? (
         <div className="ask-card-actions">
           {card?.hold ? (
             <HoldButton disabled={sending} onHeld={() => void answer('once')}>
@@ -353,7 +396,9 @@ export function AskCard({
       )}
       {open && failed ? (
         <div className="muted ask-card-done" role="alert">
-          That did not reach Ava Brain. Try again, or type the code.
+          {browser
+            ? 'That did not reach Ava Brain. Try again, or answer in Brave.'
+            : 'That did not reach Ava Brain. Try again, or type the code.'}
         </div>
       ) : null}
     </div>

@@ -100,6 +100,7 @@ import {
 } from '@src/shared/lib/protocol/companion';
 import type {
   BrowserProgressRequest,
+  BrowserRequestSettled,
   AvaConnectorCallRequest,
   BrowserDoneRequest,
   BrainAgent,
@@ -915,8 +916,20 @@ export class CompanionClient {
     return this.call({
       method: 'POST',
       path: CAPABILITY_ROUTES.browserPull,
-      body: {},
+      // This version takes his clicks from the Ava app on a waiting request
+      body: { answers: true },
       schema: browserPullReplySchema,
+      timeoutMs: 8000,
+    });
+  }
+
+  /** What became of a request a browser task waited on (the gate here owns it). */
+  browserRequestSettled(request: BrowserRequestSettled) {
+    return this.call({
+      method: 'POST',
+      path: CAPABILITY_ROUTES.browserRequestSettled,
+      body: request,
+      schema: okReplySchema,
       timeoutMs: 8000,
     });
   }

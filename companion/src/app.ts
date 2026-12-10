@@ -76,6 +76,7 @@ import { publicOnlyFetch } from './workflows/publicFetch';
 import { AvaStore } from './assistant/store';
 import { BrowserHands } from './assistant/capabilities/browser';
 import { BrowserFrames } from './assistant/capabilities/browser-frames';
+import { BrowserRequests } from './interactions/browser';
 import { Capabilities } from './assistant/capabilities/capability';
 import { classifyFailure } from './assistant/failure';
 import { Assistant, plainTurnError, turnErrorFix } from './assistant/loop';
@@ -317,6 +318,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...brainConnectorsRoutes({ hub: connectorHub }));
   // Every ask of a window chat is kept, with what became of it (docs/agent-ui/spec.md §3.1)
   const interactions = new InteractionsStore(avaStore.database, now);
+  // A browser step that waits for him, as a card in its chat (docs/agent-ui/spec.md §3.5)
+  const browserRequests = new BrowserRequests({
+    interactions,
+    canAnswer: () => browserHands.canAnswer(),
+    send: (taskId, requestId, approved) => browserHands.answerRequest(taskId, requestId, approved),
+    now,
+  });
+  browserHands.setRequests({
+    opened: (task, request) => browserRequests.opened(task, request),
+    ended: taskId => browserRequests.taskEnded(taskId),
+  });
   const approvals = new Approvals({
     tell,
     now,
@@ -372,7 +384,15 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     answer: (conversation, text) => assistant.answer(conversation, text),
     plainError: plainTurnError,
   });
-  server.add(...assistantRoutes({ assistant, capabilities, browser: browserHands, browserFrames }));
+  server.add(
+    ...assistantRoutes({
+      assistant,
+      capabilities,
+      browser: browserHands,
+      browserFrames,
+      browserRequests,
+    }),
+  );
   server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
   // Ava's helpers (docs/agent-ui/spec.md §3.4): started by a window chat, never able to do more than it
   const helpers = new Helpers({
@@ -413,7 +433,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
-  server.add(...interactionsRoutes({ assistant, questions }));
+  server.add(...interactionsRoutes({ assistant, questions, browserRequests }));
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);

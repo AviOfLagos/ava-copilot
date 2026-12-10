@@ -3,6 +3,7 @@ import {
   interactionsAnswerQuestionRequestSchema,
   interactionsAnswerRequestSchema,
 } from '@protocol';
+import type { BrowserRequests } from './browser';
 import type { Questions } from './questions';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -16,6 +17,8 @@ import type { Assistant } from '../assistant/loop';
 export function interactionsRoutes(deps: {
   assistant: Pick<Assistant, 'answerInteraction'>;
   questions?: Pick<Questions, 'answer'>;
+  // A browser step's card: the extension owns it, his click is only passed on
+  browserRequests?: Pick<BrowserRequests, 'owns' | 'answer'>;
 }): Route[] {
   return [
     {
@@ -30,6 +33,11 @@ export function interactionsRoutes(deps: {
         const parsed = interactionsAnswerRequestSchema.safeParse(body);
         if (!parsed.success) fail('invalid', parsed.error.issues[0]?.message ?? 'The request is not valid.');
         const { chatId, id, choice, note } = parsed.data;
+        if (deps.browserRequests?.owns(id)) {
+          // Once, or no: a browser step is never allowed "always" or "for this job" from here
+          if (choice !== 'once' && choice !== 'deny') return json({ ok: true, settled: false });
+          return json({ ok: true, settled: deps.browserRequests.answer(chatId, id, choice === 'once') });
+        }
         return json({
           ok: true,
           settled: deps.assistant.answerInteraction(chatId, id, choice, note || undefined),

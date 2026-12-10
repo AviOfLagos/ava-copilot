@@ -147,6 +147,11 @@ async function openWindow({ requests, records = true, lines = [], helpers = [], 
             choice: body.choice,
             ...(body.note ? { note: body.note } : {}),
           });
+          // A browser step's card is only passed on: the extension says what became of it later
+          if (request?.browser) {
+            keep(state);
+            return { ok: true, settled: request.browser.canAnswer };
+          }
           if (request) {
             request.status = body.choice === 'deny' ? 'denied' : 'answered';
             request.settledAt = Date.now();
@@ -835,5 +840,104 @@ test('a task that ended keeps its last picture in the chat and offers nothing to
   ]);
   assert.equal(await watchCalls(page), 0);
   if (process.env.AVA_SHOT) await page.screenshot({ path: process.env.AVA_SHOT });
+  await page.close();
+});
+
+const browserAsk = (over = {}) =>
+  request({
+    approval: {
+      action: 'send: Send',
+      code: null,
+      canAlways: false,
+      card: {
+        ask: 'Allow Ava to send this in your browser?',
+        effect: 'She presses “Send” on the page.',
+        final: false,
+        where: 'mail.example · Brave on your Mac',
+        payload: '',
+        payloadCut: false,
+        why: 'A step in your browser that sends, posts, deletes, buys or changes something always asks you.',
+        facts: [{ label: 'To', value: 'sam@example.com' }],
+      },
+    },
+    browser: { handover: false, canAnswer: true },
+    ...over,
+  });
+
+test('a browser step asks in the chat: Allow once is passed to Brave, and the card closes when Brave says so', async () => {
+  const page = await openWindow({ requests: [browserAsk()] });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  const words = await text(page, card);
+  assert.match(words, /Allow Ava to send this in your browser\?/);
+  assert.match(words, /sam@example\.com/);
+  assert.doesNotMatch(words, /type YES|Always allow|Add note/);
+  assert.deepEqual(await page.$$eval(`${card} button`, all => all.map(button => button.textContent.trim())), [
+    'Allow once',
+    'Deny',
+  ]);
+  await click(page, 'Allow once');
+  await page.waitForFunction(
+    selector => /Sent to Brave\./.test(document.querySelector(selector).textContent),
+    {},
+    card,
+  );
+  const { clicks } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')));
+  assert.deepEqual(clicks, [{ chatId: CHAT, id: 'int_aaaaaaaa01', choice: 'once' }]);
+  await page.close();
+});
+
+test('a sign-in is his to do: “I’ve done it” or Stop, and no key allows it', async () => {
+  const page = await openWindow({
+    requests: [
+      browserAsk({
+        kind: 'handover',
+        approval: {
+          action: 'login: Sign in',
+          code: null,
+          canAlways: false,
+          card: {
+            ask: 'Sign in yourself in Brave?',
+            effect: 'Ava waits. She does not see or type your password. Press “I’ve done it” when you are signed in.',
+            final: false,
+            where: 'mail.example · Brave on your Mac',
+            payload: '',
+            payloadCut: false,
+            why: 'Only you can do this step.',
+          },
+        },
+        browser: { handover: true, canAnswer: true },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.deepEqual(await page.$$eval(`${card} button`, all => all.map(button => button.textContent.trim())), [
+    'I’ve done it',
+    'Stop',
+  ]);
+  await page.keyboard.down('Meta');
+  await page.keyboard.press('Enter');
+  await page.keyboard.up('Meta');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.deepEqual((await page.evaluate(() => JSON.parse(sessionStorage.getItem('brain')))).clicks, []);
+  if (process.env.AVA_SHOT_HANDOVER) await page.screenshot({ path: process.env.AVA_SHOT_HANDOVER });
+  await page.close();
+});
+
+test('with an older extension the card points to Brave and has no buttons; one answered there says so', async () => {
+  const page = await openWindow({
+    requests: [
+      browserAsk({ browser: { handover: false, canAnswer: false } }),
+      browserAsk({
+        id: 'int_aaaaaaaa02',
+        status: 'answered',
+        settledAt: Date.now(),
+        answer: { via: 'panel', choice: 'panel', at: Date.now() },
+      }),
+    ],
+  });
+  await page.waitForSelector(`${card}.ask-card-open`, { timeout: 15000 });
+  assert.equal(await page.$(`${card} button`), null);
+  assert.match(await text(page, card), /Answer this in Ava’s panel in Brave\./);
+  assert.match(await text(page, '.ask-card[data-request="int_aaaaaaaa02"]'), /You answered it in Brave\./);
   await page.close();
 });

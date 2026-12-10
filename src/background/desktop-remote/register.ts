@@ -3,6 +3,7 @@ import { db, localDay, personalityStore, threadStore, workspaceStore } from '@ex
 import type { AgentTaskState, KnowledgeItem, RunRecord, ThreadRecord } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
+import { t } from '@extension/i18n';
 import { toAppError } from '@extension/shared';
 import { BROWSER_FRAME_MAX, DESKTOP_TEXT_MAX } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
@@ -88,7 +89,13 @@ const live = new LiveDescriber({
 export const browserHands = new BrowserHandsWorker({
   pull: async () => {
     const reply = await companionClient.browserPull();
-    return { tasks: reply.tasks, cancelled: reply.cancelled, commands: reply.commands, watched: reply.watched };
+    return {
+      tasks: reply.tasks,
+      cancelled: reply.cancelled,
+      commands: reply.commands,
+      watched: reply.watched,
+      answers: reply.answers,
+    };
   },
   command: async (threadId, command) => {
     const thread = await threadStore.get(threadId);
@@ -101,6 +108,14 @@ export const browserHands = new BrowserHandsWorker({
     }
     services().threads.pauseRun(threadId, command === 'pause');
   },
+  answer: async (threadId, requestId, approved) => {
+    const thread = await threadStore.get(threadId);
+    // Only a chat Ava Brain started: a click in the app never answers one of his own chats
+    if (thread?.origin !== 'brain') return false;
+    return services().threads.answer(threadId, requestId, approved);
+  },
+  settled: result => companionClient.browserRequestSettled(result),
+  declinedNote: subject => t('gate_declinedByUser', [subject]),
   describe: id => live.describe(id),
   frame: id => live.frame(id),
   sendFrame: (id, frame) => companionClient.browserFrame({ id, frame }),

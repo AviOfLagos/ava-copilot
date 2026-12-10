@@ -54,6 +54,9 @@ const REOPEN_LOAD_MS = 10_000;
 
 const RESUME_NOTE =
   'This task was interrupted and is now resumed. The page may have changed, so read it again before acting. Any action that was waiting for confirmation did not happen.';
+// He paused the run from the Ava app, used the page himself, and gave it back
+export const GIVEN_BACK =
+  'The user took over this page and has now given it back. The page may have changed: read the page state again before you act, and do not repeat a step the user may have done.';
 const CONTINUE_TASK = 'Continue the task where you left off.';
 
 // An interrupted run that was last active longer ago than this is not tried again by itself either
@@ -235,7 +238,10 @@ export class ThreadManager {
   pauseRun(threadId: string, paused: boolean): boolean {
     const runner = this.running.get(threadId);
     if (!runner) return false;
+    const was = runner.pausedByUser;
     runner.pausedByUser = paused;
+    // He had the page and gave it back: what the agent last saw may be gone, so it looks again before it acts
+    if (was && !paused) runner.executor.addNote(GIVEN_BACK);
     void (paused ? runner.executor.pause() : runner.executor.resume());
     return true;
   }

@@ -1,6 +1,11 @@
 import type { ThreadMessage, ThreadRecord } from '@extension/storage';
 import { BROWSER_ANSWER_MAX, BROWSER_WATCH_MS } from '@src/shared/lib/protocol/companion';
-import type { BrowserProgress, BrowserTask } from '@src/shared/lib/protocol/companion';
+import type {
+  BrowserProgress,
+  BrowserRequest,
+  BrowserRequestSettled,
+  BrowserTask,
+} from '@src/shared/lib/protocol/companion';
 import { answerOf } from '../whatsapp-remote/bridge';
 import { describeRequest, plainOutside } from '../whatsapp-remote/format';
 
@@ -36,9 +41,22 @@ export interface BrowserHandsDeps {
     cancelled: string[];
     commands?: { id: string; command: BrowserTaskCommand }[];
     watched?: string[];
+    answers?: { id: string; requestId: string; approved: boolean }[];
   }>;
   // Throws when Ava Brain did not take it
-  done: (request: { id: string; ok: boolean; answer: string; waiting?: boolean }) => Promise<unknown>;
+  done: (request: {
+    id: string;
+    ok: boolean;
+    answer: string;
+    waiting?: boolean;
+    request?: BrowserRequest;
+  }) => Promise<unknown>;
+  // His click in the Ava app on a request a task waits on (docs/agent-ui/spec.md §3.5). The gate here owns the
+  // request: false when the chat no longer waits on it (answered in the panel first, or changed)
+  answer?: (threadId: string, requestId: string, approved: boolean) => Promise<boolean>;
+  settled?: (result: BrowserRequestSettled) => Promise<unknown>;
+  // The note a chat gets when he says no to a step, for its subject: how a task that ended on his "no" is told apart
+  declinedNote?: (subject: string) => string;
   // Starts a new chat with the task; its id
   startTask: (text: string) => Promise<string>;
   stopTask: (threadId: string) => Promise<unknown>;
@@ -57,6 +75,33 @@ export interface BrowserHandsDeps {
   sendFrame?: (id: string, frame: string) => Promise<{ watched: boolean }>;
 }
 
+/** A waiting request as Ava Brain's card needs it: what the page and the agent said, cut to size, as plain text. */
+export function requestFor(request: ThreadRecord['pendingRequest']): BrowserRequest | null {
+  if (!request) return null;
+  let site: string | null = null;
+  try {
+    const url = new URL(request.pageUrl);
+    site = url.protocol === 'https:' || url.protocol === 'http:' ? url.hostname.slice(0, 200) : null;
+  } catch {
+    site = null;
+  }
+  return {
+    id: request.id.slice(0, 100),
+    mode: request.mode,
+    kind: String(request.kind).slice(0, 40),
+    intent: plainOutside(request.intent || '', 300),
+    target: plainOutside(request.target || '', 200),
+    site,
+    fields: (request.fields ?? [])
+      .slice(0, 12)
+      .map(field => ({ label: plainOutside(field.label || '', 100), value: plainOutside(field.value || '', 300) })),
+    context: plainOutside(request.context || '', 600),
+    repeat: Boolean(request.repeat),
+    // Questions and a higher cost cap are answered in the panel, where their own controls are
+    answerable: request.kind !== 'questions' && request.kind !== 'cap',
+  };
+}
+
 // What the task asks, framed so the chat knows it came from Ava Brain and its answer goes back as text
 export function taskPrompt(task: string): string {
   return `${task}\n\n(This task came from Ava on the Mac. When you are done, answer with what you found, in plain words.)`;
@@ -70,8 +115,13 @@ export class BrowserHandsWorker {
   private readonly watchedUntil = new Map<string, number>();
   private framing = false;
   private frameTurn = 0;
+  // Requests answered from the Ava app, so their leaving "waiting" is not also reported as answered in the panel
+  private readonly answeredHere = new Map<string, BrowserRequestSettled['outcome']>();
   // Every change to the state goes through here, one at a time, so none is lost to another
   private queue: Promise<unknown> = Promise.resolve();
+
+  // What each chat last asked him for, to tell Ava Brain when a task ended because he said no
+  private readonly asked = new Map<string, string>();
 
   constructor(private readonly deps: BrowserHandsDeps) {}
 
@@ -95,7 +145,7 @@ export class BrowserHandsWorker {
   }
 
   private async pullOnce(): Promise<void> {
-    const { tasks, cancelled, commands = [], watched = [] } = await this.deps.pull();
+    const { tasks, cancelled, commands = [], watched = [], answers = [] } = await this.deps.pull();
     const now = this.deps.now();
     for (const id of watched) this.watchedUntil.set(id, now + BROWSER_WATCH_MS);
     const known = await this.update(state => {
@@ -119,6 +169,40 @@ export class BrowserHandsWorker {
       await this.deps
         .command(item.threadId, command)
         .catch(error => this.deps.warn('A click on a browser task failed', error));
+    }
+    // His clicks in the app on a waiting request. The chat's own gate decides: the first answer wins there
+    for (const { id, requestId, approved } of answers) {
+      const item = known[id];
+      if (!item || item.answer || cancelled.includes(id) || !this.deps.answer) continue;
+      // Ava Brain sends a click until it hears the outcome: applied once, the outcome said again
+      let outcome = this.answeredHere.get(requestId);
+      if (!outcome) {
+        // Marked before it is applied, so the chat going on is not also reported as answered in the panel
+        this.answeredHere.set(requestId, 'gone');
+        let taken: boolean;
+        try {
+          taken = await this.deps.answer(item.threadId, requestId, approved);
+        } catch (error) {
+          // Not applied and not refused: the click comes again with the next pull
+          this.answeredHere.delete(requestId);
+          this.deps.warn('A click on a browser request was not applied', error);
+          continue;
+        }
+        if (!taken) {
+          // The chat may not have written its request down yet: still waiting on it means "try again", not "gone"
+          const thread = await this.deps.getThread(item.threadId).catch(() => null);
+          if (thread?.status === 'waiting_confirm' && thread.pendingRequest?.id === requestId) {
+            this.answeredHere.delete(requestId);
+            continue;
+          }
+        }
+        outcome = taken ? (approved ? 'approved' : 'declined') : 'gone';
+        this.answeredHere.set(requestId, outcome);
+        if (this.answeredHere.size > 50) this.answeredHere.delete(this.answeredHere.keys().next().value as string);
+      }
+      await this.deps
+        .settled?.({ id, requestId, outcome })
+        .catch(error => this.deps.warn('A browser request’s outcome was not sent', error));
     }
     // Answers Ava Brain has not taken yet go again
     for (const [id, item] of Object.entries(known)) if (item.answer && !cancelled.includes(id)) await this.send(id);
@@ -198,12 +282,25 @@ export class BrowserHandsWorker {
   async onThreadUpdate(before: ThreadRecord, changes: Partial<ThreadRecord>): Promise<void> {
     if (!changes.status || changes.status === before.status) return;
     const thread = { ...before, ...changes };
+    // It waited on a request and goes on: answered in the panel here, unless the app's click did it
+    const was = before.status === 'waiting_confirm' ? before.pendingRequest : null;
+    if (was && thread.status === 'running' && !this.answeredHere.has(was.id) && this.deps.settled) {
+      const id = this.idOf(await this.deps.getState(), thread.id);
+      // A fresh run of the chat (a retry) also leaves "waiting", and then nothing was answered
+      const outcome = 'runStartedAt' in changes ? 'gone' : 'elsewhere';
+      if (id) await this.deps.settled({ id, requestId: was.id, outcome }).catch(() => undefined);
+    }
     if (thread.status === 'waiting_confirm') {
       const id = this.idOf(await this.deps.getState(), thread.id);
       if (id) {
+        const subject = thread.pendingRequest?.target || thread.pendingRequest?.intent;
+        if (subject) this.asked.set(thread.id, subject);
         // Ava Brain frames it for where he is (the window, or WhatsApp)
         const what = describeRequest(thread.pendingRequest);
-        await this.deps.done({ id, ok: true, answer: plainOutside(what, 500), waiting: true }).catch(() => undefined);
+        const request = requestFor(thread.pendingRequest);
+        await this.deps
+          .done({ id, ok: true, answer: plainOutside(what, 500), waiting: true, ...(request ? { request } : {}) })
+          .catch(() => undefined);
       }
       return;
     }
@@ -219,21 +316,42 @@ export class BrowserHandsWorker {
     if (thread.status === 'error' && thread.failure?.retryAt) return;
     const id = this.idOf(await this.deps.getState(), thread.id);
     if (!id) return;
+    const messages = thread.status === 'error' ? [] : await this.deps.messages(thread.id);
+    const refused = thread.status === 'error' ? null : this.refusedIn(thread.id, messages);
+    this.asked.delete(thread.id);
     const answer =
       thread.status === 'error'
         ? { ok: false, answer: plainOutside(thread.error?.message || 'The browser task stopped with an error.', 300) }
-        : {
-            ok: true,
-            answer: (
-              answerOf(await this.deps.messages(thread.id))?.content ?? 'The browser finished without an answer.'
-            ).slice(0, BROWSER_ANSWER_MAX),
-          };
+        : refused
+          ? // His "no" is the result: the planner's earlier words would read as if the step was done
+            { ok: false, answer: plainOutside(`The user said no to this step, so it was not done: ${refused}`, 300) }
+          : {
+              ok: true,
+              answer: (answerOf(messages)?.content ?? 'The browser finished without an answer.').slice(
+                0,
+                BROWSER_ANSWER_MAX,
+              ),
+            };
     await this.update(state => {
       const item = state.tasks[id];
       if (!item) return { state, result: null };
       return { state: { tasks: { ...state.tasks, [id]: { ...item, answer } } }, result: null };
     });
     await this.send(id);
+  }
+
+  /** The step he said no to in this turn, if the chat's last request ended that way. */
+  private refusedIn(threadId: string, messages: ThreadMessage[]): string | null {
+    const subject = this.asked.get(threadId);
+    if (!subject || !this.deps.declinedNote) return null;
+    const note = this.deps.declinedNote(subject);
+    let lastUser = -1;
+    messages.forEach((message, index) => {
+      if (message.actor === 'user') lastUser = index;
+    });
+    return messages.slice(lastUser + 1).some(message => message.actor === 'system' && message.content === note)
+      ? subject
+      : null;
   }
 
   /** Sends a kept answer; forgets the task only once Ava Brain took it. */
