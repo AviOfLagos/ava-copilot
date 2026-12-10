@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import {
   chatsGetReplySchema,
@@ -11,12 +11,17 @@ import {
   interactionsAnswerReplySchema,
   chatsSendReplySchema,
   DESKTOP_CHATS_ROUTES,
+  DESKTOP_HELPERS_ROUTES,
+  helpersGetReplySchema,
+  helpersMessageReplySchema,
+  helpersStopReplySchema,
 } from '@protocol';
 import type {
   ChatAttachment,
   ChatListItem,
   ChatLive,
   ChatView,
+  HelperView,
   InteractionView,
   PendingAskView,
   QuestionAnswer,
@@ -25,6 +30,8 @@ import { showMacNotice } from '../views/notify';
 import { callView } from '../views/ui';
 import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId, newRequests } from '../chat';
 import type { ChatState } from '../chat';
+import type { HelperActions } from './HelpersCard';
+import { helperActive, helperNotices, noticeMemory, noticeWords } from './helpers-text';
 
 /**
  * The window's side of its chats (docs/desktop-chat-parity.md): the list, opening one, the turn as it streams, Stop,
@@ -35,6 +42,8 @@ import type { ChatState } from '../chat';
 // While a turn runs, how often its words are read
 const LIVE_MS = 300;
 const LIST_MS = 15_000;
+// How often a quiet chat with a helper at work is read
+const HELPERS_MS = 1500;
 
 // The cards this window draws beyond a permission card, told to Ava Brain with every read
 const CARDS: ['question'] = ['question'];
@@ -58,6 +67,9 @@ export interface Chats {
   answer: (id: string, decision: 'once' | 'job' | 'always' | 'deny', note?: string) => Promise<boolean>;
   // His answer to a question card, or his skip; false when it had closed or did not fit
   answerQuestion: (id: string, reply: { skip: true } | { skip: false; answers: QuestionAnswer[] }) => Promise<boolean>;
+  // The open chat's helpers, at work or ended in the last day (docs/agent-ui/spec.md §3.4)
+  helpers: HelperView[];
+  helperActions: HelperActions;
   // A plain sentence when something he clicked did not work
   problem: string | null;
   clearProblem: () => void;
@@ -81,6 +93,28 @@ export interface Chats {
   setAuto: (on: boolean) => Promise<void>;
 }
 
+const REMINDED_KEY = 'ava-helper-reminded';
+function readReminded(): [string, number][] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(REMINDED_KEY) ?? '[]');
+    return Array.isArray(kept)
+      ? kept.filter(
+          (item): item is [string, number] =>
+            Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'number',
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+function keepReminded(reminded: Map<string, number>): void {
+  try {
+    localStorage.setItem(REMINDED_KEY, JSON.stringify([...reminded].slice(-50)));
+  } catch {
+    // No storage: he may be reminded once more after a restart
+  }
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
 
 export function useChats(args: {
@@ -99,6 +133,9 @@ export function useChats(args: {
   // Asks waiting for his click in the open chat, as last read; null before the first read
   const [asks, setAsks] = useState<PendingAskView[] | null>(null);
   const [requests, setRequests] = useState<InteractionView[] | null>(null);
+  const [helpers, setHelpers] = useState<HelperView[]>([]);
+  const helpersRef = useRef(helpers);
+  helpersRef.current = helpers;
   // A request that opened while he was looking elsewhere: one Mac notification each, its click opens the chat
   const noticed = useRef(new Set<string>());
   const noticedFor = useRef<string | null>(null);
@@ -123,9 +160,14 @@ export function useChats(args: {
   const shown = useRef(new Map<string, ChatState['lines']>());
   chatRef.current = chat;
 
+  const listWhole = useRef(false);
   const refreshList = useCallback(() => {
     void callView(DESKTOP_CHATS_ROUTES.list, { query }, chatsListReplySchema)
-      .then(reply => setList(reply.chats))
+      .then(reply => {
+        // Only a whole list says which helpers there are: a search leaves chats out
+        listWhole.current = !query;
+        setList(reply.chats);
+      })
       .catch(() => undefined);
   }, [query]);
 
@@ -172,7 +214,14 @@ export function useChats(args: {
         chatsLiveReplySchema,
       );
       // A newer read (this one's or the live turn's) already answered: an older reply is not shown over it
-      if (chatRef.current.chatId === chatId && read === requestsRead.current) setRequests(reply.interactions ?? null);
+      if (chatRef.current.chatId === chatId && read === requestsRead.current) {
+        setRequests(reply.interactions ?? null);
+        setHelpers(reply.helpers ?? []);
+        // A helper's report woke Ava in this chat: follow that turn as any other. Only where a helper was at work,
+        // so a turn that is just ending is not taken for a new one
+        if (reply.busy && !chatRef.current.working && helpersRef.current.some(helperActive))
+          setChat(current => (current.chatId === chatId ? { ...current, working: true } : current));
+      }
     } catch {
       // Ava Brain is away: the cards come with the next read
     }
@@ -215,6 +264,7 @@ export function useChats(args: {
         setAsks(reply.asks);
         requestsRead.current += 1;
         setRequests(reply.interactions ?? null);
+        setHelpers(reply.helpers ?? []);
         // Ava Brain finished work the window did not send (a compact, a turn from before it opened)
         if (!reply.busy && !chatRef.current.sent) {
           setChat(current => (current.chatId === chatId && !current.sent ? { ...current, working: false } : current));
@@ -251,6 +301,7 @@ export function useChats(args: {
       setLive(null);
       setAsks(null);
       setRequests(null);
+      setHelpers([]);
       setMeta(null);
       setChat(current => {
         // Lines Ava Brain does not keep (answers from the browser, notes) wait here for when he comes back
@@ -271,6 +322,7 @@ export function useChats(args: {
     setLive(null);
     setAsks(null);
     setRequests(null);
+    setHelpers([]);
     setMeta(null);
     setChat(current => {
       shown.current.set(current.chatId, current.lines);
@@ -424,6 +476,89 @@ export function useChats(args: {
     );
   }, []);
 
+  // While a helper works the chat itself is quiet: its requests, its end and its report are read here
+  const helpersAtWork = helpers.some(helperActive);
+  useEffect(() => {
+    if (!active || chat.working || !helpersAtWork) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void readRequests();
+    }, HELPERS_MS);
+    return () => clearInterval(timer);
+  }, [active, chat.working, helpersAtWork, readRequests]);
+  // A helper ended or changed: the chat as kept (its message is there now), and the rows under the chats
+  const helpersKey = helpers.map(helper => `${helper.id}:${helper.status}`).join(' ');
+  const lastHelpersKey = useRef(helpersKey);
+  const helpersKeyChat = useRef(chat.chatId);
+  useEffect(() => {
+    // Another chat was opened: its helpers are not news
+    const moved = helpersKeyChat.current !== chat.chatId;
+    helpersKeyChat.current = chat.chatId;
+    if (lastHelpersKey.current === helpersKey) return;
+    lastHelpersKey.current = helpersKey;
+    if (moved || !helpersKey) return;
+    refreshList();
+    if (!chatRef.current.working) void refresh();
+  }, [helpersKey, chat.chatId, refresh, refreshList]);
+
+  // Every chat's helpers, from the list: a request that opened, the one reminder, an end
+  const helperMemory = useRef(noticeMemory(readReminded()));
+  useEffect(() => {
+    // Before the first whole list there is nothing to compare with: what already waits is not news
+    if (!listWhole.current) return;
+    const watching = document.hasFocus() ? chat.chatId : null;
+    for (const notice of helperNotices(list, helperMemory.current, Date.now(), watching)) {
+      showMacNotice({
+        ...noticeWords(notice.kind),
+        tag: `helper-${notice.kind}-${notice.helper.id}`,
+        target: { view: 'chat', id: notice.chatId },
+      });
+      // One reminder means one, across restarts of the window too
+      if (notice.kind === 'reminder') keepReminded(helperMemory.current.reminded);
+    }
+  }, [list, chat.chatId]);
+
+  const helperActions = useMemo<HelperActions>(
+    () => ({
+      read: async id => {
+        try {
+          return await callView(
+            DESKTOP_HELPERS_ROUTES.get,
+            { chatId: chatRef.current.chatId, id },
+            helpersGetReplySchema,
+          );
+        } catch {
+          return null;
+        }
+      },
+      stop: async id => {
+        try {
+          await callView(
+            DESKTOP_HELPERS_ROUTES.stop,
+            { requestId: requestId(), chatId: chatRef.current.chatId, ...(id ? { id } : {}) },
+            helpersStopReplySchema,
+          );
+        } catch (error) {
+          setProblem(message(error));
+        }
+        void readRequests();
+      },
+      message: async (id, text) => {
+        try {
+          const reply = await callView(
+            DESKTOP_HELPERS_ROUTES.message,
+            { requestId: requestId(), chatId: chatRef.current.chatId, id, text },
+            helpersMessageReplySchema,
+          );
+          void readRequests();
+          return reply.sent ? null : (reply.note ?? 'That did not reach the helper.');
+        } catch (error) {
+          return message(error);
+        }
+      },
+    }),
+    [readRequests],
+  );
+
   const answer = useCallback(
     async (id: string, decision: 'once' | 'job' | 'always' | 'deny', note?: string) => {
       const chatId = chatRef.current.chatId;
@@ -458,6 +593,8 @@ export function useChats(args: {
     requests,
     answer,
     answerQuestion,
+    helpers,
+    helperActions,
     list,
     query,
     setQuery,

@@ -18,6 +18,7 @@ import {
 import type { InteractionsStore } from '../interactions/store';
 import type { Questions } from '../interactions/questions';
 import type { Helpers } from '../helpers/manager';
+import type { HelperView } from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -52,6 +53,8 @@ export function chatsRoutes(deps: {
   questions?: Pick<Questions, 'seen'>;
   // A chat's helpers end with his Stop there, and go with the chat
   helpers?: Pick<Helpers, 'stopAll' | 'deleteChat'>;
+  // A chat's helpers as the window shows them
+  helperViews?: (chatId: string) => HelperView[];
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -84,14 +87,29 @@ export function chatsRoutes(deps: {
   return [
     route(DESKTOP_CHATS_ROUTES.list, 'chats.list', async ({ body }) => {
       const { query } = parse(chatsListRequestSchema, body);
-      return json({ ok: true, chats: chats.list(query) });
+      const listed = chats.list(query);
+      const views = deps.helperViews;
+      if (!views) return json({ ok: true, chats: listed });
+      return json({
+        ok: true,
+        chats: listed.map(item => {
+          // A read that fails leaves the chat listed without its helpers
+          try {
+            const helpers = views(item.id);
+            return helpers.length ? { ...item, helpers } : item;
+          } catch {
+            return item;
+          }
+        }),
+      });
     }),
     route(DESKTOP_CHATS_ROUTES.get, 'chats.get', async ({ body }) => {
       const { chatId } = parse(chatIdRequestSchema, body);
       const meta = chats.meta(chatId);
       const messages = chats.messages(chatId);
       const summary = chats.summary(chatId);
-      const first = messages.find(message => message.role === 'user')?.text ?? '';
+      // His first words name the chat, never a helper's
+      const first = messages.find(message => message.role === 'user' && !message.from)?.text ?? '';
       return json({
         ok: true,
         chat: {
@@ -153,9 +171,10 @@ export function chatsRoutes(deps: {
         // Unchanged since the window's last read: no parts sent again
         // The same asks as kept records, with what became of the recent ones (docs/agent-ui/spec.md §3.1)
         // A read that fails leaves the window on the plain asks: the stream never stops for it
-        let kept: { interactions?: ReturnType<InteractionsStore['forChat']> } = {};
+        let kept: { interactions?: ReturnType<InteractionsStore['forChat']>; helpers?: HelperView[] } = {};
         try {
           if (deps.interactions) kept = { interactions: deps.interactions.forChat(chatId) };
+          if (deps.helperViews) kept.helpers = deps.helperViews(chatId);
         } catch {
           kept = {};
         }

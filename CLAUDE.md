@@ -70,6 +70,8 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   `gateTools` on every call), is outside content from its first word, files its requests in its chat (never Always, a
   day at most) and its report comes back as a marked message (`ChatsStore.addFromHelper`), never as his words. Do not
   give a helper a way to start helpers, set jobs or answer a request.
+  In the window: `desktop/src/renderer/chat/HelpersCard.tsx` and `helpers-text.ts` (rows under a chat, Open / Stop /
+  Message, notices); the can / can't line is made by Ava Brain (`helpers/view.ts`), and a title is always in quotes.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
 - Appearance (theme, text size, density): one record in `src/storage/lib/settings/appearanceSettings.ts`, applied to a page by
