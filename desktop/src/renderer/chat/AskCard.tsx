@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { InteractionView } from '@protocol';
 
 /**
@@ -119,12 +119,15 @@ export function AskCard({
   request,
   onAnswer,
   onAskAgain,
+  shortcut = false,
 }: {
   request: InteractionView;
   // His click; false when the request had closed meanwhile
   onAnswer: (id: string, decision: AskDecision, note?: string) => Promise<boolean>;
   // "Ask again" on a request that ran out: sends his message into the chat (absent: not offered)
   onAskAgain?: (text: string) => void;
+  // ⌘↵ allows it once: only the newest open card gets it, and never one that must be held
+  shortcut?: boolean;
 }) {
   // The clock, only while a countdown could show
   const [now, setNow] = useState(() => Date.now());
@@ -134,7 +137,7 @@ export function AskCard({
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(tick);
   }, [counting]);
-  // "Tell Ava why", opened by the small link beside Deny
+  // "Add note", opened by the small link beside Deny: sent with whichever answer he gives
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState('');
   const [asked, setAsked] = useState(false);
@@ -143,23 +146,50 @@ export function AskCard({
   const [clicked, setClicked] = useState<AskDecision | 'closed' | null>(null);
   const [failed, setFailed] = useState(false);
   const approval = request.approval;
-  if (!approval) return null;
-  const card = approval.card;
-  const [title, ...rest] = approval.action.split('\n');
-  const inputs = rest.join('\n').trim();
+  const card = approval?.card;
   const open = request.status === 'open' && !clicked;
-  const answer = async (decision: AskDecision, why?: string) => {
+  const busy = useRef(false);
+  const answer = async (decision: AskDecision) => {
+    // One answer at a time, however fast the keys or clicks come
+    if (busy.current) return;
+    busy.current = true;
     setSending(true);
     setFailed(false);
     try {
-      const settled = await onAnswer(request.id, decision, why?.trim() || undefined);
+      // His note goes with whatever he chose
+      const settled = await onAnswer(request.id, decision, note.trim() || undefined);
       setClicked(settled ? decision : 'closed');
     } catch {
       // Ava Brain did not hear the click: the request still waits, so the buttons stay
       setFailed(true);
     }
+    busy.current = false;
     setSending(false);
   };
+  // ⌘↵ = Allow once, only while this window has the keyboard: typing in another app can never approve
+  const root = useRef<HTMLDivElement>(null);
+  const live = useRef(answer);
+  live.current = answer;
+  const keyed = Boolean(approval) && shortcut && open && !sending && !card?.hold;
+  useEffect(() => {
+    if (!keyed) return;
+    const keys = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || !event.metaKey || event.repeat || !document.hasFocus()) return;
+      // Never while he types (a message, an edit, a note): there ⌘↵ is his text's own key
+      const at = event.target instanceof HTMLElement ? event.target : null;
+      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))) return;
+      // Only a card he can see whole
+      const box = root.current?.getBoundingClientRect();
+      if (!box || box.top < 0 || box.bottom > window.innerHeight) return;
+      event.preventDefault();
+      void live.current('once');
+    };
+    window.addEventListener('keydown', keys);
+    return () => window.removeEventListener('keydown', keys);
+  }, [keyed]);
+  if (!approval) return null;
+  const [title, ...rest] = approval.action.split('\n');
+  const inputs = rest.join('\n').trim();
   const done =
     request.status !== 'open'
       ? outcomeText(request)
@@ -174,6 +204,7 @@ export function AskCard({
               : 'You allowed it once.';
   return (
     <div
+      ref={root}
       className={`ask-card${open ? ' ask-card-open' : ''}`}
       role="group"
       aria-label="Ava asks before she does this"
@@ -194,6 +225,12 @@ export function AskCard({
                 <dd>{card.where}</dd>
               </>
             ) : null}
+            {(card.facts ?? []).map(fact => (
+              <Fragment key={fact.label}>
+                <dt>{fact.label}</dt>
+                <dd>{fact.value}</dd>
+              </Fragment>
+            ))}
             <dt>Asked by</dt>
             <dd>{askedBy(request)}</dd>
           </dl>
@@ -233,7 +270,12 @@ export function AskCard({
               Allow once
             </HoldButton>
           ) : (
-            <button type="button" className="primary" disabled={sending} onClick={() => void answer('once')}>
+            <button
+              type="button"
+              className="primary"
+              disabled={sending}
+              aria-keyshortcuts={shortcut ? 'Meta+Enter' : undefined}
+              onClick={() => void answer('once')}>
               Allow once
             </button>
           )}
@@ -251,7 +293,7 @@ export function AskCard({
               {approval.alwaysScope ? `Always allow on ${approval.alwaysScope}` : 'Always allow'}
             </button>
           ) : null}
-          <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny', note)}>
+          <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny')}>
             Deny
           </button>
           {noting ? null : (
@@ -260,12 +302,13 @@ export function AskCard({
               className="link ask-card-note-link"
               disabled={sending}
               onClick={() => setNoting(true)}>
-              Tell Ava why
+              Add note
             </button>
           )}
           <span className="muted ask-card-code">
             {closesIn(request, now) ? <span className="ask-card-countdown">{closesIn(request, now)}</span> : null}
             {closesIn(request, now) && approval.code ? ' · ' : null}
+            {keyed ? <span className="ask-card-keys">⌘↵ allows once · </span> : null}
             {approval.code ? `or type YES ${approval.code}` : null}
           </span>
           {noting ? (
@@ -276,11 +319,14 @@ export function AskCard({
               value={note}
               // eslint-disable-next-line jsx-a11y/no-autofocus
               autoFocus
-              aria-label="Tell Ava why you are saying no"
-              placeholder="Why not? Then press Deny (or Enter)"
+              aria-label="A note for Ava, sent with your answer"
+              placeholder="A note for Ava, then choose above"
               onChange={event => setNote(event.target.value)}
               onKeyDown={event => {
-                if (event.key === 'Enter' && !sending) void answer('deny', note);
+                if (event.key !== 'Escape') return;
+                event.stopPropagation();
+                setNoting(false);
+                setNote('');
               }}
             />
           ) : null}
@@ -288,6 +334,7 @@ export function AskCard({
       ) : (
         <div className="muted ask-card-done">
           {done}
+          {request.answer?.note ? ` Your note: “${request.answer.note}”` : null}
           {request.status === 'expired' && onAskAgain && !asked ? (
             <>
               {' '}

@@ -57,6 +57,12 @@ export const AVA_TOOLS: ToolInfo[] = [
     description: 'Work for later or on a schedule. One planned after reading outside content waits for your Start.',
   },
   {
+    name: 'switch_model',
+    label: 'Switch a chat’s model',
+    kind: 'change',
+    description: 'Moves this chat to another model. It can cost more, so it always asks you first.',
+  },
+  {
     name: 'send_whatsapp',
     label: 'Send a WhatsApp message',
     kind: 'send',
@@ -113,6 +119,10 @@ export interface LogEntry {
 
 export const LOG_MAX = 2000;
 const MODE_KEY = 'permission-mode';
+
+/** Tools that ask every time, whatever is set: what they do can cost more (docs/agent-ui/spec.md §3.6). */
+export const ASKS_EACH_TIME = new Set(['switch_model']);
+const neverAlways = (tool: string) => toolInfo(tool).kind === 'send' || ASKS_EACH_TIME.has(tool);
 
 export class PermissionsStore {
   constructor(
@@ -178,6 +188,7 @@ export class PermissionsStore {
     const info = toolInfo(tool);
     // A send always asks: no rule can make it run unasked, though one can turn it off
     const set = this.setRule(tool)?.policy ?? defaultPolicy(info.kind);
+    if (ASKS_EACH_TIME.has(tool)) return set === 'off' ? 'off' : 'ask';
     return info.kind === 'send' && set === 'always' ? 'ask' : set;
   }
 
@@ -186,7 +197,7 @@ export class PermissionsStore {
       this.db.prepare('DELETE FROM tool_permissions WHERE tool = ?').run(tool);
       return;
     }
-    if (toolInfo(tool).kind === 'send' && policy === 'always') return;
+    if (neverAlways(tool) && policy === 'always') return;
     this.db
       .prepare(
         'INSERT INTO tool_permissions (tool, policy, at) VALUES (?, ?, ?) ON CONFLICT(tool) DO UPDATE SET policy = excluded.policy, at = excluded.at',
@@ -264,7 +275,7 @@ export class PermissionsStore {
         policy: this.policy(info.name),
         set: Boolean(rule),
         at: rule?.at ?? null,
-        locked: info.kind === 'send',
+        locked: neverAlways(info.name),
       };
     });
   }

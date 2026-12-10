@@ -24,7 +24,7 @@ export function interactionsRoutes(deps: { assistant: Pick<Assistant, 'answerInt
         const { chatId, id, choice, note } = parsed.data;
         return json({
           ok: true,
-          settled: deps.assistant.answerInteraction(chatId, id, choice, choice === 'deny' ? note : undefined),
+          settled: deps.assistant.answerInteraction(chatId, id, choice, note || undefined),
         });
       },
     },

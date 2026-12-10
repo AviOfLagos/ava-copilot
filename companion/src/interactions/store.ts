@@ -47,6 +47,7 @@ interface Row {
   card: string | null;
   can_job: number | null;
   always_scope: string | null;
+  note: string | null;
 }
 
 /** A kept card's words, or none when the row has none or they no longer read as a card. */
@@ -88,6 +89,7 @@ export class InteractionsStore {
       ['card', 'TEXT'],
       ['can_job', 'INTEGER'],
       ['always_scope', 'TEXT'],
+      ['note', 'TEXT'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE interactions ADD COLUMN ${name} ${type}`);
     }
@@ -124,6 +126,8 @@ export class InteractionsStore {
     status: Exclude<InteractionStatus, 'open'>,
     via: InteractionVia | null,
     choice: string | null,
+    // His own words with the answer ("Add note")
+    note: string | null = null,
   ): void {
     // Once closed, the card keeps its sentence but not the inputs: his notes and messages are not kept a second time
     const row = this.db.prepare("SELECT card FROM interactions WHERE id = ? AND status = 'open'").get(id) as
@@ -132,9 +136,10 @@ export class InteractionsStore {
     const { card } = cardOf(row.card);
     this.db
       .prepare(
-        "UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ?, card = ? WHERE id = ? AND status = 'open'",
+        `UPDATE interactions SET status = ?, settled_at = ?, via = ?, choice = ?, card = ?, note = ?
+         WHERE id = ? AND status = 'open'`,
       )
-      .run(status, this.now(), via, choice, card ? JSON.stringify({ ...card, payload: '' }) : null, id);
+      .run(status, this.now(), via, choice, card ? JSON.stringify({ ...card, payload: '' }) : null, note, id);
   }
 
   /** A chat's cards, oldest first: what waits, and what became of the recent ones. */
@@ -163,7 +168,12 @@ export class InteractionsStore {
       },
       answer:
         row.via && row.choice && row.settled_at !== null
-          ? { via: row.via as InteractionVia, choice: row.choice, at: row.settled_at }
+          ? {
+              via: row.via as InteractionVia,
+              choice: row.choice,
+              at: row.settled_at,
+              ...(row.note ? { note: row.note } : {}),
+            }
           : null,
     }));
   }
@@ -197,6 +207,7 @@ export function askRecorder(interactions: Pick<InteractionsStore, 'opened' | 'se
         outcome.status,
         'via' in outcome ? outcome.via : null,
         'choice' in outcome ? outcome.choice : null,
+        'note' in outcome ? (outcome.note ?? null) : null,
       ),
   };
 }

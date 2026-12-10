@@ -200,7 +200,7 @@ describe('The window’s answer route', () => {
     });
     expect(reply).toMatchObject({ kind: 'json', body: { ok: true, settled: true } });
     expect(seen).toEqual([[CHAT, 'int_aaaaaaaa01', 'once', undefined]]);
-    // His reason goes with a no only
+    // His note goes with his answer, whichever it is
     await call(answer.handler, {
       requestId: 'rq_12345679',
       chatId: CHAT,
@@ -217,7 +217,7 @@ describe('The window’s answer route', () => {
     });
     expect(seen.slice(1)).toEqual([
       [CHAT, 'int_aaaaaaaa01', 'deny', 'later'],
-      [CHAT, 'int_aaaaaaaa01', 'once', undefined],
+      [CHAT, 'int_aaaaaaaa01', 'once', 'x'],
     ]);
   });
 

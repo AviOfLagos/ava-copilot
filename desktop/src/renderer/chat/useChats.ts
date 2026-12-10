@@ -408,7 +408,7 @@ export function useChats(args: {
       const chatId = chatRef.current.chatId;
       const reply = await callView(
         DESKTOP_INTERACTIONS_ROUTES.answer,
-        { requestId: requestId(), chatId, id, choice: decision, ...(decision === 'deny' && note ? { note } : {}) },
+        { requestId: requestId(), chatId, id, choice: decision, ...(note ? { note } : {}) },
         interactionsAnswerReplySchema,
       );
       void readRequests();

@@ -189,6 +189,13 @@ export const askCardSchema = z.object({
   why: z.string(),
   // Allow once must be held, not clicked: a delete that cannot be undone
   hold: z.boolean().optional(),
+  // A cost card (§3.6): something that costs more or repeats, on a named target. Allow once only
+  cost: z.boolean().optional(),
+  // More lines of the card, in order ("Change": "a → b", "Cost": "…")
+  facts: z
+    .array(z.object({ label: z.string(), value: z.string() }))
+    .max(6)
+    .optional(),
 });
 export type AskCardView = z.infer<typeof askCardSchema>;
 export const interactionSchema = z.object({
@@ -220,7 +227,15 @@ export const interactionSchema = z.object({
     })
     .optional(),
   // His answer: only ever his click in the window or his typed code
-  answer: z.object({ via: z.enum(['window', 'typed-code']), choice: z.string(), at: z.number() }).nullable(),
+  answer: z
+    .object({
+      via: z.enum(['window', 'typed-code']),
+      choice: z.string(),
+      at: z.number(),
+      // His note with the answer, kept on the card
+      note: z.string().optional(),
+    })
+    .nullable(),
 });
 export type InteractionView = z.infer<typeof interactionSchema>;
 
@@ -230,7 +245,7 @@ export const interactionsAnswerRequestSchema = z.object({
   chatId,
   id: z.string().regex(/^int_[a-z0-9]{8,40}$/),
   choice: z.enum(['once', 'job', 'always', 'deny']),
-  // With a no: his own words on why, passed to Ava as the step's result
+  // His own words with his answer ("Add note"), passed to Ava as part of the step's result
   note: z.string().trim().max(200).optional(),
 });
 export const interactionsAnswerReplySchema = z.object({ ok: z.literal(true), settled: z.boolean() });
@@ -333,6 +348,7 @@ export type PermissionsView = z.infer<typeof permissionsReadReplySchema>;
  * - rule: his "Always allow" answered; default: Ava's own default let it run (no rule of his);
  * - asked: no rule, so he was asked; send-asks: a message to someone always asks, whatever is set;
  * - job: his "Allow for this job" earlier in the same answer let it go ahead;
+ * - cost: asked because it costs more or would repeat (no rule or mode skips that);
  * - auto: Auto mode let it go ahead; too-long: asked, and "Always" was not offered (inputs too long to show whole);
  * - tainted: refused, the turn read outside content; unattended: refused, the run could not ask him;
  * - off / read-only: refused by his setting.
@@ -345,6 +361,7 @@ export const PERMISSION_REASONS = [
   'auto',
   'too-long',
   'job',
+  'cost',
   'tainted',
   'unattended',
   'off',

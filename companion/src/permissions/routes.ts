@@ -12,7 +12,7 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { Assistant } from '../assistant/loop';
-import { AVA_TOOLS } from './store';
+import { ASKS_EACH_TIME, AVA_TOOLS } from './store';
 import type { PermissionsStore } from './store';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -60,6 +60,8 @@ export function permissionsRoutes(deps: {
         const info = AVA_TOOLS.find(item => item.name === tool);
         if (!info) fail('not_found', 'Ava has no tool by that name.');
         if (info.kind === 'send' && policy === 'always') fail('invalid', 'A message to someone always asks you first.');
+        if (ASKS_EACH_TIME.has(tool) && policy === 'always')
+          fail('invalid', 'This can cost more, so it always asks you first.');
         permissions.setPolicy(tool, policy);
         return view();
       },
