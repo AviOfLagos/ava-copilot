@@ -91,13 +91,13 @@ export function Ready({
           {row.askable ? (
             <button
               type="button"
-              className={first ? 'primary small' : 'ghost'}
+              className={first ? 'primary small' : undefined}
               disabled={busy}
               onClick={() => void ask(row.id).then(read)}>
               Allow
             </button>
           ) : row.id === 'model' && row.state !== 'done' ? (
-            <button type="button" className={first ? 'primary small' : 'ghost'} onClick={onSettings}>
+            <button type="button" className={first ? 'primary small' : undefined} onClick={onSettings}>
               Add a key
             </button>
           ) : (
@@ -121,7 +121,7 @@ export function Ready({
             <span className="muted">{folder.made ? folder.path : `${folder.path} could not be made.`}</span>
           </span>
           {folder.made ? (
-            <button type="button" className="ghost" onClick={() => void window.ava.readyShow(folder.id)}>
+            <button type="button" onClick={() => void window.ava.readyShow(folder.id)}>
               Show
             </button>
           ) : (

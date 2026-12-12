@@ -129,7 +129,7 @@ export function PermissionsSettings() {
                   </button>
                 </>
               ) : (
-                <button type="button" className="ghost" onClick={() => setConfirmReset(true)}>
+                <button type="button" onClick={() => setConfirmReset(true)}>
                   Back to how Ava came
                 </button>
               )}
@@ -246,7 +246,7 @@ function ActivityLog() {
                   </button>
                 </>
               ) : (
-                <button type="button" className="ghost" onClick={() => setConfirm(true)}>
+                <button type="button" onClick={() => setConfirm(true)}>
                   Clear this list
                 </button>
               )}

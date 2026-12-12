@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import type { ViewProps } from '../registry';
 import { callView, Empty, Page, Row, Status, Toggle, useView } from '../ui';
+import { Goals } from './Goals';
 import '../inbox/work.css';
 import './memory.css';
 import { ago } from '../inbox/work-text';
@@ -156,6 +157,8 @@ export function MemoryView({ active }: ViewProps) {
           );
         }}
       </Status>
+      {/* Read only while shown, and left out of a search: it searches memories */}
+      {active && !query ? <Goals /> : null}
     </Page>
   );
 }

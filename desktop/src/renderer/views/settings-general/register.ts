@@ -1,5 +1,12 @@
 import { registerSettingsSection } from '../registry';
-import { GeneralSettings } from './General';
+import { BrowserAgentSettings, GeneralSettings } from './General';
 
-// After Look (0) and Ava's model (10), in the extension's page order: General, Voice, Personalities, Memory, Privacy
+// General's own part (the page puts Look, Updates and Startup with it), and the browser agent's limits under Advanced
 registerSettingsSection({ id: 'general', title: 'General', order: 20, Component: GeneralSettings });
+registerSettingsSection({
+  id: 'browser-limits',
+  title: 'Browser agent limits',
+  order: 90,
+  advanced: true,
+  Component: BrowserAgentSettings,
+});

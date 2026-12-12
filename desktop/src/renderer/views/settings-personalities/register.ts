@@ -3,7 +3,7 @@ import { PersonalitiesSettings } from './Personalities';
 
 registerSettingsSection({
   id: 'personalities',
-  title: 'Personalities & agents',
+  title: 'Personalities and agents',
   order: 40,
   Component: PersonalitiesSettings,
 });

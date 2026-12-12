@@ -65,7 +65,7 @@ The extension's own unit tests pass on `feat/restyle` (see §4 for the run).
 | Voice › read aloud, voice identity | Settings › Voice | ✅ | — |
 | Voice › presets, engines, health, wake, patience, ambient, audio devices, vocabulary | Voice input only | 🟡 | `voice` (wake/ambient 🌐) |
 | Personalities | Settings › Personalities & agents | ✅ | — |
-| Memory › About you | Settings › Memory | ✅ | — |
+| Memory › About you | Memory page | ✅ | — |
 | Memory › Chat history, Memory index, Agents' memory, Your data, Backups | — | ❌ | `knowledge` |
 | Connections › Connectors, Obsidian, Calendar, Ava Brain | Connections | ✅ | — |
 | Connections › WhatsApp: link/unlink | Connections › WhatsApp | ✅ | — |

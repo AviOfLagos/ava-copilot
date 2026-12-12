@@ -38,10 +38,10 @@ function RunList({ reply, reload }: { reply: DesktopRunsReply; reload: () => voi
           : 'No runs yet. Ask Ava something and it shows here.'}
       </p>
       <div className="runs-actions">
-        <button type="button" className="ghost" onClick={reload}>
+        <button type="button" onClick={reload}>
           Refresh
         </button>
-        <button type="button" className="ghost" disabled={!reply.runs.length} onClick={() => exportCsv(reply)}>
+        <button type="button" disabled={!reply.runs.length} onClick={() => exportCsv(reply)}>
           Export CSV
         </button>
       </div>

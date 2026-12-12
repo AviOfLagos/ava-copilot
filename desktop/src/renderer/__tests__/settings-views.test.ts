@@ -1,30 +1,72 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_APPEARANCE_SETTINGS } from '@appearance';
 import { listSettingsSections } from '../views/registry';
 import '../views/register';
 import { assistantNameProblem } from '../views/settings-general/General';
 import { lookStep } from '../views/settings-look/look';
-import { addFact, confirmFact, removeFact } from '../views/settings-memory/facts';
-import type { Fact } from '../views/settings-memory/facts';
+import { goalsOf, insightsOf } from '../views/memory/about';
+import { settingsPanes } from '../views/settings-page/panes';
+import { SettingsPage } from '../views/settings-page/SettingsPage';
 import { listPersonalities } from '../views/settings-personalities/Personalities';
 
 // The Settings sections shared with the extension (docs/desktop-port.md §3, stage "settings")
 describe('settings sections', () => {
-  it('registers the settings sections in the extension’s page order', () => {
-    expect(listSettingsSections().map(section => section.title)).toEqual([
+  const panes = settingsPanes(listSettingsSections());
+  const page = (pane: string) =>
+    renderToStaticMarkup(
+      createElement(SettingsPage, {
+        pane,
+        onPane: () => undefined,
+        look: DEFAULT_APPEARANCE_SETTINGS,
+        onLook: () => undefined,
+        brain: null,
+        model: null,
+        onModelChanged: () => undefined,
+      }),
+    );
+
+  it('lists them in the side index in plain words, Advanced last', () => {
+    expect(panes.map(pane => pane.label)).toEqual([
       'General',
+      'Model',
+      'Get Ava ready',
       'Rounds and check-ins',
       'Voice',
-      'Personalities & agents',
-      'Memory',
+      'Personalities and agents',
       'Meetings',
       'Permissions',
-      'Privacy & safety',
-      // The app's own: every model run on this Mac (#179)
-      'Runs',
-      // The app's own: what failed quietly in Ava Brain (#177)
-      'Diagnostics',
+      'Privacy and safety',
+      'Advanced',
     ]);
+  });
+
+  it('keeps the technical sections under Advanced, and no second Memory or Look', () => {
+    const sections = listSettingsSections();
+    expect(sections.filter(section => section.advanced).map(section => section.id)).toEqual([
+      'runs',
+      'diagnostics',
+      'browser-limits',
+    ]);
+    expect(sections.some(section => section.id === 'memory')).toBe(false);
+    const general = page('general');
+    for (const label of ['Text size', 'Theme', 'Spacing']) expect(general.split(`>${label}</span>`)).toHaveLength(2);
+    expect(general).not.toContain('Browser agent limits');
+  });
+
+  it('shows one part at a time and marks it in the index', () => {
+    expect(page('privacy')).toMatch(/aria-current="page"[^>]*>Privacy and safety</);
+    expect(page('privacy')).not.toContain('Text size');
+    // A part that is gone (an old link) opens General
+    expect(page('memory')).toContain('Text size');
+  });
+
+  it('keeps Advanced closed, with nothing of it drawn until he opens it', () => {
+    const advanced = page('advanced');
+    expect(advanced).toContain('<details class="settings-advanced">');
+    expect(advanced).toContain('Show advanced options');
+    expect(advanced).not.toContain('Browser agent limits');
   });
 
   it('checks the assistant’s name as the extension does', () => {
@@ -58,32 +100,11 @@ describe('the shared look', () => {
   });
 });
 
-describe('About you', () => {
-  const fact = (id: string, over: Partial<Fact> = {}): Fact => ({
-    id,
-    text: `Fact ${id}`,
-    category: 'other',
-    workspaceId: null,
-    source: 'said',
-    status: 'active',
-    via: 'chat',
-    createdAt: 1,
-    updatedAt: 1,
-    previous: [],
-    ...over,
-  });
-
-  it('adds a fact as active from here, and refreshes the same words instead of adding them twice', () => {
-    const added = addFact([fact('a')], '  Likes  short answers ', 'preference', 9, 'b')!;
-    expect(added.at(-1)).toMatchObject({ id: 'b', text: 'Likes short answers', status: 'active', source: 'settings' });
-    expect(addFact(added, 'likes short answers!', 'other', 10, 'c')).toHaveLength(2);
-    expect(addFact(added, '   ', 'other', 10, 'd')).toBeNull();
-  });
-
-  it('confirms a proposed fact and deletes one', () => {
-    const facts = [fact('a', { status: 'proposed', source: 'said' }), fact('b')];
-    expect(confirmFact(facts, 'a', 5)[0]).toMatchObject({ status: 'active', source: 'confirmed', updatedAt: 5 });
-    expect(removeFact(facts, 'a').map(item => item.id)).toEqual(['b']);
+describe('goals on the Memory page', () => {
+  it('reads goals and what Ava noticed from the record, leaving out what is not one', () => {
+    const value = { goals: [{ id: 'g', text: 'Ship it', source: 'user' }, { id: 7 }, null], insights: 'none' };
+    expect(goalsOf(value).map(goal => goal.id)).toEqual(['g']);
+    expect(insightsOf(value)).toEqual([]);
   });
 });
 

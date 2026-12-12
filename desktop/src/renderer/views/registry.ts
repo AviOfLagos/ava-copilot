@@ -34,6 +34,8 @@ export interface SettingsSection {
   // Lower first; Look is 0 and Ava's model 10
   order: number;
   Component: ComponentType;
+  // Technical: shown under Advanced, closed until he opens it
+  advanced?: boolean;
 }
 
 const views = new Map<string, DesktopView>();

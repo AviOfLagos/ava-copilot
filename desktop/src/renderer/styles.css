@@ -377,25 +377,6 @@ button.rail-toggle:hover {
   display: flex;
   flex-direction: column;
 }
-.settings-view > .keys {
-  flex: none;
-  overflow: visible;
-}
-.look-card {
-  /* The same column as the settings below it (.keys: 860px less its padding) */
-  max-width: 812px;
-  width: calc(100% - 48px);
-  margin: 16px auto 0;
-}
-.look-card h2 {
-  margin: 0 0 10px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--color-muted-foreground);
-}
 @media (prefers-reduced-motion: reduce) {
   .rail,
   .app[data-narrow] .rail {
@@ -525,9 +506,6 @@ button.segment[aria-pressed='true'] {
   background: var(--surface-raised-hover);
   color: var(--color-foreground);
   box-shadow: var(--shadow-raised);
-}
-.look-card-head {
-  margin-top: 8px;
 }
 .look-value {
   min-width: 3.2em;

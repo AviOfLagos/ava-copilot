@@ -44,7 +44,6 @@ export function Updates() {
             ) : null}
             <button
               type="button"
-              className="ghost"
               disabled={busy || status.state === 'checking' || status.state === 'installing'}
               onClick={() => void act(window.ava.updateCheck)}>
               Check now
