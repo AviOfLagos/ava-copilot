@@ -1,6 +1,5 @@
 import { Row, Section, Toggle } from '../ui';
 import { NumberField, RecordStatus, TextField, bool, num, text, useSettingsRecord } from '../settings-common/record';
-import { LookSection } from '../settings-look/LookSection';
 
 // The extension's rule (src/storage/lib/settings/assistant.ts): letters, spaces, apostrophes and hyphens, up to 24
 const ASSISTANT_NAME = /^\p{L}[\p{L}\p{M} '-]*$/u;
@@ -13,26 +12,26 @@ export function assistantNameProblem(raw: string): string | null {
 }
 
 const LIMITS = [
-  { key: 'maxSteps', label: 'Max Steps per Task', hint: 'Step limit per task', min: 1, max: 50 },
-  { key: 'maxActionsPerStep', label: 'Max Actions per Step', hint: 'Action limit per step', min: 1, max: 50 },
+  { key: 'maxSteps', label: 'Steps per task', hint: 'Ava stops a task after this many steps.', min: 1, max: 50 },
+  { key: 'maxActionsPerStep', label: 'Actions per step', hint: 'How much she does in one step.', min: 1, max: 50 },
   {
     key: 'maxFailures',
-    label: 'Failure Tolerance',
-    hint: 'How many consecutive failures before stopping',
+    label: 'Failures before she stops',
+    hint: 'This many in a row ends the task.',
     min: 1,
     max: 10,
   },
   {
     key: 'planningInterval',
-    label: 'Replanning Frequency',
-    hint: 'Reconsider and update the plan every [Number] steps',
+    label: 'Steps between new plans',
+    hint: 'How often she thinks the plan through again.',
     min: 1,
     max: 20,
   },
   {
     key: 'minWaitPageLoad',
-    label: 'Page Load Wait Time',
-    hint: 'Minimum wait time after page loads (250-5000ms)',
+    label: 'Wait after a page loads',
+    hint: 'In milliseconds, from 250 to 5000.',
     min: 250,
     max: 5000,
     step: 50,
@@ -40,8 +39,8 @@ const LIMITS = [
 ] as const;
 
 /**
- * Settings › General, in the extension's order: Names, Look, How it writes, Spending, While it works, Browser agent
- * limits. What waits for his click and the permission rules stay in the extension: changing them widens access.
+ * Settings › General: Names, How it writes, Spending (Look sits above them, in SettingsPage). What waits for his
+ * click and the permission rules stay in the extension: changing them widens access.
  */
 export function GeneralSettings() {
   const { loaded, save, note } = useSettingsRecord('general-settings');
@@ -61,7 +60,6 @@ export function GeneralSettings() {
           </Section>
         )}
       </RecordStatus>
-      <LookSection />
       <RecordStatus loaded={loaded} note={null}>
         {value => (
           <>
@@ -95,49 +93,58 @@ export function GeneralSettings() {
                 />
               </Row>
             </Section>
-            <Section title="While it works">
-              <Row
-                label="Show what it clicks"
-                hint="Numbered boxes over the page while it works. Vision mode always shows them.">
-                <Toggle
-                  label="Show what it clicks"
-                  checked={bool(value, 'displayHighlights')}
-                  onChange={displayHighlights => void save({ displayHighlights })}
-                />
-              </Row>
-            </Section>
-            <Section title="Browser agent limits">
-              {LIMITS.map(limit => (
-                <Row key={limit.key} label={limit.label} hint={limit.hint}>
-                  <NumberField
-                    label={limit.label}
-                    value={num(value, limit.key)}
-                    min={limit.min}
-                    max={limit.max}
-                    step={'step' in limit ? limit.step : 1}
-                    onSave={next => void save({ [limit.key]: Math.round(next) })}
-                  />
-                </Row>
-              ))}
-              <Row label="Enable Vision" hint="Use vision capability of LLMs (consumes more tokens for better results)">
-                <Toggle
-                  label="Enable Vision"
-                  checked={bool(value, 'useVision')}
-                  // As the extension's store does: vision needs the boxes
-                  onChange={useVision => void save(useVision ? { useVision, displayHighlights: true } : { useVision })}
-                />
-              </Row>
-              <Row
-                label="Replay Historical Tasks( experimental )"
-                hint="Enable storing and replaying of agent step history (experimental, may have issues)">
-                <Toggle
-                  label="Replay Historical Tasks"
-                  checked={bool(value, 'replayHistoricalTasks')}
-                  onChange={replayHistoricalTasks => void save({ replayHistoricalTasks })}
-                />
-              </Row>
-            </Section>
           </>
+        )}
+      </RecordStatus>
+    </div>
+  );
+}
+
+/** Settings › Advanced: how the browser agent works, for someone who wants to tune it. */
+export function BrowserAgentSettings() {
+  const { loaded, save, note } = useSettingsRecord('general-settings');
+  return (
+    <div className="settings-stack">
+      <RecordStatus loaded={loaded} note={note}>
+        {value => (
+          <Section title="Browser agent limits" hint="How Ava works on web pages.">
+            <Row
+              label="Show what it clicks"
+              hint="Numbered boxes over the page while it works. Vision mode always shows them.">
+              <Toggle
+                label="Show what it clicks"
+                checked={bool(value, 'displayHighlights')}
+                onChange={displayHighlights => void save({ displayHighlights })}
+              />
+            </Row>
+            {LIMITS.map(limit => (
+              <Row key={limit.key} label={limit.label} hint={limit.hint}>
+                <NumberField
+                  label={limit.label}
+                  value={num(value, limit.key)}
+                  min={limit.min}
+                  max={limit.max}
+                  step={'step' in limit ? limit.step : 1}
+                  onSave={next => void save({ [limit.key]: Math.round(next) })}
+                />
+              </Row>
+            ))}
+            <Row label="Let the model see the page" hint="Sends a picture of the page: better results, higher cost.">
+              <Toggle
+                label="Let the model see the page"
+                checked={bool(value, 'useVision')}
+                // As the extension's store does: vision needs the boxes
+                onChange={useVision => void save(useVision ? { useVision, displayHighlights: true } : { useVision })}
+              />
+            </Row>
+            <Row label="Replay past tasks" hint="Keeps the steps of a task so it can be run again. Experimental.">
+              <Toggle
+                label="Replay past tasks"
+                checked={bool(value, 'replayHistoricalTasks')}
+                onChange={replayHistoricalTasks => void save({ replayHistoricalTasks })}
+              />
+            </Row>
+          </Section>
         )}
       </RecordStatus>
     </div>

@@ -66,7 +66,7 @@ function Findings({ findings, entries }: { findings: DiagnosticFinding[]; entrie
         <p className="muted">Nothing slow, failing or retrying in the last day.</p>
       )}
       <p>
-        <button type="button" className="ghost" onClick={() => void copy()}>
+        <button type="button" onClick={() => void copy()}>
           {copied ? 'Copied' : 'Copy report'}
         </button>
       </p>

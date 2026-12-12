@@ -46,7 +46,7 @@ few durable facts from what he said. They wait as `proposed`; nothing is used un
 
 **A Memory page in the app** (its own place in the rail, not a tab inside Knowledge): waiting for your OK on top,
 then people, you, preferences, goals and ongoing work; search, add, edit the words, move to a workspace or everywhere,
-delete. Settings › Memory › About you stays as it is.
+delete. The Memory page is the only place in the app that edits it: it also shows the current goals and "Lately" (#348).
 
 **Knowledge the app can add to.** Ava Brain gets its own knowledge sources: files, folders and web links he adds in
 the app, and the folder `~/Documents/Ava`, watched. Brain reads them (text, Markdown, PDF, HTML, Word), keeps them as

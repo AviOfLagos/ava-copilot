@@ -128,7 +128,7 @@
 .runs-actions {
   display: flex;
   gap: 8px;
-  margin: 8px 0 12px;
+  margin: 8px 18px 12px;
 }
 .runs-table {
   width: 100%;

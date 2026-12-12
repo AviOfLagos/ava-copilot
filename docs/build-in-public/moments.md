@@ -52,3 +52,4 @@
 - 2026-12-09: Ava can now ask a question as a card with choices ("Which day suits you?"), one at a time, with Other and Skip; it never asks for a password. Desktop, PR pending merge.
 - 2026-12-09 — Ava can now split a job between helpers: each shows under its chat with a dot (working / needs your OK), says what it can and can't do, and still asks before anything is sent. (PR #400, not merged yet)
 - 2026-12-10 — When Ava reaches a step in your browser that needs your OK, the request now shows in the chat next to a live picture of the page: Allow once or Deny right there, and a sign-in is handed to you ("I’ve done it" / "Stop"). Demo video recorded with sample data. (PRs #401, #402, merged)
+- 2026-12-12 — The Ava app's Settings went from one 9,600-pixel page (with Look and Memory shown twice) to a side index with one short part at a time, technical options tucked under Advanced. Before/after screenshots with sample data. (issue #348)

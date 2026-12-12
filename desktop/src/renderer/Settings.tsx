@@ -121,7 +121,7 @@ export function Settings({
 
   if (!status) {
     const words = <div className="note note-hold">Ava Brain is not answering, so Ava’s model cannot be set now.</div>;
-    return inline ? words : <main className="keys">{words}</main>;
+    return inline ? words : <div className="keys">{words}</div>;
   }
 
   const preset = presetFor(provider);
@@ -291,7 +291,7 @@ export function Settings({
         {canList && originOf(current!.baseUrl) === originOf(baseUrl) ? (
           <p className="muted">
             {listing ? 'Asking the provider which models this key can use…' : (listed?.note ?? '')}{' '}
-            <button type="button" className="ghost" disabled={listing} onClick={() => void readList()}>
+            <button type="button" disabled={listing} onClick={() => void readList()}>
               Refresh the list
             </button>
           </p>
@@ -337,7 +337,7 @@ export function Settings({
   if (inline) return form;
 
   return (
-    <main className="keys">
+    <div className="keys">
       {form}
       <section aria-labelledby="capabilities-title">
         <h2 id="capabilities-title">What Ava can use</h2>
@@ -356,6 +356,6 @@ export function Settings({
           ))}
         </ul>
       </section>
-    </main>
+    </div>
   );
 }

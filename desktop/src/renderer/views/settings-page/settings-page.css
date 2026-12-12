@@ -1,0 +1,83 @@
+/* Settings (#348): the side index and the part beside it */
+.settings-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.settings-index {
+  flex: none;
+  width: 196px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 10px 24px 16px;
+  border-right: 1px solid var(--line-soft);
+}
+.settings-index button.ghost {
+  text-align: left;
+  color: var(--color-muted-foreground);
+}
+.settings-index button.ghost[aria-current='page'] {
+  background: var(--surface-raised-hover);
+  color: var(--color-foreground);
+  font-weight: 600;
+}
+.settings-pane {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 32px 48px;
+}
+.settings-pane > * {
+  max-width: 760px;
+  margin: 0 auto 18px;
+}
+.settings-card {
+  padding: 16px 18px;
+}
+.settings-card h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+/* A button and the switch under it keep apart */
+.settings-card .actions {
+  margin-bottom: 12px;
+}
+.settings-look {
+  padding: 8px 18px;
+}
+/* Ava's model is the Keys column elsewhere: here the pane already frames it */
+.settings-pane > .keys {
+  flex: none;
+  overflow: visible;
+  padding: 0;
+}
+.settings-advanced summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.settings-advanced > * + * {
+  margin-top: 18px;
+}
+@media (max-width: 760px) {
+  .settings-layout {
+    flex-direction: column;
+  }
+  .settings-index {
+    width: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    padding: 8px 16px;
+    border-right: none;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .settings-pane {
+    padding: 16px 16px 40px;
+  }
+}

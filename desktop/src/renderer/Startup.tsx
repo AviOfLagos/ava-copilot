@@ -70,7 +70,7 @@ export function Startup() {
         Keep Ava running: open it at login and if it stops (so WhatsApp is answered)
       </label>
       <div className="actions">
-        <button type="button" className="ghost" onClick={() => void window.ava.restart()}>
+        <button type="button" onClick={() => void window.ava.restart()}>
           Restart Ava
         </button>
       </div>

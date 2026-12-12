@@ -1,5 +1,4 @@
-import { stepTextScale, THEME_CHOICES } from '@appearance';
-import type { AppearanceSettingsConfig, Density } from '@appearance';
+import type { AppearanceSettingsConfig } from '@appearance';
 import {
   ArrowLeft,
   ArrowUp,
@@ -74,11 +73,10 @@ import { TALK_LINES, talkEngine, useTalk } from './voice/useTalk';
 import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
-import { Startup } from './Startup';
-import { Updates } from './Updates';
 import { Icon } from './icons';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
-import { OPEN_VIEW_EVENT, listSettingsSections, listViews } from './views/registry';
+import { OPEN_VIEW_EVENT, listViews } from './views/registry';
+import { SettingsPage } from './views/settings-page/SettingsPage';
 import { openTarget } from './views/focus';
 import './views/register';
 import type { View } from './rail';
@@ -105,13 +103,6 @@ const AGENTS_HIDDEN_MS = 30_000;
 
 // Under this width the rail is a drawer, opened from the pane's menu button
 const NARROW = '(max-width: 760px)';
-
-const THEME_LABEL: Record<AppearanceSettingsConfig['theme'], string> = {
-  dark: 'Dark',
-  light: 'Light',
-  system: 'System',
-};
-const DENSITY_LABEL: Record<Density, string> = { compact: 'Compact', comfortable: 'Comfortable', roomy: 'Roomy' };
 
 // A chat in a window of its own (#213): that window starts on it and keeps its own copy
 const WINDOW_CHAT = windowChatId(location.search);
@@ -180,71 +171,6 @@ function Player({ voice }: { voice: VoiceOut }) {
         <Icon icon={Square} size={14} />
         Stop
       </button>
-    </div>
-  );
-}
-
-function LookMenu({
-  settings,
-  onChange,
-}: {
-  settings: AppearanceSettingsConfig;
-  onChange: (changes: Partial<AppearanceSettingsConfig>) => void;
-}) {
-  const segment = <T extends string>(
-    label: string,
-    choices: T[],
-    names: Record<T, string>,
-    value: T,
-    pick: (v: T) => void,
-  ) => (
-    <div className="segmented" role="group" aria-label={label}>
-      {choices.map(choice => (
-        <button
-          key={choice}
-          type="button"
-          className="segment"
-          aria-pressed={value === choice}
-          onClick={() => pick(choice)}>
-          {names[choice]}
-        </button>
-      ))}
-    </div>
-  );
-  return (
-    <div className="look-rows" role="group" aria-label="Look">
-      <div className="look-row">
-        <span className="look-name">Text size</span>
-        <div className="look">
-          <button
-            type="button"
-            className="icon"
-            aria-label="Smaller text"
-            onClick={() => onChange({ textScale: stepTextScale(settings.textScale, -1) })}>
-            A−
-          </button>
-          <span className="look-value" aria-live="polite">
-            {settings.textScale}%
-          </span>
-          <button
-            type="button"
-            className="icon"
-            aria-label="Larger text"
-            onClick={() => onChange({ textScale: stepTextScale(settings.textScale, 1) })}>
-            A+
-          </button>
-        </div>
-      </div>
-      <div className="look-row">
-        <span className="look-name">Theme</span>
-        {segment('Theme', [...THEME_CHOICES], THEME_LABEL, settings.theme, theme => onChange({ theme }))}
-      </div>
-      <div className="look-row">
-        <span className="look-name">Spacing</span>
-        {segment('Spacing', Object.keys(DENSITY_LABEL) as Density[], DENSITY_LABEL, settings.density, density =>
-          onChange({ density }),
-        )}
-      </div>
     </div>
   );
 }
@@ -371,9 +297,11 @@ export function App() {
   // First open: the window starts on "Get Ava ready" until he is past it (docs/desktop-app.md §7.11)
   const [firstRun, setFirstRun] = useState(false);
   useEffect(() => void window.ava.ready().then(view => setFirstRun(view.firstRun)), []);
+  // The part of Settings shown, kept while he is on another page
+  const [settingsPane, setSettingsPane] = useState('general');
   const toModel = () => {
+    setSettingsPane('model');
     setTab('settings');
-    requestAnimationFrame(() => document.getElementById('model-title')?.scrollIntoView({ block: 'start' }));
   };
   // Where Back goes: the pages he came from
   const [history, setHistory] = useState<string[]>([]);
@@ -468,7 +396,7 @@ export function App() {
     void textSizeChange({ pending: true });
     return unsubscribe;
   }, []);
-  // A look taken from Chrome, or changed in Settings › Look, shows in the header's menu at once
+  // A look taken from Chrome, or changed in Settings › Look, shows in General at once
   useEffect(() => onLook(setSettings), []);
   const changeLook = useCallback((changes: Partial<AppearanceSettingsConfig>) => {
     setSettings(current => ({ ...current, ...changes }));
@@ -922,32 +850,15 @@ export function App() {
           <Agents view={agents} now={now} onChanged={readAgents} onDescribe={words => ask(describeRequest(words))} />
         ) : null}
         {tab === 'settings' ? (
-          <div className="settings-view">
-            <header className="page-head look-card look-card-head">
-              <h1>Settings</h1>
-              <p className="page-lead">How Ava looks, what she may use on this Mac, and how she keeps up to date.</p>
-            </header>
-            <section className="card look-card">
-              <h2>Look</h2>
-              <LookMenu settings={settings} onChange={changeLook} />
-            </section>
-            <section className="card look-card">
-              <Ready brain={brain} first={false} onSettings={toModel} />
-            </section>
-            <Settings status={model} onChanged={readModel} />
-            <section className="card look-card">
-              <Updates />
-            </section>
-            <section className="card look-card">
-              <Startup />
-            </section>
-            {listSettingsSections().map(section => (
-              <section key={section.id} className="card look-card">
-                <h2>{section.title}</h2>
-                <section.Component />
-              </section>
-            ))}
-          </div>
+          <SettingsPage
+            pane={settingsPane}
+            onPane={setSettingsPane}
+            look={settings}
+            onLook={changeLook}
+            brain={brain}
+            model={model}
+            onModelChanged={readModel}
+          />
         ) : null}
         {/* Feature views stay mounted once opened, so they keep their place; only the shown one reads often */}
         {listViews()

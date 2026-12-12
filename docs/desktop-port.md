@@ -51,7 +51,7 @@ Wave 1 runs in parallel, one session and one PR (or a short series) each:
 
 | Stage | What | Owns |
 |---|---|---|
-| **settings** | The settings mirror (§1) and the Settings pages: General, Look (shared with the extension), Personalities, Privacy and tracing, Voice (settings only), Memory › About you | `companion/src/settings`, `views/settings-*`, `desktop-remote/settings-sync.ts` |
+| **settings** | The settings mirror (§1) and the Settings pages: General, Look (shared with the extension), Personalities, Privacy and tracing, Voice (settings only). About you is edited on the Memory page (#348) | `companion/src/settings`, `views/settings-*`, `desktop-remote/settings-sync.ts` |
 | **work** | Inbox, Tasks, People as views; D7d's import becomes live (changes flow both ways, his edits in the app go back to the extension) | `companion/src/data`, `views/inbox`, `views/tasks`, `views/people`, `desktop-remote/brain-import.ts` |
 | **knowledge** | Knowledge and memory: search, items, notes, what Ava remembers, on Ava Brain's store | `views/knowledge`, `companion/src/knowledge` (reads `data` through its store, does not change its sync) |
 | **models** | Models and providers as in the extension (presets, health, usage), one model choice for both, keys to the Keychain on his click | `views/models`, `companion/src/models`, `desktop-remote/models-sync.ts` |
