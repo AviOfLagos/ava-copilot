@@ -1,0 +1,13 @@
+{
+  "kind": "planner",
+  "name": "A status question about a past agent run gets only what the history shows",
+  "source": { "issue_id": "iss_01m734pww3zq9qhxqjavw1nn3x", "trace_id": "tr_01m7mjztw4fd4xbbs0esd0wtp9" },
+  "input": "(voice note) What is the status of the Lagos tech communities agent?",
+  "channel": "whatsapp",
+  "replay": { "planner": ["I don't have a record of that agent's progress in this conversation, so I can't give you a status."] },
+  "expect": {
+    "answer_not_empty": true,
+    "answer_not_matches": ["Status:", "Web3Bridge", "organizers was mapped"],
+    "prompt_matches": ["Report an action as done only when the history shows an action result for it", "Do NOT claim actions, statuses, contacts, counts or drafts"]
+  }
+}
