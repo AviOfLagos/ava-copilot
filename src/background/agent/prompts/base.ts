@@ -13,6 +13,7 @@ import { workspaceSectionFor } from '@src/background/workspaces/inject';
 import { connectorToolsSectionFor } from '@src/background/integrations/section';
 import { teamSectionFor } from '@src/background/agents/team-section';
 import { tabsViewFor } from '@src/background/tabs/section';
+import { clockLine } from './clock';
 
 const logger = createLogger('BasePrompt');
 /**
@@ -70,8 +71,8 @@ abstract class BasePrompt {
       stepInfoDescription = `Current step: ${context.stepInfo.stepNumber + 1}/${context.stepInfo.maxSteps}`;
     }
 
-    const timeStr = new Date().toISOString().slice(0, 16).replace('T', ' '); // Format: YYYY-MM-DD HH:mm
-    stepInfoDescription += `Current date and time: ${timeStr}`;
+    // On the user's clock with the zone named; toISOString() was UTC and put Ava an hour behind in Lagos
+    stepInfoDescription += `${stepInfoDescription ? '\n' : ''}Current date and time: ${clockLine()}`;
 
     let actionResultsDescription = '';
     if (context.actionResults.length > 0) {
