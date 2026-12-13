@@ -1,6 +1,7 @@
 import type { AgentProfile, InboxItem, MeetingRecord } from '@extension/storage';
 import { isDraftAgent } from './profile';
 import { matchesUrlPattern, tabPatternIssue } from './patterns';
+import { clockLine } from '../agent/prompts/clock';
 
 /**
  * When agents wake on their own: pages the user opens (watched address patterns, quieted so a page that
@@ -77,7 +78,8 @@ export function meetingData(
   meeting: Pick<MeetingRecord, 'title' | 'note' | 'markdown' | 'startedAt' | 'endedAt' | 'url'>,
 ): string {
   const note = meeting.note;
-  const when = new Date(meeting.startedAt).toISOString().slice(0, 16).replace('T', ' ');
+  // On the user's clock with the zone named, as the planner is told the time (UTC was an hour off in Lagos)
+  const when = clockLine(meeting.startedAt);
   const lines = [`A meeting ended: "${note?.title || meeting.title}" (${when}).`];
   if (note) {
     if (note.participants.length) lines.push(`Participants: ${note.participants.join(', ')}`);

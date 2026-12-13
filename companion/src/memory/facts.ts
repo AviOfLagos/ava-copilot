@@ -5,6 +5,8 @@
  * too many the proposed ones go first, then the oldest. Fields this code does not know are kept as they are.
  */
 
+import { localDay } from '../assistant/clock';
+
 export const FACT_CATEGORIES = ['name', 'role', 'company', 'person', 'preference', 'goal', 'other'] as const;
 export type FactCategory = (typeof FACT_CATEGORIES)[number];
 export const FACT_TEXT_MAX = 280;
@@ -215,7 +217,7 @@ export const GOALS_CHARS = 700;
 
 // Closing tags inside his notes must not end the block early
 const fenced = (text: string) => text.replace(/<\/?\s*(about_user|his_goals)\s*>/gi, '').trim();
-const day = (at: number) => (at > 0 ? new Date(at).toISOString().slice(0, 10) : 'earlier');
+const day = (at: number) => (at > 0 ? localDay(at) : 'earlier');
 
 function capped(lines: string[], max: number): string[] {
   const kept: string[] = [];

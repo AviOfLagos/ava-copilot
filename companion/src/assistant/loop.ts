@@ -34,6 +34,7 @@ import type { Attachment, ChatsStore } from '../chats/store';
 import type { PermissionsStore } from '../permissions/store';
 import type { Decision, PendingAsk } from './approvals';
 import type { PeopleOnWhatsApp, TurnState } from './tools';
+import { promptNow } from './clock';
 
 /**
  * Ava's own loop in Ava Brain (docs/desktop-app.md §7, D7a): his words, the conversation so far and the page-less
@@ -548,11 +549,7 @@ export class Assistant {
         tool: item.tool.name,
         ...item.status(),
       }));
-      const now = new Date(this.now()).toLocaleString('en-GB', {
-        timeZone: this.timeZone,
-        dateStyle: 'full',
-        timeStyle: 'short',
-      });
+      const now = promptNow(this.now(), this.timeZone);
       const result = await generateText({
         model,
         system: helperSystemPrompt({ title: helper.title, now, capabilities, tools: helper.envelope }),
@@ -765,11 +762,7 @@ export class Assistant {
       ...history.map(message => ({ role: message.role, content: message.text }) as ModelMessage),
       { role: 'user', content: agent ? `${agent.occasion}. Your instructions:\n${text}` : text },
     ];
-    const now = new Date(this.now()).toLocaleString('en-GB', {
-      timeZone: this.timeZone,
-      dateStyle: 'full',
-      timeStyle: 'short',
-    });
+    const now = promptNow(this.now(), this.timeZone);
     // His facts in the prompt are private too: once outside words are in the turn, only his addresses are opened
     const memory = agent ? '' : this.memory.prompt();
     state.knowsHim = Boolean(memory);
@@ -925,11 +918,7 @@ export class Assistant {
         content: from ? helperWords(from.title, text) : withFiles(text, attachments, true),
       } as ModelMessage,
     ];
-    const now = new Date(this.now()).toLocaleString('en-GB', {
-      timeZone: this.timeZone,
-      dateStyle: 'full',
-      timeStyle: 'short',
-    });
+    const now = promptNow(this.now(), this.timeZone);
     // His facts in the prompt are private too: once outside words are in the turn, only his addresses are opened
     const memory = this.memory.prompt();
     state.knowsHim = Boolean(memory);

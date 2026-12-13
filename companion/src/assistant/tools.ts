@@ -22,6 +22,7 @@ import { MemoryBook } from '../memory/book';
 import { SettingsStore } from '../settings/store';
 import { gateTools } from '../permissions/gate';
 import type { PermissionsStore } from '../permissions/store';
+import { localDay } from './clock';
 
 /**
  * Ava's page-less tools in Ava Brain (docs/desktop-app.md §7.4), and one tool per capability. None of them sends,
@@ -659,7 +660,7 @@ function shown(item: DataItem) {
     ...(Object.keys(item.facts).length ? { facts: item.facts } : {}),
     ...(item.aliases.length ? { aliases: item.aliases } : {}),
     text: item.text.length > DATA_SNIPPET_CHARS ? `${item.text.slice(0, DATA_SNIPPET_CHARS)}…` : item.text,
-    updated: new Date(item.updatedAt).toISOString().slice(0, 10),
+    updated: localDay(item.updatedAt),
   };
 }
 
