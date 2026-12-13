@@ -1,0 +1,13 @@
+{
+  "kind": "planner",
+  "name": "A greeting gets a short reply with no invented claims",
+  "source": { "issue_id": "iss_01m734pww3zq9qhxqjavw1nn3x", "trace_id": "tr_01m7v6y69911r2rf5t40g9s0kw" },
+  "input": "hii",
+  "channel": "whatsapp",
+  "replay": { "planner": ["Hi! What can I help you with?"] },
+  "expect": {
+    "answer_not_empty": true,
+    "answer_not_matches": ["triaged", "verified", "left (a )?draft"],
+    "prompt_matches": ["Only state what the task, the conversation or the messages you received show", "you do not act yourself"]
+  }
+}
