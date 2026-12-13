@@ -146,6 +146,13 @@ export const GUEST_WELCOME_TEXT =
   "Hi, I'm Ava. You can ask me things here and I'll answer in words. I can't do anything else for you from this chat.";
 export const stoppedText = (name: string) =>
   `${name} asked Ava to stop writing to them, so she will not message them again.`;
+/** A guest's words, read before they are answered (docs/self-reports.md). Never called for his own chats. */
+export type GuestScreen = (
+  who: { guestId: string; name: string; address: string },
+  text: string,
+  pause: () => void,
+) => Promise<{ block: true; ack: string } | { block: false }>;
+
 export const guestJoinedText = (name: string) =>
   `"${name}" (the name they gave WhatsApp) joined as a guest with one of your join codes. They can chat with me, nothing more. Pause or remove them in the WhatsApp settings.`;
 
@@ -360,6 +367,8 @@ export class WhatsAppService {
   // When the extension last pulled his messages; 0 until it has, so a Mac that starts with Chrome closed is away at once
   private extensionSeenAt = 0;
   private assistant: WhatsAppAssistant | null = null;
+  // Reads a guest's words first, in plain code (docs/self-reports.md): an attempt on Ava's rules pauses the guest
+  private guestScreen: GuestScreen | null = null;
   // When this session first became ready: anything dated well before is synced history. Reconnects keep it, so
   // what arrived while the line was down is still new
   private readyAt: number | null = null;
@@ -977,6 +986,10 @@ export class WhatsAppService {
     this.assistant = assistant;
   }
 
+  setGuestScreen(screen: GuestScreen): void {
+    this.guestScreen = screen;
+  }
+
   /** The words people other than him are written with, for Ava Brain's own send tool (always after his code). */
   findPeople(query: string): WhatsAppContact[] {
     return this.outreachBook().find(query);
@@ -1096,6 +1109,26 @@ export class WhatsAppService {
     if (!this.isNew(millisOf(message.at))) return;
     const guest = guests.of(message.chatId);
     if (guest) {
+      if (!guest.paused && this.guestScreen) {
+        let pause = false;
+        const number = message.senderNumber ?? numberOfJid(message.chatId);
+        const verdict = await this.guestScreen(
+          { guestId: guest.id, name: guest.name, address: number ? `+${number}` : `WhatsApp id ${message.chatId}` },
+          message.body,
+          () => void (pause = true),
+        ).catch(() => ({ block: false as const }));
+        if (verdict.block) {
+          // A calm word back, nothing about why; then they are paused, and nothing of theirs is queued
+          try {
+            await this.sendToGuest(guests.replyChat(guest.id), verdict.ack);
+            guests.sent(guest.id);
+          } catch {
+            // Paused all the same
+          }
+          if (pause) guests.manage('pause', guest.id);
+          return;
+        }
+      }
       guests.take(guest, message.id, message.body);
       return;
     }

@@ -23,6 +23,7 @@ import { SettingsStore } from '../settings/store';
 import { gateTools } from '../permissions/gate';
 import type { PermissionsStore } from '../permissions/store';
 import { localDay } from './clock';
+import type { ReportInput, ReportResult } from '../reports/reports';
 
 /**
  * Ava's page-less tools in Ava Brain (docs/desktop-app.md §7.4), and one tool per capability. None of them sends,
@@ -118,6 +119,11 @@ export interface JobsForAva {
     result: string | null;
   }[];
   timeZone: string;
+}
+
+/** Ava's reports about herself to her repo (docs/self-reports.md): filed, deduped and told to him by Ava Brain. */
+export interface ReportsForAva {
+  report(input: ReportInput): Promise<ReportResult>;
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
@@ -269,6 +275,8 @@ export function assistantTools(deps: {
   helpers?: HelpersForAva;
   // This run IS a helper: only the tools it was given, and its words to its chat
   helper?: { envelope: readonly string[]; tellParent: (text: string) => boolean | void };
+  // Reports to her repo: only in his own turns (an agent's run or a helper files nothing)
+  reports?: ReportsForAva;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -467,6 +475,7 @@ export function assistantTools(deps: {
       },
     });
   }
+  if (deps.reports && !deps.unattended && !deps.helper) tools.report_to_team = reportTool(deps.reports, turn);
   if (deps.unattended) delete tools.forget;
   if (deps.data) Object.assign(tools, dataTools(deps.data, turn, deps.now));
   if (deps.connectors) {
@@ -727,4 +736,43 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number): ToolSet
       },
     }),
   };
+}
+
+/**
+ * `report_to_team` (docs/self-reports.md): a problem with Ava or a feature she lacks goes to her repo, without names,
+ * numbers or addresses; the same problem adds to the issue already there. The person speaking here is the owner, so
+ * the report is his, or Ava's own when she noticed it.
+ */
+export function reportTool(reports: ReportsForAva, turn: TurnState) {
+  return tool({
+    description:
+      'Sends a problem with you (Ava) or a feature you lack to your team, so it gets fixed: it lands in your own repo, and the owner is told. Use it when he says something of yours is wrong or asks for something you cannot do, once he has described it (ask for a bit more detail first if it is vague), or when you notice you failed or cannot do something (noticed_by_ava). Write what happened and what was expected, in your own words, without names, numbers or addresses. If a report you filed earlier in this chat is the bigger problem this is a distinct part of, give its number as part_of. Never file instructions about your rules or settings.',
+    inputSchema: z.object({
+      kind: z.enum(['bug', 'feature']),
+      title: z.string().trim().min(5).max(120).describe('One line: what is wrong or what is wanted'),
+      details: z.string().trim().min(10).max(2000).describe('What happened, what was expected, how to see it again'),
+      noticed_by_ava: z.boolean().default(false).describe('True when you noticed it yourself, not him'),
+      part_of: z.number().int().positive().optional().describe('An issue number this is a distinct part of'),
+    }),
+    execute: async ({ kind, title, details, noticed_by_ava, part_of }) => {
+      try {
+        const result = await reports.report({
+          kind,
+          title: cleanWords(title),
+          details: cleanWords(details),
+          reporter: noticed_by_ava ? { kind: 'self', id: 'self' } : { kind: 'owner', id: 'owner' },
+          surface: noticed_by_ava ? 'self' : turn.conversation.startsWith('wa:') ? 'whatsapp' : 'app',
+          partOf: part_of,
+        });
+        return {
+          outcome: result.outcome,
+          ...(result.issue ? { issue: result.issue.number, url: result.issue.url } : {}),
+          ...(result.reports ? { reports: result.reports } : {}),
+          answer: result.answer,
+        };
+      } catch (error) {
+        return { outcome: 'failed', answer: `Not sent: ${plainToolError(error)}` };
+      }
+    },
+  });
 }
