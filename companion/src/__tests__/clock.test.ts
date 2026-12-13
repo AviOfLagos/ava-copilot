@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { promptNow } from '../assistant/clock';
+import { localDay, promptNow } from '../assistant/clock';
+import { memoryPromptBlock } from '../memory/facts';
 import { localTime } from '../assistant/tools';
 import { memoryLogger } from '../log';
 import { JobRunner } from '../jobs/runner';
@@ -80,5 +81,22 @@ describe('a reminder for Monday 14 December at 10:00 in Lagos', () => {
     } finally {
       await runner.stop();
     }
+  });
+});
+
+describe('dates Ava is told', () => {
+  // 00:30 Monday in Lagos is still Sunday in UTC
+  const MONDAY_0030_LAGOS = Date.UTC(2026, 11, 13, 23, 30);
+
+  it('are days on his clock, not UTC', () => {
+    expect(localDay(MONDAY_0030_LAGOS)).toBe('2026-12-14');
+    expect(localDay(MONDAY_0030_LAGOS, 'UTC')).toBe('2026-12-13');
+  });
+
+  it('dates a remembered fact on his day', () => {
+    const block = memoryPromptBlock({
+      facts: [{ id: 'f1', text: 'Prefers calls after lunch', category: 'preference', updatedAt: MONDAY_0030_LAGOS }],
+    });
+    expect(block).toMatch(/\(since 2026-12-14\)/);
   });
 });
