@@ -755,6 +755,14 @@ export function reportTool(reports: ReportsForAva, turn: TurnState) {
       part_of: z.number().int().positive().optional().describe('An issue number this is a distinct part of'),
     }),
     execute: async ({ kind, title, details, noticed_by_ava, part_of }) => {
+      // The repo is public: after private or outside words, a report could carry them out (or be asked for by them)
+      if (turn.tainted || turn.readWeb || turn.readPrivate) {
+        return {
+          outcome: 'held',
+          answer:
+            'Not sent: this conversation read private or outside content, so a report waits for him. Ask him to describe the problem again in a new chat, and file it there.',
+        };
+      }
       try {
         const result = await reports.report({
           kind,

@@ -383,4 +383,25 @@ describe('report_to_team', () => {
       ['self', 'self'],
     ]);
   });
+
+  it('files nothing after private or outside words (the repo is public)', async () => {
+    let filed = 0;
+    const reports = {
+      report: async () => {
+        filed++;
+        return { outcome: 'opened' as const, answer: '' };
+      },
+    };
+    for (const flag of ['tainted', 'readWeb', 'readPrivate'] as const) {
+      const state = { ...turn('wa:owner'), [flag]: true };
+      const result = await (
+        reportTool(reports, state).execute as unknown as (
+          input: unknown,
+          options: unknown,
+        ) => Promise<{ outcome: string }>
+      )({ kind: 'bug', title: 'Voice stops', details: 'It stops halfway.', noticed_by_ava: false }, {});
+      expect(result.outcome).toBe('held');
+    }
+    expect(filed).toBe(0);
+  });
 });

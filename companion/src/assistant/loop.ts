@@ -966,7 +966,8 @@ export class Assistant {
             questions: this.deps.questions,
             // A turn that reads a helper's report starts no more helpers: reports cannot feed themselves
             helpers: from ? undefined : this.deps.helpers,
-            reports: this.deps.reports,
+            // A helper's report is outside content: it files nothing
+            reports: from ? undefined : this.deps.reports,
             chatModel: {
               target: () => {
                 const meta = chats.meta(conversation);
