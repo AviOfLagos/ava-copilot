@@ -3,7 +3,16 @@ import type { DesktopWhatsAppReply } from '@protocol';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { callView, Row, Section, Status, useView } from '../ui';
-import { CODE_LASTS, CONFIRM_WORDS, codeLine, groupLine, guestLine, ownerNumber, WA_WORDS } from './whatsapp-text';
+import {
+  CODE_LASTS,
+  CONFIRM_WORDS,
+  codeLine,
+  groupLine,
+  groupWorkspaceLine,
+  guestLine,
+  ownerNumber,
+  WA_WORDS,
+} from './whatsapp-text';
 import { WhatsAppNotices } from './Notices';
 import './whatsapp.css';
 
@@ -279,11 +288,39 @@ function Guests({ reply, call, ask }: Parts) {
 
 function Groups({ reply, call, ask }: Parts) {
   const path = DESKTOP_WHATSAPP_ROUTES.groups;
+  const chooseWorkspace = (groupId: string, workspaceId: string) =>
+    workspaceId
+      ? ask(CONFIRM_WORDS.workspace, path, { action: 'workspace', groupId, workspaceId })
+      : void call(path, { action: 'workspace', groupId, workspaceId: null });
   return (
-    <Section title={WA_WORDS.groupsTitle} hint={WA_WORDS.groupsHint}>
+    <Section title={WA_WORDS.groupsTitle} hint={reply.ownAccount ? WA_WORDS.groupsHintOwn : WA_WORDS.groupsHint}>
       {reply.groups.length ? (
         reply.groups.map(group => (
-          <Row key={group.id} label={group.name} hint={groupLine(group)}>
+          <Row key={group.id} label={group.name} hint={groupLine(group, groupWorkspaceLine(group, reply.workspaces))}>
+            <select
+              aria-label={`${WA_WORDS.groupsWorkspace} for ${group.name}`}
+              value={group.workspaceConfirmed ? (group.workspaceId ?? '') : ''}
+              onChange={event => chooseWorkspace(group.id, event.target.value)}>
+              <option value="">{WA_WORDS.groupsGeneral}</option>
+              {reply.workspaces.map(workspace => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </option>
+              ))}
+            </select>
+            {group.on ? (
+              <select
+                aria-label={`${WA_WORDS.groupsMode} in ${group.name}`}
+                value={group.mode}
+                onChange={event =>
+                  event.target.value === 'answer'
+                    ? ask(CONFIRM_WORDS.answer, path, { action: 'mode', groupId: group.id, mode: 'answer' })
+                    : void call(path, { action: 'mode', groupId: group.id, mode: 'quiet' })
+                }>
+                <option value="quiet">{WA_WORDS.groupsQuiet}</option>
+                <option value="answer">{WA_WORDS.groupsAnswer}</option>
+              </select>
+            ) : null}
             {group.on ? (
               <button
                 type="button"

@@ -116,7 +116,14 @@ afterEach(() => {
   while (dirs.length) dirs.pop()!.remove();
 });
 
-async function linked(options: { limit?: number; phone?: boolean; home?: string } = {}) {
+async function linked(
+  options: {
+    limit?: number;
+    phone?: boolean;
+    home?: string;
+    workspaces?: { id: string; name: string; keywords?: string[] }[];
+  } = {},
+) {
   const dir = tempDir();
   dirs.push(dir);
   let now = 1_000_000;
@@ -129,6 +136,7 @@ async function linked(options: { limit?: number; phone?: boolean; home?: string 
     now: () => now,
     limitPerHour: options.limit,
     home: options.home,
+    workspaces: options.workspaces ? () => options.workspaces! : undefined,
   });
   await service.init();
   service.setQuietHours('00:00', '00:00');
@@ -156,8 +164,8 @@ const said = (chatId: string, body: string, extra: Partial<WaIncoming> = {}) => 
   ...extra,
 });
 
-async function withGroups() {
-  const setup = await linked({ phone: true });
+async function withGroups(options: Parameters<typeof linked>[0] = {}) {
+  const setup = await linked({ phone: true, ...options });
   setup.driver.groupList = [
     { chatId: CLUB, name: 'Book club', size: 12 },
     { chatId: OTHER, name: 'Family', size: 5 },
@@ -255,11 +263,114 @@ describe('WhatsApp groups', () => {
     await expect(service.send({ text: 'for him', kind: 'reply' } as never)).resolves.toBeDefined();
   });
 
-  it('stays out of groups when Ava is on his own account: she would answer as him', async () => {
-    const setup = await linked();
-    setup.driver.groupList = [{ chatId: CLUB, name: 'Book club', size: 12 }];
-    const [club] = await setup.service.groupList({ action: 'list' });
-    await expect(setup.service.groupList({ action: 'on', groupId: club.id })).rejects.toThrow(/number of her own/);
+  it('on his own account: only her name or a reply to her calls her, his own words too, and she signs as Ava', async () => {
+    const { driver, service, settle } = await linked();
+    driver.groupList = [{ chatId: CLUB, name: 'Book club', size: 12 }];
+    const [club] = await service.groupList({ action: 'list' });
+    await service.groupList({ action: 'on', groupId: club.id });
+    // An @mention of the account is of him, not her
+    driver.deliver(said(CLUB, '@424242 are you coming tonight?', { mentions: [AVA_LID] }));
+    driver.deliver(said(CLUB, 'Ava, what is chapter 3 about?', { id: 'by-name' }));
+    // He asks her himself, in the group, from his phone
+    driver.deliver(said(CLUB, 'ava remind us of the date', { id: 'his', fromMe: true, senderName: 'Me' }));
+    await settle();
+    expect(service.groupPull().map(item => item.id)).toEqual(['by-name', 'his']);
+    await service.groupReply({ groupId: club.id, replyTo: 'by-name', text: 'The storm.' });
+    expect(driver.sent.at(-1)?.text).toBe('Ava: The storm.');
+    // Her own answer coming back to the account (it says her name) is never taken as asking her
+    driver.deliver(said(CLUB, `Ava: The storm.${OWN_MARK}`, { id: 'echo', fromMe: true }));
+    await settle();
+    expect(service.groupPull().map(item => item.id)).toEqual(['by-name', 'his']);
+  });
+
+  it('stays quiet by default, answers people only in a group set to, and quiet again drops what waited unasked', async () => {
+    const { driver, service, settle, club } = await withGroups();
+    await service.groupList({ action: 'on', groupId: club.id });
+    driver.deliver(said(CLUB, 'anyone up for Saturday?', { id: 'plain-1' }));
+    await settle();
+    expect(service.groupPull()).toEqual([]);
+    const [after] = await service.groupList({ action: 'mode', groupId: club.id, mode: 'answer' });
+    expect(after.mode).toBe('answer');
+    driver.deliver(said(CLUB, 'what time do we meet?', { id: 'plain-2' }));
+    driver.deliver(said(CLUB, '@424242 and where?', { id: 'asked', mentions: [AVA_LID] }));
+    await settle();
+    expect(service.groupPull().map(item => [item.id, item.addressed, item.mode])).toEqual([
+      ['plain-2', false, 'answer'],
+      ['asked', true, 'answer'],
+    ]);
+    // An answer to anyone there now goes out
+    await service.groupReply({ groupId: club.id, replyTo: 'plain-2', text: 'At 10.' });
+    expect(driver.sent.at(-1)).toMatchObject({ chatId: CLUB, text: 'At 10.' });
+    await service.groupList({ action: 'mode', groupId: club.id, mode: 'quiet' });
+    expect(service.groupPull().map(item => item.id)).toEqual(['asked']);
+    // Turning it off goes back to quiet as well
+    await service.groupList({ action: 'mode', groupId: club.id, mode: 'answer' });
+    const [off] = await service.groupList({ action: 'off', groupId: club.id });
+    expect(off.mode).toBe('quiet');
+  });
+
+  it('keeps its own answers an hour and its quiet hours, in which it takes and sends nothing', async () => {
+    const { driver, service, settle, club } = await withGroups();
+    await service.groupList({ action: 'on', groupId: club.id });
+    await service.groupList({ action: 'limits', groupId: club.id, repliesPerHour: 2 });
+    driver.deliver(said(CLUB, 'Ava, one?', { id: 'q' }));
+    await settle();
+    await service.groupReply({ groupId: club.id, replyTo: 'q', text: 'one' });
+    await service.groupReply({ groupId: club.id, replyTo: 'q', text: 'two' });
+    await expect(service.groupReply({ groupId: club.id, replyTo: 'q', text: 'three' })).rejects.toThrow(/this hour/);
+    await expect(service.groupList({ action: 'limits', groupId: club.id, repliesPerHour: 99 })).rejects.toThrow();
+    await expect(service.groupList({ action: 'limits', groupId: club.id, quietStart: '22:00' })).rejects.toThrow(
+      /Quiet hours/,
+    );
+    // Quiet all day: a mention is counted, not taken, and nothing is sent
+    const [quiet] = await service.groupList({
+      action: 'limits',
+      groupId: club.id,
+      quietStart: '00:00',
+      quietEnd: '23:59',
+    });
+    expect([quiet.quietStart, quiet.quietEnd]).toEqual(['00:00', '23:59']);
+    service.groupAck(['q']);
+    driver.deliver(said(CLUB, 'Ava, still there?', { id: 'late' }));
+    await settle();
+    expect(service.groupPull()).toEqual([]);
+    await expect(service.groupReply({ groupId: club.id, replyTo: 'q', text: 'four' })).rejects.toThrow(/quiet hours/);
+  });
+
+  it('puts a group in General until he confirms a workspace; only a confirmed one goes with its messages', async () => {
+    const workspaces = [
+      { id: 'ws-books', name: 'Books', keywords: ['book'] },
+      { id: 'ws-home', name: 'Home' },
+    ];
+    const { driver, service, settle, club, advance } = await withGroups({ workspaces });
+    // The name suggests one, which is not yet his choice
+    expect([club.workspaceId, club.workspaceConfirmed]).toEqual(['ws-books', false]);
+    await service.groupList({ action: 'on', groupId: club.id });
+    driver.deliver(said(CLUB, 'Ava, any news?', { id: 'n1' }));
+    await settle();
+    expect(service.groupPull()[0].workspaceId).toBeNull();
+    service.groupAck(['n1']);
+    await expect(service.groupList({ action: 'workspace', groupId: club.id, workspaceId: 'ws-gone' })).rejects.toThrow(
+      /no workspace/,
+    );
+    const [placed] = await service.groupList({ action: 'workspace', groupId: club.id, workspaceId: 'ws-home' });
+    expect([placed.workspaceId, placed.workspaceConfirmed]).toEqual(['ws-home', true]);
+    driver.deliver(said(CLUB, 'Ava, and now?', { id: 'n2' }));
+    await settle();
+    expect(service.groupPull()[0].workspaceId).toBe('ws-home');
+    // A new look at the groups keeps his choice over the name's suggestion
+    driver.groupList = [{ chatId: CLUB, name: 'Book club', size: 13 }];
+    advance(61_000);
+    const [kept] = await service.groupList({ action: 'list' });
+    expect([kept.workspaceId, kept.workspaceConfirmed]).toEqual(['ws-home', true]);
+    const [general] = await service.groupList({ action: 'workspace', groupId: club.id, workspaceId: null });
+    expect([general.workspaceId, general.workspaceConfirmed]).toEqual([null, false]);
+  });
+
+  it('finds a group by the name he says', async () => {
+    const { service } = await withGroups();
+    expect((await service.groupFind('the book club group')).map(group => group.name)).toEqual(['Book club']);
+    expect(await service.groupFind('solar team')).toEqual([]);
   });
 
   it('turning a group off forgets its counts and what waited; a group off takes no answer', async () => {

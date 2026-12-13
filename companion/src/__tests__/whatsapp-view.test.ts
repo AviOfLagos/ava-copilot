@@ -39,7 +39,22 @@ describe('WhatsApp settings in the app', () => {
     expect(
       (await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'on', groupId: 'w_0123456789abcdef' })).status,
     ).toBe(403);
-    expect((await ok(DESKTOP_WHATSAPP_ROUTES.read)).folders).toEqual([]);
+    // Answering anyone in a group, or a workspace's knowledge in one, needs it too; going quieter does not
+    const group = { groupId: 'w_0123456789abcdef' };
+    expect((await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'mode', mode: 'answer', ...group })).status).toBe(
+      403,
+    );
+    expect(
+      (await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'workspace', workspaceId: 'ws-1', ...group })).status,
+    ).toBe(403);
+    // Past the second click, an unknown group is the only problem
+    expect((await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'mode', mode: 'quiet', ...group })).status).toBe(
+      404,
+    );
+    const read = await ok(DESKTOP_WHATSAPP_ROUTES.read);
+    expect(read.folders).toEqual([]);
+    expect(read.workspaces).toEqual([]);
+    expect(read.ownAccount).toBe(true);
 
     // With it
     const added = await ok(DESKTOP_WHATSAPP_ROUTES.folders, { action: 'add', path: folder, confirmed: true });

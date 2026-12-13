@@ -55,6 +55,8 @@ import { documentText } from './documents';
 import { PcFiles } from './files';
 import { Guests } from './guests';
 import { GroupBook } from './groups';
+import { askedBy, guessWorkspace } from './group-rules';
+import type { WorkspaceHint } from './group-rules';
 import { Outreach } from './outreach';
 import type { PendingFile } from './files';
 import { numberOfJid } from './driver';
@@ -287,7 +289,12 @@ export interface WhatsAppServiceDeps {
   run?: ProcessRunner;
   // His home folder, where the folders he shares must be (tests give their own)
   home?: string;
+  // His workspaces as the extension last showed them, to suggest one for a group (never to confirm it)
+  workspaces?: () => WorkspaceHint[];
 }
+
+// On his own account her answers in a group come from him: they say whose they are
+export const GROUP_ANSWER_PREFIX = 'Ava: ';
 
 // Members' ids for his settings are salted afresh each start
 const MEMBER_SALT = randomInt(1, 2 ** 47).toString(36);
@@ -1123,30 +1130,43 @@ export class WhatsAppService {
     if (owner) await this.sendTo(owner, guestJoinedText(joined.name)).catch(() => {});
   }
 
+  /** Ava is linked to his own account (no phone of his set): in a group she is him. */
+  ownAccount(): boolean {
+    return !this.saved.ownerNumber;
+  }
+
   /**
    * A message in a group (#20): nothing at all unless he turned the group on. Then it is counted, and kept for an
-   * answer only when it @mentions Ava or replies to her; no one there instructs her, him included.
+   * answer when it asks Ava (an @mention of her, her name, a reply to her) or the group answers people; no one there
+   * instructs her, him included. On his own account an @mention of the account is of him, so only her name or a
+   * reply to her calls her, and his own messages there are read too (never her own, which carry OWN_MARK).
    */
   private fromGroup(message: WaIncoming): void {
     const groups = this.groups;
     const group = groups?.onOf(message.chatId);
-    // Ava on his own account would answer as him: groups need a number of her own (a phone of his set)
-    if (!groups || !group || message.fromMe || !this.saved.ownerNumber) return;
+    const ownAccount = this.ownAccount();
+    if (!groups || !group) return;
+    if (message.fromMe && (!ownAccount || message.body.includes(OWN_MARK) || group.own.includes(message.id))) return;
     if (message.type === 'reaction' || message.type === 'system') return;
     if (!this.isNew(millisOf(message.at))) return;
-    const mine = new Set([...this.saved.selfIds, ...(this.saved.number ? [cUs(this.saved.number)] : [])]);
-    // A reply to her counts only when it quotes one of her own messages there (see GroupBook.take)
-    const toAva = (message.mentions ?? []).some(id => mine.has(id));
+    const text = message.type === 'chat' ? message.body : '';
+    const asked =
+      message.type === 'chat'
+        ? askedBy(
+            { text, mentions: message.mentions ?? [], quotedId: message.quotedId ?? null },
+            { ids: this.mine(), ownAccount, own: group.own },
+          )
+        : null;
     groups.take(
       group,
       {
         id: message.id,
-        text: message.type === 'chat' ? message.body : '',
+        text,
         sender: message.participant ?? message.senderNumber ?? message.chatId,
         senderName: message.senderName,
-        quotedId: message.quotedId ?? null,
+        quotedId: message.type === 'chat' ? (message.quotedId ?? null) : null,
       },
-      toAva && message.type === 'chat',
+      asked,
     );
   }
 
@@ -1170,7 +1190,8 @@ export class WhatsAppService {
         const fetchGroups = driver.groups.bind(driver);
         this.groupsFetch ??= (async () => {
           try {
-            groups.sync(await fetchGroups());
+            const hints = this.deps.workspaces?.() ?? [];
+            groups.sync(await fetchGroups(), name => guessWorkspace(name, hints));
           } catch (error) {
             this.groupsFailedAt = this.now();
             this.deps.log.warn('WhatsApp groups could not be listed', { error: (error as Error).name });
@@ -1183,13 +1204,29 @@ export class WhatsAppService {
       return groups.list();
     }
     if (!request.groupId) fail('invalid', 'Say which group.');
-    if (request.action === 'on' && !this.saved.ownerNumber) {
-      fail(
-        'invalid',
-        'Ava needs a WhatsApp number of her own for groups: on your own account she would answer as you.',
-      );
+    switch (request.action) {
+      case 'mode':
+        if (!request.mode) fail('invalid', 'Say quiet or answer.');
+        return groups.setMode(request.groupId, request.mode);
+      case 'workspace': {
+        const workspaceId = request.workspaceId ?? null;
+        const known = this.deps.workspaces?.() ?? [];
+        if (workspaceId !== null && !known.some(workspace => workspace.id === workspaceId)) {
+          fail('not_found', 'There is no workspace with that id. Open your browser so Ava Brain sees your workspaces.');
+        }
+        return groups.setWorkspace(request.groupId, workspaceId);
+      }
+      case 'limits':
+        return groups.setLimits(request.groupId, request);
+      default:
+        return groups.set(request.groupId, request.action === 'on');
     }
-    return groups.set(request.groupId, request.action === 'on');
+  }
+
+  /** The groups a name he said may mean, best first, fresh from WhatsApp when it is linked. */
+  async groupFind(query: string): Promise<WhatsAppGroup[]> {
+    await this.groupList({ action: 'list' });
+    return this.groupBook().find(query);
   }
 
   /**
@@ -1317,7 +1354,8 @@ export class WhatsAppService {
     const chatId = groups.replyChat(request.groupId, request.replyTo);
     let id: string | null;
     try {
-      id = await driver.sendText(chatId, `${body}${OWN_MARK}`, {});
+      const said = this.ownAccount() ? `${GROUP_ANSWER_PREFIX}${body}` : body;
+      id = await driver.sendText(chatId, `${said}${OWN_MARK}`, {});
     } catch (error) {
       groups.release(request.groupId);
       this.deps.log.warn('WhatsApp group send failed', { error: (error as Error).name });
