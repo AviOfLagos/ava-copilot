@@ -196,6 +196,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     // The folders he shares must be inside it (tests give their own)
     home: deps.home,
     now,
+    // A suggestion for a group's workspace only; he confirms it
+    workspaces: () =>
+      (workspacesStore.mirror()?.mirror.workspaces ?? []).map(({ id, name, keywords }) => ({ id, name, keywords })),
   });
   const engine =
     deps.engine === undefined
@@ -370,6 +373,11 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       find: query => whatsapp.findPeople(query),
       check: number => void whatsapp.outreachCheck(number, 2),
       send: (number, name, text) => whatsapp.outreachRequest({ action: 'send', number, name, text }),
+    },
+    groups: {
+      find: query => whatsapp.groupFind(query),
+      change: request => whatsapp.groupList(request),
+      workspaces: () => (workspacesStore.mirror()?.mirror.workspaces ?? []).map(({ id, name }) => ({ id, name })),
     },
     now,
     modelFor: deps.assistantModelFor,
@@ -565,7 +573,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
-  server.add(...whatsappViewRoutes({ whatsapp }));
+  server.add(
+    ...whatsappViewRoutes({
+      whatsapp,
+      workspaces: () => (workspacesStore.mirror()?.mirror.workspaces ?? []).map(({ id, name }) => ({ id, name })),
+    }),
+  );
   // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
   server.add(...workspacesRoutes({ store: workspacesStore, now }));
   // Workflows and Skills in the app (docs/desktop-port.md §3): the extension's, mirrored here on its paired tick

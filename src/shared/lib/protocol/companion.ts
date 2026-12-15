@@ -1284,6 +1284,13 @@ export type WhatsAppGuestReplyRequest = z.infer<typeof whatsappGuestReplyRequest
 // Groups Ava's number is in. She reads only the ones he turned on, answers only when @mentioned or replied to, and
 // takes no instruction from anyone there: every member's words are outside content. Counts only are kept.
 export const WHATSAPP_GROUP_NAME_MAX = 100;
+// 'quiet': she answers only when asked (@mention, her name, a reply to her). 'answer': anyone there, within its limits
+export const WHATSAPP_GROUP_MODES = ['quiet', 'answer'] as const;
+export type WhatsAppGroupMode = (typeof WHATSAPP_GROUP_MODES)[number];
+// Answers a group may get in an hour, as he sets it
+export const WHATSAPP_GROUP_REPLIES_MIN = 1;
+export const WHATSAPP_GROUP_REPLIES_MAX = 30;
+const groupClockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export const whatsappGroupDaySchema = z.object({
   day: z.string().max(10),
@@ -1310,12 +1317,26 @@ export const whatsappGroupSchema = z.object({
   lastInAt: z.number().nullable(),
   // The last 7 days with anything in them, oldest first; empty for a group that is off
   days: z.array(whatsappGroupDaySchema),
+  mode: z.enum(WHATSAPP_GROUP_MODES).default('quiet'),
+  // The workspace it belongs to: null is General. Only one he confirmed is used; an unconfirmed one is a suggestion
+  workspaceId: z.string().max(80).nullable().default(null),
+  workspaceConfirmed: z.boolean().default(false),
+  repliesPerHour: z.number().int().default(6),
+  // Hours she answers no one there (counts go on), as "22:00"; null for none
+  quietStart: groupClockSchema.nullable().default(null),
+  quietEnd: groupClockSchema.nullable().default(null),
 });
 export type WhatsAppGroup = z.infer<typeof whatsappGroupSchema>;
 
 export const whatsappGroupsRequestSchema = z.object({
-  action: z.enum(['list', 'on', 'off']),
+  action: z.enum(['list', 'on', 'off', 'mode', 'workspace', 'limits']),
   groupId: z.string().max(40).optional(),
+  mode: z.enum(WHATSAPP_GROUP_MODES).optional(),
+  // For 'workspace': null puts it back in General
+  workspaceId: z.string().min(1).max(80).nullable().optional(),
+  repliesPerHour: z.number().int().min(WHATSAPP_GROUP_REPLIES_MIN).max(WHATSAPP_GROUP_REPLIES_MAX).optional(),
+  quietStart: groupClockSchema.nullable().optional(),
+  quietEnd: groupClockSchema.nullable().optional(),
 });
 export type WhatsAppGroupsRequest = z.infer<typeof whatsappGroupsRequestSchema>;
 export const whatsappGroupsReplySchema = z.object({ ok: z.literal(true), groups: z.array(whatsappGroupSchema) });
@@ -1328,6 +1349,11 @@ export const whatsappGroupMessageSchema = z.object({
   name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
   text: z.string().max(WHATSAPP_TEXT_MAX),
   at: z.number(),
+  // How it was taken: it asked her (mention, name, reply), or the group answers people and it did not
+  addressed: z.boolean().default(true),
+  mode: z.enum(WHATSAPP_GROUP_MODES).default('quiet'),
+  // The workspace he confirmed for the group, whose knowledge alone she may use; null is General (none)
+  workspaceId: z.string().max(80).nullable().default(null),
 });
 export type WhatsAppGroupMessage = z.infer<typeof whatsappGroupMessageSchema>;
 export const whatsappGroupInboxReplySchema = z.object({
@@ -3470,6 +3496,13 @@ export const desktopWhatsAppReplySchema = z.object({
   guests: z.array(whatsappGuestSchema),
   codes: z.array(whatsappJoinCodeSchema),
   groups: z.array(whatsappGroupSchema),
+  // The workspaces a group can belong to (General is none of them), from the extension's last picture
+  workspaces: z
+    .array(z.object({ id: z.string().max(80), name: z.string().max(60) }))
+    .max(200)
+    .default([]),
+  // Ava is linked to his own account: in a group she is him, so only her name calls her and answers say "Ava:"
+  ownAccount: z.boolean().default(false),
   // What could not be read this time (e.g. groups while WhatsApp starts), in plain words
   problems: z.array(z.string().max(300)).max(5).default([]),
 });

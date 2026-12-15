@@ -341,9 +341,10 @@ export class DataStore {
   }
 
   /** A task Ava adds for him, kept here as hers. */
-  addTask(title: string, notes: string, due: string | null, at: number): DataItem {
+  addTask(title: string, notes: string, due: string | null, at: number, extra: Record<string, string> = {}): DataItem {
     const id = `ava-${this.newId()}`;
-    const facts: Record<string, string> = { status: 'todo', ...(due ? { due } : {}) };
+    // `extra`: where it belongs (a WhatsApp group's workspace); never overrides its status or due
+    const facts: Record<string, string> = { ...extra, status: 'todo', ...(due ? { due } : {}) };
     this.db
       .prepare(
         `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)

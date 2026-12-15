@@ -12,7 +12,9 @@ import { groupDesk } from './groups';
 
 /**
  * `whatsapp_groups` (#20): in his WhatsApp chat, the owner hears how the groups Ava is in are doing (counts only)
- * and can turn one off. Turning one on is his click in the WhatsApp settings, never a model's call.
+ * and can turn one off. This browser action never turns one on. Turning one on, or setting it to answer people, is
+ * his click in the WhatsApp settings, or Ava Brain's own `whatsapp_groups` tool, which asks him first and goes ahead
+ * only on his "YES <code>" (companion/src/assistant/group-tools.ts).
  */
 
 export const groupsActionSchema = {

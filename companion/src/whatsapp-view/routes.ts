@@ -14,7 +14,7 @@ import type { WhatsAppService } from '../whatsapp/service';
 
 type WhatsApp = Pick<
   WhatsAppService,
-  'status' | 'setOwner' | 'startConnect' | 'send' | 'folders' | 'guestList' | 'joinCodes' | 'groupList'
+  'status' | 'setOwner' | 'startConnect' | 'send' | 'folders' | 'guestList' | 'joinCodes' | 'groupList' | 'ownAccount'
 >;
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -35,7 +35,11 @@ export const TEST_MESSAGE = 'Hi, it’s Ava. Message me here and I’ll answer.'
  * starting) is empty, with a plain sentence in `problems`. Anything that lets someone new reach Ava, or lets Ava
  * send more, needs `confirmed` (his second click in the window), never a model's.
  */
-export function whatsappViewRoutes(deps: { whatsapp: WhatsApp }): Route[] {
+export function whatsappViewRoutes(deps: {
+  whatsapp: WhatsApp;
+  // The workspaces a group can be put in (the extension's last picture)
+  workspaces?: () => { id: string; name: string }[];
+}): Route[] {
   const { whatsapp } = deps;
   const part = async <T>(read: () => T[] | Promise<T[]>, problems: string[]): Promise<T[]> => {
     try {
@@ -58,6 +62,8 @@ export function whatsappViewRoutes(deps: { whatsapp: WhatsApp }): Route[] {
       guests,
       codes,
       groups,
+      workspaces: (deps.workspaces?.() ?? []).slice(0, 200).map(({ id, name }) => ({ id, name })),
+      ownAccount: whatsapp.ownAccount(),
       problems: [...new Set(problems)].slice(0, 5),
     });
   };
@@ -101,7 +107,23 @@ export function whatsappViewRoutes(deps: { whatsapp: WhatsApp }): Route[] {
     }),
     route(DESKTOP_WHATSAPP_ROUTES.groups, 'desktop.whatsapp.groups', async body => {
       const request = parse(desktopWhatsAppGroupsRequestSchema, body);
-      if (request.action === 'on') ask(request.confirmed, 'Ava will answer in this group when asked');
+      if (request.action === 'on') {
+        ask(request.confirmed, 'Ava will answer in this group when asked (someone else called Ava calls her too)');
+      }
+      // More answers an hour is more she sends: a raise needs the second click, a cut does not
+      if (request.action === 'limits' && request.repliesPerHour !== undefined) {
+        const current = (await whatsapp.groupList({ action: 'list' })).find(group => group.id === request.groupId);
+        if (!current || request.repliesPerHour > current.repliesPerHour) {
+          ask(request.confirmed, 'Ava may answer more often in this group');
+        }
+      }
+      if (request.action === 'mode' && request.mode === 'answer') {
+        ask(request.confirmed, 'Ava will answer anyone in this group');
+      }
+      // Her answers there may then use what that workspace knows
+      if (request.action === 'workspace' && request.workspaceId) {
+        ask(request.confirmed, 'Ava may use this workspace’s knowledge when she answers in this group');
+      }
       await whatsapp.groupList(request);
     }),
   ];

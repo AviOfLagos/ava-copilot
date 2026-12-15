@@ -7,7 +7,9 @@ import { randomBytes, randomInt } from 'node:crypto';
  * place the request came from: the window's chat or his WhatsApp. The ask names the action and carries a 4-digit code
  * that expires; only his reply "YES <code>" in that same conversation approves, and only that request. A bare "yes"
  * approves nothing, and nothing an outsider sends can reach here (WhatsApp hands over his own chat's words only).
- * Widening access (a new person, a rule, a key) is never approved here: that is his click in the window.
+ * Widening access (a new person, a rule, a key) is never approved here: that is his click in the window. The one
+ * exception, which he asked for: Ava may propose watching a WhatsApp group of his, or answering people in one
+ * (assistant/group-tools.ts), and his "YES <code>" here approves it, for that group only.
  */
 
 export const APPROVAL_MS = 10 * 60_000;
