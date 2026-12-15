@@ -12,7 +12,7 @@ import {
   Square,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, DesktopBrowserEnded, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
@@ -47,6 +47,8 @@ import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
 import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
+import { ContextPane } from './chat/ContextPane';
+import { chatContext, contextPaneOpen, keepContextPane } from './chat/context';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
 
@@ -413,6 +415,22 @@ export function App() {
       return !open;
     });
   }, []);
+  // The context pane on the right of the chat (#419): open unless he closed it
+  const [contextOpen, setContextOpen] = useState(contextPaneOpen);
+  const toggleContext = useCallback(() => {
+    setContextOpen(open => {
+      keepContextPane(!open);
+      return !open;
+    });
+  }, []);
+  // Read again only when the kept tool steps or the requests change, not on every streamed word
+  const toolLines = useMemo(() => chat.lines.filter(line => line.role === 'ava' && line.tools?.length), [chat.lines]);
+  const toolKey = toolLines.map(line => `${line.id}:${line.role === 'ava' ? (line.tools?.length ?? 0) : 0}`).join(',');
+  const context = useMemo(
+    () => (contextOpen ? chatContext(toolLines, chats.requests ?? []) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [toolKey, chats.requests, contextOpen],
+  );
   const searchRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // The kept message ↑ brought back into the box: sending it edits that message
@@ -956,6 +974,8 @@ export function App() {
               onToggleList={toggleList}
               hasMessages={chat.lines.some(line => line.mid !== undefined)}
               busy={chat.working}
+              contextOpen={contextOpen && !narrow}
+              onToggleContext={narrow ? undefined : toggleContext}
             />
             {chats.problem ? (
               <div className="note note-error chat-problem" role="alert">
@@ -1036,7 +1056,8 @@ export function App() {
                           key={row.request.id}
                           request={row.request}
                           onAnswer={chats.answer}
-                          shortcut={row.request.id === newestOpen}
+                          // Keys only while the chat is the page he sees
+                          shortcut={row.request.id === newestOpen && tab === 'chat' && !firstRun}
                           // Only on the last thing in the chat: once he has said anything after it, it is history
                           onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
                         />
@@ -1282,6 +1303,7 @@ export function App() {
               ) : null}
             </footer>
           </div>
+          {context && !narrow ? <ContextPane context={context} onClose={toggleContext} /> : null}
         </div>
       </section>
     </div>
