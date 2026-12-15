@@ -254,3 +254,91 @@
   gap: 6px;
   font-size: 12.5px;
 }
+
+/* Tasks, Meetings, Knowledge and Memory in a workspace (#422) */
+.wsp-past {
+  color: var(--color-muted-foreground);
+  text-decoration: line-through;
+}
+.wsp-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wsp-rows li {
+  border-bottom: 1px solid var(--line-soft);
+}
+.wsp-rows li.wsp-on {
+  background: var(--surface-raised);
+  box-shadow: inset 2px 0 0 rgb(var(--primary-rgb));
+}
+.wsp-rows button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wsp-row-title {
+  font-weight: 500;
+}
+.wsp-row-meta {
+  font-size: 12px;
+}
+.wsp-row-snippet {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsp-text {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.wsp-bullets {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.wsm-group {
+  margin-bottom: 18px;
+}
+.wsm-group h2 {
+  margin: 0 0 8px;
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+/* What waits for his click: amber, as everywhere else */
+.wsm-waiting h2 {
+  color: rgb(var(--hold-rgb));
+}
+.wsm-waiting .wsm-note {
+  border-color: rgb(var(--hold-rgb) / 0.4);
+}
+.wsm-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  font-size: 13px;
+}
+.wsm-text {
+  flex: 1;
+}
+.wsm-actions {
+  display: inline-flex;
+  gap: 6px;
+}
