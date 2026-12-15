@@ -441,7 +441,15 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
-  server.add(...interactionsRoutes({ assistant, questions, browserRequests }));
+  server.add(
+    ...interactionsRoutes({
+      assistant,
+      questions,
+      browserRequests,
+      interactions,
+      chatTitle: chatId => chatsStore.meta(chatId).title,
+    }),
+  );
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);

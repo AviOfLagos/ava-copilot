@@ -1786,6 +1786,8 @@ export const CALENDAR_ROUTES = {
 export const DESKTOP_CALENDAR_ROUTES = {
   status: '/desktop/v1/calendar/status',
   request: '/desktop/v1/calendar/request',
+  // Home's Today card (#418): the rest of his day, titles and times only
+  today: '/desktop/v1/calendar/today',
 } as const;
 
 export const CALENDAR_LIMITS = {
@@ -1852,6 +1854,34 @@ export const macEventSchema = z.object({
   joinUrl: z.string().max(2000).nullable(),
 });
 export type MacEvent = z.infer<typeof macEventSchema>;
+
+// Home's Today card: from now (or the day's start, for all-day ones) to midnight, read from the Mac on his own
+// screen. Only what a card shows: no notes, no attendees, no links
+export const DESKTOP_TODAY_EVENTS = 8;
+export const desktopCalendarTodayRequestSchema = z.object({
+  // His day, in his own clock: the window says when it starts and ends
+  from: z.number().int().nonnegative(),
+  to: z.number().int().nonnegative(),
+});
+export const desktopCalendarTodayReplySchema = z.object({
+  ok: z.literal(true),
+  access: z.enum(CALENDAR_ACCESS),
+  events: z
+    .array(
+      z.object({
+        title: z.string().max(200),
+        start: z.number(),
+        end: z.number(),
+        allDay: z.boolean(),
+        calendar: z.string().max(200),
+        // A Meet, Zoom or Teams link is there (not the link itself)
+        call: z.boolean(),
+      }),
+    )
+    .max(DESKTOP_TODAY_EVENTS),
+  more: z.number().int().nonnegative(),
+});
+export type DesktopCalendarTodayReply = z.infer<typeof desktopCalendarTodayReplySchema>;
 
 export const calendarEventsReplySchema = z.object({
   ok: z.literal(true),

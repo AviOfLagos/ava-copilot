@@ -76,6 +76,7 @@ import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Icon } from './icons';
+import { modelChoices, presetFor } from './model-presets';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { chosenWorkspace, isNavToggle, keepWorkspace } from './shell/nav';
 import { WorkspaceRail } from './shell/WorkspaceRail';
@@ -867,9 +868,9 @@ export function App() {
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
   }, [tab, firstRun, newChat, stopTurn, working, listOpen, toggleList]);
-  // The chat's model picker offers the provider set in Settings
+  // The chat's model picker, and Home's chip, offer the provider set in Settings
   useEffect(() => {
-    if (tab === 'chat' && brain?.state === 'on') readModel();
+    if ((tab === 'chat' || tab === 'home') && brain?.state === 'on') readModel();
   }, [tab, brain?.state, readModel]);
 
   // A view hands words to Ava: the chat shows, and they are sent
@@ -878,19 +879,41 @@ export function App() {
     void send(words);
   };
   // Home's box: a new chat, then the words, sent once the new chat is the one shown
-  const [opening, setOpening] = useState<string | null>(null);
-  const startChat = (words: string) => {
+  const [opening, setOpening] = useState<{ words: string; model: string | null } | null>(null);
+  const startChat = (words: string, chosen: string | null = null) => {
     // A window pinned to one chat cannot start another: the words go to that chat, as any view's would
     if (WINDOW_CHAT) return ask(words);
     chats.startNew();
     setTab('chat');
-    setOpening(words);
+    setOpening({ words, model: chosen });
   };
+  const openChat = (chatId: string) => {
+    setTab('chat');
+    void chats.open(chatId);
+  };
+  // Home's model chip: Settings' model and the others of its provider, as the chat's own picker offers
+  const homeModel = (() => {
+    const set = model?.model;
+    if (!set) return null;
+    // A chip has room for the name only: "Claude Opus 5.5", not what it is best for
+    const short = (label: string) => label.split(' · ')[0] ?? label;
+    const all = modelChoices(presetFor(set.provider));
+    const own = all.find(choice => choice.id === set.model);
+    return {
+      name: own ? short(own.label) : set.model,
+      choices: all
+        .filter(choice => choice.id !== set.model)
+        .map(choice => ({ id: choice.id, label: short(choice.label) })),
+    };
+  })();
   useEffect(() => {
     // Held through the first-run walk-through; sent once the new, empty chat is the one shown
     if (opening === null || !readyKnown || firstRun || chat.lines.length) return;
     setOpening(null);
-    void send(opening);
+    // The chosen model is the new chat's before its first words go
+    void (opening.model ? chats.setModel(opening.model).catch(() => {}) : Promise.resolve()).then(() =>
+      send(opening.words),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opening, chat.chatId, readyKnown, firstRun]);
 
@@ -1024,6 +1047,8 @@ export function App() {
                 go={setTab}
                 ask={ask}
                 startChat={startChat}
+                openChat={WINDOW_CHAT ? undefined : openChat}
+                model={homeModel}
                 workspace={workspaces.current?.id ?? null}
               />
             </div>

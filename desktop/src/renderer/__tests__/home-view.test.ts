@@ -1,6 +1,14 @@
 import type { DesktopInboxItem, DesktopTask, DesktopTodayReply } from '@protocol';
 import { describe, expect, it } from 'vitest';
-import { busyTasks, todayRows, waitingItems, waitingLine } from '../views/home/home-text';
+import {
+  busyTasks,
+  dayBounds,
+  eventTime,
+  todayRows,
+  waitingItems,
+  waitingLine,
+  waitingRows,
+} from '../views/home/home-text';
 
 const item = (id: string, over: Partial<DesktopInboxItem> = {}): DesktopInboxItem => ({
   id,
@@ -68,5 +76,44 @@ describe('Home', () => {
       { label: 'You asked', value: '3 (1 on WhatsApp)' },
       { label: 'Tasks run', value: '1 done' },
     ]);
+  });
+
+  it('lists the requests waiting in chats, newest first, each opening its chat; the Inbox only named (#418)', () => {
+    const record = (id: string, at: number, fields: Record<string, unknown> = {}) => ({
+      id,
+      chatId: `dc_${id}aaaaaaaa`,
+      chatTitle: 'Launch plan',
+      kind: 'approval' as const,
+      title: `Ask ${id}`,
+      createdAt: at,
+      expiresAt: at + 60_000,
+      ...fields,
+    });
+    const inbox = [item('i1', { updatedAt: 20 }), item('i2', { kind: 'note', updatedAt: 40 })];
+    const { shown, total, inboxOnly } = waitingRows(
+      [record('r1', 30), record('r2', 10, { kind: 'question', chatTitle: null })],
+      5,
+      inbox,
+      3,
+    );
+    expect(shown.map(row => [row.key, row.where])).toEqual([
+      ['r1', 'In “Launch plan”'],
+      ['r2', 'Question · a chat'],
+    ]);
+    expect(shown[0]?.opens).toEqual({ chatId: 'dc_r1aaaaaaaa' });
+    // Every kept request counts, even past the twenty sent; the Inbox's approvals are not counted twice
+    expect([total, inboxOnly]).toEqual([5, 1]);
+    // An older Ava Brain keeps no records: the Inbox's approvals are the list
+    const older = waitingRows(null, 0, inbox);
+    expect([older.shown.map(row => row.key), older.total, older.inboxOnly]).toEqual([['i1'], 1, 0]);
+  });
+
+  it('says when an event is, in his clock (#418)', () => {
+    const at = (hour: number, minute = 0) => new Date(2026, 11, 15, hour, minute).getTime();
+    expect(eventTime({ start: at(0), end: at(24), allDay: true }, at(10))).toBe('All day');
+    expect(eventTime({ start: at(14), end: at(15), allDay: false }, at(10))).toBe('2:00 PM – 3:00 PM');
+    expect(eventTime({ start: at(9, 30), end: at(10, 30), allDay: false }, at(10))).toBe('Now, until 10:30 AM');
+    const { from, to } = dayBounds(at(10, 5));
+    expect([from, to]).toEqual([at(0), at(24)]);
   });
 });

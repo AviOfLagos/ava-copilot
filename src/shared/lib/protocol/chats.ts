@@ -336,7 +336,30 @@ export type InteractionView = z.infer<typeof interactionSchema>;
 export const DESKTOP_INTERACTIONS_ROUTES = {
   answer: '/desktop/v1/interactions/answer',
   answerQuestion: '/desktop/v1/interactions/answer-question',
+  // What waits for his click in any chat, for Home (#418): read-only, nothing is answered there
+  waiting: '/desktop/v1/interactions/waiting',
 } as const;
+export const INTERACTIONS_WAITING_SHOWN = 20;
+export const interactionsWaitingReplySchema = z.object({
+  ok: z.literal(true),
+  total: z.number().int().nonnegative(),
+  items: z
+    .array(
+      z.object({
+        id: z.string(),
+        chatId: z.string(),
+        // The chat's own name, when it has one
+        chatTitle: z.string().nullable(),
+        kind: z.enum(['approval', 'question', 'handover']),
+        // The ask in one line: the card's question, else the action
+        title: z.string().max(200),
+        createdAt: z.number(),
+        expiresAt: z.number(),
+      }),
+    )
+    .max(INTERACTIONS_WAITING_SHOWN),
+});
+export type InteractionsWaitingReply = z.infer<typeof interactionsWaitingReplySchema>;
 export const interactionsAnswerQuestionRequestSchema = z.object({
   requestId,
   chatId,

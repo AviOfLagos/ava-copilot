@@ -1,10 +1,12 @@
 import {
   DESKTOP_INTERACTIONS_ROUTES,
+  INTERACTIONS_WAITING_SHOWN,
   interactionsAnswerQuestionRequestSchema,
   interactionsAnswerRequestSchema,
 } from '@protocol';
 import type { BrowserRequests } from './browser';
 import type { Questions } from './questions';
+import type { InteractionsStore } from './store';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
@@ -19,6 +21,9 @@ export function interactionsRoutes(deps: {
   questions?: Pick<Questions, 'answer'>;
   // A browser step's card: the extension owns it, his click is only passed on
   browserRequests?: Pick<BrowserRequests, 'owns' | 'answer'>;
+  // Home's "Waiting for you": the records, and each chat's name. Read-only
+  interactions?: Pick<InteractionsStore, 'waiting'>;
+  chatTitle?: (chatId: string) => string | null;
 }): Route[] {
   return [
     {
@@ -58,6 +63,21 @@ export function interactionsRoutes(deps: {
         return json({
           ok: true,
           settled: deps.questions?.answer(chatId, id, skip ? { skip: true } : { skip: false, answers }) ?? false,
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_INTERACTIONS_ROUTES.waiting,
+      name: 'interactions.waiting',
+      auth: 'desktop',
+      rate: 'read',
+      handler: async () => {
+        const { total, items } = deps.interactions?.waiting(INTERACTIONS_WAITING_SHOWN) ?? { total: 0, items: [] };
+        return json({
+          ok: true,
+          total,
+          items: items.map(item => ({ ...item, chatTitle: deps.chatTitle?.(item.chatId)?.slice(0, 200) || null })),
         });
       },
     },

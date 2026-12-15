@@ -28,6 +28,15 @@ export interface OpenedInteraction {
 
 // A chat's cards the window is sent: the newest, from the last day (older ones are history he can scroll past)
 export const SHOWN_MAX = 30;
+
+export interface WaitingInteraction {
+  id: string;
+  chatId: string;
+  kind: 'approval' | 'question' | 'handover';
+  title: string;
+  createdAt: number;
+  expiresAt: number;
+}
 export const SHOWN_MS = 24 * 60 * 60_000;
 // Kept this long after they closed, then dropped
 const KEPT_MS = 30 * 24 * 60 * 60_000;
@@ -284,6 +293,35 @@ export class InteractionsStore {
         return [{ ...base, kind: browser.handover ? 'handover' : 'approval', approval: approvalOf(row), browser }];
       return [{ ...base, kind: 'approval', approval: approvalOf(row) }];
     });
+  }
+
+  /**
+   * What waits for his click in any chat, newest first (Home, #418): open and not past its time. Only to show where it
+   * waits; it is answered in its chat.
+   */
+  waiting(limit: number): { total: number; items: WaitingInteraction[] } {
+    const at = this.now();
+    const open = "status = 'open' AND expires_at > ?";
+    const { count } = this.db.prepare(`SELECT COUNT(*) AS count FROM interactions WHERE ${open}`).get(at) as {
+      count: number;
+    };
+    const rows = this.db
+      .prepare(`SELECT * FROM interactions WHERE ${open} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(at, limit) as unknown as Row[];
+    const items = rows.map((row): WaitingInteraction => {
+      const browser = browserOf(row.browser);
+      const question = row.kind === 'question' ? questionOf(row.question) : null;
+      const said = question?.questions[0]?.question ?? cardOf(row.card).card?.ask ?? row.action;
+      return {
+        id: row.id,
+        chatId: row.chat_id,
+        kind: row.kind === 'question' ? 'question' : browser?.handover ? 'handover' : 'approval',
+        title: said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Ava asks before she goes on',
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+      };
+    });
+    return { total: count, items };
   }
 
   deleteChat(chatId: string): void {
