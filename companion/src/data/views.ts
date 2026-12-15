@@ -3,11 +3,22 @@ import {
   desktopInboxSetRequestSchema,
   desktopPeopleRequestSchema,
   desktopTaskSetRequestSchema,
+  desktopTasksRequestSchema,
+  desktopWorkMoveRequestSchema,
 } from '@protocol';
-import type { BrainDataKind, DesktopInboxItem, DesktopPerson, DesktopTask } from '@protocol';
+import type {
+  BrainDataKind,
+  DesktopInboxItem,
+  DesktopPerson,
+  DesktopTask,
+  DesktopWorkMoveRequest,
+  WorkspacesChange,
+} from '@protocol';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
+import type { MeetingStore } from '../meetings/store';
+import { inWorkspace } from './store';
 import type { DataItem, DataStore } from './store';
 
 /**
@@ -50,6 +61,7 @@ export function taskView(item: DataItem, pending: boolean): DesktopTask {
     source: item.source,
     updatedAt: item.updatedAt,
     pending,
+    workspaceIds: item.workspaceIds,
   };
 }
 
@@ -68,6 +80,7 @@ export function personView(item: DataItem): DesktopPerson {
     aliases: item.aliases,
     lastSeen: fact(item, 'lastSeen'),
     updatedAt: item.updatedAt,
+    workspaceIds: item.workspaceIds,
   };
 }
 
@@ -80,7 +93,50 @@ function parse<T>(
   return parsed.data;
 }
 
-export function workViewRoutes(deps: { store: DataStore; now: () => number }): Route[] {
+/**
+ * One person, task, note or meeting into another workspace, or back to General (#429). It shows there at once. A task,
+ * a note or a meeting from the browser going into a workspace is also handed to the browser as his `item-move`, as the
+ * workspace screens do; a person, or a move back to General, has no such move there, so Ava Brain keeps it.
+ */
+export function moveItem(
+  deps: {
+    store: DataStore;
+    meetings?: Pick<MeetingStore, 'get' | 'place'>;
+    queue?: (change: WorkspacesChange) => void;
+  },
+  request: DesktopWorkMoveRequest,
+  at: number,
+): { workspaceIds: string[]; handedOver: boolean } {
+  const { kind, id, to } = request;
+  if (kind === 'meetings') {
+    if (!deps.meetings) fail('unavailable', 'Meetings are not in Ava Brain yet.');
+    const meeting = deps.meetings.get(id);
+    if (!meeting) fail('not_found', 'That meeting is no longer in Ava Brain.');
+    const handedOver = Boolean(to && deps.queue);
+    if (to && deps.queue) {
+      deps.queue({ kind: 'item-move', ref: { kind: 'meeting', id }, from: meeting.workspaceId ?? null, to });
+    }
+    const placed = deps.meetings.place(id, to, handedOver, at);
+    return { workspaceIds: placed.workspaceId ? [placed.workspaceId] : [], handedOver };
+  }
+  const item = deps.store.get(kind, id);
+  if (!item) fail('not_found', 'That is not in Ava Brain any more: the list may be out of date.');
+  const ref = kind === 'tasks' ? 'task' : kind === 'knowledge' ? 'kb' : null;
+  const handedOver = Boolean(to && ref && item.source === 'import' && deps.queue);
+  if (handedOver && ref && to) {
+    deps.queue!({ kind: 'item-move', ref: { kind: ref, id }, from: item.workspaceIds?.[0] ?? null, to });
+  }
+  const placed = deps.store.place(kind, id, to ? [to] : [], handedOver, at);
+  return { workspaceIds: placed.workspaceIds ?? [], handedOver };
+}
+
+export function workViewRoutes(deps: {
+  store: DataStore;
+  now: () => number;
+  meetings?: Pick<MeetingStore, 'get' | 'place'>;
+  // His change for the extension's workspaces (WorkspacesStore.queue)
+  queue?: (change: WorkspacesChange) => void;
+}): Route[] {
   const { store, now } = deps;
   const freshness = (kind: BrainDataKind) => ({ importedAt: store.importedAt(kind), live: store.live(now()) });
   const route = (path: string, name: string, handler: Route['handler']): Route => ({
@@ -117,24 +173,38 @@ export function workViewRoutes(deps: { store: DataStore; now: () => number }): R
       }
       return json({ ok: true, marked });
     }),
-    route(DESKTOP_WORK_ROUTES.tasksList, 'desktop.tasks', async () =>
-      json({
+    route(DESKTOP_WORK_ROUTES.tasksList, 'desktop.tasks', async ({ body }) => {
+      const { workspace } = parse(desktopTasksRequestSchema, body ?? {});
+      return json({
         ok: true,
         ...freshness('tasks'),
-        tasks: store.list('tasks').map(item => taskView(item, store.pending('tasks', item.id))),
-      }),
-    ),
+        tasks: store
+          .list('tasks')
+          .filter(item => inWorkspace(item, workspace))
+          .map(item => taskView(item, store.pending('tasks', item.id))),
+      });
+    }),
     route(DESKTOP_WORK_ROUTES.tasksSet, 'desktop.tasksSet', async ({ body }) => {
       const request = parse(desktopTaskSetRequestSchema, body);
       const item = store.requestEdit({ kind: 'tasks', status: request.status }, request.id, now());
       return json({ ok: true, task: taskView(item, store.pending('tasks', item.id)) });
     }),
     route(DESKTOP_WORK_ROUTES.peopleList, 'desktop.people', async ({ body }) => {
-      const { query } = parse(desktopPeopleRequestSchema, body ?? {});
+      const { query, workspace } = parse(desktopPeopleRequestSchema, body ?? {});
+      const here = (item: DataItem) => inWorkspace(item, workspace);
       const found = query.trim()
-        ? store.search('people', query, PEOPLE_SHOWN)
-        : store.list('people', PEOPLE_SHOWN).sort((a, b) => a.title.localeCompare(b.title));
-      return json({ ok: true, ...freshness('people'), people: found.map(personView), total: store.count('people') });
+        ? store.search('people', query, PEOPLE_SHOWN, here)
+        : store
+            .list('people')
+            .filter(here)
+            .slice(0, PEOPLE_SHOWN)
+            .sort((a, b) => a.title.localeCompare(b.title));
+      const total = workspace === undefined ? store.count('people') : store.list('people').filter(here).length;
+      return json({ ok: true, ...freshness('people'), people: found.map(personView), total });
+    }),
+    route(DESKTOP_WORK_ROUTES.move, 'desktop.workMove', async ({ body }) => {
+      const request = parse(desktopWorkMoveRequestSchema, body);
+      return json({ ok: true, ...moveItem(deps, request, now()) });
     }),
   ];
 }

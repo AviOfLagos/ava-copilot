@@ -21,6 +21,8 @@ export type DataSource = 'import' | 'ava';
 export interface DataItem extends BrainDataItem {
   kind: BrainDataKind;
   source: DataSource;
+  // Where it is, his move from the app on top (#429): none (or left out) is General
+  workspaceIds?: string[];
 }
 
 // What one search or list gives the model
@@ -72,6 +74,28 @@ export class DataStore {
         at INTEGER NOT NULL,
         UNIQUE (kind, item_id)
       );
+      -- Where he put an item from the app (#429): on top of where the import says it is
+      CREATE TABLE IF NOT EXISTS data_places (
+        kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        workspaces TEXT NOT NULL,
+        -- 1: the browser was asked to make the same move, so its next copy of the item carries it
+        handed INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (kind, item_id)
+      );
+    `);
+    // The workspaces each item belongs to (#429). A database from before has none: everything opens in General
+    for (const table of ['data_items', 'data_staged']) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!columns.some(column => column.name === 'workspaces')) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN workspaces TEXT NOT NULL DEFAULT '[]'`);
+      }
+    }
+    // Ava's own tasks for a WhatsApp group kept their workspace in their facts: that is their place
+    db.exec(`
+      UPDATE data_items SET workspaces = json_array(json_extract(facts, '$.workspaceId'))
+      WHERE source = 'ava' AND workspaces = '[]' AND json_extract(facts, '$.workspaceId') IS NOT NULL
     `);
   }
 
@@ -99,9 +123,10 @@ export class DataStore {
         fail('invalid', 'That import was interrupted: click Import into Ava Brain again.');
       }
       const put = this.db.prepare(
-        `INSERT INTO data_staged (kind, id, title, text, facts, aliases, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO data_staged (kind, id, title, text, facts, aliases, updated_at, workspaces)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
-           aliases = excluded.aliases, updated_at = excluded.updated_at`,
+           aliases = excluded.aliases, updated_at = excluded.updated_at, workspaces = excluded.workspaces`,
       );
       for (const item of items) {
         put.run(
@@ -112,6 +137,7 @@ export class DataStore {
           JSON.stringify(item.facts),
           JSON.stringify(item.aliases),
           item.updatedAt,
+          JSON.stringify(item.workspaceIds ?? []),
         );
       }
       const waiting = this.staged(kind);
@@ -123,11 +149,12 @@ export class DataStore {
         // Ava's own tasks keep their place: an imported id that is hers is left out
         this.db
           .prepare(
-            `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-             SELECT kind, id, 'import', title, text, facts, aliases, updated_at FROM data_staged WHERE kind = ?
+            `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+             SELECT kind, id, 'import', title, text, facts, aliases, updated_at, workspaces FROM data_staged WHERE kind = ?
              ON CONFLICT (kind, id) DO NOTHING`,
           )
           .run(kind);
+        this.settlePlaces(kind);
         this.db.prepare('DELETE FROM data_staged WHERE kind = ?').run(kind);
         this.reapplyEdits(kind);
         this.setMeta(DONE(kind), importId);
@@ -199,7 +226,7 @@ export class DataStore {
       .filter(word => word.length > 1)
       .slice(0, 8);
     const rows = this.db
-      .prepare('SELECT * FROM data_items WHERE kind = ? ORDER BY updated_at DESC')
+      .prepare(`${SELECT_ITEMS} WHERE d.kind = ? ORDER BY d.updated_at DESC`)
       .all(kind) as unknown as Row[];
     const scored = rows
       .map(row => toItem(row))
@@ -215,7 +242,7 @@ export class DataStore {
   }
 
   get(kind: BrainDataKind, id: string): DataItem | null {
-    const row = this.db.prepare('SELECT * FROM data_items WHERE kind = ? AND id = ?').get(kind, id) as Row | undefined;
+    const row = this.db.prepare(`${SELECT_ITEMS} WHERE d.kind = ? AND d.id = ?`).get(kind, id) as Row | undefined;
     return row ? toItem(row) : null;
   }
 
@@ -347,10 +374,10 @@ export class DataStore {
     const facts: Record<string, string> = { ...extra, status: 'todo', ...(due ? { due } : {}) };
     this.db
       .prepare(
-        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-         VALUES ('tasks', ?, 'ava', ?, ?, ?, '[]', ?)`,
+        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+         VALUES ('tasks', ?, 'ava', ?, ?, ?, '[]', ?, ?)`,
       )
-      .run(id, title, notes, JSON.stringify(facts), at);
+      .run(id, title, notes, JSON.stringify(facts), at, JSON.stringify(extra.workspaceId ? [extra.workspaceId] : []));
     return this.get('tasks', id)!;
   }
 
@@ -364,10 +391,10 @@ export class DataStore {
     this.db.exec('BEGIN');
     try {
       const put = this.db.prepare(
-        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-         VALUES (?, ?, 'import', ?, ?, ?, ?, ?)
+        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+         VALUES (?, ?, 'import', ?, ?, ?, ?, ?, ?)
          ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
-           aliases = excluded.aliases, updated_at = excluded.updated_at
+           aliases = excluded.aliases, updated_at = excluded.updated_at, workspaces = excluded.workspaces
          WHERE data_items.source = 'import'`,
       );
       for (const item of items) {
@@ -379,6 +406,7 @@ export class DataStore {
           JSON.stringify(item.facts),
           JSON.stringify(item.aliases),
           item.updatedAt,
+          JSON.stringify(item.workspaceIds ?? []),
         );
         const edit = this.editOf(kind, item.id);
         if (edit && item.updatedAt > edit.at) {
@@ -409,6 +437,7 @@ export class DataStore {
       this.db
         .prepare(`DELETE FROM data_edits WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`)
         .run(kind, kind);
+      this.settlePlaces(kind);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -507,11 +536,49 @@ export class DataStore {
     return Boolean(this.editOf(kind, itemId));
   }
 
+  /**
+   * He put an item in other workspaces from the app (none: General). It shows there at once. `handed`: the browser was
+   * asked to make the same move, so the place gives way once the browser's copy is newer than the move; otherwise
+   * (a person, or back to General, which the browser has no move for) Ava Brain keeps it until he moves it again.
+   */
+  place(kind: BrainDataKind, id: string, workspaceIds: readonly string[], handed: boolean, at: number): DataItem {
+    const item = this.get(kind, id);
+    if (!item) fail('not_found', 'That is not in Ava Brain any more: the list may be out of date.');
+    const ids = [...new Set(workspaceIds)];
+    if (item.source === 'ava') {
+      // Ava's own: the place is the item's own
+      this.db
+        .prepare('UPDATE data_items SET workspaces = ? WHERE kind = ? AND id = ?')
+        .run(JSON.stringify(ids), kind, id);
+      this.db.prepare('DELETE FROM data_places WHERE kind = ? AND item_id = ?').run(kind, id);
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO data_places (kind, item_id, workspaces, handed, at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (kind, item_id) DO UPDATE SET workspaces = excluded.workspaces, handed = excluded.handed,
+             at = excluded.at`,
+        )
+        .run(kind, id, JSON.stringify(ids), handed ? 1 : 0, at);
+    }
+    return this.get(kind, id)!;
+  }
+
+  // A handed-over place whose item the browser has written since gives way; a place whose item is gone goes with it
+  private settlePlaces(kind: BrainDataKind): void {
+    this.db
+      .prepare(
+        `DELETE FROM data_places WHERE kind = ? AND (
+           item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)
+           OR (handed = 1 AND at < (SELECT updated_at FROM data_items WHERE kind = data_places.kind AND id = data_places.item_id)))`,
+      )
+      .run(kind, kind);
+  }
+
   /** Every item of a kind, the newest first (the window's lists). */
   list(kind: BrainDataKind, limit = BRAIN_DATA_KIND_MAX * 2): DataItem[] {
     return (
       this.db
-        .prepare('SELECT * FROM data_items WHERE kind = ? ORDER BY updated_at DESC, id LIMIT ?')
+        .prepare(`${SELECT_ITEMS} WHERE d.kind = ? ORDER BY d.updated_at DESC, d.id LIMIT ?`)
         .all(kind, limit) as unknown as Row[]
     ).map(toItem);
   }
@@ -596,6 +663,21 @@ interface Row {
   facts: string;
   aliases: string;
   updated_at: number;
+  workspaces: string;
+  // Where he put it from the app, if he did
+  placed: string | null;
+}
+
+// An item with his place on top of the import's (data_places)
+const SELECT_ITEMS = `SELECT d.*, p.workspaces AS placed FROM data_items d
+  LEFT JOIN data_places p ON p.kind = d.kind AND p.item_id = d.id`;
+
+/** Whether an item is in the workspace a list shows (left out: all; null: General, in none). */
+export function inWorkspace(item: { workspaceIds?: readonly string[] }, workspace: string | null | undefined): boolean {
+  if (workspace === undefined) return true;
+  const ids = item.workspaceIds ?? [];
+  if (workspace === null) return ids.length === 0;
+  return ids.includes(workspace);
 }
 
 function toItem(row: Row): DataItem {
@@ -608,6 +690,7 @@ function toItem(row: Row): DataItem {
     facts: JSON.parse(row.facts) as Record<string, string>,
     aliases: JSON.parse(row.aliases) as string[],
     updatedAt: Number(row.updated_at),
+    workspaceIds: JSON.parse(row.placed ?? row.workspaces ?? '[]') as string[],
   };
 }
 
