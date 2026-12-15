@@ -75,6 +75,9 @@ import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Icon } from './icons';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
+import { chosenWorkspace, isNavToggle, keepWorkspace } from './shell/nav';
+import { WorkspaceRail } from './shell/WorkspaceRail';
+import { useRailWorkspaces } from './shell/useRailWorkspaces';
 import { OPEN_VIEW_EVENT, listViews } from './views/registry';
 import { SettingsPage } from './views/settings-page/SettingsPage';
 import { openTarget } from './views/focus';
@@ -285,7 +288,7 @@ export function App() {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
-  const [tab, setTabState] = useState<View>('chat');
+  const [tab, setTabState] = useState<View>('home');
   const [collapsed, setCollapsed] = useState(railCollapsed);
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const [drawer, setDrawer] = useState(false);
@@ -296,7 +299,21 @@ export function App() {
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   // First open: the window starts on "Get Ava ready" until he is past it (docs/desktop-app.md §7.11)
   const [firstRun, setFirstRun] = useState(false);
-  useEffect(() => void window.ava.ready().then(view => setFirstRun(view.firstRun)), []);
+  // Home's box holds its words until this is known, so they never land under the walk-through
+  const [readyKnown, setReadyKnown] = useState(false);
+  useEffect(
+    () =>
+      void window.ava.ready().then(view => {
+        setFirstRun(view.firstRun);
+        setReadyKnown(true);
+        // The first run's walk-through lives in the chat page
+        if (view.firstRun && tabRef.current === 'home') {
+          tabRef.current = 'chat';
+          setTabState('chat');
+        }
+      }),
+    [],
+  );
   // The part of Settings shown, kept while he is on another page
   const [settingsPane, setSettingsPane] = useState('general');
   const toModel = () => {
@@ -305,7 +322,7 @@ export function App() {
   };
   // Where Back goes: the pages he came from
   const [history, setHistory] = useState<string[]>([]);
-  const tabRef = useRef<View>('chat');
+  const tabRef = useRef<View>('home');
   const setTab = useCallback((view: View) => {
     // Read before the update runs: React may run it later, when the ref already holds the new page
     const from = tabRef.current;
@@ -360,6 +377,26 @@ export function App() {
         keepRailCollapsed(!current);
         return !current;
       });
+  };
+  // ⌘\ or ⌘B folds the tree on every page (direction B, #417)
+  const toggleRef = useRef(toggleRail);
+  toggleRef.current = toggleRail;
+  useEffect(() => {
+    const fold = (event: KeyboardEvent) => {
+      if (!isNavToggle(event) || event.defaultPrevented) return;
+      event.preventDefault();
+      toggleRef.current();
+    };
+    window.addEventListener('keydown', fold);
+    return () => window.removeEventListener('keydown', fold);
+  }, []);
+  // The workspace chosen in the rail; the tree shows its name
+  const [workspaceId, setWorkspaceId] = useState<string | null>(chosenWorkspace);
+  const workspaces = useRailWorkspaces(workspaceId);
+  const chooseWorkspace = (id: string) => {
+    setWorkspaceId(id);
+    keepWorkspace(id);
+    setTab('workspaces');
   };
   const chatRef = useRef(chat);
   chatRef.current = chat;
@@ -770,6 +807,22 @@ export function App() {
     setTab('chat');
     void send(words);
   };
+  // Home's box: a new chat, then the words, sent once the new chat is the one shown
+  const [opening, setOpening] = useState<string | null>(null);
+  const startChat = (words: string) => {
+    // A window pinned to one chat cannot start another: the words go to that chat, as any view's would
+    if (WINDOW_CHAT) return ask(words);
+    chats.startNew();
+    setTab('chat');
+    setOpening(words);
+  };
+  useEffect(() => {
+    // Held through the first-run walk-through; sent once the new, empty chat is the one shown
+    if (opening === null || !readyKnown || firstRun || chat.lines.length) return;
+    setOpening(null);
+    void send(opening);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening, chat.chatId, readyKnown, firstRun]);
 
   // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
   const lastAvaIndex = chat.lines.findLastIndex(line => line.role === 'ava');
@@ -806,7 +859,26 @@ export function App() {
 
   return (
     <div className="app" data-narrow={narrow || undefined}>
+      {narrow ? null : (
+        <WorkspaceRail
+          view={tab}
+          items={workspaces.items}
+          current={workspaces.current}
+          toPlace={workspaces.toPlace}
+          onChoose={chooseWorkspace}
+          onView={setTab}
+          homeCount={
+            (listViews()
+              .find(item => item.id === 'inbox')
+              ?.count?.() ?? 0) +
+            waiting +
+            agentsWaiting
+          }
+        />
+      )}
       <Rail
+        workspace={workspaces.current?.name ?? null}
+        onFold={toggleRail}
         view={tab}
         onView={setTab}
         counts={{ keys: waiting, agents: agentsWaiting }}
@@ -865,7 +937,7 @@ export function App() {
           .filter(item => item.id === tab || opened.has(item.id))
           .map(item => (
             <div key={item.id} className="view" hidden={item.id !== tab}>
-              <item.Component active={item.id === tab} go={setTab} ask={ask} />
+              <item.Component active={item.id === tab} go={setTab} ask={ask} startChat={startChat} />
             </div>
           ))}
         {firstRun && tab === 'chat' ? (
