@@ -7,6 +7,7 @@ import { Page, Status } from '../ui';
 import { useWorkspaces, WaitingChip } from '../workspaces/data';
 import { KIND_WORDS, setByWords, waiting } from '../workspaces/workspaces-text';
 import { itemsOf, offersFor, shownWorkspace, statsOf } from './place-text';
+import { WorkspaceTabs } from './WorkspaceTabs';
 import './workspace.css';
 
 type Change = (next: WorkspacesChange, confirm?: string, done?: string) => Promise<boolean>;
@@ -50,6 +51,7 @@ export function WorkspaceView({ active, go, workspace: chosen = null }: ViewProp
                   Workspace settings
                 </button>
               </header>
+              <WorkspaceTabs current="workspace" go={go} />
               {notes(reply)}
               <div className="wsv-stats">
                 {statsOf(workspace).map(stat => (
