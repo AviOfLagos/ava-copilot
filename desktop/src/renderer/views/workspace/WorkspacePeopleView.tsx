@@ -55,6 +55,14 @@ export function WorkspacePeopleView({ active, go, ask, startChat, workspace: cho
   const notes = memory.loaded.state === 'ok' ? memory.loaded.data.notes : [];
   const now = Date.now();
 
+  if (places.state === 'error' && !mirror) {
+    // Without the workspaces there is no "here": say why, rather than wait for ever
+    return (
+      <Page>
+        <Status loaded={places}>{() => null}</Status>
+      </Page>
+    );
+  }
   if (places.state === 'ok' && !workspace) {
     return (
       <Page>
@@ -106,7 +114,7 @@ export function WorkspacePeopleView({ active, go, ask, startChat, workspace: cho
                 </thead>
                 <tbody>
                   {data.people.map(person => (
-                    <tr key={person.id} aria-selected={person.id === openId}>
+                    <tr key={person.id} className={person.id === openId ? 'wsp-on' : undefined}>
                       <td>
                         <button
                           type="button"
@@ -135,6 +143,7 @@ export function WorkspacePeopleView({ active, go, ask, startChat, workspace: cho
       </Page>
       {open && workspace ? (
         <PersonPane
+          key={open.id}
           person={open}
           workspace={workspace}
           workspaces={mirror?.workspaces ?? []}

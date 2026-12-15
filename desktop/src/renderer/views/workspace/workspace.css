@@ -163,10 +163,10 @@
   padding: 9px 12px;
   border-bottom: 1px solid var(--line-soft);
 }
-.wsp-table tr[aria-selected='true'] td {
+.wsp-table tr.wsp-on td {
   background: var(--surface-raised);
 }
-.wsp-table tr[aria-selected='true'] td:first-child {
+.wsp-table tr.wsp-on td:first-child {
   box-shadow: inset 2px 0 0 rgb(var(--primary-rgb));
 }
 .wsp-name {

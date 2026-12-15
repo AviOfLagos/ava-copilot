@@ -29,13 +29,24 @@ export const roleOf = (person: Pick<DesktopPerson, 'about'>) => person.about.spl
 function namesOf(person: Pick<DesktopPerson, 'name' | 'aliases'>): string[] {
   const first = person.name.trim().split(/\s+/)[0] ?? '';
   return [person.name, ...(first.length > 2 ? [first] : []), ...person.aliases.filter(alias => !alias.includes('@'))]
-    .map(name => name.trim().toLowerCase())
+    .map(name => plain(name).trim())
     .filter(name => name.length > 2);
+}
+
+// Lower case, apostrophes gone ("O’Brien" is "obrien"), and each word without the stops around it ("Ada." is "ada")
+function plain(words: string): string {
+  return words
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^\p{L}\p{N}@.+_-]+/gu, ' ')
+    .split(' ')
+    .map(word => word.replace(/^[.\-_+]+|[.\-_+]+$/g, ''))
+    .join(' ');
 }
 
 /** Whether words mention the person, by a whole name or word of it. */
 export function mentions(person: Pick<DesktopPerson, 'name' | 'aliases'>, words: string): boolean {
-  const text = ` ${words.toLowerCase().replace(/[^\p{L}\p{N}@.+_-]+/gu, ' ')} `;
+  const text = ` ${plain(words)} `;
   return namesOf(person).some(name => text.includes(` ${name} `));
 }
 

@@ -47,6 +47,10 @@ describe('people inside a workspace (#421)', () => {
     expect(mentions(priya, 'Send the beta invite to Priya')).toBe(true);
     expect(mentions(priya, 'Call priya kumar about Android')).toBe(true);
     expect(mentions(priya, 'Priyanka’s notes')).toBe(false);
+    // A name at the end of a sentence, and one with an apostrophe (review)
+    expect(mentions(priya, 'Ask Priya.')).toBe(true);
+    expect(mentions({ name: 'Liam O’Brien', aliases: [] }, 'Call liam obrien today')).toBe(true);
+    expect(mentions({ name: 'Liam O’Brien', aliases: [] }, 'Email Liam O’Brien.')).toBe(true);
   });
 
   it('gives the soonest open task about them as the follow-up', () => {
