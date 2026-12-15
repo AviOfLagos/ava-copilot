@@ -11,6 +11,7 @@ import './knowledge/register';
 import './memory/register';
 import './help/register';
 import './workspaces/register';
+import './workspace/register';
 import './products/register';
 import './growth/register';
 import './meetings/register';

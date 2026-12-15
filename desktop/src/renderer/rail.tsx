@@ -113,13 +113,15 @@ export function railItems(): RailItem[] {
   const middle = [
     builtIn('keys', 80),
     builtIn('agents', 90),
-    ...listViews().map(item => ({
-      id: item.id,
-      title: item.title,
-      icon: item.icon,
-      order: item.order,
-      count: item.count,
-    })),
+    ...listViews()
+      .filter(item => item.inTree !== false)
+      .map(item => ({
+        id: item.id,
+        title: item.title,
+        icon: item.icon,
+        order: item.order,
+        count: item.count,
+      })),
   ].sort((a, b) => a.order - b.order);
   // A place ordered below 0 (Home) comes before Chat
   const first = middle.filter(item => item.order < 0);

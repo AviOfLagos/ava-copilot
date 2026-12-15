@@ -1,0 +1,114 @@
+/* Workspace overview and General (direction B, #420) */
+.wsv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(var(--s) * 2);
+  margin-bottom: calc(var(--s) * 2);
+}
+.wsv-head h1 {
+  margin: 6px 0 4px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.wsv-eyebrow {
+  font: 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+.wsv-lead {
+  margin: 0;
+  max-width: 64ch;
+}
+.wsv-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--s);
+  margin-bottom: calc(var(--s) * 1.75);
+}
+.wsv-stat {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.wsv-stat b {
+  display: block;
+  font: 600 20px var(--font-mono);
+}
+.wsv-stat small {
+  color: var(--color-muted-foreground);
+}
+.wsv-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: calc(var(--s) * 1.5);
+}
+.wsv-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  min-width: 0;
+}
+.wsv-from {
+  margin-top: calc(var(--s) * 1.75);
+}
+.wsv-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+}
+.wsv-panel h2 > .icon-svg {
+  color: var(--color-muted-foreground);
+}
+.wsv-n {
+  margin-left: auto;
+  font: 11px var(--font-mono);
+  font-weight: 400;
+  color: var(--color-muted-foreground);
+}
+.wsv-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+.wsv-panel li {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  padding: 7px 14px;
+  font-size: 13px;
+}
+.wsv-panel li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.wsv-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsv-kind {
+  flex: none;
+  font: 10.5px var(--font-mono);
+  color: var(--color-muted-foreground);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.wsv-none {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.wsv-offer-foot {
+  justify-content: flex-end;
+}

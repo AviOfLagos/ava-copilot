@@ -1,3 +1,4 @@
+import { generalCount } from '../views/workspace/place-text';
 import { DESKTOP_WORKSPACES_ROUTES, desktopWorkspacesReplySchema } from '@protocol';
 import { useView } from '../views/ui';
 import { railWorkspaces } from './nav';
@@ -16,6 +17,6 @@ export function useRailWorkspaces(chosen: string | null): {
   const mirror = loaded.state === 'ok' ? loaded.data.mirror : null;
   return {
     ...railWorkspaces(mirror?.workspaces ?? [], chosen),
-    toPlace: (mirror?.unplacedCount ?? 0) + (mirror?.offers.length ?? 0),
+    toPlace: mirror ? generalCount(mirror) : 0,
   };
 }

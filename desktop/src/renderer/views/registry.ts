@@ -16,6 +16,8 @@ export interface ViewProps {
   ask: (words: string) => void;
   // Starts a new chat with these words (Home's box); a window without it uses ask
   startChat?: (words: string) => void;
+  // The workspace chosen in the workspace rail (direction B), or null before he picked one
+  workspace?: string | null;
 }
 
 export interface DesktopView {
@@ -28,6 +30,8 @@ export interface DesktopView {
   Component: ComponentType<ViewProps>;
   // How many wait for him here, for the rail's badge (null: none)
   count?: () => number | null;
+  // false: reached another way (the workspace rail), not listed in the tree
+  inTree?: boolean;
 }
 
 export interface SettingsSection {
