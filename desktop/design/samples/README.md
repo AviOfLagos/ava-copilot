@@ -5,7 +5,7 @@ names, nothing is wired to Ava Brain. They do not restyle the current screens: e
 (`docs/desktop-parity.md`) and one structure: **workspaces at the top, and chats, tasks, people, meetings, knowledge
 and memory inside each one**, plus **General** for anything not placed or not confirmed yet.
 
-Open `a/index.html`, `b/index.html` or `c/index.html` in a browser and click around. Screens by link:
+Start at `index.html` (the comparison page), or open `a/index.html`, `b/index.html` or `c/index.html` in a browser and click around. Screens by link:
 `#home`, `#workspace`, `#people`, `#approval`, `#settings`, `#general` (A also has `#switch`; B and C have `#chat`).
 Screenshots at 1440×900 are in `shots/`.
 
