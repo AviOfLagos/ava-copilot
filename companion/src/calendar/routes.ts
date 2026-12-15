@@ -58,7 +58,8 @@ export function calendarRoutes(deps: { calendar: MacCalendarReader; now?: () => 
         if (access !== 'granted') return json({ ok: true, access, events: [], more: 0 });
         const at = now();
         const left = (await calendar.events(parsed.data.from, parsed.data.to, null)).events
-          .filter(event => event.end > at || event.allDay)
+          // An all-day event belongs to the day it overlaps; a timed one only while it has not ended
+          .filter(event => (event.allDay ? event.end > parsed.data.from : event.end > at))
           .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start - b.start);
         return json({
           ok: true,

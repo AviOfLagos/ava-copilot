@@ -49,8 +49,12 @@ export function HomeView({ active, go, ask, startChat, openChat, model }: ViewPr
   const box = useRef<HTMLTextAreaElement>(null);
 
   // An older Ava Brain without the waiting route still shows the Inbox's approvals
-  const kept = records.loaded.state === 'ok' ? records.loaded.data : { items: [], total: 0 };
-  const waiting = waitingRows(kept.items, kept.total, inbox.loaded.state === 'ok' ? inbox.loaded.data.items : []);
+  const kept = records.loaded.state === 'ok' ? records.loaded.data : null;
+  const waiting = waitingRows(
+    kept?.items ?? null,
+    kept?.total ?? 0,
+    inbox.loaded.state === 'ok' ? inbox.loaded.data.items : [],
+  );
   const known = records.loaded.state === 'ok' || inbox.loaded.state === 'ok';
   const busy = tasks.loaded.state === 'ok' ? busyTasks(tasks.loaded.data.tasks) : [];
   const day = today.loaded.state === 'ok' ? todayRows(today.loaded.data) : [];
@@ -166,7 +170,12 @@ export function HomeView({ active, go, ask, startChat, openChat, model }: ViewPr
               </p>
             )}
             {waiting.total > waiting.shown.length ? (
-              <p className="home-empty">{waiting.total - waiting.shown.length} more, each in its chat or the Inbox.</p>
+              <p className="home-empty">{waiting.total - waiting.shown.length} more, each in its chat.</p>
+            ) : null}
+            {waiting.inboxOnly ? (
+              <button type="button" className="ghost small" onClick={() => go('inbox')}>
+                Approvals in the Inbox ({waiting.inboxOnly})
+              </button>
             ) : null}
           </section>
 
@@ -178,8 +187,8 @@ export function HomeView({ active, go, ask, startChat, openChat, model }: ViewPr
             {events ? (
               events.events.length ? (
                 <ul className="home-events">
-                  {events.events.map(event => (
-                    <li key={`${event.start}:${event.title}`}>
+                  {events.events.map((event, index) => (
+                    <li key={`${index}:${event.start}`}>
                       <span className="home-event-title">
                         {event.title || 'Busy'}
                         {event.call ? <Icon icon={Video} size={12} aria-label="Has a call link" /> : null}

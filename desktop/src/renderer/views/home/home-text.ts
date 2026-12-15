@@ -64,11 +64,24 @@ export interface WaitingRow {
  * Inbox. Nothing is answered on Home: each row opens where it waits.
  */
 export function waitingRows(
-  records: readonly InteractionsWaitingReply['items'][number][],
+  records: readonly InteractionsWaitingReply['items'][number][] | null,
   recordsTotal: number,
   inbox: readonly DesktopInboxItem[],
   limit = 4,
-): { shown: WaitingRow[]; total: number } {
+): { shown: WaitingRow[]; total: number; inboxOnly: number } {
+  // A browser step that waits is both a kept request and an Inbox approval: only the records are counted. The Inbox's
+  // approvals are the list only when this Ava Brain keeps no records (older); else they are named in one line
+  const inboxRows = inbox
+    .filter(waitsForAnswer)
+    .map((item): WaitingRow => ({
+      key: item.id,
+      title: item.title,
+      where: 'Inbox',
+      at: item.updatedAt,
+      opens: { inbox: true },
+    }))
+    .sort((a, b) => b.at - a.at);
+  if (records === null) return { shown: inboxRows.slice(0, limit), total: inboxRows.length, inboxOnly: 0 };
   const fromChats = records.map((item): WaitingRow => ({
     key: item.id,
     title: item.title,
@@ -83,17 +96,8 @@ export function waitingRows(
     at: item.createdAt,
     opens: { chatId: item.chatId },
   }));
-  const fromInbox = inbox
-    .filter(waitsForAnswer)
-    .map((item): WaitingRow => ({
-      key: item.id,
-      title: item.title,
-      where: 'Inbox',
-      at: item.updatedAt,
-      opens: { inbox: true },
-    }));
-  const rows = [...fromChats, ...fromInbox].sort((a, b) => b.at - a.at);
-  return { shown: rows.slice(0, limit), total: recordsTotal + fromInbox.length };
+  const rows = fromChats.sort((a, b) => b.at - a.at);
+  return { shown: rows.slice(0, limit), total: recordsTotal, inboxOnly: inboxRows.length };
 }
 
 /** An event's time in his clock: "All day", "Now, until 3:00 PM" or "2:00 – 3:00 PM". */

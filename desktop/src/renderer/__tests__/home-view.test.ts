@@ -78,7 +78,7 @@ describe('Home', () => {
     ]);
   });
 
-  it('puts every request waiting in a chat with the Inbox’s approvals, newest first, each opening where it waits (#418)', () => {
+  it('lists the requests waiting in chats, newest first, each opening its chat; the Inbox only named (#418)', () => {
     const record = (id: string, at: number, fields: Record<string, unknown> = {}) => ({
       id,
       chatId: `dc_${id}aaaaaaaa`,
@@ -89,21 +89,23 @@ describe('Home', () => {
       expiresAt: at + 60_000,
       ...fields,
     });
-    const { shown, total } = waitingRows(
+    const inbox = [item('i1', { updatedAt: 20 }), item('i2', { kind: 'note', updatedAt: 40 })];
+    const { shown, total, inboxOnly } = waitingRows(
       [record('r1', 30), record('r2', 10, { kind: 'question', chatTitle: null })],
       5,
-      [item('i1', { updatedAt: 20 }), item('i2', { kind: 'note', updatedAt: 40 })],
+      inbox,
       3,
     );
     expect(shown.map(row => [row.key, row.where])).toEqual([
       ['r1', 'In “Launch plan”'],
-      ['i1', 'Inbox'],
       ['r2', 'Question · a chat'],
     ]);
     expect(shown[0]?.opens).toEqual({ chatId: 'dc_r1aaaaaaaa' });
-    expect(shown[1]?.opens).toEqual({ inbox: true });
-    // Every kept request counts, even past the twenty sent
-    expect(total).toBe(6);
+    // Every kept request counts, even past the twenty sent; the Inbox's approvals are not counted twice
+    expect([total, inboxOnly]).toEqual([5, 1]);
+    // An older Ava Brain keeps no records: the Inbox's approvals are the list
+    const older = waitingRows(null, 0, inbox);
+    expect([older.shown.map(row => row.key), older.total, older.inboxOnly]).toEqual([['i1'], 1, 0]);
   });
 
   it('says when an event is, in his clock (#418)', () => {
