@@ -1,6 +1,8 @@
 import type { AppearanceSettingsConfig } from '@appearance';
 import type { ModelStatusReply } from '@protocol';
-import { useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Icon } from '../../icons';
 import type { BrainView } from '../../../shared/ipc';
 import { Ready } from '../../Ready';
 import { Settings } from '../../Settings';
@@ -10,7 +12,7 @@ import { listSettingsSections } from '../registry';
 import type { SettingsSection } from '../registry';
 import { Section } from '../ui';
 import { LookRows } from './LookRows';
-import { settingsPanes } from './panes';
+import { searchPanes, settingsGroups, settingsPanes } from './panes';
 import './settings-page.css';
 
 export interface SettingsPageProps {
@@ -21,28 +23,102 @@ export interface SettingsPageProps {
   brain: BrainView | null;
   model: ModelStatusReply | null;
   onModelChanged: () => void;
+  // Settings opens over the app (direction B, #423): the close button and Escape go back to the page under it
+  onClose?: () => void;
 }
 
-/** Settings (#348): a side index, and the chosen part beside it. */
-export function SettingsPage({ pane, onPane, look, onLook, brain, model, onModelChanged }: SettingsPageProps) {
+/** Settings (#348, #423): a search box and a grouped side index, and the chosen part beside it. */
+export function SettingsPage({ pane, onPane, look, onLook, brain, model, onModelChanged, onClose }: SettingsPageProps) {
   const sections = listSettingsSections();
   const panes = settingsPanes(sections);
   const shown = panes.some(item => item.id === pane) ? pane : 'general';
   const section = sections.find(item => item.id === shown);
+  const [query, setQuery] = useState('');
+  const found = searchPanes(panes, query);
+  const searchBox = useRef<HTMLInputElement>(null);
+  // ⌘F looks for a setting while Settings is open
+  useEffect(() => {
+    const find = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f') return;
+      event.preventDefault();
+      searchBox.current?.focus();
+    };
+    window.addEventListener('keydown', find);
+    return () => window.removeEventListener('keydown', find);
+  }, []);
   return (
     <div className="settings-layout">
       <nav className="settings-index" aria-label="Settings sections">
-        {panes.map(item => (
-          <button
-            key={item.id}
-            type="button"
-            className="ghost"
-            aria-current={item.id === shown ? 'page' : undefined}
-            onClick={() => onPane(item.id)}>
-            {item.label}
-          </button>
-        ))}
+        <label className="settings-search">
+          <Icon icon={Search} size={14} aria-hidden />
+          <input
+            ref={searchBox}
+            type="search"
+            value={query}
+            placeholder="Search settings"
+            aria-label="Search settings"
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Enter' && found.length) {
+                event.preventDefault();
+                onPane(found[0].id);
+              }
+              if (event.key === 'Escape' && query) {
+                // Escape clears the search first; the next one closes Settings
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery('');
+              }
+            }}
+          />
+        </label>
+        {query ? (
+          found.length ? (
+            <div className="settings-group" role="group" aria-label="Found">
+              {found.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ghost"
+                  aria-current={item.id === shown ? 'page' : undefined}
+                  onClick={() => onPane(item.id)}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="muted settings-none" role="status">
+              No setting called that.
+            </p>
+          )
+        ) : (
+          settingsGroups(panes).map(group => (
+            <div key={group.title} className="settings-group" role="group" aria-label={group.title}>
+              <div className="settings-group-title">{group.title}</div>
+              {group.panes.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="ghost"
+                  aria-current={item.id === shown ? 'page' : undefined}
+                  onClick={() => onPane(item.id)}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ))
+        )}
       </nav>
+      {onClose ? (
+        <button
+          type="button"
+          className="ghost icon settings-close"
+          aria-label="Close Settings"
+          title="Close Settings (Escape)"
+          onClick={onClose}>
+          <Icon icon={X} size={16} />
+        </button>
+      ) : null}
       {/* Keyed, so each part opens at its top */}
       <div key={shown} className="settings-pane">
         {shown === 'general' ? (

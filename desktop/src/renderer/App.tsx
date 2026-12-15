@@ -334,6 +334,21 @@ export function App() {
     setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
     setDrawer(false);
   }, []);
+  // Settings opens over the page he was on (direction B, #423): that page stays drawn under it
+  const faceRef = useRef<View>('home');
+  if (tab !== 'settings') faceRef.current = tab;
+  const face = tab === 'settings' ? faceRef.current : tab;
+  const closeSettings = useCallback(() => setTab(faceRef.current), [setTab]);
+  useEffect(() => {
+    if (tab !== 'settings') return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      closeSettings();
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [tab, closeSettings]);
   const goBack = () => {
     const step = back(history);
     if (!step) return;
@@ -929,32 +944,44 @@ export function App() {
               Back
             </button>
           ) : null}
-          <h1>{viewTitle(tab)}</h1>
+          <h1>{viewTitle(face)}</h1>
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
         </header>
         <RestartBanner />
 
-        {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
-        {tab === 'agents' ? (
+        {face === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
+        {face === 'agents' ? (
           <Agents view={agents} now={now} onChanged={readAgents} onDescribe={words => ask(describeRequest(words))} />
         ) : null}
         {tab === 'settings' ? (
-          <SettingsPage
-            pane={settingsPane}
-            onPane={setSettingsPane}
-            look={settings}
-            onLook={changeLook}
-            brain={brain}
-            model={model}
-            onModelChanged={readModel}
-          />
+          <div className="settings-overlay">
+            <button
+              type="button"
+              className="settings-backdrop"
+              aria-label="Close Settings"
+              tabIndex={-1}
+              onClick={closeSettings}
+            />
+            <div className="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings">
+              <SettingsPage
+                pane={settingsPane}
+                onPane={setSettingsPane}
+                look={settings}
+                onLook={changeLook}
+                brain={brain}
+                model={model}
+                onModelChanged={readModel}
+                onClose={closeSettings}
+              />
+            </div>
+          </div>
         ) : null}
         {/* Feature views stay mounted once opened, so they keep their place; only the shown one reads often */}
         {listViews()
           .filter(item => item.id === tab || opened.has(item.id))
           .map(item => (
-            <div key={item.id} className="view" hidden={item.id !== tab}>
+            <div key={item.id} className="view" hidden={item.id !== face}>
               <item.Component
                 active={item.id === tab}
                 go={setTab}
@@ -964,12 +991,12 @@ export function App() {
               />
             </div>
           ))}
-        {firstRun && tab === 'chat' ? (
+        {firstRun && face === 'chat' ? (
           <div className="settings-view ready-view">
             <Ready brain={brain} first onDone={() => setFirstRun(false)} onSettings={toModel} />
           </div>
         ) : null}
-        <div className="chat-wrap" hidden={tab !== 'chat' || firstRun}>
+        <div className="chat-wrap" hidden={face !== 'chat' || firstRun}>
           {listOpen ? <ChatList chats={chats} currentId={chat.chatId} searchRef={searchRef} /> : null}
           <div className="chat-col">
             <ChatTop
