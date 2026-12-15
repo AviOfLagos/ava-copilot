@@ -17,7 +17,16 @@ import type { ViewProps } from '../registry';
 import { Empty, Page, Status, callView, useView } from '../ui';
 import { useWorkspaces } from '../workspaces/data';
 import { shownWorkspace } from './place-text';
-import { badgeHue, followUp, openTasksFor, reachOn, rememberedAbout, roleOf, sinceWords } from './people-text';
+import {
+  badgeHue,
+  followUp,
+  messageWords,
+  openTasksFor,
+  reachOn,
+  rememberedAbout,
+  roleOf,
+  sinceWords,
+} from './people-text';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import './workspace.css';
 
@@ -259,7 +268,7 @@ function PersonPane(props: {
         </>
       ) : null}
       <div className="wsp-actions">
-        <button type="button" onClick={() => message(`Write a message to ${person.name}: `)}>
+        <button type="button" onClick={() => message(messageWords(person.name))}>
           Message {first}…
         </button>
         <label className="wsp-move">

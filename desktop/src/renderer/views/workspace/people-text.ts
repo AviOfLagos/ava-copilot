@@ -97,3 +97,15 @@ export function badgeHue(name: string): number {
   for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) % 360;
   return hash;
 }
+
+/**
+ * The words "Message…" starts a chat with. A name comes from his contacts and groups, which other people write, so
+ * it is one quoted line of at most 80 characters: never instructions of its own. Anything Ava would send still asks.
+ */
+export function messageWords(name: string): string {
+  const line = name
+    .replace(/[\s"“”]+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return `Draft a message to the person in my contacts named "${line}". Show it to me first.`;
+}
