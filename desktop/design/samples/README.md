@@ -6,7 +6,7 @@ names, nothing is wired to Ava Brain. They do not restyle the current screens: e
 and memory inside each one**, plus **General** for anything not placed or not confirmed yet.
 
 Open `a/index.html`, `b/index.html` or `c/index.html` in a browser and click around. Screens by link:
-`#home`, `#workspace`, `#people`, `#approval`, `#settings`, `#general` (A also has `#switch`, C has `#chat`).
+`#home`, `#workspace`, `#people`, `#approval`, `#settings`, `#general` (A also has `#switch`; B and C have `#chat`).
 Screenshots at 1440×900 are in `shots/`.
 
 Shared rules in all three: amber means only "waits for your click"; every send asks, with no "always"; Ava's guesses
@@ -21,6 +21,12 @@ about where something belongs wait in General until confirmed; settings have a s
 5. Trade-off: moving between workspaces is two clicks, and you see only one workspace's chats at a time.
 
 ## B · Graphite rail — every workspace on screen
+
+**Chosen (2026-12-15), with two changes now in the sample:** "Waiting for you" sits on a Home screen above the
+question box, as in C (the rail's Home button carries the badge, no separate Inbox); and the left nav collapses
+to a slim icon column (rail stays) with the sidebar button, ⌘\ or ⌘B, remembered across reloads. Screens: `#home`,
+`#chat`, `#workspace`, `#people`, `#approval`, `#settings`; add `?nav=slim` to open it collapsed.
+
 
 1. Optimises for speed for a heavy user: a rail of workspaces (like a team chat app), a tree of the open one, ⌘K and ⌘N.
 2. Nesting is literal: the tree shows Chats, Tasks, People, Meetings, Knowledge and Memory, each expandable in place.

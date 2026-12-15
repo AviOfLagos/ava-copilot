@@ -20,7 +20,41 @@ html, body { margin: 0; height: 100%; }
 body { font: 13.5px/1.5 var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
-.app { display: grid; grid-template-columns: 60px 256px 1fr; height: 100vh; }
+.app { display: grid; grid-template-columns: 60px 256px 1fr; height: 100vh; transition: grid-template-columns .18s ease; }
+body.nav-slim .app { grid-template-columns: 60px 52px 1fr; }
+@media (prefers-reduced-motion: reduce) { .app { transition: none; } }
+.side .full { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.side .slim { display: none; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; flex: 1; }
+body.nav-slim .side .full { display: none; }
+body.nav-slim .side .slim { display: flex; }
+.slim .sb { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: var(--ink-2); position: relative; }
+.slim .sb:hover, .slim .sb.on { background: var(--raised-2); color: var(--ink); }
+.slim .sb.new { color: var(--mint); background: var(--mint-soft); }
+.slim .sb .dot { position: absolute; right: 6px; top: 6px; }
+.slim hr { width: 22px; border: 0; border-top: 1px solid var(--line-2); margin: 4px 0; }
+.slim .sp { flex: 1; }
+[data-tip] { position: relative; }
+[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); white-space: nowrap; background: var(--raised-2); color: var(--ink); border: 1px solid var(--line-2); font-size: 12px; padding: 3px 8px; border-radius: 6px; z-index: 20; pointer-events: none; }
+.navtoggle .kbd { display: none; }
+/* Home */
+.hello { max-width: 820px; margin: 0 auto; padding: 84px 28px 30px; }
+.hello h1 { text-align: center; font-size: 32px; margin: 0 0 4px; }
+.hello .sub { text-align: center; color: var(--ink-2); margin: 0 0 24px; }
+.hello .composer { max-width: none; padding: 16px 16px 12px; border-radius: 18px; }
+.hello .composer .ph { font-size: 15.5px; min-height: 52px; }
+.suggest { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 14px; }
+.suggest span { border: 1px solid var(--line-2); border-radius: 99px; padding: 5px 12px; font-size: 12.5px; color: var(--ink-2); }
+.home-cards { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 12px; margin-top: 34px; }
+.hc { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--raised); }
+.hc h4 { margin: 0 0 8px; font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 500; display: flex; gap: 6px; align-items: center; }
+.hc .r { font-size: 13px; padding: 5px 0; display: flex; gap: 8px; align-items: center; color: var(--ink-2); }
+.hc .r b { color: var(--ink); font-weight: 550; }
+.hc .r small { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+.hc.wait { border-color: rgba(233, 176, 79, .45); background: linear-gradient(var(--hold-soft), transparent 80%), var(--raised); }
+.hc.wait h4 { color: var(--hold); }
+.hc.wait .r { border-top: 1px solid var(--line); }
+.hc.wait .r:first-of-type { border-top: 0; }
+.hc .go { margin-left: auto; font-size: 12px; color: var(--hold); border: 1px solid rgba(233,176,79,.4); border-radius: 6px; padding: 1px 8px; }
 body[data-route="settings"] .app { filter: brightness(.45); }
 
 /* Rail of workspaces */
@@ -175,22 +209,22 @@ h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2)
     <a class="wsb" href="#workspace" title="Home &amp; family" style="background:#5e7445">F</a>
     <a class="wsb add" href="#workspace" title="New workspace" data-i="plus"></a>
     <span class="sp"></span>
-    <a class="rb" href="#home" title="Today" data-i="today" data-size="18"></a>
-    <a class="rb" href="#approval" title="Inbox — 2 wait for you" data-i="inbox" data-size="18"><span class="badge"></span></a>
+    <a class="rb" data-nav="home" href="#home" title="Home — 2 wait for you" data-i="today" data-size="18"><span class="badge"></span></a>
     <a class="rb" data-nav="settings" href="#settings" title="Settings" data-i="settings" data-size="18"></a>
   </nav>
 
   <aside class="side">
-    <div class="side-head"><b>Northwind launch</b><button class="iconbtn" data-i="more"></button></div>
+   <div class="full">
+    <div class="side-head"><b>Northwind launch</b><button class="iconbtn" data-i="more"></button><button class="iconbtn navtoggle" data-i="sidebar" title="Collapse sidebar (⌘\ or ⌘B)" aria-label="Collapse sidebar"></button></div>
     <div class="find" data-i="search">Search this workspace<span class="kbd">⌘K</span></div>
     <a class="newb" href="#home" data-i="plus">New chat<span class="kbd" style="margin-left:auto;color:var(--mint);border-color:rgba(95,212,168,.35)">⌘N</span></a>
     <div class="tree">
       <a class="grp" data-nav="workspace" href="#workspace"><span data-i="folder" data-size="14"></span>Overview</a>
-      <a class="grp" href="#home"><span class="caret" data-i="down" data-size="12"></span><span data-i="chat" data-size="14"></span>Chats<span class="n">12</span></a>
-      <a class="leaf" data-nav="home" href="#home"><span class="dot run"></span><span class="t">What's left before Thursday</span></a>
+      <a class="grp" href="#chat"><span class="caret" data-i="down" data-size="12"></span><span data-i="chat" data-size="14"></span>Chats<span class="n">12</span></a>
+      <a class="leaf" data-nav="chat" href="#chat"><span class="dot run"></span><span class="t">What's left before Thursday</span></a>
       <a class="leaf" data-nav="approval" href="#approval"><span class="dot hold"></span><span class="t">Beta invite for Priya</span></a>
-      <a class="leaf" href="#home"><span class="dot"></span><span class="t">Pricing page copy, second pass</span></a>
-      <a class="leaf" href="#home"><span class="dot"></span><span class="t">Summarise beta feedback</span></a>
+      <a class="leaf" href="#chat"><span class="dot"></span><span class="t">Pricing page copy, second pass</span></a>
+      <a class="leaf" href="#chat"><span class="dot"></span><span class="t">Summarise beta feedback</span></a>
       <a class="grp" href="#workspace"><span class="caret" data-i="right" data-size="12"></span><span data-i="tasks" data-size="14"></span>Tasks<span class="n">5</span></a>
       <a class="grp" data-nav="people" href="#people"><span class="caret" data-i="right" data-size="12"></span><span data-i="people" data-size="14"></span>People<span class="n">8</span></a>
       <a class="grp" href="#workspace"><span class="caret" data-i="right" data-size="12"></span><span data-i="meetings" data-size="14"></span>Meetings<span class="n">3</span></a>
@@ -200,14 +234,58 @@ h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2)
       <a class="leaf" href="#workspace"><span data-i="globe" data-size="12"></span><span class="t">Competitor pricing · 4 pages</span></a>
       <a class="grp" href="#workspace"><span class="caret" data-i="right" data-size="12"></span><span data-i="memory" data-size="14"></span>Memory<span class="n">9</span></a>
       <div class="sec-label">Running now</div>
-      <a class="leaf" style="padding-left:8px" href="#home"><span class="dot run"></span><span class="t">Drafting launch email</span><span class="tag">2m</span></a>
+      <a class="leaf" style="padding-left:8px" href="#chat"><span class="dot run"></span><span class="t">Drafting launch email</span><span class="tag">2m</span></a>
     </div>
     <div class="status"><span class="live"></span>Ava Brain · Balanced model<span style="margin-left:auto" class="kbd">⌘,</span></div>
+   </div>
+   <div class="slim">
+    <button class="sb navtoggle" data-i="sidebar" data-tip="Expand sidebar  ⌘\" aria-label="Expand sidebar"></button>
+    <a class="sb new" href="#home" data-i="plus" data-tip="New chat  ⌘N"></a>
+    <a class="sb" href="#home" data-i="search" data-tip="Search  ⌘K"></a>
+    <hr />
+    <a class="sb" data-nav="workspace" href="#workspace" data-i="folder" data-tip="Overview"></a>
+    <a class="sb" data-nav="chat approval" href="#chat" data-i="chat" data-tip="Chats · 12"><span class="dot hold"></span></a>
+    <a class="sb" href="#workspace" data-i="tasks" data-tip="Tasks · 5"></a>
+    <a class="sb" data-nav="people" href="#people" data-i="people" data-tip="People · 8"></a>
+    <a class="sb" href="#workspace" data-i="meetings" data-tip="Meetings · 3"></a>
+    <a class="sb" href="#workspace" data-i="knowledge" data-tip="Knowledge · 27"></a>
+    <a class="sb" href="#workspace" data-i="memory" data-tip="Memory · 9"></a>
+    <span class="sp"></span>
+    <span class="sb" data-tip="Ava Brain · running"><span class="dot run" style="position:static"></span></span>
+   </div>
   </aside>
 
   <main class="main">
+    <!-- HOME: question box, with what waits for you first -->
+    <section class="col" data-screen="home">
+      <div class="top"><button class="iconbtn navtoggle" data-i="sidebar" title="Toggle sidebar (⌘\)"></button><b>Home</b><span class="tag">all workspaces</span><span class="sp"></span></div>
+      <div class="scroll"><div class="hello">
+        <h1>Good morning</h1>
+        <p class="sub">Thursday is launch day. Two things wait for you.</p>
+        <div class="composer">
+          <div class="ph">What should Ava do?</div>
+          <div class="bar"><button class="iconbtn" data-i="clip"></button><span class="tag">Northwind launch ▾</span><span class="tag">Balanced</span><span class="sp"></span><button class="iconbtn" data-i="mic"></button><button class="sendbtn" data-i="up"></button></div>
+        </div>
+        <div class="suggest"><span>Summarise yesterday's WhatsApp groups</span><span>Prep me for the venue call</span><span>What did I promise this week?</span></div>
+        <div class="home-cards">
+          <div class="hc wait"><h4><span data-i="hand" data-size="13"></span>Waiting for you · 2</h4>
+            <a class="r" href="#approval"><span class="dot hold"></span><b>Send WhatsApp to Priya</b><span class="go">Review</span></a>
+            <a class="r" href="#approval"><span class="dot hold"></span><span>Keep memory: "Closed Mondays in Jan"</span><span class="go">Review</span></a>
+          </div>
+          <div class="hc"><h4><span data-i="clock" data-size="13"></span>Today</h4>
+            <div class="r"><b>10:00</b>Launch sync<small>N</small></div>
+            <div class="r"><b>15:00</b>Supplier call<small>H</small></div>
+          </div>
+          <div class="hc"><h4><span data-i="sparkle" data-size="13"></span>Ava is on it</h4>
+            <a class="r" href="#chat"><span class="dot run"></span><b>Drafting launch email</b><small>2m</small></a>
+            <div class="r"><span class="dot"></span>Watching 2 WhatsApp groups</div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
     <!-- CHAT -->
-    <section class="col" data-screen="home settings">
+    <section class="col" data-screen="chat settings" hidden>
       <div class="top"><b>What's left before Thursday</b><span class="tag">Northwind</span><span class="sp"></span><button class="iconbtn on" data-i="panel" title="Context pane"></button></div>
       <div class="scroll"><div class="thread">
         <div class="turn"><span class="who me">You</span><div class="txt">What's left before Thursday's launch?</div></div>
@@ -227,7 +305,7 @@ h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2)
         <div class="bar"><button class="iconbtn" data-i="clip"></button><span class="tag">Northwind launch</span><span class="tag">Balanced</span><span class="sp"></span><button class="iconbtn" data-i="mic"></button><button class="sendbtn" data-i="up"></button></div>
       </div></div>
     </section>
-    <aside class="ctx" data-screen="home settings">
+    <aside class="ctx" data-screen="chat settings" hidden>
       <div class="h"><span data-i="panel" data-size="14"></span>Context<span class="sp"></span><button class="iconbtn" data-i="x"></button></div>
       <div class="b">
         <h5>Used in this answer</h5>
@@ -268,12 +346,13 @@ h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2)
       <div class="composer-wrap"><div class="composer"><div class="ph">Ava is waiting for your answer above…</div><div class="bar"><span class="sp"></span><button class="sendbtn" data-i="up"></button></div></div></div>
     </section>
     <aside class="ctx" data-screen="approval" hidden>
-      <div class="h"><span data-i="inbox" data-size="14"></span>Waiting for you<span class="sp"></span><span class="tag">2</span></div>
+      <div class="h"><span class="av" style="background:#9b5c7a">PK</span>Priya Kumar<span class="sp"></span><button class="iconbtn" data-i="x"></button></div>
       <div class="b">
-        <div class="card" style="border-color:rgba(233,176,79,.45)"><span class="rowp"><span class="dot hold"></span>Send WhatsApp to Priya</span><small>Northwind · this chat</small></div>
-        <div class="card"><span class="rowp"><span class="dot hold"></span>Keep a new memory?</span><small>Harbor Café · "Closed Mondays in January"</small></div>
-        <h5>Done today</h5>
-        <div class="card"><span class="rowp"><span class="dot ok"></span>Booked venue call</span><small>Northwind · 09:14</small></div>
+        <div style="color:var(--ink-2)">Beta user · Northwind launch</div>
+        <h5>Reach on</h5>
+        <div class="card">WhatsApp · last message 9 days ago<small>Asked when the beta opens</small></div>
+        <h5>Ava remembers</h5>
+        <div class="card">Prefers short messages, mornings<small>Memory · Northwind</small></div>
       </div>
     </aside>
 
@@ -369,7 +448,7 @@ h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2)
     <a class="sx" data-i="refresh">Updates &amp; diagnostics</a>
   </nav>
   <div class="sbody" style="position:relative">
-    <a class="iconbtn close" href="#home" data-i="x"></a>
+    <a class="iconbtn close" href="#chat" data-i="x"></a>
     <div class="eyebrow">Settings</div>
     <h1>Models</h1>
     <p class="lead">One choice for the app and the browser. Keys stay in your Mac's Keychain.</p>
@@ -388,5 +467,20 @@ h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2)
     <div class="grpbox"><div class="setrow"><span class="t">Spent $6.40 of $20<small>Ava pauses and asks at the limit</small></span><span class="sel">Limit $20</span></div></div>
   </div>
 </div>
+<script>
+{
+  // Collapsible left nav: rail + tree <-> rail + slim icons. ⌘\ or ⌘B; remembered across reloads.
+  const KEY = 'ava-sample-b-nav';
+  const q = new URLSearchParams(location.search).get('nav');
+  let slim = q ? q === 'slim' : (() => { try { return localStorage.getItem(KEY) === 'slim'; } catch { return false; } })();
+  const apply = () => document.body.classList.toggle('nav-slim', slim);
+  const toggle = () => { slim = !slim; apply(); try { localStorage.setItem(KEY, slim ? 'slim' : 'full'); } catch {} };
+  apply();
+  document.addEventListener('click', e => { if (e.target.closest('.navtoggle')) { e.preventDefault(); toggle(); } });
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key.toLowerCase() === 'b')) { e.preventDefault(); toggle(); }
+  });
+}
+</script>
 </body>
 </html>
