@@ -116,10 +116,12 @@ export type Inline =
   | { kind: 'code'; text: string }
   | { kind: 'strong'; children: Inline[] }
   | { kind: 'em'; children: Inline[] }
-  | { kind: 'link'; href: string; children: Inline[] };
+  | { kind: 'link'; href: string; children: Inline[] }
+  // An @ reference to a person, file or meeting (direction B, #419): shown as a chip, never a link
+  | { kind: 'ref'; text: string };
 
 const INLINE =
-  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\(([^)\s]+)\)|(https:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/;
+  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*([^*]+?)\*\*|__([^_]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\(([^)\s]+)\)|(https:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|(?<![\w@.])@([\p{L}\d][\p{L}\d_-]*(?:\.[\p{L}\d][\p{L}\d_-]*)*)/u;
 
 /** A line's inline marks. Links only to https and mailto; anything else stays plain text. */
 export function parseInline(text: string, depth = 0): Inline[] {
@@ -132,7 +134,7 @@ export function parseInline(text: string, depth = 0): Inline[] {
       break;
     }
     if (match.index > 0) out.push({ kind: 'text', text: rest.slice(0, match.index) });
-    const [whole, , code, strong1, strong2, em1, em2, label, href, bare] = match;
+    const [whole, , code, strong1, strong2, em1, em2, label, href, bare, ref] = match;
     if (code !== undefined) out.push({ kind: 'code', text: code.trim() ? code.replace(/^ (.*) $/, '$1') : code });
     else if (strong1 ?? strong2) out.push({ kind: 'strong', children: parseInline(strong1 ?? strong2, depth + 1) });
     else if (em1 ?? em2) out.push({ kind: 'em', children: parseInline(em1 ?? em2, depth + 1) });
@@ -141,6 +143,7 @@ export function parseInline(text: string, depth = 0): Inline[] {
         out.push({ kind: 'link', href, children: parseInline(label, depth + 1) });
       else out.push({ kind: 'text', text: whole });
     } else if (bare) out.push({ kind: 'link', href: bare, children: [{ kind: 'text', text: bare }] });
+    else if (ref) out.push({ kind: 'ref', text: `@${ref}` });
     rest = rest.slice(match.index + whole.length);
   }
   return out;
@@ -155,6 +158,12 @@ function InlineView({ nodes }: { nodes: Inline[] }) {
             return <span key={index}>{node.text}</span>;
           case 'code':
             return <code key={index}>{node.text}</code>;
+          case 'ref':
+            return (
+              <span key={index} className="md-ref">
+                {node.text}
+              </span>
+            );
           case 'strong':
             return (
               <strong key={index}>

@@ -1,4 +1,4 @@
-import { Keyboard, Zap } from 'lucide-react';
+import { Keyboard, PanelRight, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
@@ -34,6 +34,8 @@ export function ChatTop({
   onToggleList,
   hasMessages,
   busy,
+  contextOpen = false,
+  onToggleContext,
 }: {
   chatId: string;
   chats: Chats;
@@ -42,6 +44,9 @@ export function ChatTop({
   onToggleList: () => void;
   hasMessages: boolean;
   busy: boolean;
+  // The context pane (#419); absent in a narrow window, where there is no room for it
+  contextOpen?: boolean;
+  onToggleContext?: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
@@ -145,6 +150,17 @@ export function ChatTop({
           onClick={() => setKeysOpen(open => !open)}>
           <Icon icon={Keyboard} size={15} />
         </button>
+        {onToggleContext ? (
+          <button
+            type="button"
+            className="ghost small"
+            aria-pressed={contextOpen}
+            aria-label={contextOpen ? 'Hide context' : 'Show context'}
+            title={contextOpen ? 'Hide context' : 'Show context: what Ava used, people and tasks'}
+            onClick={onToggleContext}>
+            <Icon icon={PanelRight} size={15} />
+          </button>
+        ) : null}
       </span>
       {keysOpen ? (
         <div className="card chat-keys" role="dialog" aria-label="Keyboard shortcuts">

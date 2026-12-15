@@ -12,7 +12,7 @@ import {
   Square,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, DesktopBrowserEnded, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
@@ -47,6 +47,8 @@ import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
 import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
+import { ContextPane } from './chat/ContextPane';
+import { chatContext, contextPaneOpen, keepContextPane } from './chat/context';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
 
@@ -413,6 +415,15 @@ export function App() {
       return !open;
     });
   }, []);
+  // The context pane on the right of the chat (#419): open unless he closed it
+  const [contextOpen, setContextOpen] = useState(contextPaneOpen);
+  const toggleContext = useCallback(() => {
+    setContextOpen(open => {
+      keepContextPane(!open);
+      return !open;
+    });
+  }, []);
+  const context = useMemo(() => chatContext(chat.lines, chats.requests ?? []), [chat.lines, chats.requests]);
   const searchRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // The kept message ↑ brought back into the box: sending it edits that message
@@ -956,6 +967,8 @@ export function App() {
               onToggleList={toggleList}
               hasMessages={chat.lines.some(line => line.mid !== undefined)}
               busy={chat.working}
+              contextOpen={contextOpen && !narrow}
+              onToggleContext={narrow ? undefined : toggleContext}
             />
             {chats.problem ? (
               <div className="note note-error chat-problem" role="alert">
@@ -1282,6 +1295,7 @@ export function App() {
               ) : null}
             </footer>
           </div>
+          {contextOpen && !narrow ? <ContextPane context={context} onClose={toggleContext} /> : null}
         </div>
       </section>
     </div>
