@@ -2512,6 +2512,9 @@ export const brainDataItemSchema = z.object({
   // Other names or handles to find it by (a person's emails, numbers, nicknames)
   aliases: z.array(z.string().max(200)).max(30).default([]),
   updatedAt: z.number(),
+  // The workspaces it belongs to (#429): none is General. A person may be in several; a task or a note in one at most.
+  // Left out by an older extension, which reads as General
+  workspaceIds: z.array(z.string().min(1).max(80)).max(20).optional(),
 });
 export type BrainDataItem = z.infer<typeof brainDataItemSchema>;
 export const brainDataImportRequestSchema = z.object({
@@ -2916,7 +2919,25 @@ export const DESKTOP_WORK_ROUTES = {
   tasksList: '/desktop/v1/tasks/list',
   tasksSet: '/desktop/v1/tasks/set',
   peopleList: '/desktop/v1/people/list',
+  // One person, task, note or meeting into another workspace, or back to General (#429)
+  move: '/desktop/v1/work/move',
 } as const;
+// Which workspace a list shows (#429): left out, all of them; null, General (what is in none); an id, that workspace
+export const workspaceFilterSchema = z.string().min(1).max(80).nullable().optional();
+export const WORK_MOVE_KINDS = ['people', 'tasks', 'knowledge', 'meetings'] as const;
+export const desktopWorkMoveRequestSchema = z.object({
+  kind: z.enum(WORK_MOVE_KINDS),
+  id: z.string().min(1).max(200),
+  // null: General
+  to: z.string().min(1).max(80).nullable(),
+});
+export type DesktopWorkMoveRequest = z.infer<typeof desktopWorkMoveRequestSchema>;
+export const desktopWorkMoveReplySchema = z.object({
+  ok: z.literal(true),
+  workspaceIds: z.array(z.string()),
+  // The browser was asked to make the same move (a task, a note or a meeting into a workspace)
+  handedOver: z.boolean(),
+});
 // When the extension's copy last reached Ava Brain, and whether it keeps it current
 const desktopWorkFreshness = {
   importedAt: z.number().nullable(),
@@ -2964,8 +2985,11 @@ export const desktopTaskSchema = z.object({
   source: z.enum(['import', 'ava']),
   updatedAt: z.number(),
   pending: z.boolean(),
+  // Where it belongs (#429): none is General
+  workspaceIds: z.array(z.string()).optional(),
 });
 export type DesktopTask = z.infer<typeof desktopTaskSchema>;
+export const desktopTasksRequestSchema = z.object({ workspace: workspaceFilterSchema });
 export const desktopTasksReplySchema = z.object({
   ok: z.literal(true),
   ...desktopWorkFreshness,
@@ -2984,9 +3008,14 @@ export const desktopPersonSchema = z.object({
   aliases: z.array(z.string()),
   lastSeen: z.string().nullable(),
   updatedAt: z.number(),
+  // The workspaces they are in (#429): none is General
+  workspaceIds: z.array(z.string()).optional(),
 });
 export type DesktopPerson = z.infer<typeof desktopPersonSchema>;
-export const desktopPeopleRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const desktopPeopleRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  workspace: workspaceFilterSchema,
+});
 export const desktopPeopleReplySchema = z.object({
   ok: z.literal(true),
   ...desktopWorkFreshness,
@@ -3039,6 +3068,7 @@ export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),
   // A kind of item: 'note', 'meeting', 'thread', 'page'…; none: all
   from: z.string().max(40).optional(),
+  workspace: workspaceFilterSchema,
 });
 export const desktopKnowledgeEntrySchema = z.object({
   id: z.string(),
@@ -3050,6 +3080,7 @@ export const desktopKnowledgeEntrySchema = z.object({
   date: z.string().nullable(),
   snippet: z.string(),
   updatedAt: z.number(),
+  workspaceIds: z.array(z.string()).optional(),
 });
 export type DesktopKnowledgeEntry = z.infer<typeof desktopKnowledgeEntrySchema>;
 export const desktopKnowledgeListReplySchema = z.object({
@@ -4086,7 +4117,9 @@ export const brainMeetingSchema = z.object({
   status: z.enum(['done', 'failed']),
   // Where the words came from: the tab's audio, or the call's captions
   source: z.enum(['audio', 'captions']),
+  // The workspace's name when it was sent, and its id (#429; null: General, or an older extension that sent the name only)
   workspace: z.string().max(200).nullable(),
+  workspaceId: z.string().max(80).nullable().optional(),
   topic: z.string().max(500).nullable(),
   // The note's lines (empty when no note was written, e.g. a failed one, which has `summary` so far)
   tldr: meetingLines,
@@ -4149,7 +4182,10 @@ export const brainMeetingsChangesReplySchema = z.object({
 });
 export type BrainMeetingsChangesReply = z.infer<typeof brainMeetingsChangesReplySchema>;
 
-export const desktopMeetingsListRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const desktopMeetingsListRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  workspace: workspaceFilterSchema,
+});
 export const desktopMeetingEntrySchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -4158,6 +4194,7 @@ export const desktopMeetingEntrySchema = z.object({
   endedAt: z.number().nullable(),
   status: z.enum(['done', 'failed']),
   workspace: z.string().nullable(),
+  workspaceId: z.string().nullable().optional(),
   // The first line of the note, or where the search found its words
   snippet: z.string(),
   actions: z.number().int(),

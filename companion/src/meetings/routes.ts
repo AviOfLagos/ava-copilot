@@ -52,7 +52,7 @@ export function meetingRoutes(deps: { store: MeetingStore; imported: () => boole
       async handler({ body }) {
         const parsed = desktopMeetingsListRequestSchema.safeParse(body ?? {});
         if (!parsed.success) fail('invalid', 'The request is not valid.');
-        const found = store.search(parsed.data.query);
+        const found = store.search(parsed.data.query, undefined, parsed.data.workspace);
         return json({
           ok: true,
           imported: imported(),

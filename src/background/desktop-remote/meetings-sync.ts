@@ -153,6 +153,7 @@ export function brainMeeting(
     status: meeting.status === 'failed' ? 'failed' : 'done',
     source: meeting.source,
     workspace: meeting.workspaceId ? cut(workspaces.get(meeting.workspaceId) ?? null, 200) || null : null,
+    workspaceId: meeting.workspaceId ? cut(meeting.workspaceId, 80) : null,
     topic: meeting.topic ? cut(meeting.topic, 500) : null,
     tldr: lines(note?.tldr),
     summary: cut(meeting.rollingSummary, 4000),

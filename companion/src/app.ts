@@ -497,7 +497,19 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       watch: modelWatch,
     }),
   );
-  server.add(...workViewRoutes({ store: dataStore, now }));
+  // His meeting notes; a meeting sent with only its workspace's name gets the id from the workspaces list (#429)
+  const meetingStore = new MeetingStore(avaStore.database, name => {
+    const wanted = name.trim().toLowerCase();
+    return workspaceList().find(workspace => workspace.name.trim().toLowerCase() === wanted)?.id ?? null;
+  });
+  server.add(
+    ...workViewRoutes({
+      store: dataStore,
+      now,
+      meetings: meetingStore,
+      queue: change => void workspacesStore.queue(change, now()),
+    }),
+  );
   server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, runs: runLog, now }));
   server.add(...runLogRoutes({ runs: runLog }));
   server.add(
@@ -555,7 +567,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
-      store: new MeetingStore(avaStore.database),
+      store: meetingStore,
       imported: () => BRAIN_DATA_KINDS.some(kind => dataStore.importedAt(kind) !== null),
       now,
     }),

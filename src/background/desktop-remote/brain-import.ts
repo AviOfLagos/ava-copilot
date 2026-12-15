@@ -51,6 +51,7 @@ export function knowledgeItem(item: KnowledgeItem, chunks: readonly KnowledgeChu
     facts: facts({ from: item.sourceType, url: item.url, date: day(item.sourceDate) }),
     aliases: [],
     updatedAt: item.updatedAt,
+    workspaceIds: item.workspaceId ? [item.workspaceId] : [],
   };
 }
 
@@ -75,6 +76,7 @@ export function personItem(person: Person): BrainDataItem {
       ...person.handles.map(handle => handle.value),
     ]),
     updatedAt: person.updatedAt,
+    workspaceIds: [...new Set(person.workspaceIds ?? [])].slice(0, 20),
   };
 }
 
@@ -94,6 +96,7 @@ export function taskItem(task: Task): BrainDataItem {
     }),
     aliases: [],
     updatedAt: task.updatedAt,
+    workspaceIds: task.workspaceId ? [task.workspaceId] : [],
   };
 }
 
@@ -111,6 +114,7 @@ export function inboxItem(item: InboxItem): BrainDataItem {
     }),
     aliases: [],
     updatedAt: item.updatedAt,
+    workspaceIds: [],
   };
 }
 
