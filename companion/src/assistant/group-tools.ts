@@ -85,7 +85,7 @@ export function groupTools(groups: GroupsOnWhatsApp, approvals: Pick<Approvals, 
           switch (action) {
             case 'watch':
               request = { action: 'on', groupId };
-              wording = `Watch the WhatsApp group "${group.name}". Ava answers there only when someone mentions her, says her name or replies to her.`;
+              wording = `Watch the WhatsApp group "${group.name}". Ava answers there only when someone mentions her, says her name or replies to her. If someone in the group is also called Ava, saying their name calls her too.`;
               break;
             case 'answer_people':
               request = { action: 'mode', groupId, mode: 'answer' };

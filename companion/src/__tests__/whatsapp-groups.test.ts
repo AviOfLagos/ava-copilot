@@ -283,6 +283,47 @@ describe('WhatsApp groups', () => {
     expect(service.groupPull().map(item => item.id)).toEqual(['by-name', 'his']);
   });
 
+  it('on his own account, a group that answers people never answers his own unasked messages', async () => {
+    const { driver, service, settle } = await linked();
+    driver.groupList = [{ chatId: CLUB, name: 'Book club', size: 12 }];
+    const [club] = await service.groupList({ action: 'list' });
+    await service.groupList({ action: 'on', groupId: club.id });
+    await service.groupList({ action: 'mode', groupId: club.id, mode: 'answer' });
+    driver.deliver(said(CLUB, 'running 10 min late', { id: 'his-plain', fromMe: true }));
+    driver.deliver(said(CLUB, 'Ava, what time did we say?', { id: 'his-asked', fromMe: true }));
+    driver.deliver(said(CLUB, 'what time again?', { id: 'theirs' }));
+    await settle();
+    expect(service.groupPull().map(item => item.id)).toEqual(['his-asked', 'theirs']);
+  });
+
+  it('never takes an Ava’s answer as asking her, whoever sent it: two Avas in a group do not loop', async () => {
+    const { driver, service, settle, club } = await withGroups();
+    await service.groupList({ action: 'on', groupId: club.id });
+    await service.groupList({ action: 'mode', groupId: club.id, mode: 'answer' });
+    // Another member's Ava, with the mark or with her prefix only
+    driver.deliver(said(CLUB, `Ava: It is at 10.${OWN_MARK}`, { id: 'other-ava-1' }));
+    driver.deliver(said(CLUB, 'Ava: Ava, are you there?', { id: 'other-ava-2' }));
+    driver.deliver(said(CLUB, 'Ava, where is it?', { id: 'person' }));
+    await settle();
+    expect(service.groupPull().map(item => item.id)).toEqual(['person']);
+  });
+
+  it('back to quiet, an answer already on its way to an unasked message is refused', async () => {
+    const { driver, service, settle, club } = await withGroups();
+    await service.groupList({ action: 'on', groupId: club.id });
+    await service.groupList({ action: 'mode', groupId: club.id, mode: 'answer' });
+    driver.deliver(said(CLUB, 'what time do we meet?', { id: 'unasked' }));
+    driver.deliver(said(CLUB, 'Ava, and where?', { id: 'asked' }));
+    await settle();
+    await service.groupList({ action: 'mode', groupId: club.id, mode: 'quiet' });
+    await expect(service.groupReply({ groupId: club.id, replyTo: 'unasked', text: 'At 10.' })).rejects.toThrow(
+      /asked her/,
+    );
+    await expect(
+      service.groupReply({ groupId: club.id, replyTo: 'asked', text: 'At the park.' }),
+    ).resolves.toBeDefined();
+  });
+
   it('stays quiet by default, answers people only in a group set to, and quiet again drops what waited unasked', async () => {
     const { driver, service, settle, club } = await withGroups();
     await service.groupList({ action: 'on', groupId: club.id });

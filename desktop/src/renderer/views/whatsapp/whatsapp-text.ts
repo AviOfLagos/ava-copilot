@@ -46,7 +46,8 @@ export const CONFIRM_WORDS = {
   folder: 'Ava may send you files from this folder (she asks on WhatsApp before the first one).',
   code: 'Anyone who sends this code to Ava’s number may chat with her.',
   resume: 'This guest may chat with Ava again.',
-  group: 'Ava will answer in this group when someone mentions her or replies to her.',
+  group:
+    'Ava will answer in this group when someone mentions her, says her name or replies to her. If someone in the group is also called Ava, saying their name calls her too.',
   answer: 'Ava will answer anyone in this group, as guests, within its limits.',
   workspace: 'Ava may use what this workspace knows when she answers in this group.',
 } as const;

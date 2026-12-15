@@ -47,6 +47,10 @@ describe('WhatsApp settings in the app', () => {
     expect(
       (await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'workspace', workspaceId: 'ws-1', ...group })).status,
     ).toBe(403);
+    // More answers an hour too
+    expect(
+      (await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'limits', repliesPerHour: 20, ...group })).status,
+    ).toBe(403);
     // Past the second click, an unknown group is the only problem
     expect((await desktop(DESKTOP_WHATSAPP_ROUTES.groups, { action: 'mode', mode: 'quiet', ...group })).status).toBe(
       404,

@@ -296,6 +296,11 @@ export interface WhatsAppServiceDeps {
 // On his own account her answers in a group come from him: they say whose they are
 export const GROUP_ANSWER_PREFIX = 'Ava: ';
 
+/** Words that are an Ava's answer in a group (this one's or another's): never taken as asking her. */
+export function isAvaAnswer(body: string): boolean {
+  return body.includes(OWN_MARK) || body.trimStart().toLowerCase().startsWith(GROUP_ANSWER_PREFIX.trim().toLowerCase());
+}
+
 // Members' ids for his settings are salted afresh each start
 const MEMBER_SALT = randomInt(1, 2 ** 47).toString(36);
 
@@ -1139,15 +1144,18 @@ export class WhatsAppService {
    * A message in a group (#20): nothing at all unless he turned the group on. Then it is counted, and kept for an
    * answer when it asks Ava (an @mention of her, her name, a reply to her) or the group answers people; no one there
    * instructs her, him included. On his own account an @mention of the account is of him, so only her name or a
-   * reply to her calls her, and his own messages there are read too (never her own, which carry OWN_MARK).
+   * reply to her calls her, and his own messages there are read too (never her own, which carry OWN_MARK), but
+   * answered only when they ask her: a group set to answer people never answers him unasked. Any message that is
+   * an Ava's answer (OWN_MARK, or "Ava:" first), whoever sent it, is dropped, so two Avas in a group never loop.
    */
   private fromGroup(message: WaIncoming): void {
     const groups = this.groups;
     const group = groups?.onOf(message.chatId);
     const ownAccount = this.ownAccount();
     if (!groups || !group) return;
-    if (message.fromMe && (!ownAccount || message.body.includes(OWN_MARK) || group.own.includes(message.id))) return;
+    if (message.fromMe && (!ownAccount || group.own.includes(message.id))) return;
     if (message.type === 'reaction' || message.type === 'system') return;
+    if (isAvaAnswer(message.body ?? '')) return;
     if (!this.isNew(millisOf(message.at))) return;
     const text = message.type === 'chat' ? message.body : '';
     const asked =
@@ -1165,6 +1173,7 @@ export class WhatsAppService {
         sender: message.participant ?? message.senderNumber ?? message.chatId,
         senderName: message.senderName,
         quotedId: message.type === 'chat' ? (message.quotedId ?? null) : null,
+        fromOwner: message.fromMe,
       },
       asked,
     );

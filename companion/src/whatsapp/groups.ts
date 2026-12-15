@@ -49,7 +49,8 @@ interface SavedGroup {
   mentionsAt: number[];
   repliedAt: number[];
   // Messages that asked her, by id: an answer goes only to one of these
-  asked: { id: string; at: number }[];
+  // `addressed` false: taken only because the group answered people (refused once it is quiet again)
+  asked: { id: string; at: number; addressed?: boolean }[];
   mode: WhatsAppGroupMode;
   workspaceId: string | null;
   workspaceConfirmed: boolean;
@@ -390,6 +391,8 @@ export class GroupBook {
       sender: string;
       senderName: string | null | undefined;
       quotedId: string | null;
+      // His own message, on his own account: answered only when it asks her, never by the group's mode
+      fromOwner?: boolean;
     },
     asked: AskedBy | null,
   ): boolean {
@@ -412,7 +415,7 @@ export class GroupBook {
     }
     if (message.text.trim().endsWith('?')) day.questions += 1;
     const addressed = asked !== null || (message.quotedId !== null && group.own.includes(message.quotedId));
-    const wanted = addressed || (group.mode === 'answer' && message.text.trim().length > 0);
+    const wanted = addressed || (group.mode === 'answer' && !message.fromOwner && message.text.trim().length > 0);
     let kept = false;
     if (addressed) day.mentions += 1;
     if (wanted && !inQuietHours(at, group.quietStart, group.quietEnd)) {
@@ -437,9 +440,10 @@ export class GroupBook {
             chatId: group.chatId,
           },
         ].slice(-QUEUE_MAX);
-        group.asked = [...group.asked.filter(item => item.at > at - QUEUE_TTL_MS), { id: message.id, at }].slice(
-          -ASKED_MAX,
-        );
+        group.asked = [
+          ...group.asked.filter(item => item.at > at - QUEUE_TTL_MS),
+          { id: message.id, at, addressed },
+        ].slice(-ASKED_MAX);
         kept = true;
       }
     }
@@ -501,7 +505,9 @@ export class GroupBook {
     if (inQuietHours(this.now(), group.quietStart, group.quietEnd)) {
       fail('forbidden', 'It is quiet hours in that group: Ava answers no one there now.');
     }
-    if (!group.asked.some(item => item.id === replyTo && item.at > this.now() - QUEUE_TTL_MS)) {
+    // A message taken only because the group answered people is answered only while it still does
+    const entry = group.asked.find(item => item.id === replyTo && item.at > this.now() - QUEUE_TTL_MS);
+    if (!entry || (entry.addressed === false && group.mode !== 'answer')) {
       fail('forbidden', 'Ava answers in a group only a message that asked her.');
     }
     const since = this.now() - HOUR_MS;

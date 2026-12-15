@@ -107,7 +107,16 @@ export function whatsappViewRoutes(deps: {
     }),
     route(DESKTOP_WHATSAPP_ROUTES.groups, 'desktop.whatsapp.groups', async body => {
       const request = parse(desktopWhatsAppGroupsRequestSchema, body);
-      if (request.action === 'on') ask(request.confirmed, 'Ava will answer in this group when asked');
+      if (request.action === 'on') {
+        ask(request.confirmed, 'Ava will answer in this group when asked (someone else called Ava calls her too)');
+      }
+      // More answers an hour is more she sends: a raise needs the second click, a cut does not
+      if (request.action === 'limits' && request.repliesPerHour !== undefined) {
+        const current = (await whatsapp.groupList({ action: 'list' })).find(group => group.id === request.groupId);
+        if (!current || request.repliesPerHour > current.repliesPerHour) {
+          ask(request.confirmed, 'Ava may answer more often in this group');
+        }
+      }
       if (request.action === 'mode' && request.mode === 'answer') {
         ask(request.confirmed, 'Ava will answer anyone in this group');
       }
