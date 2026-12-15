@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { BRAIN_MEETINGS_MAX } from '@protocol';
 import type { BrainMeeting, BrainMeetingsChangesRequest, DesktopMeetingEntry } from '@protocol';
+import { PLACE_GRACE_MS } from '../data/store';
 import { fail } from '../errors';
 
 /**
@@ -145,8 +146,10 @@ export class MeetingStore {
            haystack = excluded.haystack, plain = excluded.plain, received_at = excluded.received_at,
            workspace_id = excluded.workspace_id, workspace_name = excluded.workspace_name`,
       );
-      // A move he made here gives way once the browser sends the meeting where he put it
-      const settle = this.db.prepare('DELETE FROM meetings_places WHERE id = ? AND handed = 1 AND workspace_id IS ?');
+      // A move he handed over gives way once the browser sends the meeting where he put it, or once it had time to
+      const settle = this.db.prepare(
+        'DELETE FROM meetings_places WHERE id = ? AND handed = 1 AND (workspace_id IS ? OR at <= ?)',
+      );
       for (const meeting of change.meetings) {
         const plain = searchText(meeting);
         const workspaceId = meeting.workspaceId ?? (meeting.workspace ? this.resolve(meeting.workspace) : null);
@@ -161,7 +164,7 @@ export class MeetingStore {
           workspaceId,
           meeting.workspace,
         );
-        settle.run(meeting.id, workspaceId);
+        settle.run(meeting.id, workspaceId, at - PLACE_GRACE_MS);
       }
       if (change.keep) {
         this.db
@@ -265,6 +268,14 @@ export class MeetingStore {
     const body = JSON.parse(row.body) as BrainMeeting;
     // A meeting in no workspace reads as it was sent
     return row.placed === null && body.workspaceId == null ? body : { ...body, workspaceId: row.placed };
+  }
+
+  /** Where the browser's copy says a meeting is (his place from the app left out): what the browser checks a move by. */
+  browserWorkspace(id: string): string | null {
+    this.resolveNames();
+    const row = this.db.prepare('SELECT workspace_id FROM meetings WHERE id = ?').get(id) as
+      { workspace_id: string | null } | undefined;
+    return row?.workspace_id ?? null;
   }
 
   /**

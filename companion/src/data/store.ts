@@ -30,6 +30,8 @@ export const DATA_RESULTS_MAX = 8;
 // A found item's text is cut to this, so a few items fit in a turn
 export const DATA_SNIPPET_CHARS = 1500;
 export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
+// The browser makes a move he handed it on its next tick; after this, its copy is what stands (#429)
+export const PLACE_GRACE_MS = 10 * 60_000;
 
 const IMPORTED_AT = (kind: BrainDataKind) => `data-imported-at:${kind}`;
 // The import whose parts wait aside, and the last one swapped in
@@ -90,13 +92,15 @@ export class DataStore {
       const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
       if (!columns.some(column => column.name === 'workspaces')) {
         db.exec(`ALTER TABLE ${table} ADD COLUMN workspaces TEXT NOT NULL DEFAULT '[]'`);
+        // Once, as the column comes: Ava's own tasks for a WhatsApp group kept their workspace in their facts
+        if (table === 'data_items') {
+          db.exec(`
+            UPDATE data_items SET workspaces = json_array(json_extract(facts, '$.workspaceId'))
+            WHERE source = 'ava' AND json_type(facts, '$.workspaceId') = 'text' AND json_extract(facts, '$.workspaceId') != ''
+          `);
+        }
       }
     }
-    // Ava's own tasks for a WhatsApp group kept their workspace in their facts: that is their place
-    db.exec(`
-      UPDATE data_items SET workspaces = json_array(json_extract(facts, '$.workspaceId'))
-      WHERE source = 'ava' AND workspaces = '[]' AND json_extract(facts, '$.workspaceId') IS NOT NULL
-    `);
   }
 
   // When the extension last kept the data current (in memory: a restart waits for its next tick)
@@ -154,7 +158,13 @@ export class DataStore {
              ON CONFLICT (kind, id) DO NOTHING`,
           )
           .run(kind);
-        this.settlePlaces(kind);
+        const copies = this.db
+          .prepare('SELECT id, updated_at AS updatedAt FROM data_staged WHERE kind = ?')
+          .all(kind) as {
+          id: string;
+          updatedAt: number;
+        }[];
+        this.settlePlaces(kind, copies, at);
         this.db.prepare('DELETE FROM data_staged WHERE kind = ?').run(kind);
         this.reapplyEdits(kind);
         this.setMeta(DONE(kind), importId);
@@ -437,7 +447,7 @@ export class DataStore {
       this.db
         .prepare(`DELETE FROM data_edits WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`)
         .run(kind, kind);
-      this.settlePlaces(kind);
+      this.settlePlaces(kind, items, at);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -563,15 +573,26 @@ export class DataStore {
     return this.get(kind, id)!;
   }
 
-  // A handed-over place whose item the browser has written since gives way; a place whose item is gone goes with it
-  private settlePlaces(kind: BrainDataKind): void {
+  /**
+   * A place whose item is gone goes with it. A handed-over place gives way to a copy from the browser written after the
+   * move (by the browser's own time, never a write here), or to any copy once the browser had time to make the move
+   * (PLACE_GRACE_MS): if it refused, what the browser has is what stands.
+   */
+  private settlePlaces(kind: BrainDataKind, copies: readonly { id: string; updatedAt: number }[], at: number): void {
     this.db
-      .prepare(
-        `DELETE FROM data_places WHERE kind = ? AND (
-           item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)
-           OR (handed = 1 AND at < (SELECT updated_at FROM data_items WHERE kind = data_places.kind AND id = data_places.item_id)))`,
-      )
+      .prepare(`DELETE FROM data_places WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`)
       .run(kind, kind);
+    const settle = this.db.prepare(
+      'DELETE FROM data_places WHERE kind = ? AND item_id = ? AND handed = 1 AND (at <= ? OR at <= ?)',
+    );
+    for (const copy of copies) settle.run(kind, copy.id, copy.updatedAt, at - PLACE_GRACE_MS);
+  }
+
+  /** Where the browser's copy says an item is (his place from the app left out): what the browser checks a move by. */
+  browserPlace(kind: BrainDataKind, id: string): string[] {
+    const row = this.db.prepare('SELECT workspaces FROM data_items WHERE kind = ? AND id = ?').get(kind, id) as
+      { workspaces: string } | undefined;
+    return row ? (JSON.parse(row.workspaces) as string[]) : [];
   }
 
   /** Every item of a kind, the newest first (the window's lists). */

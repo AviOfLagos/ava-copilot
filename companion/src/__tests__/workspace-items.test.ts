@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import type { BrainDataItem, BrainDataKind, BrainMeeting, WorkspacesChange } from '@protocol';
-import { DataStore, inWorkspace } from '../data/store';
+import { DataStore, PLACE_GRACE_MS, inWorkspace } from '../data/store';
 import { moveItem } from '../data/views';
 import { MeetingStore } from '../meetings/store';
 
@@ -93,6 +93,36 @@ describe('people, tasks and knowledge in a workspace (#429)', () => {
     // The browser's copy after the move is the one that stands (here he moved it again there)
     data.applyChanges({ kind: 'tasks', items: [item('t1', ['w3'], 70)], keep: null }, 80);
     expect(data.get('tasks', 't1')?.workspaceIds).toEqual(['w3']);
+  });
+
+  it('tells the browser where its own copy has the thing, whatever he did here since (review)', () => {
+    const data = new DataStore(new DatabaseSync(':memory:'));
+    importAll(data, 'tasks', [item('t1', ['w1'])]);
+    const queued: WorkspacesChange[] = [];
+    const queue = (change: WorkspacesChange) => queued.push(change);
+    moveItem({ store: data, queue }, { kind: 'tasks', id: 't1', to: null }, 50);
+    moveItem({ store: data, queue }, { kind: 'tasks', id: 't1', to: 'w3' }, 60);
+    expect(queued).toEqual([{ kind: 'item-move', ref: { kind: 'task', id: 't1' }, from: 'w1', to: 'w3' }]);
+  });
+
+  it('keeps a handed move through his own status edit, and gives way once the browser had time (review)', () => {
+    const data = new DataStore(new DatabaseSync(':memory:'));
+    importAll(data, 'tasks', [item('t1', ['w1'], 10)]);
+    moveItem({ store: data, queue: () => undefined }, { kind: 'tasks', id: 't1', to: 'w2' }, 50);
+    data.requestEdit({ kind: 'tasks', status: 'done' }, 't1', 70);
+    data.applyChanges({ kind: 'tasks', items: [item('t1', ['w1'], 10)], keep: null }, 80);
+    expect(data.get('tasks', 't1')?.workspaceIds).toEqual(['w2']);
+    // The browser refused it: after the grace, its copy stands
+    data.applyChanges({ kind: 'tasks', items: [item('t1', ['w1'], 10)], keep: null }, 50 + PLACE_GRACE_MS);
+    expect(data.get('tasks', 't1')?.workspaceIds).toEqual(['w1']);
+  });
+
+  it('runs the old-task backfill once, so a task he moved to General stays there (review)', () => {
+    const db = new DatabaseSync(':memory:');
+    const data = new DataStore(db);
+    const task = data.addTask('Call the venue', '', null, 1, { workspaceId: 'w2' });
+    moveItem({ store: data }, { kind: 'tasks', id: task.id, to: null }, 5);
+    expect(new DataStore(db).get('tasks', task.id)?.workspaceIds).toEqual([]);
   });
 
   it('keeps a person he moved, and a move back to General, in Ava Brain: the browser has no such move', () => {

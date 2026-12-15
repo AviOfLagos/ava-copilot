@@ -101,7 +101,7 @@ function parse<T>(
 export function moveItem(
   deps: {
     store: DataStore;
-    meetings?: Pick<MeetingStore, 'get' | 'place'>;
+    meetings?: Pick<MeetingStore, 'get' | 'place' | 'browserWorkspace'>;
     queue?: (change: WorkspacesChange) => void;
   },
   request: DesktopWorkMoveRequest,
@@ -114,7 +114,7 @@ export function moveItem(
     if (!meeting) fail('not_found', 'That meeting is no longer in Ava Brain.');
     const handedOver = Boolean(to && deps.queue);
     if (to && deps.queue) {
-      deps.queue({ kind: 'item-move', ref: { kind: 'meeting', id }, from: meeting.workspaceId ?? null, to });
+      deps.queue({ kind: 'item-move', ref: { kind: 'meeting', id }, from: deps.meetings.browserWorkspace(id), to });
     }
     const placed = deps.meetings.place(id, to, handedOver, at);
     return { workspaceIds: placed.workspaceId ? [placed.workspaceId] : [], handedOver };
@@ -124,7 +124,7 @@ export function moveItem(
   const ref = kind === 'tasks' ? 'task' : kind === 'knowledge' ? 'kb' : null;
   const handedOver = Boolean(to && ref && item.source === 'import' && deps.queue);
   if (handedOver && ref && to) {
-    deps.queue!({ kind: 'item-move', ref: { kind: ref, id }, from: item.workspaceIds?.[0] ?? null, to });
+    deps.queue!({ kind: 'item-move', ref: { kind: ref, id }, from: deps.store.browserPlace(kind, id)[0] ?? null, to });
   }
   const placed = deps.store.place(kind, id, to ? [to] : [], handedOver, at);
   return { workspaceIds: placed.workspaceIds ?? [], handedOver };
@@ -133,7 +133,7 @@ export function moveItem(
 export function workViewRoutes(deps: {
   store: DataStore;
   now: () => number;
-  meetings?: Pick<MeetingStore, 'get' | 'place'>;
+  meetings?: Pick<MeetingStore, 'get' | 'place' | 'browserWorkspace'>;
   // His change for the extension's workspaces (WorkspacesStore.queue)
   queue?: (change: WorkspacesChange) => void;
 }): Route[] {
