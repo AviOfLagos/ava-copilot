@@ -1,6 +1,14 @@
 import type { DesktopInboxItem, DesktopTask, DesktopTodayReply } from '@protocol';
 import { describe, expect, it } from 'vitest';
-import { busyTasks, todayRows, waitingItems, waitingLine } from '../views/home/home-text';
+import {
+  busyTasks,
+  dayBounds,
+  eventTime,
+  todayRows,
+  waitingItems,
+  waitingLine,
+  waitingRows,
+} from '../views/home/home-text';
 
 const item = (id: string, over: Partial<DesktopInboxItem> = {}): DesktopInboxItem => ({
   id,
@@ -68,5 +76,42 @@ describe('Home', () => {
       { label: 'You asked', value: '3 (1 on WhatsApp)' },
       { label: 'Tasks run', value: '1 done' },
     ]);
+  });
+
+  it('puts every request waiting in a chat with the Inbox’s approvals, newest first, each opening where it waits (#418)', () => {
+    const record = (id: string, at: number, fields: Record<string, unknown> = {}) => ({
+      id,
+      chatId: `dc_${id}aaaaaaaa`,
+      chatTitle: 'Launch plan',
+      kind: 'approval' as const,
+      title: `Ask ${id}`,
+      createdAt: at,
+      expiresAt: at + 60_000,
+      ...fields,
+    });
+    const { shown, total } = waitingRows(
+      [record('r1', 30), record('r2', 10, { kind: 'question', chatTitle: null })],
+      5,
+      [item('i1', { updatedAt: 20 }), item('i2', { kind: 'note', updatedAt: 40 })],
+      3,
+    );
+    expect(shown.map(row => [row.key, row.where])).toEqual([
+      ['r1', 'In “Launch plan”'],
+      ['i1', 'Inbox'],
+      ['r2', 'Question · a chat'],
+    ]);
+    expect(shown[0]?.opens).toEqual({ chatId: 'dc_r1aaaaaaaa' });
+    expect(shown[1]?.opens).toEqual({ inbox: true });
+    // Every kept request counts, even past the twenty sent
+    expect(total).toBe(6);
+  });
+
+  it('says when an event is, in his clock (#418)', () => {
+    const at = (hour: number, minute = 0) => new Date(2026, 11, 15, hour, minute).getTime();
+    expect(eventTime({ start: at(0), end: at(24), allDay: true }, at(10))).toBe('All day');
+    expect(eventTime({ start: at(14), end: at(15), allDay: false }, at(10))).toBe('2:00 PM – 3:00 PM');
+    expect(eventTime({ start: at(9, 30), end: at(10, 30), allDay: false }, at(10))).toBe('Now, until 10:30 AM');
+    const { from, to } = dayBounds(at(10, 5));
+    expect([from, to]).toEqual([at(0), at(24)]);
   });
 });

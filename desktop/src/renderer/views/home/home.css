@@ -199,3 +199,41 @@ button.home-row {
   align-self: flex-start;
   margin-top: 4px;
 }
+
+/* #418: the model chip, a request's chat, and the day's events */
+.home-chip {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-muted-foreground);
+  font: 500 12px var(--font-sans, inherit);
+}
+.home-row-text small {
+  display: block;
+  margin-top: 1px;
+  color: var(--color-muted-foreground);
+  font-size: 11.5px;
+}
+.home-events {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.home-events li {
+  display: grid;
+  gap: 1px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.home-event-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.home-event-time {
+  color: var(--color-muted-foreground);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
