@@ -3,7 +3,7 @@ import { DESKTOP_KNOWLEDGE_ROUTES, desktopKnowledgeItemReplySchema, desktopKnowl
 import { useEffect, useState } from 'react';
 import type { ViewProps } from '../registry';
 import { Empty, Status, useView } from '../ui';
-import { fromWords } from './sections-text';
+import { fromWords, webLink } from './sections-text';
 import { MoveTo, WsPage, WsPane, useSettledSearch, useShownWorkspace } from './WsSection';
 
 // The start of an item's text in the pane: the whole of a long one stays in Knowledge
@@ -105,9 +105,13 @@ function KnowledgePane(props: {
             </p>
             {item.url ? (
               <p className="muted wsp-none">
-                <a href={item.url} target="_blank" rel="noreferrer">
-                  {item.url}
-                </a>
+                {webLink(item.url) ? (
+                  <a href={webLink(item.url) ?? undefined} target="_blank" rel="noreferrer">
+                    {item.url}
+                  </a>
+                ) : (
+                  item.url
+                )}
               </p>
             ) : null}
             <p className="wsp-text">

@@ -46,3 +46,13 @@ export function fromWords(from: string | null): string {
   if (!from) return 'Other';
   return from.charAt(0).toUpperCase() + from.slice(1);
 }
+
+/** A web address safe to open as a link: http or https only, else null (shown as text, never as a link). */
+export function webLink(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}

@@ -65,7 +65,7 @@ export function WorkspaceMemoryView({ active, go, workspace: chosen = null }: Vi
                       <span className="wsm-text">{note.text}</span>
                       <span className="wsm-actions">
                         <button type="button" onClick={() => void keep(note)}>
-                          Keep
+                          {note.workspaceId ? 'Keep' : 'Keep for everywhere'}
                         </button>
                         <button type="button" className="ghost" onClick={() => void forget(note)}>
                           Forget

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesktopMemoryNote, DesktopTask } from '@protocol';
-import { dayWords, fromWords, memoryHere, taskState, tasksInOrder } from '../views/workspace/sections-text';
+import { dayWords, fromWords, webLink, memoryHere, taskState, tasksInOrder } from '../views/workspace/sections-text';
 
 // Made-up records only: the repo is public (#422)
 const task = (id: string, fields: Partial<DesktopTask> = {}): DesktopTask => ({
@@ -60,5 +60,12 @@ describe('a workspace’s own pages (#422)', () => {
     expect(dayWords(Date.parse('2025-11-04T10:00:00'), now)).toBe('Nov 4, 2025');
     expect(fromWords('meeting')).toBe('Meeting');
     expect(fromWords(null)).toBe('Other');
+  });
+
+  it('links only web addresses (security review)', () => {
+    expect(webLink('https://example.com/brief')).toBe('https://example.com/brief');
+    expect(webLink('javascript:alert(1)')).toBeNull();
+    expect(webLink('file:///etc/hosts')).toBeNull();
+    expect(webLink('not a url')).toBeNull();
   });
 });

@@ -114,7 +114,12 @@ export function knowledgeRoutes(deps: {
     }),
     route(DESKTOP_KNOWLEDGE_ROUTES.memory, 'desktop.memory', async ({ body }) => {
       const { query } = parse(desktopKnowledgeListRequestSchema, body);
-      const notes = query.trim() ? memory.recall(query, MEMORY_SHOWN) : memory.all().slice(0, MEMORY_SHOWN);
+      // What waits for his OK comes first, so a long memory never pushes it past the cut (#422 review)
+      const notes = query.trim()
+        ? memory.recall(query, MEMORY_SHOWN)
+        : [...memory.all()]
+            .sort((a, b) => Number(b.status === 'proposed') - Number(a.status === 'proposed'))
+            .slice(0, MEMORY_SHOWN);
       return json({
         ok: true,
         shared: memory.shared(),
