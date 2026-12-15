@@ -299,10 +299,13 @@ export function App() {
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   // First open: the window starts on "Get Ava ready" until he is past it (docs/desktop-app.md §7.11)
   const [firstRun, setFirstRun] = useState(false);
+  // Home's box holds its words until this is known, so they never land under the walk-through
+  const [readyKnown, setReadyKnown] = useState(false);
   useEffect(
     () =>
       void window.ava.ready().then(view => {
         setFirstRun(view.firstRun);
+        setReadyKnown(true);
         // The first run's walk-through lives in the chat page
         if (view.firstRun && tabRef.current === 'home') {
           tabRef.current = 'chat';
@@ -807,16 +810,19 @@ export function App() {
   // Home's box: a new chat, then the words, sent once the new chat is the one shown
   const [opening, setOpening] = useState<string | null>(null);
   const startChat = (words: string) => {
+    // A window pinned to one chat cannot start another: the words go to that chat, as any view's would
+    if (WINDOW_CHAT) return ask(words);
     chats.startNew();
     setTab('chat');
     setOpening(words);
   };
   useEffect(() => {
-    if (opening === null || chat.lines.length) return;
+    // Held through the first-run walk-through; sent once the new, empty chat is the one shown
+    if (opening === null || !readyKnown || firstRun || chat.lines.length) return;
     setOpening(null);
     void send(opening);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opening, chat.chatId]);
+  }, [opening, chat.chatId, readyKnown, firstRun]);
 
   // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
   const lastAvaIndex = chat.lines.findLastIndex(line => line.role === 'ava');

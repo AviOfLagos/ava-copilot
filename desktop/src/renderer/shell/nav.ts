@@ -3,11 +3,18 @@
  * Plain helpers, kept apart from React so they are easy to test.
  */
 
-/** ⌘\ or ⌘B (Ctrl on other systems) folds or unfolds the tree, as in Claude Desktop. */
+const ON_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent);
+
+/**
+ * ⌘\ or ⌘B (Ctrl on other systems) folds or unfolds the tree, as in Claude Desktop. On a Mac, Ctrl+B stays the
+ * text fields' "back one character", and a held key does not flicker the tree.
+ */
 export function isNavToggle(
-  event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'key'>,
+  event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'key'> & { repeat?: boolean },
+  mac = ON_MAC,
 ): boolean {
-  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return false;
+  if (event.repeat || event.shiftKey || event.altKey) return false;
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
   return event.key === '\\' || event.key.toLowerCase() === 'b';
 }
 

@@ -12,12 +12,15 @@ const key = (key: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey
 
 describe('the shell (direction B)', () => {
   it('folds the tree on ⌘\\ and ⌘B, and on nothing else', () => {
-    expect(isNavToggle(key('\\', { metaKey: true }))).toBe(true);
-    expect(isNavToggle(key('b', { metaKey: true }))).toBe(true);
-    expect(isNavToggle(key('B', { ctrlKey: true }))).toBe(true);
-    expect(isNavToggle(key('b'))).toBe(false);
-    expect(isNavToggle(key('b', { metaKey: true, shiftKey: true }))).toBe(false);
-    expect(isNavToggle(key('n', { metaKey: true }))).toBe(false);
+    expect(isNavToggle(key('\\', { metaKey: true }), true)).toBe(true);
+    expect(isNavToggle(key('b', { metaKey: true }), true)).toBe(true);
+    expect(isNavToggle(key('B', { ctrlKey: true }), false)).toBe(true);
+    expect(isNavToggle(key('b'), true)).toBe(false);
+    expect(isNavToggle(key('b', { metaKey: true, shiftKey: true }), true)).toBe(false);
+    expect(isNavToggle(key('n', { metaKey: true }), true)).toBe(false);
+    // Ctrl+B on a Mac moves the caret back; a held key does not repeat the fold
+    expect(isNavToggle(key('b', { ctrlKey: true }), true)).toBe(false);
+    expect(isNavToggle({ ...key('b', { metaKey: true }), repeat: true }, true)).toBe(false);
   });
 
   it('keeps the chosen workspace, and forgets it on null', () => {
