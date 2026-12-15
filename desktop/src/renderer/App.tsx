@@ -398,7 +398,7 @@ export function App() {
   const chooseWorkspace = (id: string) => {
     setWorkspaceId(id);
     keepWorkspace(id);
-    setTab('workspaces');
+    setTab('workspace');
   };
   const chatRef = useRef(chat);
   chatRef.current = chat;
@@ -955,7 +955,13 @@ export function App() {
           .filter(item => item.id === tab || opened.has(item.id))
           .map(item => (
             <div key={item.id} className="view" hidden={item.id !== tab}>
-              <item.Component active={item.id === tab} go={setTab} ask={ask} startChat={startChat} />
+              <item.Component
+                active={item.id === tab}
+                go={setTab}
+                ask={ask}
+                startChat={startChat}
+                workspace={workspaces.current?.id ?? null}
+              />
             </div>
           ))}
         {firstRun && tab === 'chat' ? (

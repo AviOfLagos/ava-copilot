@@ -27,6 +27,7 @@ export function WorkspaceRail({
   homeCount: number;
 }) {
   const onWorkspaces = view === 'workspaces';
+  const onOverview = view === 'workspace';
 
   return (
     <nav className="ws-rail" aria-label="Workspaces">
@@ -37,7 +38,8 @@ export function WorkspaceRail({
         className="ws-square ws-general"
         title={toPlace ? `General: ${toPlace} not in a workspace yet` : 'General: nothing to place'}
         aria-label={toPlace ? `General, ${toPlace} to place` : 'General'}
-        onClick={() => onView('workspaces')}>
+        aria-current={view === 'general' ? 'page' : undefined}
+        onClick={() => onView('general')}>
         <Icon icon={Inbox} size={17} />
         {toPlace ? (
           <span className="ws-badge" aria-hidden>
@@ -53,7 +55,7 @@ export function WorkspaceRail({
             type="button"
             className="ws-square"
             style={{ background: squareColor(item.id) }}
-            aria-current={current?.id === item.id ? 'true' : undefined}
+            aria-current={current?.id === item.id ? (onOverview ? 'page' : 'true') : undefined}
             aria-label={item.name}
             title={item.name}
             onClick={() => onChoose(item.id)}>
