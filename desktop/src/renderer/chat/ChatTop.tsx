@@ -155,7 +155,7 @@ export function ChatTop({
             type="button"
             className="ghost small"
             aria-pressed={contextOpen}
-            aria-label={contextOpen ? 'Hide context' : 'Show context'}
+            aria-label="Context pane"
             title={contextOpen ? 'Hide context' : 'Show context: what Ava used, people and tasks'}
             onClick={onToggleContext}>
             <Icon icon={PanelRight} size={15} />

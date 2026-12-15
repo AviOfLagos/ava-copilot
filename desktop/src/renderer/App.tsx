@@ -423,7 +423,14 @@ export function App() {
       return !open;
     });
   }, []);
-  const context = useMemo(() => chatContext(chat.lines, chats.requests ?? []), [chat.lines, chats.requests]);
+  // Read again only when the kept tool steps or the requests change, not on every streamed word
+  const toolLines = useMemo(() => chat.lines.filter(line => line.role === 'ava' && line.tools?.length), [chat.lines]);
+  const toolKey = toolLines.map(line => `${line.id}:${line.role === 'ava' ? (line.tools?.length ?? 0) : 0}`).join(',');
+  const context = useMemo(
+    () => (contextOpen ? chatContext(toolLines, chats.requests ?? []) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [toolKey, chats.requests, contextOpen],
+  );
   const searchRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // The kept message ↑ brought back into the box: sending it edits that message
@@ -1049,7 +1056,8 @@ export function App() {
                           key={row.request.id}
                           request={row.request}
                           onAnswer={chats.answer}
-                          shortcut={row.request.id === newestOpen}
+                          // Keys only while the chat is the page he sees
+                          shortcut={row.request.id === newestOpen && tab === 'chat' && !firstRun}
                           // Only on the last thing in the chat: once he has said anything after it, it is history
                           onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
                         />
@@ -1295,7 +1303,7 @@ export function App() {
               ) : null}
             </footer>
           </div>
-          {contextOpen && !narrow ? <ContextPane context={context} onClose={toggleContext} /> : null}
+          {context && !narrow ? <ContextPane context={context} onClose={toggleContext} /> : null}
         </div>
       </section>
     </div>

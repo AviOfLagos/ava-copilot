@@ -47,16 +47,18 @@ describe('the context pane', () => {
       ]),
     ];
     const context = chatContext(lines, [request()]);
-    expect(context.used).toEqual([
+    expect(context.used).toMatchObject([
       { title: 'Launch brief.pdf', detail: 'Knowledge' },
       { title: 'northwind.example/beta', detail: 'Web page' },
     ]);
-    expect(context.people).toEqual([{ title: 'Rosa Field', detail: 'Runs the venue' }]);
-    expect(context.tasks).toEqual([
+    expect(context.people).toMatchObject([{ title: 'Rosa Field', detail: 'Runs the venue' }]);
+    expect(context.tasks).toMatchObject([
       { title: 'Book the venue call', detail: 'Added by Ava · To do' },
       { title: 'Draft launch email', detail: 'Ava · working on it' },
     ]);
-    expect(context.waiting).toEqual([{ title: 'Send a WhatsApp message, with:', detail: 'Waits for your click' }]);
+    expect(context.waiting).toMatchObject([
+      { title: 'Send a WhatsApp message, with:', detail: 'Waits for your click' },
+    ]);
   });
 
   it('leaves out failed steps, settled requests and duplicates', () => {

@@ -229,10 +229,17 @@ export function AskCard({
       if ((!allow && place === null) || event.repeat || !document.hasFocus()) return;
       // Never while he types (a message, an edit, a note): there ⌘↵ is his text's own key
       const at = event.target instanceof HTMLElement ? event.target : null;
-      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))) return;
+      if (event.isComposing) return;
+      if (
+        at &&
+        (at.isContentEditable || at.closest('[role="textbox"]') || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))
+      )
+        return;
       // Only a card he can see whole
+      // A card in a hidden page measures 0 × 0 at the top: that is not one he can see
       const box = root.current?.getBoundingClientRect();
-      if (!box || box.top < 0 || box.bottom > window.innerHeight) return;
+      if (!box || !box.width || !box.height || root.current?.closest('[hidden]')) return;
+      if (box.top < 0 || box.bottom > window.innerHeight) return;
       const decision = allow ? 'once' : choices.current[place ?? -1];
       if (!decision) return;
       event.preventDefault();
@@ -361,7 +368,7 @@ export function AskCard({
               className="primary"
               disabled={sending}
               data-num={keyed ? num('once') : undefined}
-              aria-keyshortcuts={keyed ? 'Meta+Enter 1' : undefined}
+              aria-keyshortcuts={keyed ? `Meta+Enter ${num('once')}` : undefined}
               onClick={() => void answer('once')}>
               Allow once
             </button>
@@ -371,6 +378,7 @@ export function AskCard({
               type="button"
               disabled={sending}
               data-num={keyed ? num('job') : undefined}
+              aria-keyshortcuts={keyed ? num('job') : undefined}
               title="This and the like of it, until Ava finishes this answer"
               onClick={() => void answer('job')}>
               Allow for this job
@@ -381,6 +389,7 @@ export function AskCard({
               type="button"
               disabled={sending}
               data-num={keyed ? num('always') : undefined}
+              aria-keyshortcuts={keyed ? num('always') : undefined}
               onClick={() => void answer('always')}>
               {approval.alwaysScope ? `Always allow on ${approval.alwaysScope}` : 'Always allow'}
             </button>
@@ -390,6 +399,7 @@ export function AskCard({
             className="ghost"
             disabled={sending}
             data-num={keyed ? num('deny') : undefined}
+            aria-keyshortcuts={keyed ? num('deny') : undefined}
             onClick={() => void answer('deny')}>
             Deny
           </button>

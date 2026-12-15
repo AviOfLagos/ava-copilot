@@ -8,6 +8,8 @@ import type { ChatLine } from '../chat';
  */
 
 export interface ContextItem {
+  // Unique within its section
+  key: string;
   title: string;
   detail: string;
 }
@@ -96,9 +98,9 @@ function aboutOf(item: Found): string {
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line.trim();
 }
 
-function add(list: ContextItem[], item: ContextItem) {
+function add(list: ContextItem[], item: Omit<ContextItem, 'key'>) {
   if (list.length >= LIMIT || list.some(other => other.title === item.title)) return;
-  list.push(item);
+  list.push({ key: item.title, ...item });
 }
 
 function usedBy(step: ChatToolStep, used: ContextItem[]) {
@@ -151,6 +153,7 @@ export function chatContext(lines: ChatLine[], requests: InteractionView[]): Cha
     .sort((a, b) => b.createdAt - a.createdAt)
     .slice(0, LIMIT)
     .map(request => ({
+      key: request.id,
       title: request.approval?.card?.ask ?? request.approval?.action.split('\n')[0] ?? 'Ava has a question',
       detail: 'Waits for your click',
     }));

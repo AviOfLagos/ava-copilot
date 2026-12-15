@@ -26,7 +26,7 @@ function Section({
       <h3>{title}</h3>
       <ul>
         {items.map(item => (
-          <li key={item.title} className={`ctx-card${tone === 'hold' ? ' ctx-card-hold' : ''}`}>
+          <li key={item.key} className={`ctx-card${tone === 'hold' ? ' ctx-card-hold' : ''}`}>
             <Icon icon={icon} size={14} />
             <span>
               {item.title}
