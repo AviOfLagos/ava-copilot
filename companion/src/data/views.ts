@@ -197,8 +197,8 @@ export function workViewRoutes(deps: {
         : store
             .list('people')
             .filter(here)
-            .slice(0, PEOPLE_SHOWN)
-            .sort((a, b) => a.title.localeCompare(b.title));
+            .sort((a, b) => a.title.localeCompare(b.title))
+            .slice(0, PEOPLE_SHOWN);
       const total = workspace === undefined ? store.count('people') : store.list('people').filter(here).length;
       return json({ ok: true, ...freshness('people'), people: found.map(personView), total });
     }),

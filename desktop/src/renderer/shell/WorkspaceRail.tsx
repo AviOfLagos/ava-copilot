@@ -27,7 +27,8 @@ export function WorkspaceRail({
   homeCount: number;
 }) {
   const onWorkspaces = view === 'workspaces';
-  const onOverview = view === 'workspace';
+  // A workspace's overview and its own pages (People, Tasks…) all belong to the square
+  const onOverview = view === 'workspace' || view.startsWith('ws-');
 
   return (
     <nav className="ws-rail" aria-label="Workspaces">
