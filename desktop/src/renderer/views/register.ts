@@ -1,4 +1,5 @@
 // Each feature's register.ts, once (docs/desktop-port.md). Keep one line per feature, in any order.
+import './home/register';
 import './models/register';
 import './connections/register';
 import './today/register';

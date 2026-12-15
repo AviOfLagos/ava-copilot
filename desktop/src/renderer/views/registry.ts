@@ -14,6 +14,8 @@ export interface ViewProps {
   go: (id: string) => void;
   // Sends words to Ava in the chat, and shows the chat
   ask: (words: string) => void;
+  // Starts a new chat with these words (Home's box); a window without it uses ask
+  startChat?: (words: string) => void;
 }
 
 export interface DesktopView {
