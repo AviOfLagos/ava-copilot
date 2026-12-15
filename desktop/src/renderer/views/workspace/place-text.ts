@@ -10,6 +10,24 @@ type Ref = { kind: PlaceKind; id: string };
 
 const sameRef = (a: Ref, b: Ref) => a.kind === b.kind && a.id === b.id;
 
+/**
+ * Where each listed thing sits now, by `kind:id`. An offer stays open after he moves one of its things himself, so a
+ * thing that has left the place the offer saw is not offered again.
+ */
+function placesOf(mirror: Pick<WorkspacesMirror, 'workspaces' | 'unplaced'>): Map<string, string | null> {
+  const places = new Map<string, string | null>();
+  for (const workspace of mirror.workspaces)
+    for (const item of workspace.items) places.set(`${item.kind}:${item.id}`, workspace.id);
+  for (const item of mirror.unplaced) places.set(`${item.kind}:${item.id}`, null);
+  return places;
+}
+
+/** An offered thing that is still where the offer found it (or not listed anywhere, past the shown lists). */
+function stillThere(places: Map<string, string | null>, item: Ref & { fromWorkspaceId: string | null }) {
+  const key = `${item.kind}:${item.id}`;
+  return !places.has(key) || places.get(key) === item.fromWorkspaceId;
+}
+
 /** One thing in General: where Ava would put it (her offer), if anywhere. */
 export interface GeneralRow {
   kind: PlaceKind;
@@ -23,8 +41,11 @@ export interface GeneralRow {
  * General ("to place"): what sits in no workspace, each with Ava's guess where an offer has one. Things in an offer
  * but past the shown list come too, so a guess is never hidden. Newest offer wins when two guess.
  */
-export function generalRows(mirror: Pick<WorkspacesMirror, 'unplaced' | 'offers'>): GeneralRow[] {
-  const offers = [...mirror.offers].sort((a, b) => b.createdAt - a.createdAt);
+export function generalRows(mirror: Pick<WorkspacesMirror, 'workspaces' | 'unplaced' | 'offers'>): GeneralRow[] {
+  const places = placesOf(mirror);
+  const offers = [...mirror.offers]
+    .map(offer => ({ ...offer, items: offer.items.filter(item => stillThere(places, item)) }))
+    .sort((a, b) => b.createdAt - a.createdAt);
   const guessFor = (item: Ref & { setBy?: MirrorPlaceItem['setBy'] }) => {
     if (item.setBy === 'avi') return null;
     const offer = offers.find(candidate => candidate.items.some(other => sameRef(other, item)));
@@ -45,14 +66,36 @@ export function generalRows(mirror: Pick<WorkspacesMirror, 'unplaced' | 'offers'
   return rows;
 }
 
-/** How many wait in General, as the rail counts them: what is in no workspace, and Ava's offers. */
-export const generalCount = (mirror: Pick<WorkspacesMirror, 'unplacedCount' | 'offers'>) =>
-  mirror.unplacedCount + mirror.offers.length;
+/**
+ * How many wait in General, as the rail counts them: what is in no workspace, plus offered things not already among
+ * those, each once.
+ */
+export function generalCount(mirror: Pick<WorkspacesMirror, 'workspaces' | 'unplaced' | 'unplacedCount' | 'offers'>) {
+  const places = placesOf(mirror);
+  const counted = new Set(mirror.unplaced.map(item => `${item.kind}:${item.id}`));
+  let extra = 0;
+  for (const offer of mirror.offers) {
+    for (const item of offer.items) {
+      const key = `${item.kind}:${item.id}`;
+      if (counted.has(key) || !stillThere(places, item)) continue;
+      counted.add(key);
+      // A thing in no workspace is already in unplacedCount, shown or not; one in another workspace is not
+      if (item.fromWorkspaceId !== null) extra += 1;
+    }
+  }
+  return mirror.unplacedCount + extra;
+}
 
 /** Ava's offers to bring things into this workspace, newest first. */
-export function offersFor(mirror: Pick<WorkspacesMirror, 'offers'>, workspaceId: string): MirrorOffer[] {
+export function offersFor(
+  mirror: Pick<WorkspacesMirror, 'workspaces' | 'unplaced' | 'offers'>,
+  workspaceId: string,
+): MirrorOffer[] {
+  const places = placesOf(mirror);
   return mirror.offers
-    .filter(offer => offer.workspaceId === workspaceId && offer.items.length)
+    .filter(offer => offer.workspaceId === workspaceId)
+    .map(offer => ({ ...offer, items: offer.items.filter(item => stillThere(places, item)) }))
+    .filter(offer => offer.items.length)
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 

@@ -36,7 +36,11 @@ const offer = (
 
 describe('General', () => {
   it('lists what is in no workspace, with Ava’s guess where an offer has one', () => {
-    const rows = generalRows({ unplaced: [item('a'), item('b')], offers: [offer('o1', 'w1', [{ id: 'a' }])] });
+    const rows = generalRows({
+      workspaces: [],
+      unplaced: [item('a'), item('b')],
+      offers: [offer('o1', 'w1', [{ id: 'a' }])],
+    });
     expect(rows).toEqual([
       {
         kind: 'task',
@@ -49,12 +53,17 @@ describe('General', () => {
   });
 
   it('never guesses for a thing he placed himself', () => {
-    const rows = generalRows({ unplaced: [item('a', 'task', 'avi')], offers: [offer('o1', 'w1', [{ id: 'a' }])] });
+    const rows = generalRows({
+      workspaces: [],
+      unplaced: [item('a', 'task', 'avi')],
+      offers: [offer('o1', 'w1', [{ id: 'a' }])],
+    });
     expect(rows[0].guess).toBeNull();
   });
 
   it('adds offered things past the shown list, but not things that sit in another workspace', () => {
     const rows = generalRows({
+      workspaces: [],
       unplaced: [],
       offers: [offer('o1', 'w1', [{ id: 'late' }, { id: 'elsewhere', from: 'w2' }])],
     });
@@ -63,14 +72,27 @@ describe('General', () => {
 
   it('takes the newest offer when two guess', () => {
     const rows = generalRows({
+      workspaces: [],
       unplaced: [item('a')],
       offers: [offer('old', 'w1', [{ id: 'a' }], 1), offer('new', 'w2', [{ id: 'a' }], 2)],
     });
     expect(rows[0].guess?.workspaceName).toBe('Harbor Café');
   });
 
-  it('counts as the rail does', () => {
-    expect(generalCount({ unplacedCount: 3, offers: [offer('o1', 'w1', [{ id: 'a' }])] })).toBe(4);
+  it('counts each thing once: what is in no workspace, and offered things from another workspace', () => {
+    const offers = [offer('o1', 'w1', [{ id: 'a' }]), offer('o2', 'w1', [{ id: 'x', from: 'w2' }])];
+    const w2 = workspace('w2', 'Harbor Café', false, [item('x')]);
+    expect(generalCount({ workspaces: [w2], unplaced: [item('a')], unplacedCount: 3, offers })).toBe(4);
+  });
+
+  it('drops an offered thing he has since moved himself', () => {
+    const w1 = workspace('w1', 'Northwind launch', true, [item('a')]);
+    const offers = [offer('o1', 'w1', [{ id: 'a' }, { id: 'b' }])];
+    expect(generalRows({ workspaces: [w1], unplaced: [item('b')], offers }).map(row => row.id)).toEqual(['b']);
+    expect(
+      offersFor({ workspaces: [w1], unplaced: [item('b')], offers }, 'w1')[0].items.map(entry => entry.id),
+    ).toEqual(['b']);
+    expect(generalCount({ workspaces: [w1], unplaced: [item('b')], unplacedCount: 1, offers })).toBe(1);
   });
 });
 
@@ -98,7 +120,7 @@ describe('a workspace overview', () => {
       offer('o2', 'w2', [{ id: 'b' }]),
       offer('o3', 'w1', [{ id: 'c' }], 3),
     ];
-    expect(offersFor({ offers }, 'w1').map(entry => entry.id)).toEqual(['o3', 'o1']);
+    expect(offersFor({ workspaces: [], unplaced: [], offers }, 'w1').map(entry => entry.id)).toEqual(['o3', 'o1']);
   });
 
   it('keeps the overview and General out of the tree', async () => {
