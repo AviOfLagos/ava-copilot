@@ -89,3 +89,42 @@
     route();
   });
 })();
+
+// Review bar: a floating way back to the comparison page, plus A/B/C jumps. Esc also closes.
+(function () {
+  const here = (location.pathname.match(/\/([abc])\/index\.html$/) || [])[1];
+  if (!here) return;
+  const css = `#review-bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;display:flex;gap:4px;align-items:center;padding:5px;border-radius:99px;background:#06222e;box-shadow:0 6px 24px rgba(0,0,0,.35);font:600 14px/1 Inter,system-ui,sans-serif}
+#review-bar a{display:inline-flex;align-items:center;justify-content:center;min-height:38px;min-width:38px;padding:0 14px;border-radius:99px;color:#e4f3f8;text-decoration:none}
+#review-bar a:hover{background:#1d4757}
+#review-bar a[aria-current]{background:#e4f3f8;color:#06222e}
+#review-bar a.close{background:#ff2e7e;color:#fff}
+#review-bar a:focus-visible{outline:3px solid #ff2e7e;outline-offset:2px}`;
+  function mount() {
+    const st = document.createElement('style');
+    st.textContent = css;
+    document.head.appendChild(st);
+    const bar = document.createElement('nav');
+    bar.id = 'review-bar';
+    bar.setAttribute('aria-label', 'Design review');
+    const hash = () => location.hash || '';
+    bar.innerHTML =
+      '<a class="close" href="../index.html">✕ Close</a>' +
+      ['a', 'b', 'c']
+        .map(
+          k =>
+            `<a data-k="${k}" href="../${k}/index.html"${k === here ? ' aria-current="page"' : ''}>${k.toUpperCase()}</a>`,
+        )
+        .join('');
+    bar.addEventListener('click', e => {
+      const a = e.target.closest('a[data-k]');
+      if (a) a.href = `../${a.dataset.k}/index.html${hash()}`;
+    });
+    document.body.appendChild(bar);
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) location.href = '../index.html';
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+  else mount();
+})();
