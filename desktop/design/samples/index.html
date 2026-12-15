@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ava desktop: pick a direction</title>
+<meta name="claude:search" content="A design review page for a desktop assistant app: the chosen direction (a dark layout with a workspace rail and a collapsible nav) shown first, then three directions compared side by side. Pick a screen to see it in all three, enlarge a picture, or open a clickable prototype. Looks like a design review board with screenshot columns.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--card:light-dark(#ffffff,#0c2f3d);--ink:light-dark(#06222e,#e4f3f8);--ink2:light-dark(#3d5a66,#9fbfcb);--line:light-dark(#bcdbe6,#1d4757);--hot:#ff2e7e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{max-width:1640px;margin:0 auto;padding:32px 20px 8px}
+h1{font:600 clamp(30px,4vw,46px)/1.05 "Space Grotesk",sans-serif;margin:0 0 10px}
+.lead{color:var(--ink2);max-width:780px;margin:0 0 18px}
+.lead b{color:var(--ink)}
+nav{display:flex;flex-wrap:wrap;gap:8px;max-width:1640px;margin:0 auto;padding:0 20px 18px}
+nav button{font:500 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:99px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+nav button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+nav button:focus-visible,a:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+main{max-width:1640px;margin:0 auto;padding:0 20px 40px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}}
+article{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;display:flex;flex-direction:column}
+article img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:top left;border-bottom:1px solid var(--line);cursor:zoom-in;background:#fff}
+.body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:10px;flex:1}
+h2{font:600 22px/1.1 "Space Grotesk",sans-serif;margin:0;display:flex;gap:10px;align-items:baseline}
+h2 span{font-size:15px;color:var(--hot)}
+.for{margin:0;font-weight:500}
+ol{margin:0;padding-left:20px;color:var(--ink2);font-size:14.5px}
+ol li{margin:3px 0}
+.trade{font-size:14.5px;margin:0;padding:8px 12px;border-radius:10px;background:light-dark(#fff0f5,#2a1a2a)}
+.trade b{color:var(--hot)}
+.open{margin-top:auto;display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:10px;background:var(--ink);color:var(--bg);text-decoration:none;font-weight:600}
+.note{max-width:1640px;margin:0 auto;padding:0 20px 40px;color:var(--ink2);font-size:14px}
+dialog{border:0;padding:0;max-width:96vw;max-height:94vh;background:transparent}
+dialog::backdrop{background:rgba(6,34,46,.8)}
+dialog img{display:block;max-width:96vw;max-height:94vh;border-radius:10px}
+.pick{max-width:1640px;margin:0 auto 26px;padding:0 20px}
+.pick>div{background:var(--card);border:2px solid var(--hot);border-radius:18px;padding:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.pick h2{grid-column:1/-1;font-size:26px}
+.pick p{grid-column:1/-1;margin:0;color:var(--ink2)}
+.pick p b{color:var(--ink)}
+.pick figure{margin:0}
+.pick figure img{width:100%;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;display:block}
+.pick figcaption{font-size:14px;color:var(--ink2);margin-top:6px}
+.pick .open{grid-column:1/-1;padding:0 18px}
+h3{max-width:1640px;margin:0 auto;padding:6px 20px 12px;font:600 20px "Space Grotesk",sans-serif}
+@media(max-width:800px){.pick>div{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Ava app: B, with your two changes</h1>
+  <p class="lead">You picked <b>B · Graphite rail</b>. Both changes are in the prototype now. Click a picture to enlarge it, or open B and click around.</p>
+</header>
+<section class="pick"><div>
+  <h2><span>B</span>Graphite rail, updated</h2>
+  <p><b>1.</b> "Waiting for you" now sits on Home, above the question box, as in C. <b>2.</b> The left side folds to slim icons with the sidebar button, <b>⌘\</b> or <b>⌘B</b>, and stays folded next time you open it.</p>
+  <figure><img src="shots/b-home.png" alt="B home with Waiting for you first"><figcaption>Home: what waits for you comes first</figcaption></figure>
+  <figure><img src="shots/b-chat-slim.png" alt="B with the nav folded to icons"><figcaption>Nav folded to slim icons (the workspace rail stays)</figcaption></figure>
+  <a class="open" href="b/index.html#home">Open B and try it (press ⌘\ to fold the nav)</a>
+</div></section>
+<h3>The three directions, for reference</h3>
+<nav id="tabs"></nav>
+<main id="cols"></main>
+<p class="note">Sample data and invented names. Screenshots at 1440 × 900. Amber means only "waits for your click" in all three.</p>
+<dialog id="zoom"><img alt=""></dialog>
+<script>
+{
+const screens=[['home','Home'],['chat','Chat'],['workspace','A workspace'],['people','People, open'],['approval','Approval in chat'],['prefs','Settings'],['general','General (unsorted)']];
+const shot={a:{prefs:'settings',chat:'home'},b:{general:'workspace',prefs:'settings'},c:{prefs:'settings'}};
+const dirs=[
+ {k:'a',name:'Paper',for:'Calm and focus — closest to Claude Desktop.',pts:['A workspace switcher sits at the top of the sidebar; that workspace\'s sections and recent chats are under it.','Today, Inbox and General sit under "Everywhere".','A person or task opens in a pane beside the chat.','Warm paper colours, serif headings.'],trade:'Changing workspace is two clicks; you see one workspace\'s chats at a time.'},
+ {k:'b',name:'Graphite rail',for:'Speed for heavy daily use. Chosen.',pts:['Every workspace is a square on a left rail; General is the tray at the top.','Home leads with what waits for you, then today and what Ava is doing.','The open workspace is a tree: chats, tasks, people, meetings, knowledge, memory. It folds to icons (⌘\\ or ⌘B).','A right pane shows what Ava used for each answer.'],trade:'Dense, more to learn on day one; folding the nav gives the chat room on a laptop.'},
+ {k:'c',name:'Desk',for:'"Just ask" — start from one question box.',pts:['Home is a big question box plus what waits, today\'s schedule and what Ava is doing.','The sidebar is only chats, grouped by workspace.','A workspace page has tabs; any section opens as a split beside the chat.','Light and roomy.'],trade:'Sections are one level deeper (open the workspace, then a tab).'}
+];
+const tabs=document.getElementById('tabs'),cols=document.getElementById('cols'),zoom=document.getElementById('zoom');
+tabs.innerHTML=screens.map(([id,l])=>`<button type="button" data-s="${id}" aria-pressed="false">${l}</button>`).join('');
+cols.innerHTML=dirs.map(d=>`<article><img id="img-${d.k}" alt="Sample ${d.k.toUpperCase()}"><div class="body"><h2><span>${d.k.toUpperCase()}</span>${d.name}</h2><p class="for">${d.for}</p><ol>${d.pts.map(p=>`<li>${p}</li>`).join('')}</ol><p class="trade"><b>Trade-off:</b> ${d.trade}</p><a class="open" id="open-${d.k}" href="${d.k}/index.html">Open clickable prototype ${d.k.toUpperCase()}</a></div></article>`).join('');
+function show(s){
+  if(!screens.some(x=>x[0]===s))s='home';
+  for(const b of tabs.children)b.setAttribute('aria-pressed',b.dataset.s===s);
+  for(const d of dirs){const f=shot[d.k][s]||s;document.getElementById('img-'+d.k).src=`shots/${d.k}-${f}.png`;document.getElementById('open-'+d.k).href=`${d.k}/index.html#${s==='prefs'?'settings':s}`;}
+}
+tabs.addEventListener('click',e=>{const b=e.target.closest('button');if(b){location.hash=b.dataset.s;}});
+window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
+document.addEventListener('click',e=>{if(e.target.tagName==='IMG'&&!e.target.closest('dialog')){zoom.querySelector('img').src=e.target.src;zoom.showModal();}});
+zoom.addEventListener('click',()=>zoom.close());
+show(location.hash.slice(1));
+}
+</script>
+</body>
+</html>
