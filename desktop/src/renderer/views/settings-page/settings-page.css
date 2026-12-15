@@ -164,3 +164,12 @@
     animation: none;
   }
 }
+/* The window still drags by its top edge while Settings is open */
+.settings-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 32px;
+  z-index: 1;
+  -webkit-app-region: drag;
+}

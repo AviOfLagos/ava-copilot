@@ -36,6 +36,10 @@ export function SettingsPage({ pane, onPane, look, onLook, brain, model, onModel
   const [query, setQuery] = useState('');
   const found = searchPanes(panes, query);
   const searchBox = useRef<HTMLInputElement>(null);
+  // Over the app, his keys start in the search box rather than on the page under the sheet
+  useEffect(() => {
+    if (onClose) searchBox.current?.focus();
+  }, [onClose]);
   // ⌘F looks for a setting while Settings is open
   useEffect(() => {
     const find = (event: KeyboardEvent) => {

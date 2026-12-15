@@ -291,6 +291,8 @@ export function App() {
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
   const [tab, setTabState] = useState<View>('home');
+  // The page drawn under Settings (direction B, #423)
+  const faceRef = useRef<View>('home');
   const [collapsed, setCollapsed] = useState(railCollapsed);
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const [drawer, setDrawer] = useState(false);
@@ -328,26 +330,61 @@ export function App() {
   const setTab = useCallback((view: View) => {
     // Read before the update runs: React may run it later, when the ref already holds the new page
     const from = tabRef.current;
-    setHistory(current => moved(current, from, view));
+    // Settings sits over a page and is never a step of Back: leaving it counts from the page under it
+    const page = from === 'settings' ? faceRef.current : from;
+    if (view !== 'settings') setHistory(current => moved(current, page, view));
     tabRef.current = view;
     setTabState(view);
     setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
     setDrawer(false);
   }, []);
   // Settings opens over the page he was on (direction B, #423): that page stays drawn under it
-  const faceRef = useRef<View>('home');
   if (tab !== 'settings') faceRef.current = tab;
   const face = tab === 'settings' ? faceRef.current : tab;
   const closeSettings = useCallback(() => setTab(faceRef.current), [setTab]);
   useEffect(() => {
     if (tab !== 'settings') return;
+    // Where his keys were before, so closing gives them back
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const close = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        // Tab stays inside the sheet while it is open
+        const sheet = document.querySelector<HTMLElement>('.settings-sheet');
+        const stops = sheet
+          ? [
+              ...sheet.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+              ),
+            ].filter(stop => stop.offsetParent !== null)
+          : [];
+        if (!stops.length) return;
+        const at = stops.indexOf(document.activeElement as HTMLElement);
+        const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : at === stops.length - 1 ? 0 : at + 1;
+        if (at === -1 || at === (event.shiftKey ? 0 : stops.length - 1)) {
+          event.preventDefault();
+          stops[at === -1 ? 0 : next].focus();
+        }
+        return;
+      }
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Escape in a field he is typing in leaves the field first, so an edit is not lost with the sheet
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const typing =
+        target &&
+        !target.matches('.settings-search input') &&
+        (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'));
       event.preventDefault();
+      if (typing) {
+        target.blur();
+        return;
+      }
       closeSettings();
     };
     window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('keydown', close);
+      if (before?.isConnected) before.focus();
+    };
   }, [tab, closeSettings]);
   const goBack = () => {
     const step = back(history);
