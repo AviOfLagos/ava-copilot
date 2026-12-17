@@ -19,5 +19,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts'],
+    // Tests never run the real `claude` CLI or touch his account; Claude Code tests give a fake one
+    env: { AVA_CLAUDE_BIN: '/nonexistent/ava-test/claude' },
   },
 });

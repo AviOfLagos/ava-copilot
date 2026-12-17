@@ -1993,6 +1993,13 @@ export const DESKTOP_ROUTES = {
   modelSet: '/desktop/v1/model/set',
 } as const;
 
+// His own Claude Code plan as Ava's model (docs/claude-code-model.md): its status (checked afresh when asked), and
+// turning it on or off. A view's routes, so not under DESKTOP_ROUTES.model (the window's own IPC owns those)
+export const DESKTOP_CLAUDE_CODE_ROUTES = {
+  read: '/desktop/v1/claude-code',
+  set: '/desktop/v1/claude-code/set',
+} as const;
+
 // The file in Ava Brain's data folder that holds the desktop token
 export const DESKTOP_TOKEN_FILE = 'desktop.token';
 // The extension counts as open when it pulled this recently
@@ -2310,8 +2317,44 @@ export const modelStatusReplySchema = z.object({
   keyMissing: z.boolean().optional(),
   ready: z.boolean(),
   capabilities: z.array(capabilityStatusSchema),
+  // His Claude Code plan (docs/claude-code-model.md); absent from an older Ava Brain
+  claudeCode: z.lazy(() => claudeCodeStatusSchema).optional(),
 });
 export type ModelStatusReply = z.infer<typeof modelStatusReplySchema>;
+
+// His own Claude Code plan as a model (docs/claude-code-model.md): the official `claude` CLI he signed in to on this
+// Mac, run with its tools off. For his personal use on his own Mac only; Ava never sees his Claude sign-in.
+export const claudeCodeModelSchema = z.enum(['sonnet', 'opus']);
+export type ClaudeCodeModelName = z.infer<typeof claudeCodeModelSchema>;
+// A chat's own model when it is his Claude Code plan: `claude-code:sonnet`
+export const CLAUDE_CODE_CHAT_PREFIX = 'claude-code:';
+// The exact lines he may need to paste in Terminal, shown in Settings
+export const CLAUDE_CODE_INSTALL_LINE = 'curl -fsSL https://claude.ai/install.sh | bash';
+export const CLAUDE_CODE_SIGN_IN_LINE = 'claude auth login';
+// ready: found and signed in to a plan; not-plan: signed in with an API key or a cloud account, not a plan
+export const claudeCodeStateSchema = z.enum(['ready', 'signed-out', 'not-plan', 'not-installed']);
+export type ClaudeCodeState = z.infer<typeof claudeCodeStateSchema>;
+export const claudeCodeStatusSchema = z.object({
+  state: claudeCodeStateSchema,
+  version: z.string().max(40).nullable(),
+  // The plan's name as the CLI says it (pro, max); never the account
+  plan: z.string().max(40).nullable(),
+  // On: Ava's chats answer with it unless a chat chose another model
+  on: z.boolean(),
+  model: claudeCodeModelSchema,
+  // Its usage limit was reached: until when (ms) the other model answers in its place
+  limitUntil: z.number().nullable(),
+  // The model that answers while the plan is at its limit (Settings' model), by name; null when none is set
+  fallback: z.string().max(200).nullable(),
+});
+export type ClaudeCodeStatus = z.infer<typeof claudeCodeStatusSchema>;
+export const claudeCodeCheckRequestSchema = z.object({ fresh: z.boolean().optional() });
+export const claudeCodeSetRequestSchema = z.object({
+  requestId: requestIdSchema,
+  // A model: use his plan for Ava's chats; null: stop using it
+  use: claudeCodeModelSchema.nullable(),
+});
+export type ClaudeCodeSetRequest = z.infer<typeof claudeCodeSetRequestSchema>;
 export const modelSetRequestSchema = z.object({
   requestId: requestIdSchema,
   // null: forget the model and its key
