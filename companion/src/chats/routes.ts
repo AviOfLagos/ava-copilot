@@ -13,6 +13,7 @@ import {
   chatsBranchRequestSchema,
   chatsRewindRequestSchema,
   chatsSendRequestSchema,
+  chatsVoiceRequestSchema,
   DESKTOP_CHATS_ROUTES,
   DESKTOP_TEXT_MAX,
 } from '@protocol';
@@ -25,11 +26,12 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { Assistant } from '../assistant/loop';
-import { plainTurnError, turnErrorFix } from '../assistant/loop';
+import { STOPPED_NOTE, plainTurnError, turnErrorFix } from '../assistant/loop';
 import type { DesktopChannel } from '../desktop/channel';
 import type { AvaStore } from '../assistant/store';
 import { defaultTitle } from './store';
 import type { ChatsStore } from './store';
+import type { Activity } from '../activity/record';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
   const parsed = schema.safeParse(body);
@@ -58,6 +60,8 @@ export function chatsRoutes(deps: {
   helperViews?: (chatId: string) => HelperView[];
   // What else is kept for a chat goes with it (the last pictures of its browser tasks)
   onDelete?: (chatId: string) => void;
+  // What she did and needs, kept for Tasks, Today and the Inbox when a turn ends (#434)
+  activity?: Pick<Activity, 'turnEnded'>;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -156,13 +160,55 @@ export function chatsRoutes(deps: {
         withBrowser.delete(request.chatId);
         channel.reply(request.chatId, 'working', '');
         const text = request.text || 'Have a look at what I attached.';
+        const startedAt = now();
+        // Kept whatever happens to the answer: a record that fails never loses the answer itself
+        const ended = (answer: string, failed: boolean) => {
+          try {
+            if (request.voice) chats.markVoice(request.chatId, text, startedAt);
+            const last = chats.messages(request.chatId).at(-1);
+            const tools = last?.role === 'assistant' && last.at >= startedAt ? last.tools : [];
+            deps.activity?.turnEnded({
+              chatId: request.chatId,
+              request: text,
+              answer,
+              tools,
+              failed,
+              // Stopped by him: not finished, whatever ran before the stop
+              stopped: !failed && answer.includes(STOPPED_NOTE),
+              outside: chats.taintedSince(request.chatId, startedAt),
+              workspaceId: chats.meta(request.chatId).workspaceId,
+              startedAt,
+              at: now(),
+            });
+          } catch {
+            // The chat still has it all
+          }
+        };
         assistant
           .answer(request.chatId, text, undefined, request.attachments)
-          .then(answer => channel.reply(request.chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX)))
-          .catch(error => channel.reply(request.chatId, 'error', plainTurnError(error), turnErrorFix(error)));
+          .then(answer => {
+            ended(answer, false);
+            channel.reply(request.chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX));
+          })
+          .catch(error => {
+            ended(plainTurnError(error), true);
+            channel.reply(request.chatId, 'error', plainTurnError(error), turnErrorFix(error));
+          });
         return json({ ok: true, browserOpen: channel.browserOpen() });
       },
       { dedupe: true, maxBodyBytes: 520_000 },
+    ),
+    // A hands-free conversation's words (#434): kept as said, no turn runs for them
+    route(
+      DESKTOP_CHATS_ROUTES.voice,
+      'chats.voice',
+      async ({ body }) => {
+        const { chatId, lines, workspaceId } = parse(chatsVoiceRequestSchema, body);
+        // A conversation that starts by voice is filed where he started it, as a typed one is
+        if (workspaceId !== undefined) chats.fileNew(chatId, workspaceId);
+        return json({ ok: true, kept: chats.addVoice(chatId, lines, now()) });
+      },
+      { dedupe: true, maxBodyBytes: 200_000 },
     ),
     route(
       DESKTOP_CHATS_ROUTES.live,

@@ -18,6 +18,7 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { MeetingStore } from '../meetings/store';
+import type { WaitingInteraction } from '../interactions/store';
 import { inWorkspace } from './store';
 import type { DataItem, DataStore } from './store';
 
@@ -43,6 +44,30 @@ export function inboxView(item: DataItem, pending: boolean): DesktopInboxItem {
     date: fact(item, 'date'),
     updatedAt: item.updatedAt,
     pending,
+    ...(fact(item, 'chatId') ? { chatId: fact(item, 'chatId')! } : {}),
+  };
+}
+
+// A request waiting in a chat, as an Inbox row (#434): answered in its chat, never here
+export const WAITING_PREFIX = 'int:';
+const WAITING_TITLES: Record<WaitingInteraction['kind'], string> = {
+  approval: 'Ava waits for your OK',
+  question: 'Ava has a question',
+  handover: 'Ava needs you in the browser',
+};
+export function waitingView(item: WaitingInteraction): DesktopInboxItem {
+  return {
+    id: `${WAITING_PREFIX}${item.id}`,
+    title: WAITING_TITLES[item.kind],
+    body: `${item.title}\n\nAnswer it in the chat.`,
+    kind: 'request',
+    from: 'Ava',
+    status: 'unread',
+    priority: 'high',
+    date: null,
+    updatedAt: item.createdAt,
+    pending: false,
+    chatId: item.chatId,
   };
 }
 
@@ -136,6 +161,8 @@ export function workViewRoutes(deps: {
   meetings?: Pick<MeetingStore, 'get' | 'place' | 'browserWorkspace'>;
   // His change for the extension's workspaces (WorkspacesStore.queue)
   queue?: (change: WorkspacesChange) => void;
+  // Her requests waiting in a chat (#434)
+  waiting?: () => WaitingInteraction[];
 }): Route[] {
   const { store, now } = deps;
   const freshness = (kind: BrainDataKind) => ({ importedAt: store.importedAt(kind), live: store.live(now()) });
@@ -149,7 +176,14 @@ export function workViewRoutes(deps: {
   });
   return [
     route(DESKTOP_WORK_ROUTES.inboxList, 'desktop.inbox', async () => {
-      const items = store.list('inbox').map(item => inboxView(item, store.pending('inbox', item.id)));
+      const kept = store.list('inbox').map(item => inboxView(item, store.pending('inbox', item.id)));
+      let asks: DesktopInboxItem[] = [];
+      try {
+        asks = (deps.waiting?.() ?? []).map(waitingView);
+      } catch {
+        // The Inbox still shows what it keeps
+      }
+      const items = [...asks, ...kept];
       return json({
         ok: true,
         ...freshness('inbox'),
@@ -160,6 +194,7 @@ export function workViewRoutes(deps: {
     }),
     route(DESKTOP_WORK_ROUTES.inboxSet, 'desktop.inboxSet', async ({ body }) => {
       const request = parse(desktopInboxSetRequestSchema, body);
+      if (request.id.startsWith(WAITING_PREFIX)) fail('invalid', 'Answer it in its chat: it closes there.');
       const item = store.requestEdit({ kind: 'inbox', status: request.status }, request.id, now());
       return json({ ok: true, item: inboxView(item, store.pending('inbox', item.id)) });
     }),

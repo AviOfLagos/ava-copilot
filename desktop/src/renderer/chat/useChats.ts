@@ -10,6 +10,8 @@ import {
   DESKTOP_INTERACTIONS_ROUTES,
   interactionsAnswerReplySchema,
   chatsSendReplySchema,
+  chatsVoiceReplySchema,
+  VOICE_LINES_MAX,
   DESKTOP_CHATS_ROUTES,
   DESKTOP_HELPERS_ROUTES,
   helpersGetReplySchema,
@@ -97,7 +99,9 @@ export interface Chats {
   startNew: (workspaceId?: string | null) => void;
   // His move of a chat to another workspace, or to General (null)
   setWorkspace: (chatId: string, workspaceId: string | null) => Promise<void>;
-  send: (text: string, attachments: ChatAttachment[]) => Promise<{ ok: boolean; message?: string }>;
+  send: (text: string, attachments: ChatAttachment[], voice?: boolean) => Promise<{ ok: boolean; message?: string }>;
+  // A live conversation's words, kept in the open chat (#434)
+  keepVoice: (lines: { role: 'user' | 'assistant'; text: string }[]) => void;
   stop: () => void;
   // The removed message's attachments, to send again with the edit; null when it could not rewind
   rewind: (messageId: number) => Promise<ChatAttachment[] | null>;
@@ -139,14 +143,16 @@ const message = (error: unknown) => (error instanceof Error ? error.message : 'A
 export function useChats(args: {
   chat: ChatState;
   setChat: Dispatch<SetStateAction<ChatState>>;
-  // The chat is shown and Ava Brain is on
+  // Ava Brain is on: the open chat is kept in step, its turn streams, whichever page he is on (#434)
   active: boolean;
+  // The chat page is the one shown: the list is read only then
+  shown?: boolean;
   // Set in a chat's own window (#213): that window only ever shows this chat
   windowChat?: string | null;
   // The workspace chosen in the rail (#418), or null when there are none: new chats are filed there
   workspace?: string | null;
 }): Chats {
-  const { chat, setChat, active, windowChat = null, workspace = null } = args;
+  const { chat, setChat, active, shown: pageShown = true, windowChat = null, workspace = null } = args;
   const [list, setList] = useState<ChatListItem[]>([]);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<ChatScope>('here');
@@ -230,11 +236,11 @@ export function useChats(args: {
 
   // The list: when shown, as he searches, and now and then
   useEffect(() => {
-    if (!active) return;
+    if (!active || !pageShown) return;
     refreshList();
     const timer = setInterval(refreshList, LIST_MS);
     return () => clearInterval(timer);
-  }, [active, refreshList]);
+  }, [active, pageShown, refreshList]);
 
   // The chat's kept requests: read when it opens and when a turn ends (while one runs, the live read brings them)
   const requestsRead = useRef(0);
@@ -370,7 +376,7 @@ export function useChats(args: {
     [setChat, windowChat],
   );
 
-  const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
+  const send = useCallback(async (text: string, attachments: ChatAttachment[], voice = false) => {
     const chatId = chatRef.current.chatId;
     const target = filingFor(filing.current, workspaceRef.current);
     const first = !opened.current.has(chatId) && !chatRef.current.lines.some(line => line.mid !== undefined);
@@ -382,6 +388,7 @@ export function useChats(args: {
           chatId,
           text,
           attachments,
+          ...(voice ? { voice } : {}),
           // Only a new chat is filed (Ava Brain also files only a chat it never kept): an opened one never moves
           ...(first ? { workspaceId: target } : {}),
         },
@@ -395,6 +402,52 @@ export function useChats(args: {
       return { ok: false, message: message(error) };
     }
   }, []);
+
+  // A live conversation's words (#434): kept in the open chat as said, then shown from what Ava Brain keeps. One at a
+  // time and in order, so his words never land after her answer
+  const voiceQueue = useRef(Promise.resolve());
+  const voiceUnsupported = useRef(false);
+  const keepVoice = useCallback(
+    (lines: { role: 'user' | 'assistant'; text: string }[]) => {
+      const chatId = chatRef.current.chatId;
+      // A chat that starts by voice is filed as a typed one is (only a new chat: an opened one never moves)
+      const target = filingFor(filing.current, workspaceRef.current);
+      const first = !opened.current.has(chatId) && !chatRef.current.lines.some(line => line.mid !== undefined);
+      const kept = voiceQueue.current.then(async () => {
+        // An older Ava Brain has no place for them: the words stay on screen, and he is not told each turn
+        if (voiceUnsupported.current) return;
+        // One id for every try: a try whose reply was lost is not kept twice
+        const id = requestId();
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await callView(
+              DESKTOP_CHATS_ROUTES.voice,
+              {
+                requestId: id,
+                chatId,
+                lines: lines.slice(0, VOICE_LINES_MAX),
+                ...(first ? { workspaceId: target } : {}),
+              },
+              chatsVoiceReplySchema,
+            );
+            if (chatRef.current.chatId === chatId) await load(chatId).catch(() => undefined);
+            refreshList();
+            return;
+          } catch (error) {
+            if (message(error).includes('older than the app')) {
+              voiceUnsupported.current = true;
+              return;
+            }
+            // Ava Brain is busy or restarting: tried again shortly
+            await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+          }
+        }
+        setProblem('Ava Brain did not keep what was said just now. It is still in the conversation above.');
+      });
+      voiceQueue.current = kept.catch(() => undefined);
+    },
+    [load, refreshList],
+  );
 
   const stop = useCallback(() => {
     void callView(DESKTOP_CHATS_ROUTES.stop, { chatId: chatRef.current.chatId }, chatsOkReplySchema).catch(error =>
@@ -683,6 +736,7 @@ export function useChats(args: {
     open,
     startNew,
     send,
+    keepVoice,
     stop,
     rewind,
     rename,

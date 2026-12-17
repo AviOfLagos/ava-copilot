@@ -8,6 +8,7 @@ import type { DataStore } from '../data/store';
 import { inboxView } from '../data/views';
 import type { JobStore } from '../jobs/store';
 import { summarizeDay } from './summary';
+import type { Activity } from '../activity/record';
 
 // The window's midnight may be up to this far back (a day that started before a clock change, or one left open)
 const DAY_BACK_MS = 36 * 60 * 60_000;
@@ -35,6 +36,8 @@ export function todayRoutes(deps: {
   now: () => number;
   // The model's last daily check (#181)
   modelHealth?: () => DesktopModelHealth | null;
+  // What Ava did today (#434)
+  activity?: Pick<Activity, 'doneToday'>;
 }): Route[] {
   return [
     {
@@ -95,6 +98,7 @@ export function todayRoutes(deps: {
           ok: true,
           ...summarizeDay({ messages, runs, meetings, waiting: { approvals, tasks }, dayStart, now }),
           model: deps.modelHealth?.() ?? null,
+          done: deps.activity?.doneToday(dayStart) ?? [],
         });
       },
     },

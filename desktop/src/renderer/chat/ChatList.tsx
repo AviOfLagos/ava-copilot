@@ -82,6 +82,11 @@ function Row({ item, current, chats }: { item: ChatListItem; current: boolean; c
         }}>
         <span className="chat-title">
           {item.pinned ? <span aria-label="Pinned">📌 </span> : null}
+          {item.voice ? (
+            <span className="chat-voice" aria-label="Talked aloud" title="Some of it was said aloud">
+              🎙{' '}
+            </span>
+          ) : null}
           {item.title}
         </span>
         {item.sites.length ? (

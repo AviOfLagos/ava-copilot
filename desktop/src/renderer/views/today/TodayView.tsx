@@ -3,14 +3,14 @@ import type { DesktopTodayReply } from '@protocol';
 import { useEffect, useState } from 'react';
 import type { ViewProps } from '../registry';
 import { Page, Row, Section, Status, useView } from '../ui';
-import { asksLine, callsLine, dayStartOf, modelLine, runsLine, toolWords, waitingLine } from './today-text';
+import { asksLine, callsLine, dayStartOf, doneLabel, modelLine, runsLine, toolWords, waitingLine } from './today-text';
 import './today.css';
 
 /**
  * Today, as the extension's Today page (docs/desktop-parity.md): the day in numbers Ava Brain has. What happened in
  * the browser (its steps on sites, what it held for a click) stays on the extension's own Today.
  */
-export function TodayView({ active, go }: ViewProps) {
+export function TodayView({ active, go, openChat }: ViewProps) {
   // The day turns over at midnight while the window stays open
   const [dayStart, setDayStart] = useState(() => dayStartOf(Date.now()));
   useEffect(() => {
@@ -30,12 +30,20 @@ export function TodayView({ active, go }: ViewProps) {
         <h1>Today</h1>
         <p className="page-lead">What you asked, what Ava did, and what waits for you.</p>
       </header>
-      <Status loaded={loaded}>{today => <Day today={today} go={go} />}</Status>
+      <Status loaded={loaded}>{today => <Day today={today} go={go} openChat={openChat} />}</Status>
     </Page>
   );
 }
 
-function Day({ today, go }: { today: DesktopTodayReply; go: (id: string) => void }) {
+function Day({
+  today,
+  go,
+  openChat,
+}: {
+  today: DesktopTodayReply;
+  go: (id: string) => void;
+  openChat?: (chatId: string) => void;
+}) {
   const waiting = waitingLine(today.waiting);
   const model = modelLine(today.model);
   return (
@@ -67,6 +75,29 @@ function Day({ today, go }: { today: DesktopTodayReply; go: (id: string) => void
           </span>
         </div>
       ) : null}
+      <Section title="What Ava did" hint="Each thing you asked her to do today, and where it stands.">
+        {today.done.length ? (
+          <ul className="today-done" aria-label="What Ava did today">
+            {today.done.map(item => (
+              <li key={`${item.at}-${item.title}`} className="today-done-item">
+                <span className={item.status === 'done' ? 'chip' : 'chip chip-hold'}>{doneLabel(item.status)}</span>
+                {openChat && item.chatId ? (
+                  <button type="button" className="link" onClick={() => openChat(item.chatId!)}>
+                    {item.title}
+                  </button>
+                ) : (
+                  <span>{item.title}</span>
+                )}
+                <span className="muted">
+                  {new Date(item.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">Nothing yet today. What you ask Ava to do shows here.</p>
+        )}
+      </Section>
       <Section title="The day, hour by hour" hint="Each mark is an hour: what you asked, Ava’s steps, and calls.">
         <Strip hours={today.hours} />
       </Section>

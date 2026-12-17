@@ -2985,6 +2985,8 @@ export const desktopInboxItemSchema = z.object({
   updatedAt: z.number(),
   // His edit waits for the browser to take it
   pending: z.boolean(),
+  // A request of Ava's that is answered in this chat (#434)
+  chatId: z.string().optional(),
 });
 export type DesktopInboxItem = z.infer<typeof desktopInboxItemSchema>;
 export const desktopInboxViewReplySchema = z.object({
@@ -4734,5 +4736,12 @@ export const desktopTodayReplySchema = z.object({
   waiting: z.object({ approvals: z.number().int(), tasks: z.number().int() }),
   // The model's last daily check (#181); null before one, or from an older Ava Brain
   model: desktopModelHealthSchema.nullable().default(null),
+  // What Ava did for him today, newest first (#434); an older Ava Brain sends none
+  done: z
+    .array(
+      z.object({ title: z.string(), at: z.number(), status: z.enum(['done', 'open']), chatId: z.string().nullable() }),
+    )
+    .max(30)
+    .default([]),
 });
 export type DesktopTodayReply = z.infer<typeof desktopTodayReplySchema>;

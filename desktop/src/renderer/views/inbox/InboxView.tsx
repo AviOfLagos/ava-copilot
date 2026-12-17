@@ -26,7 +26,7 @@ const setReply = z.object({ ok: z.literal(true) });
  * connectors left for him. Read and done change here and reach the browser's Inbox on its next tick; an approval is
  * answered in the browser, where the gate is.
  */
-export function InboxView({ active }: ViewProps) {
+export function InboxView({ active, openChat }: ViewProps) {
   const { loaded, reload } = useView(DESKTOP_WORK_ROUTES.inboxList, desktopInboxViewReplySchema, {
     active,
     everyMs: 5000,
@@ -104,6 +104,7 @@ export function InboxView({ active }: ViewProps) {
                   setMarked(null);
                 }}
                 onSet={status => void set(open.id, status)}
+                onOpenChat={openChat && open.chatId ? () => openChat(open.chatId!) : undefined}
               />
             );
           }
@@ -165,8 +166,10 @@ export function InboxView({ active }: ViewProps) {
                         type="button"
                         className={item.status === 'unread' ? 'work-item work-unread' : 'work-item'}
                         onClick={() => {
+                          // A request waiting in a chat is answered there (#434)
+                          if (answeredInChat(item) && openChat && item.chatId) return openChat(item.chatId);
                           setOpenId(item.id);
-                          if (item.status === 'unread') void set(item.id, 'read');
+                          if (item.status === 'unread' && !answeredInChat(item)) void set(item.id, 'read');
                         }}>
                         <span className={`work-dot ${tone(item)}`} aria-hidden />
                         <span className="work-words">
@@ -176,6 +179,10 @@ export function InboxView({ active }: ViewProps) {
                           </span>
                         </span>
                         {waitsForAnswer(item) ? <span className="chip chip-hold">Approval</span> : null}
+                        {answeredInChat(item) ? <span className="chip chip-hold">In the chat</span> : null}
+                        {item.kind === 'need' && item.status !== 'done' ? (
+                          <span className="chip chip-hold">Needs you</span>
+                        ) : null}
                         {item.status === 'snoozed' ? <span className="chip">Snoozed</span> : null}
                         {item.pending ? <span className="chip chip-muted">{PENDING}</span> : null}
                       </button>
@@ -191,8 +198,11 @@ export function InboxView({ active }: ViewProps) {
   );
 }
 
+// Ava's request waiting in a chat (#434): it closes when he answers it there
+const answeredInChat = (item: DesktopInboxItem) => item.kind === 'request';
+
 function tone(item: DesktopInboxItem): string {
-  if (waitsForAnswer(item)) return 'work-dot-hold';
+  if (waitsForAnswer(item) || answeredInChat(item) || item.kind === 'need') return 'work-dot-hold';
   if (item.priority === 'high') return 'work-dot-high';
   return '';
 }
@@ -204,6 +214,7 @@ function InboxDetail({
   marked,
   onBack,
   onSet,
+  onOpenChat,
 }: {
   item: DesktopInboxItem;
   now: number;
@@ -212,6 +223,8 @@ function InboxDetail({
   marked: 'act' | 'show' | null;
   onBack: () => void;
   onSet: (status: 'unread' | 'done') => void;
+  // Where it came up (#434)
+  onOpenChat?: () => void;
 }) {
   const action = useRef<HTMLButtonElement | null>(null);
   const answer = useRef<HTMLDivElement | null>(null);
@@ -239,7 +252,15 @@ function InboxDetail({
       {error ? <div className="note note-error note-wide">{error}</div> : null}
       {/* From outside: shown as text, never as markup */}
       {item.body ? <p className="work-body">{item.body}</p> : null}
-      {waitsForAnswer(item) ? (
+      {answeredInChat(item) ? (
+        <div className="actions">
+          {onOpenChat ? (
+            <button type="button" className="primary" ref={action} onClick={onOpenChat}>
+              Open the chat
+            </button>
+          ) : null}
+        </div>
+      ) : waitsForAnswer(item) ? (
         <div className="note note-hold note-wide" ref={answer} tabIndex={-1}>
           This waits for your answer. Approve or Decline it in the browser’s Inbox, where Ava checks what it would do.
         </div>
@@ -253,6 +274,11 @@ function InboxDetail({
           <button type="button" className="ghost" onClick={() => onSet('unread')}>
             Mark unread
           </button>
+          {onOpenChat ? (
+            <button type="button" className="ghost" onClick={onOpenChat}>
+              Open the chat
+            </button>
+          ) : null}
         </div>
       )}
     </article>

@@ -48,6 +48,8 @@ export interface ChatMessage {
   attachments: Omit<Attachment, 'content'>[];
   // What one of the chat's helpers said, not him
   from?: { kind: 'helper'; id: string; title: string };
+  // Said aloud, written down (#434)
+  via?: 'voice';
 }
 
 export interface ChatSummaryRow {
@@ -59,6 +61,8 @@ export interface ChatSummaryRow {
   model: string | null;
   // The sites it is about, newest first (chats/sites.ts)
   sites: string[];
+  // Some of it was said aloud (#434)
+  voice?: boolean;
   // The workspace it is filed in (#418); null is General
   workspaceId: string | null;
 }
@@ -117,7 +121,8 @@ export class ChatsStore {
       .prepare(
         `SELECT m.conversation AS id, MAX(m.at) AS updatedAt, COUNT(*) AS messages,
                 c.title AS title, c.pinned AS pinned, c.model AS model, c.workspace_id AS workspaceId,
-                (SELECT text FROM messages f WHERE f.conversation = m.conversation AND f.role = 'user' ORDER BY f.id LIMIT 1) AS first
+                (SELECT text FROM messages f WHERE f.conversation = m.conversation AND f.role = 'user' ORDER BY f.id LIMIT 1) AS first,
+                MAX(CASE WHEN m.source = '${VOICE_SOURCE}' THEN 1 ELSE 0 END) AS voice
          FROM messages m LEFT JOIN chats c ON c.id = m.conversation
          WHERE m.conversation LIKE 'dc\\_%' ESCAPE '\\'
          GROUP BY m.conversation
@@ -132,6 +137,7 @@ export class ChatsStore {
       model: string | null;
       workspaceId: string | null;
       first: string | null;
+      voice: number;
     }[];
     // Sites are read only for the chats that are shown, and for a search only when the name alone did not match
     const sitesOf = new Map<string, string[]>();
@@ -165,6 +171,7 @@ export class ChatsStore {
         model: row.model,
         sites: withSites ? sites(row.id) : [],
         workspaceId: row.workspaceId ?? null,
+        ...(row.voice === 1 ? { voice: true } : {}),
       });
     }
     return shown;
@@ -202,6 +209,7 @@ export class ChatsStore {
       tools: parseList<ToolStep>(row.tools),
       attachments: parseList<Attachment>(row.attachments).map(withoutContent),
       ...(helperOf(row.source) ? { from: helperOf(row.source)! } : {}),
+      ...(row.source === VOICE_SOURCE ? { via: 'voice' as const } : {}),
     }));
   }
 
@@ -422,12 +430,77 @@ export class ChatsStore {
    * What a helper said to its chat (docs/agent-ui/spec.md §3.4): kept in the chat's own line of messages so later
    * turns read it, marked as the helper's and as outside content. Never his words.
    */
+  /** A hands-free conversation's words, kept as said (#434). */
+  addVoice(chatId: string, lines: readonly { role: 'user' | 'assistant'; text: string }[], at: number): number {
+    return addVoice(this.db, chatId, lines, at);
+  }
+
+  /** His message from his voice, marked once the turn kept it (#434). */
+  markVoice(chatId: string, text: string, since: number): void {
+    markVoice(this.db, chatId, text, since);
+  }
+
+  /** Whether outside content came into the chat since a time (a turn's start): what it files is not his. */
+  taintedSince(chatId: string, since: number): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS hit FROM messages WHERE conversation = ? AND at >= ? AND tainted = 1 LIMIT 1')
+      .get(chatId, since) as { hit?: number } | undefined;
+    return Boolean(row?.hit);
+  }
+
   addFromHelper(chatId: string, helper: { id: string; title: string }, text: string, at: number): void {
     this.db
       .prepare('INSERT INTO messages (conversation, role, text, at, tainted, source) VALUES (?, ?, ?, ?, 1, ?)')
       .run(chatId, 'user', text, at, JSON.stringify({ kind: 'helper', id: helper.id, title: helper.title }));
   }
 }
+
+/**
+ * What was said in a hands-free conversation (#434), kept in the chat's own line of messages as text, so it is in his
+ * history and search and later turns read it. His words are his; Ava's spoken words may repeat what a tool read, so
+ * they count as outside content whenever the chat already holds some. Returns how many were kept.
+ */
+export function addVoice(
+  db: DatabaseSync,
+  chatId: string,
+  lines: readonly { role: 'user' | 'assistant'; text: string }[],
+  at: number,
+): number {
+  const tainted = Boolean(
+    db.prepare('SELECT 1 FROM messages WHERE conversation = ? AND tainted = 1 LIMIT 1').get(chatId),
+  );
+  const insert = db.prepare(
+    'INSERT INTO messages (conversation, role, text, at, tainted, source) VALUES (?, ?, ?, ?, ?, ?)',
+  );
+  let kept = 0;
+  db.exec('BEGIN');
+  try {
+    for (const line of lines) {
+      const text = line.text.replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      // One millisecond apart, so the order he heard them in is the order they are read in
+      insert.run(chatId, line.role, text, at + kept, line.role === 'assistant' && tainted ? 1 : 0, VOICE_SOURCE);
+      kept += 1;
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return kept;
+}
+
+/** His message that went to the model from his voice (talk), marked as said aloud once kept. */
+// Only his words saved by this turn (since its start): an older identical message ("yes") is left as it was
+export function markVoice(db: DatabaseSync, chatId: string, text: string, since: number): void {
+  db.prepare(
+    `UPDATE messages SET source = ? WHERE id = (
+       SELECT id FROM messages WHERE conversation = ? AND role = 'user' AND source IS NULL AND text = ? AND at >= ?
+       ORDER BY id DESC LIMIT 1)`,
+  ).run(VOICE_SOURCE, chatId, text, since);
+}
+
+export const VOICE_SOURCE = '{"kind":"voice"}';
 
 type FromHelper = { kind: 'helper'; id: string; title: string };
 function helperOf(source: string | null): FromHelper | null {

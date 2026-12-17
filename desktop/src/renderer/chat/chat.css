@@ -1056,6 +1056,14 @@ button.chat-open {
   padding: 0 5px;
 }
 
+/* Said aloud, written down (#434) */
+.said-aloud {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11px;
+}
 /* The calmer chat (chat/layout.ts): one header row of icons, labels that never wrap, and drawers below ROOMY */
 .chat-wrap {
   position: relative;

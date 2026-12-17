@@ -21,6 +21,8 @@ export const DESKTOP_CHATS_ROUTES = {
   model: '/desktop/v1/chats/model',
   branch: '/desktop/v1/chats/branch',
   auto: '/desktop/v1/chats/auto',
+  // What was said in a hands-free conversation, kept in the chat as text (#434)
+  voice: '/desktop/v1/chats/voice',
   // Which workspace a chat is filed in (#418); none is General
   workspace: '/desktop/v1/chats/workspace',
 } as const;
@@ -65,6 +67,8 @@ export const chatsSendRequestSchema = z
     chatId,
     text: z.string().trim().max(CHAT_TEXT_MAX),
     attachments: z.array(chatAttachmentSchema).max(ATTACHMENTS_MAX).default([]),
+    // He said it aloud (talk or hands-free): kept with a voice mark
+    voice: z.boolean().optional(),
     // Where a new chat is filed (the workspace on screen when he started it); ignored once the chat has messages
     workspaceId: chatWorkspaceId.optional(),
   })
@@ -81,6 +85,24 @@ export const chatsListRequestSchema = z.object({
 });
 // His move of a chat to another workspace, or back to General (null)
 export const chatsWorkspaceRequestSchema = z.object({ requestId, chatId, workspaceId: chatWorkspaceId });
+/**
+ * A hands-free conversation's words (#434): what he said and what Ava said aloud, written down, kept in the chat so it
+ * is in his history and search. Kept as said: no turn runs for them.
+ */
+export const VOICE_LINES_MAX = 20;
+export const VOICE_LINE_MAX = 8000;
+export const chatsVoiceRequestSchema = z.object({
+  requestId,
+  chatId,
+  lines: z
+    .array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(VOICE_LINE_MAX) }))
+    .min(1)
+    .max(VOICE_LINES_MAX),
+  // Where a new chat is filed, as with a first send; ignored once the chat has messages
+  workspaceId: chatWorkspaceId.optional(),
+});
+export const chatsVoiceReplySchema = z.object({ ok: z.literal(true), kept: z.number().int() });
+
 export const chatIdRequestSchema = z.object({ chatId });
 export const chatsLiveRequestSchema = z.object({
   chatId,
@@ -182,6 +204,8 @@ export const chatListItemSchema = z.object({
   sites: z.array(z.string()).default([]),
   // Its helpers at work or ended in the last day, for the rows under it; an older Ava Brain sends none
   helpers: z.array(helperViewSchema).optional(),
+  // Some of it was said aloud (#434)
+  voice: z.boolean().optional(),
   // The workspace it is filed in; null is General. An older Ava Brain sends none: General
   workspaceId: z.string().nullable().default(null),
 });
@@ -199,6 +223,8 @@ export const chatMessageSchema = z.object({
   ),
   // Not his words: what one of the chat's helpers said (docs/agent-ui/spec.md §3.4). Shown as a quote, never as him
   from: z.object({ kind: z.literal('helper'), id: z.string(), title: z.string() }).optional(),
+  // Said aloud, written down (#434)
+  via: z.literal('voice').optional(),
 });
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 
