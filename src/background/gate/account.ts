@@ -48,6 +48,8 @@ export interface AccountRaw {
   labels: string[];
   // The page shows a sign-in form or link instead of an account
   signedOut: boolean;
+  // A label was too long to read whole, so what the page shows is not fully known
+  dropped?: boolean;
 }
 
 /**
@@ -55,11 +57,16 @@ export interface AccountRaw {
  * texts each site shows its signed-in account in; ./account.ts reads them.
  */
 export function readAccountRaw(site: string): AccountRaw {
+  let dropped = false;
   const texts = (selector: string, attribute?: string): string[] =>
     Array.from(document.querySelectorAll(selector))
       .slice(0, 5)
       .map(element => (attribute ? element.getAttribute(attribute) : element.textContent) ?? '')
       .map(text => text.replace(/\s+/g, ' ').trim())
+      .map(text => {
+        if (text.length > 300) dropped = true;
+        return text;
+      })
       // A label too long to be an account name is dropped, never cut: a cut one could lose the name it ends with and
       // match the wanted one. With nothing readable the gate asks or stops, it never passes.
       .filter(text => text.length > 0 && text.length <= 300);
@@ -92,7 +99,7 @@ export function readAccountRaw(site: string): AccountRaw {
     labels = texts('[data-qa="team-menu-trigger"], .p-ia4_home_header_menu__team_name');
     signedOut = location.pathname.startsWith('/signin');
   }
-  return { url: location.href, labels, signedOut };
+  return { url: location.href, labels, signedOut, dropped };
 }
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
@@ -169,7 +176,8 @@ export function accountVerdict(
   const wanted = site === 'slack' ? [want, want.replace(/\.slack\.com$/, '')] : [want];
   // A sign-in form on the page wins over anything it seemed to show
   if (raw.signedOut) return { state: 'signed_out' };
-  if (!shown.length) return { state: 'unknown' };
+  // A dropped label may have shown another account: never pass on what is left
+  if (!shown.length || raw.dropped) return { state: 'unknown' };
   // Every identity the page shows must be the workspace's: a second one (a name with an @ in it, another avatar) is
   // the wrong account, never a pass. The one pair allowed is LinkedIn's person and the company page whose admin
   // pages they are on (only the page's admins reach those).
