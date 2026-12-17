@@ -47,6 +47,7 @@ export type SetupProblem =
   | 'cal_error'
   | 'cal_denied'
   | 'obs_none'
+  | 'obs_pick'
   | 'backup_never'
   | 'backup_failed';
 

@@ -5,7 +5,8 @@ import type { ObsidianSyncState, ObsidianVaultSetting } from '@extension/storage
 import type { ObsidianVault } from '@src/shared/lib/protocol/companion';
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
-import { askBackground, typedVaultPath, vaultChoices } from './brain';
+import { timeAgo } from '../models/ui';
+import { askBackground, typedVaultPath, vaultChoices, vaultHealth } from './brain';
 
 const row = 'flex items-center gap-3 px-3 py-2.5';
 const hint = 'text-muted-foreground mt-0.5 text-[11.5px]';
@@ -52,11 +53,15 @@ export function BrainVaultPicker() {
   };
 
   const typedPath = typedVaultPath(typed);
+  // Vaults found but none chosen is not connected: no note reaches memory until one is picked (#33)
+  const mustPick = !!vaults?.some(vault => vault.usable);
   return (
-    <div data-vault="brain-pick">
+    <div data-vault="brain-pick" data-vault-state={mustPick ? 'needs-vault' : 'none'}>
       <div className="px-3 pt-2.5">
-        <div className="text-[13px]">{t('vault_brain_title')}</div>
-        <div className={hint}>{t('vault_brain_hint')}</div>
+        <div className="text-[13px]">{t(mustPick ? 'vault_brain_pick_title' : 'vault_brain_title')}</div>
+        <div className={hint} role={mustPick ? 'status' : undefined}>
+          {t(mustPick ? 'vault_brain_pick_hint' : 'vault_brain_hint')}
+        </div>
       </div>
       <div className="px-3 pt-2 text-[11.5px] font-medium">{t('vault_brain_found')}</div>
       {vaults === null ? (
@@ -146,6 +151,7 @@ export function BrainVaultConnected({ setting }: { setting: ObsidianVaultSetting
     }
   };
 
+  const health = vaultHealth(sync);
   const last = sync?.lastError
     ? { text: t('vault_brain_lastError', [sync.lastError]), alert: true }
     : sync?.lastCounts
@@ -176,6 +182,11 @@ export function BrainVaultConnected({ setting }: { setting: ObsidianVaultSetting
             {setting.path}
           </div>
           <div className={hint}>{t('vault_brain_on')}</div>
+          <div className={hint} data-vault-health>
+            {health.at
+              ? t('vault_brain_health', [timeAgo(health.at), String(health.notes)])
+              : t('vault_brain_neverSynced')}
+          </div>
           <Result result={result ?? last} />
         </div>
         <Button size="sm" variant="glass" disabled={busy} onClick={() => void run('obsidian_sync')}>

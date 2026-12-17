@@ -52,6 +52,7 @@ const PROBLEMS: Record<SetupProblem, MessageKey> = {
   cal_error: 'setup_problem_cal_error',
   cal_denied: 'setup_problem_cal_denied',
   obs_none: 'setup_problem_obs_none',
+  obs_pick: 'setup_problem_obs_pick',
   backup_never: 'setup_problem_backup_never',
   backup_failed: 'setup_problem_backup_failed',
 };
