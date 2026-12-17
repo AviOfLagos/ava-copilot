@@ -48,6 +48,9 @@ export interface AccountRaw {
   labels: string[];
   // The page shows a sign-in form or link instead of an account
   signedOut: boolean;
+  // Fingerprints of labels too long to read whole: what the page shows is not fully known, and a confirmation given
+  // for this page holds only while these same labels show
+  dropped?: string;
 }
 
 /**
@@ -55,13 +58,25 @@ export interface AccountRaw {
  * texts each site shows its signed-in account in; ./account.ts reads them.
  */
 export function readAccountRaw(site: string): AccountRaw {
+  const long: string[] = [];
+  // FNV-1a, written out here because this runs in the page
+  const fingerprint = (text: string): string => {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    return `${text.length}:${(hash >>> 0).toString(16)}`;
+  };
   const texts = (selector: string, attribute?: string): string[] =>
     Array.from(document.querySelectorAll(selector))
       .slice(0, 5)
       .map(element => (attribute ? element.getAttribute(attribute) : element.textContent) ?? '')
-      // Bounded here, so nothing read from a page can grow what is kept about it
-      .map(text => text.replace(/\s+/g, ' ').trim().slice(0, 300))
-      .filter(Boolean);
+      .map(text => text.replace(/\s+/g, ' ').trim())
+      .map(text => {
+        if (text.length > 300) long.push(fingerprint(text));
+        return text;
+      })
+      // A label too long to be an account name is dropped, never cut: a cut one could lose the name it ends with and
+      // match the wanted one. With nothing readable the gate asks or stops, it never passes.
+      .filter(text => text.length > 0 && text.length <= 300);
   const any = (selector: string) => document.querySelector(selector) !== null;
   let labels: string[] = [];
   let signedOut = false;
@@ -91,7 +106,7 @@ export function readAccountRaw(site: string): AccountRaw {
     labels = texts('[data-qa="team-menu-trigger"], .p-ia4_home_header_menu__team_name');
     signedOut = location.pathname.startsWith('/signin');
   }
-  return { url: location.href, labels, signedOut };
+  return { url: location.href, labels, signedOut, dropped: long.join(',') };
 }
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
@@ -152,7 +167,8 @@ export type AccountVerdict =
   // Someone else is
   | { state: 'other'; shown: string }
   // The page did not say who is signed in, or showed a name that may be the same account written another way
-  | { state: 'unknown'; shown?: string };
+  // (unreadable: fingerprints of labels too long to read, so a confirmation is tied to them)
+  | { state: 'unknown'; shown?: string; unreadable?: string };
 
 /** Whether the step may go on under the account the page shows. */
 export function accountVerdict(
@@ -168,12 +184,15 @@ export function accountVerdict(
   const wanted = site === 'slack' ? [want, want.replace(/\.slack\.com$/, '')] : [want];
   // A sign-in form on the page wins over anything it seemed to show
   if (raw.signedOut) return { state: 'signed_out' };
-  if (!shown.length) return { state: 'unknown' };
+  // A dropped label may have shown another account: it never turns a refusal into a question, and never lets what is
+  // left pass (the user checks that page, for those same labels)
+  const unsure: AccountVerdict = raw.dropped ? { state: 'unknown', unreadable: raw.dropped } : { state: 'ok' };
+  if (!shown.length) return raw.dropped ? unsure : { state: 'unknown' };
   // Every identity the page shows must be the workspace's: a second one (a name with an @ in it, another avatar) is
   // the wrong account, never a pass. The one pair allowed is LinkedIn's person and the company page whose admin
   // pages they are on (only the page's admins reach those).
   const others = shown.filter(account => !wanted.includes(account));
-  if (!others.length) return { state: 'ok' };
+  if (!others.length) return unsure;
   let path = '';
   try {
     path = new URL(raw.url).pathname;
@@ -187,11 +206,13 @@ export function accountVerdict(
     shown.length === 2 &&
     !!adminOf &&
     wanted.includes(normalizeAccount(adminOf));
-  if (linkedinPage) return { state: 'ok' };
+  if (linkedinPage) return unsure;
   // Only a handle or an email is exact enough to refuse on. A LinkedIn name or company page, a YouTube channel name
   // or handle, a Slack workspace's display name may be written another way than the workspace has it: the user
   // checks it once on that page, so a right account is never refused forever.
-  if (!EXACT_SITES.has(site)) return { state: 'unknown', shown: others.join(', ') };
+  if (!EXACT_SITES.has(site)) {
+    return { state: 'unknown', shown: others.join(', '), ...(raw.dropped ? { unreadable: raw.dropped } : {}) };
+  }
   return { state: 'other', shown: others.join(', ') };
 }
 
