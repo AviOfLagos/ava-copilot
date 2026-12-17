@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { toAppError } from '@extension/shared';
 import {
   db,
+  OBSIDIAN_VAULT_KEY,
   DEFAULT_OBSIDIAN_SYNC,
   graphStore,
   kbStore,
@@ -21,7 +22,7 @@ import { jobs, registerJobHandler } from '../jobs/runner';
 import { createLogger } from '../log';
 import { answerOneOff, registerCommand, registerRecovery } from '../registry';
 import { services } from '../registry/services';
-import { syncBrainVault, vaultToAdopt } from './sync';
+import { syncBrainVault, vaultToAdopt, vaultToChoose } from './sync';
 
 const logger = createLogger('Obsidian');
 
@@ -160,20 +161,24 @@ registerJobHandler(OBSIDIAN_SYNC_JOB, async () => {
 });
 
 /**
- * Ava Brain is paired but its vault is not chosen, while this browser had its own folder: choose the vault of the
- * same name in Ava Brain, so it stays connected through restarts and updates with no access click. The browser
- * folder keeps its own setting until the user lets it go.
+ * Ava Brain is paired but this browser has no vault of its own chosen there (#33). A folder this browser had: choose
+ * the vault of the same name, so it stays connected through restarts and updates with no access click (the browser
+ * folder keeps its own setting until the user lets it go). No folder: the only vault Ava Brain found, but only on a
+ * browser whose vault setting was never written (never chosen, let go or changed) and while Ava Brain has none
+ * chosen; anything else waits for the user's pick.
  */
 async function adoptBrowserVault(): Promise<void> {
   const setting = await obsidianVaultStore.getSetting();
   if (setting.source === 'brain' || !(await brainSettingsStore.getSettings()).paired) return;
-  const stored = (await chrome.storage.local.get(VAULT_STATE_KEY))[VAULT_STATE_KEY] as VaultState | undefined;
-  if (!stored?.name) return;
+  const local = await chrome.storage.local.get([VAULT_STATE_KEY, OBSIDIAN_VAULT_KEY]);
+  const stored = local[VAULT_STATE_KEY] as VaultState | undefined;
+  const untouched = local[OBSIDIAN_VAULT_KEY] === undefined;
+  if (!stored?.name && !untouched) return;
   const { vaults, chosen } = await companionClient.obsidianVaults();
-  const vault = vaultToAdopt(vaults, chosen, stored.name);
+  const vault = stored?.name ? vaultToAdopt(vaults, chosen, stored.name) : vaultToChoose(vaults, chosen, untouched);
   if (!vault) return;
   await useVault(vault.path);
-  logger.info('Chose the same vault in Ava Brain');
+  logger.info(stored?.name ? 'Chose the same vault in Ava Brain' : 'Chose the only vault Ava Brain found');
 }
 
 const adoptQuietly = () =>

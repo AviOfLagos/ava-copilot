@@ -1,23 +1,23 @@
 {
   "panel navigator": {
-    "chars": 90748,
+    "chars": 95457,
     "parts": {
-      "tool definitions": 60920,
-      "rules": 9923,
+      "tool definitions": 64503,
+      "rules": 10528,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13060,
+      "registered action rules": 13581,
       "identity": 144,
       "channel": 448,
       "capability list": 3440
     }
   },
   "panel navigator, in a workspace": {
-    "chars": 91467,
+    "chars": 96176,
     "parts": {
-      "tool definitions": 60920,
-      "rules": 9923,
+      "tool definitions": 64503,
+      "rules": 10528,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13060,
+      "registered action rules": 13581,
       "identity": 144,
       "channel": 448,
       "capability list": 3440,
@@ -25,39 +25,39 @@
     }
   },
   "whatsapp navigator": {
-    "chars": 91364,
+    "chars": 96073,
     "parts": {
-      "tool definitions": 60920,
-      "rules": 9923,
+      "tool definitions": 64503,
+      "rules": 10528,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13060,
+      "registered action rules": 13581,
       "identity": 144,
       "channel": 1064,
       "capability list": 3440
     }
   },
   "agent and routine chats": {
-    "chars": 90829,
+    "chars": 95538,
     "parts": {
-      "tool definitions": 60920,
-      "rules": 9923,
+      "tool definitions": 64503,
+      "rules": 10528,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13060,
+      "registered action rules": 13581,
       "identity": 144,
       "channel": 529,
       "capability list": 3440
     }
   },
   "panel planner": {
-    "chars": 12366,
+    "chars": 13654,
     "parts": {
-      "system prompt": 12366
+      "system prompt": 13654
     }
   },
   "voice": {
-    "chars": 28782,
+    "chars": 28899,
     "parts": {
-      "tool definitions": 22351,
+      "tool definitions": 22468,
       "rules": 6431
     }
   }

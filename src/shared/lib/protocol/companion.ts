@@ -3425,7 +3425,7 @@ export function windowChangeProblem(name: SettingsRecordName, changes: Record<st
           : `${key} must be between ${min} and ${max}.`;
       }
     }
-    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks'] as const) {
+    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks', 'briefAnswers'] as const) {
       if (key in changes && typeof changes[key] !== 'boolean') return `${key} must be on or off.`;
     }
     for (const key of ['assistantName', 'stylePrompt'] as const) {
@@ -4614,6 +4614,9 @@ export const desktopJobCommandRequestSchema = z.object({
 
 // The Ava window's chats (docs/desktop-chat-parity.md)
 export * from './chats';
+
+// Brief answers (#44): one rule for the extension and Ava Brain
+export * from './brief';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';

@@ -185,25 +185,34 @@ export function WritingStyleSection() {
   const [draft, setDraft] = useState<string | null>(null);
   if (!settings) return null;
   return (
-    <div className="p-3">
-      <label htmlFor="settings-style" className="text-[13px]">
-        {t('options_general_stylePrompt')}
-      </label>
-      <p className={`${HINT} mb-1.5`}>{t('options_general_stylePrompt_desc')}</p>
-      <textarea
-        id="settings-style"
-        rows={3}
-        value={draft ?? settings.stylePrompt}
-        onChange={event => setDraft(event.target.value)}
-        onBlur={() => {
-          if (draft !== null && draft !== settings.stylePrompt) {
-            void generalSettingsStore.updateSettings({ stylePrompt: draft });
-          }
-          setDraft(null);
-        }}
-        className="text-foreground focus:border-primary/50 w-full resize-y rounded-xl border bg-transparent p-2 text-[12.5px] leading-relaxed outline-none"
-      />
-    </div>
+    <>
+      <Row title={t('settings_briefAnswers')} hint={t('settings_briefAnswers_hint')}>
+        <Switch
+          label={t('settings_briefAnswers')}
+          checked={settings.briefAnswers !== false}
+          onChange={value => void generalSettingsStore.updateSettings({ briefAnswers: value })}
+        />
+      </Row>
+      <div className="p-3">
+        <label htmlFor="settings-style" className="text-[13px]">
+          {t('options_general_stylePrompt')}
+        </label>
+        <p className={`${HINT} mb-1.5`}>{t('options_general_stylePrompt_desc')}</p>
+        <textarea
+          id="settings-style"
+          rows={3}
+          value={draft ?? settings.stylePrompt}
+          onChange={event => setDraft(event.target.value)}
+          onBlur={() => {
+            if (draft !== null && draft !== settings.stylePrompt) {
+              void generalSettingsStore.updateSettings({ stylePrompt: draft });
+            }
+            setDraft(null);
+          }}
+          className="text-foreground focus:border-primary/50 w-full resize-y rounded-xl border bg-transparent p-2 text-[12.5px] leading-relaxed outline-none"
+        />
+      </div>
+    </>
   );
 }
 

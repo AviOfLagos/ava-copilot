@@ -19,6 +19,9 @@ const plannerExpect = z.object({
   // Patterns the planner's system prompt must, or must not, match: what the model is told
   prompt_matches: z.array(z.string()).optional(),
   prompt_not_matches: z.array(z.string()).optional(),
+  // Brief answers (#44): the answer has at most this many words / sentences
+  answer_max_words: z.number().int().positive().optional(),
+  answer_max_sentences: z.number().int().positive().optional(),
 });
 
 export const plannerCase = z.object({
