@@ -3,6 +3,8 @@ import type { ChatListItem } from '@protocol';
 import type { Chats } from './useChats';
 import { windowChatId } from '../chat';
 import { helperName, helperState } from './helpers-text';
+import { emptyLine, scopeChoices } from './chat-workspace';
+import type { ChatScope, WorkspaceName } from './chat-workspace';
 
 /**
  * His chats (docs/desktop-chat-parity.md), as Claude's sidebar: search, pinned first, then newest; each one opens,
@@ -158,11 +160,15 @@ export function ChatList({
   chats,
   currentId,
   searchRef,
+  workspace = null,
 }: {
   chats: Chats;
   currentId: string;
   searchRef: React.RefObject<HTMLInputElement>;
+  // The workspace chosen in the rail (#418); null when there are none, and the list is every chat
+  workspace?: WorkspaceName | null;
 }) {
+  const choices = scopeChoices(workspace);
   const [typed, setTyped] = useState(chats.query);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const { setQuery } = chats;
@@ -188,6 +194,19 @@ export function ChatList({
             }
           }}
         />
+        {choices.length ? (
+          <select
+            className="chat-scope"
+            aria-label="Which chats to show"
+            value={chats.scope}
+            onChange={event => chats.setScope(event.target.value as ChatScope)}>
+            {choices.map(choice => (
+              <option key={choice.value} value={choice.value}>
+                {choice.label}
+              </option>
+            ))}
+          </select>
+        ) : null}
       </div>
       {chats.list.length ? (
         <ul>
@@ -196,7 +215,9 @@ export function ChatList({
           ))}
         </ul>
       ) : (
-        <p className="muted chat-list-empty">{chats.query ? 'No chat matches that.' : 'Your chats show here.'}</p>
+        <p className="muted chat-list-empty">
+          {emptyLine(choices.length ? chats.scope : 'all', workspace, Boolean(chats.query))}
+        </p>
       )}
     </nav>
   );

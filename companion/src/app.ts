@@ -70,6 +70,9 @@ import { Speech } from './voice/speak';
 import { TurnDetector } from './voice/turn';
 import { writeDesktopToken, writeKeysToken } from './desktop/token';
 import { KeysDesk } from './keys/desk';
+import { gitHubIssues, GITHUB_TOKEN_REF } from './reports/github';
+import { SelfReports } from './reports/reports';
+import { reportsRoutes } from './reports/routes';
 import { keysRoutes } from './keys/routes';
 import type { MacWorkflowsDeps } from './workflows/service';
 import { publicOnlyFetch } from './workflows/publicFetch';
@@ -357,7 +360,22 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // One content-free line per model run, always on and kept on this Mac (#179)
   const runLog = new RunLog(avaStore.database);
   const questions = new Questions({ store: interactions, now });
+  // Ava's reports about herself to her repo (docs/self-reports.md), with her own token, never his
+  const issues = gitHubIssues({
+    token: () => keys.get(GITHUB_TOKEN_REF),
+    fetch: (deps.fetch as typeof fetch | undefined) ?? fetch,
+  });
+  const selfReports = new SelfReports({
+    dir: config.dataDir,
+    client: async () => ((await keys.get(GITHUB_TOKEN_REF)) ? issues : null),
+    tellOwner: text => whatsapp.sendToOwner(text),
+    ownerNames: () => ['Avi'],
+    now,
+  });
+  whatsapp.setGuestScreen((who, text, pause) => selfReports.guestWords(who, text, pause));
+  server.add(...reportsRoutes({ reports: selfReports, keys, persist: isMac }));
   const assistant = new Assistant({
+    reports: selfReports,
     questions,
     memory: memoryBook,
     chats: chatsStore,

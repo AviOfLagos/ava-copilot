@@ -87,6 +87,13 @@ export const AVA_TOOLS: ToolInfo[] = [
     description: 'Moves this chat to another model. It can cost more, so it always asks you first.',
   },
   {
+    name: 'report_to_team',
+    label: 'Report a problem to her team',
+    kind: 'send',
+    description:
+      'Posts a problem or a wish about Ava publicly in her repo. Always asks you first, with the exact words.',
+  },
+  {
     name: 'send_whatsapp',
     label: 'Send a WhatsApp message',
     kind: 'send',

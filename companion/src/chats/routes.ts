@@ -6,6 +6,7 @@ import {
   chatsLiveRequestSchema,
   chatsModelRequestSchema,
   chatsAutoRequestSchema,
+  chatsWorkspaceRequestSchema,
   chatsPinRequestSchema,
   chatsRemoveRequestSchema,
   chatsRenameRequestSchema,
@@ -88,8 +89,8 @@ export function chatsRoutes(deps: {
   };
   return [
     route(DESKTOP_CHATS_ROUTES.list, 'chats.list', async ({ body }) => {
-      const { query } = parse(chatsListRequestSchema, body);
-      const listed = chats.list(query);
+      const { query, workspace } = parse(chatsListRequestSchema, body);
+      const listed = chats.list(query, true, workspace);
       const views = deps.helperViews;
       if (!views) return json({ ok: true, chats: listed });
       return json({
@@ -120,6 +121,7 @@ export function chatsRoutes(deps: {
           pinned: meta.pinned,
           model: meta.model,
           auto: chats.auto(chatId),
+          workspaceId: meta.workspaceId,
           messages,
           summary: summary ? { upTo: summary.upTo, at: summary.at } : null,
           busy: assistant.busyWith(chatId),
@@ -131,6 +133,8 @@ export function chatsRoutes(deps: {
       'chats.send',
       async ({ body }) => {
         const request = parse(chatsSendRequestSchema, body);
+        // A new chat is filed in the workspace he started it in, before its first message is kept
+        if (request.workspaceId !== undefined) chats.fileNew(request.chatId, request.workspaceId);
         // His "YES <code>" for a waiting send: settled here, not in line behind the turn that asked
         const approval = request.attachments.length ? null : assistant.approve(request.chatId, request.text);
         if (approval) {
@@ -292,6 +296,17 @@ export function chatsRoutes(deps: {
         const { chatId, on } = parse(chatsAutoRequestSchema, body);
         chats.setAuto(chatId, on);
         return json({ ok: true, id: `ca_${randomUUID()}` });
+      },
+      { dedupe: true },
+    ),
+    // His move of a chat to another workspace, or to General (#418): his click in the window, nothing else
+    route(
+      DESKTOP_CHATS_ROUTES.workspace,
+      'chats.workspace',
+      async ({ body }) => {
+        const { chatId, workspaceId } = parse(chatsWorkspaceRequestSchema, body);
+        chats.setWorkspace(chatId, workspaceId);
+        return json({ ok: true });
       },
       { dedupe: true },
     ),

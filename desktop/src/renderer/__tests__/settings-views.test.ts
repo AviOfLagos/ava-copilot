@@ -37,6 +37,7 @@ describe('settings sections', () => {
       'Personalities and agents',
       'Meetings',
       'Permissions & safety',
+      'Reports to Ava’s team',
       'Privacy and safety',
       'Advanced',
     ]);

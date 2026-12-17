@@ -464,7 +464,13 @@ export function App() {
   const bottom = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
   // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
-  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on', windowChat: WINDOW_CHAT });
+  const chats = useChats({
+    chat,
+    setChat,
+    active: tab === 'chat' && brain?.state === 'on',
+    windowChat: WINDOW_CHAT,
+    workspace: workspaces.current?.id ?? null,
+  });
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
   // The open chat's ended browser tasks, each with its last picture
   const [browserEnded, setBrowserEnded] = useState<DesktopBrowserEnded[]>([]);
@@ -889,10 +895,11 @@ export function App() {
   };
   // Home's box: a new chat, then the words, sent once the new chat is the one shown
   const [opening, setOpening] = useState<{ words: string; model: string | null } | null>(null);
-  const startChat = (words: string, chosen: string | null = null) => {
+  const startChat = (words: string, chosen: string | null = null, workspaceId?: string | null) => {
     // A window pinned to one chat cannot start another: the words go to that chat, as any view's would
     if (WINDOW_CHAT) return ask(words);
-    chats.startNew();
+    // Filed in the workspace Home's chip names (null: General), else the one on screen
+    chats.startNew(workspaceId);
     setTab('chat');
     setOpening({ words, model: chosen });
   };
@@ -1103,7 +1110,9 @@ export function App() {
           </div>
         ) : null}
         <div className="chat-wrap" hidden={face !== 'chat' || firstRun}>
-          {listOpen ? <ChatList chats={chats} currentId={chat.chatId} searchRef={searchRef} /> : null}
+          {listOpen ? (
+            <ChatList chats={chats} currentId={chat.chatId} searchRef={searchRef} workspace={workspaces.current} />
+          ) : null}
           <div className="chat-col">
             <ChatTop
               chatId={chat.chatId}
@@ -1115,6 +1124,7 @@ export function App() {
               busy={chat.working}
               contextOpen={contextOpen && !narrow}
               onToggleContext={narrow ? undefined : toggleContext}
+              workspaces={workspaces.items}
             />
             {chats.problem ? (
               <div className="note note-error chat-problem" role="alert">
