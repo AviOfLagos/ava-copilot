@@ -179,7 +179,8 @@
   max-width: 880px;
 }
 .settings-page-view .page,
-.settings-page-view > .keys {
+.settings-page-view > .keys,
+.settings-page-view > .agents {
   flex: none;
   overflow: visible;
   padding: 0;
