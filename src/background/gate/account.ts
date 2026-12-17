@@ -118,14 +118,14 @@ export function accountsShown(site: AccountSite, raw: AccountRaw): string[] {
     if (site === 'google') {
       for (const match of label.matchAll(EMAIL)) add(match[0]);
     } else if (site === 'x' || site === 'instagram') {
-      const handles = [...label.matchAll(HANDLE)].map(match => match[1]);
-      if (handles.length) handles.forEach(add);
+      // The handle comes last in the label ("Display name @handle"); an @ in the display name is not an account
+      const handle = [...label.matchAll(HANDLE)].at(-1)?.[1];
+      if (handle) add(handle);
       // Instagram's picture says "<username>'s profile picture"
       else if (site === 'instagram') add(label.replace(/['’]s profile picture$/i, ''));
     } else if (site === 'youtube') {
-      const handles = [...label.matchAll(HANDLE)].map(match => match[1]);
-      if (handles.length) handles.forEach(add);
-      else add(label);
+      const handle = [...label.matchAll(HANDLE)].at(-1)?.[1];
+      add(handle ?? label);
     } else {
       // LinkedIn names (a person, or a company page), Slack workspace names
       add(label.replace(/^photo of /i, ''));
@@ -150,8 +150,8 @@ export type AccountVerdict =
   | { state: 'signed_out' }
   // Someone else is
   | { state: 'other'; shown: string }
-  // The page did not say who is signed in
-  | { state: 'unknown' };
+  // The page did not say who is signed in, or showed a name that may be the same account written another way
+  | { state: 'unknown'; shown?: string };
 
 /** Whether the step may go on under the account the page shows. */
 export function accountVerdict(
@@ -173,13 +173,24 @@ export function accountVerdict(
   // pages they are on (only the page's admins reach those).
   const others = shown.filter(account => !wanted.includes(account));
   if (!others.length) return { state: 'ok' };
+  let path = '';
+  try {
+    path = new URL(raw.url).pathname;
+  } catch {
+    path = '';
+  }
+  const adminOf = path.match(/^\/company\/([^/]+)\/admin/)?.[1];
   const linkedinPage =
-    site === 'linkedin' && others.length === 1 && shown.length === 2 && /\/company\/[^/]+\/admin/.test(raw.url);
-  if (linkedinPage && shown.some(account => wanted.includes(account))) return { state: 'ok' };
+    site === 'linkedin' &&
+    others.length === 1 &&
+    shown.length === 2 &&
+    !!adminOf &&
+    wanted.includes(normalizeAccount(adminOf));
+  if (linkedinPage) return { state: 'ok' };
   // Only a handle or an email is exact enough to refuse on. A LinkedIn name or company page, a YouTube channel name
   // or handle, a Slack workspace's display name may be written another way than the workspace has it: the user
   // checks it once on that page, so a right account is never refused forever.
-  if (!EXACT_SITES.has(site)) return { state: 'unknown' };
+  if (!EXACT_SITES.has(site)) return { state: 'unknown', shown: others.join(', ') };
   return { state: 'other', shown: others.join(', ') };
 }
 

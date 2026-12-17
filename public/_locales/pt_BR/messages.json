@@ -13700,5 +13700,22 @@
   },
   "vault_brain_neverSynced": {
     "message": "Ainda não sincronizado"
+  },
+  "gate_account_unsure": {
+    "message": "$SITE$ mostra $SHOWN$, e este espaço de trabalho age como $ACCOUNT$. Se não for a mesma conta, mude para $ACCOUNT$. Depois pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "Sam Example"
+      },
+      "account": {
+        "content": "$3",
+        "example": "Sample Co"
+      }
+    }
   }
 }

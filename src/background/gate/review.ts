@@ -302,8 +302,8 @@ async function checkAccount(
   }
   const verdict = accountVerdict(site, expected, raw);
   const confirmed = confirmKey(context.taskId, site, expected, page.url());
-  // A page that could not be read at all is asked about every time; a page that showed no account, once
-  if (verdict.state === 'ok' || (verdict.state === 'unknown' && raw !== null && wasConfirmed(confirmed))) {
+  // A page that showed no account (or could not be read) is the user's to check, once for that page
+  if (verdict.state === 'ok' || (verdict.state === 'unknown' && wasConfirmed(confirmed))) {
     return { outcome: null, key };
   }
   const name = accountName(site, expected);
@@ -313,7 +313,9 @@ async function checkAccount(
       ? t('gate_account_signIn', [where, name])
       : verdict.state === 'other'
         ? t('gate_account_other', [where, clip(accountName(site, verdict.shown), 60), name])
-        : t('gate_account_unknown', [where, name]);
+        : verdict.shown
+          ? t('gate_account_unsure', [where, clip(verdict.shown, 60), name])
+          : t('gate_account_unknown', [where, name]);
   await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, message);
   const request = await buildRequest(context, page, 'needs_user', 'login', message, where, {
     fields: [],
@@ -324,7 +326,7 @@ async function checkAccount(
     await context.stop();
     return { outcome: blocked(t('gate_userStopped')), key };
   }
-  if (verdict.state === 'unknown' && raw !== null) markConfirmed(confirmed);
+  if (verdict.state === 'unknown') markConfirmed(confirmed);
   return {
     outcome: {
       proceed: false,

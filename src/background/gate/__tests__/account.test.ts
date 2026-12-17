@@ -37,9 +37,12 @@ describe('the account each site shows (#43)', () => {
     const feed = raw('https://www.linkedin.com/feed/', ['Photo of Sam Example']);
     expect(accountVerdict('linkedin', 'Sam Example', feed)).toEqual({ state: 'ok' });
     // The workspace posts as a page, but this is the person's own feed: a name is not exact, the user checks it once
-    expect(accountVerdict('linkedin', 'sample-co', feed)).toEqual({ state: 'unknown' });
+    expect(accountVerdict('linkedin', 'sample-co', feed)).toEqual({ state: 'unknown', shown: 'sam example' });
     const admin = raw('https://www.linkedin.com/company/sample-co/admin/feed/posts/', ['Photo of Sam Example']);
     expect(accountVerdict('linkedin', 'sample-co', admin)).toEqual({ state: 'ok' });
+    // Another company's admin page is not this workspace's page
+    const another = raw('https://www.linkedin.com/company/other-co/admin/', ['Photo of Sam Example']);
+    expect(accountVerdict('linkedin', 'sample-co', another).state).not.toBe('ok');
   });
 
   it('Instagram: the profile picture of the signed-in user', () => {
@@ -111,6 +114,10 @@ describe('the account each site shows (#43)', () => {
     // The person and a company page are a pair only on that page's admin pages
     const feed = raw('https://www.linkedin.com/feed/', ['Photo of Sam Example', 'Sample Co']);
     expect(accountVerdict('linkedin', 'Sample Co', feed).state).toBe('unknown');
+  });
+
+  it('X reads the handle, not an @ in the display name', () => {
+    expect(accountVerdict('x', '@jane', raw('https://x.com/', ['Jane (@janecorp) @jane']))).toEqual({ state: 'ok' });
   });
 
   it('names a handle with its @', () => {

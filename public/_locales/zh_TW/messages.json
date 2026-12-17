@@ -13700,5 +13700,22 @@
   },
   "vault_brain_neverSynced": {
     "message": "尚未同步"
+  },
+  "gate_account_unsure": {
+    "message": "$SITE$ 顯示的是 $SHOWN$，而這個工作區使用 $ACCOUNT$。如果不是同一個帳號，請切換到 $ACCOUNT$，然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "Sam Example"
+      },
+      "account": {
+        "content": "$3",
+        "example": "Sample Co"
+      }
+    }
   }
 }
