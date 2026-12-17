@@ -40,6 +40,7 @@ const GROUP_OF: Record<string, string> = {
   connections: 'Connections',
   permissions: 'Connections',
   'browser-limits': 'Connections',
+  'self-reports': 'Connections',
   privacy: 'System',
   diagnostics: 'System',
   advanced: 'System',
@@ -60,6 +61,7 @@ const INSIDE: Record<string, string> = {
     'Look Theme Text size Spacing Names Assistant name How it writes Response style Spending Daily cap Updates Startup',
   model: 'API key Provider',
   mac: 'Microphone Folders Permissions',
+  'self-reports': 'GitHub token Connect GitHub for reports Issues',
 };
 
 /** Where a search hit is: the pane's title, or a setting's title inside it. */

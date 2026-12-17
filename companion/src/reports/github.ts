@@ -77,8 +77,13 @@ export function gitHubIssues(deps: { token: () => Promise<string | null>; fetch:
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 401) fail('auth', 'GitHub refused Ava’s token: connect GitHub for reports again.');
-    if (response.status === 403 || response.status === 429)
-      fail('rate_limit', 'GitHub is limiting Ava’s reports just now.');
+    const limited =
+      response.status === 429 ||
+      (response.status === 403 &&
+        (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')));
+    if (limited) fail('rate_limit', 'GitHub is limiting Ava’s reports just now.');
+    if (response.status === 403)
+      fail('forbidden', 'GitHub refused: Ava’s token needs Issues read and write on her repo.');
     if (response.status === 404) fail('not_found', 'GitHub could not find that.');
     if (!response.ok) fail('unavailable', `GitHub answered ${response.status}.`);
     return (response.status === 204 ? undefined : await response.json()) as T;
@@ -90,7 +95,7 @@ export function gitHubIssues(deps: { token: () => Promise<string | null>; fetch:
         .slice(0, 8)
         .join(' ');
       if (!terms) return [];
-      const q = encodeURIComponent(`repo:${repo} is:issue ${terms}`);
+      const q = encodeURIComponent(`repo:${repo} is:issue label:${FROM_AVA_LABEL} ${terms}`);
       const found = await call<{ items: RawIssue[] }>('GET', `/search/issues?q=${q}&per_page=20`);
       return found.items.filter(item => !item.pull_request).map(toIssue);
     },

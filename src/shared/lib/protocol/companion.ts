@@ -3734,7 +3734,7 @@ export const desktopReportsTokenRequestSchema = z.object({
   token: z
     .string()
     .trim()
-    .regex(/^(github_pat_[A-Za-z0-9_]{20,255}|ghp_[A-Za-z0-9]{30,60})$/)
+    .regex(/^github_pat_[A-Za-z0-9_]{20,255}$/)
     .nullable(),
 });
 export const desktopReportsReplySchema = z.object({

@@ -89,8 +89,9 @@ export const AVA_TOOLS: ToolInfo[] = [
   {
     name: 'report_to_team',
     label: 'Report a problem to her team',
-    kind: 'change',
-    description: 'Files a problem or a wish about Ava in her own repo, without names or numbers, and tells you.',
+    kind: 'send',
+    description:
+      'Posts a problem or a wish about Ava publicly in her repo. Always asks you first, with the exact words.',
   },
   {
     name: 'send_whatsapp',

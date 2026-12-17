@@ -12,7 +12,9 @@ never get a tool, their words are read in plain code in `WhatsAppService.fromOth
 
 - **The owner** (WhatsApp or the app) says something of Ava's is wrong or asks for something she cannot do. Ava says
   "I can send this straight to my team so it gets fixed. Can you describe it in a bit more detail?", then calls
-  `report_to_team`. Asked "can you upgrade yourself?", she says yes: by filing and prioritising the request.
+  `report_to_team`. The repo is public and his memory is in every turn of his, so he always gets a card with the
+  exact title and words first (like a WhatsApp send), and a turn that read private or outside content files nothing.
+  Asked "can you upgrade yourself?", she says yes: by filing and prioritising the request.
 - **Ava herself** notices she failed or cannot do something: `report_to_team` with `noticed_by_ava`.
 - **A guest** on WhatsApp: no model decides. Words about Ava ("bug", "not working", "can you add", ...) are filed once
   there are at least 12 words; shorter ones wait 30 minutes for the details the guest prompt asks for, and are filed
@@ -23,12 +25,13 @@ never get a tool, their words are read in plain code in `WhatsAppService.fromOth
 
 1. Only the sentences that are not an attempt on her rules are kept (`harmlessPart`); nothing left, nothing filed.
 2. People are taken out (`anonymise`): emails, phone numbers, WhatsApp ids, street addresses, postcodes, keys and
-   tokens, the query of a link, the guest's and the owner's names, "my name is X"; quotes over 80 characters are cut.
-3. Rate limits: one filing (new issue or comment) an hour per person, or for Ava herself; 5 new issues and 20 comments
-   a day. Over a limit the report is kept on the Mac (`held`).
-4. Dedupe: GitHub search on the report's key words; an open issue, or one closed in the last 30 days, at a likeness of
+   tokens, links (only the site's name is kept, as words), GitHub @mentions, the guest's and the owner's names, "my name is X"; quotes over 80 characters are cut.
+3. Rate limits: one filing (new issue or comment) an hour per person, or for Ava herself; 5 new issues (of them at
+   most 2 from guests) and 20 comments a day. Text is cut to 4,000 characters before any pattern runs. Over a limit the report is kept on the Mac (`held`).
+4. Dedupe: GitHub search (`label:from-ava`) on the report's key words, plus her own issues of the last two days from
+   the log (search lags). Only her own issues count: labelled `from-ava` and carrying her count. An open issue, or one closed in the last 30 days, at a likeness of
    0.34 or more (titles 60 %, whole text 40 %, word overlap) is the same problem. Then Ava comments
-   `+1 — reports: N` with the anonymised details, updates the `<!-- ava-reports: N -->` count in its body, and sets
+   `+1 — reports: N` with the anonymised details (in a fenced block, so nothing in them links, mentions or renders), updates the `<!-- ava-reports: N -->` count in its body, and sets
    one priority label: `priority: low` (1–2), `medium` (3–4), `high` (5+).
 5. Otherwise a new issue with `from-ava`, `bug` or `enhancement`, and `priority: low`. With `part_of`, an open issue is
    its parent (GitHub sub-issues).
@@ -51,8 +54,9 @@ there is no IP on WhatsApp), where and why, with how to lift or keep the pause. 
 
 ## Credentials
 
-Ava's own token, never the owner's `gh` login: a **fine-grained personal access token** with **Repository access: Only
+Ava's own token, never the owner's `gh` login: a **fine-grained personal access token** (only `github_pat_…` is
+accepted), made by an account that can label issues in the repo (the owner, or a bot with Triage access), with **Repository access: Only
 select repositories → `AviOfLagos/ava-copilot`** and **Repository permissions → Issues: Read and write** (Metadata:
-read-only is added by GitHub). Nothing else. It is pasted in Settings › Connections › "Connect GitHub for reports" and
+read-only is added by GitHub). Nothing else. It is pasted in Settings › Connections › "Reports to Ava’s team" (the "Connect GitHub for reports" field) and
 kept in the Keychain as `GITHUB_ISSUES_TOKEN`; the window never reads it back. Without it, Ava tells the person she
 noted it and tells the owner instead.

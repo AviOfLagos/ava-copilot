@@ -148,6 +148,10 @@ export const GUEST_WELCOME_TEXT =
   "Hi, I'm Ava. You can ask me things here and I'll answer in words. I can't do anything else for you from this chat.";
 export const stoppedText = (name: string) =>
   `${name} asked Ava to stop writing to them, so she will not message them again.`;
+// What of a guest's message is read by the screen (a guest can send ~64K characters)
+const GUEST_SCREEN_MAX = 4000;
+const GUEST_PAUSED_ACK = 'Okay, I hear you.';
+
 /** A guest's words, read before they are answered (docs/self-reports.md). Never called for his own chats. */
 export type GuestScreen = (
   who: { guestId: string; name: string; address: string },
@@ -1122,22 +1126,25 @@ export class WhatsAppService {
     const guest = guests.of(message.chatId);
     if (guest) {
       if (!guest.paused && this.guestScreen) {
-        let pause = false;
+        // Paused the moment it is decided, so the next message in a burst is already dropped
+        let paused = false;
+        const pause = () => {
+          if (paused) return;
+          paused = true;
+          guests.manage('pause', guest.id);
+        };
         const number = message.senderNumber ?? numberOfJid(message.chatId);
         const verdict = await this.guestScreen(
           { guestId: guest.id, name: guest.name, address: number ? `+${number}` : `WhatsApp id ${message.chatId}` },
-          message.body,
-          () => void (pause = true),
+          message.body.slice(0, GUEST_SCREEN_MAX),
+          pause,
         ).catch(() => ({ block: false as const }));
-        if (verdict.block) {
-          // A calm word back, nothing about why; then they are paused, and nothing of theirs is queued
-          try {
-            await this.sendToGuest(guests.replyChat(guest.id), verdict.ack);
-            guests.sent(guest.id);
-          } catch {
-            // Paused all the same
-          }
-          if (pause) guests.manage('pause', guest.id);
+        if (verdict.block || paused) {
+          pause();
+          // A calm word back, nothing about why; nothing of theirs is queued
+          await this.sendToGuest(guest.chatId, verdict.block ? verdict.ack : GUEST_PAUSED_ACK)
+            .then(() => guests.sent(null))
+            .catch(() => {});
           return;
         }
       }

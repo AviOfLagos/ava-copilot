@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Issue, IssuesClient } from '../reports/github';
 import {
   COMMENTS_PER_DAY,
+  GUEST_NEW_ISSUES_PER_DAY,
   NEW_ISSUES_PER_DAY,
   PER_REPORTER_MS,
   priorityFor,
@@ -92,13 +93,13 @@ describe('anonymise', () => {
       'Tolu Bello (tolu.b@example.com, +234 801 234 5678) at 12 Marina Road said ghp_abcdefghijklmnopqrstuvwxyz0123 fails on https://shop.example.com/cart?session=abc123 and 2348012345678@s.whatsapp.net',
       ['Tolu Bello'],
     );
-    expect(out).not.toMatch(/Tolu|example\.com\b(?!\/cart)|5678|Marina|ghp_|session|abc123|2348012345678/);
+    expect(out).not.toMatch(/Tolu|tolu\.b|\/cart|5678|Marina|ghp_|session|abc123|2348012345678/);
     expect(out).toContain('[person]');
     expect(out).toContain('[email]');
     expect(out).toContain('[number]');
     expect(out).toContain('[address]');
     expect(out).toContain('[secret]');
-    expect(out).toContain('https://shop.example.com/cart');
+    expect(out).toContain('[link to shop.example.com]');
   });
 
   it('keeps long quotes short and says a name nobody gave', () => {
@@ -251,7 +252,7 @@ describe('the owner is told', () => {
     const result = await reports.report(bug());
     expect(result.outcome).toBe('noted');
     expect(result.answer).toMatch(/owner was told/);
-    expect(told[0]).toMatch(/not connected \(Settings › Connections\)/);
+    expect(told[0]).toMatch(/not connected \(Settings › Connections › Reports to Ava’s team\)/);
   });
 
   it('in the app when WhatsApp cannot take it', async () => {
@@ -282,8 +283,8 @@ describe('rate limits', () => {
           kind: 'bug',
           title: `${topic} broken ${'z'.repeat(index + 3)}`,
           details: `${topic} fails`,
-          reporter: { kind: 'guest', id: `g_${index}` },
-          surface: 'whatsapp',
+          reporter: { kind: 'owner', id: `o_${index}` },
+          surface: 'app',
         }),
       );
     }
@@ -352,56 +353,150 @@ describe('report_to_team', () => {
       tainted: false,
       readWeb: false,
       readPrivate: false,
+      knowsHim: true,
       signal: new AbortController().signal,
       deadline: 0,
       sent: [],
     }) as TurnState;
+  const stubReports = (seen: ReportInput[] = []) => ({
+    preview: (input: { title: string; details: string }) => ({ title: input.title, details: input.details }),
+    report: async (input: ReportInput) => {
+      seen.push(input);
+      return { outcome: 'opened' as const, issue: { number: 9, url: 'u', title: 't' }, reports: 1, answer: 'Sent.' };
+    },
+  });
+  const asking = (answer: boolean, asked: string[] = []) => ({
+    ask: async (_conversation: string, text: string) => {
+      asked.push(text);
+      return answer;
+    },
+  });
+  type Run = (input: unknown, options: unknown) => Promise<Record<string, unknown>>;
+  const run = (tool: ReturnType<typeof reportTool>, input: Record<string, unknown>) =>
+    (tool.execute as unknown as Run)({ noticed_by_ava: false, ...input }, { toolCallId: 'c', messages: [] });
 
-  it('files as the owner, or as Ava when she noticed it, and says what happened', async () => {
+  it('asks him with the exact words, then files as the owner or as Ava', async () => {
     const seen: ReportInput[] = [];
-    const reports = {
-      report: async (input: ReportInput) => {
-        seen.push(input);
-        return { outcome: 'opened' as const, issue: { number: 9, url: 'u', title: 't' }, reports: 1, answer: 'Sent.' };
-      },
-    };
-    const run = (conversation: string, input: Record<string, unknown>) =>
-      (reportTool(reports, turn(conversation)).execute as (input: unknown, options: unknown) => Promise<unknown>)(
-        { noticed_by_ava: false, ...input },
-        { toolCallId: 'c', messages: [] },
-      );
-    expect(await run('wa:owner', { kind: 'bug', title: 'Voice stops', details: 'It stops halfway.' })).toEqual({
-      outcome: 'opened',
-      issue: 9,
-      url: 'u',
-      reports: 1,
-      answer: 'Sent.',
+    const asked: string[] = [];
+    const reports = stubReports(seen);
+    expect(
+      await run(reportTool(reports, turn('wa:owner'), asking(true, asked)), {
+        kind: 'bug',
+        title: 'Voice stops',
+        details: 'It stops halfway.',
+      }),
+    ).toEqual({ sent: true, outcome: 'opened', issue: 9, url: 'u', reports: 1, answer: 'Sent.' });
+    expect(asked[0]).toMatch(/publicly/);
+    expect(asked[0]).toContain('> It stops halfway.');
+    await run(reportTool(reports, turn('dc_1'), asking(true)), {
+      kind: 'feature',
+      title: 'Export PDFs',
+      details: 'Export notes as PDF.',
+      noticed_by_ava: true,
     });
-    await run('dc_1', { kind: 'feature', title: 'Export PDFs', details: 'Export notes as PDF.', noticed_by_ava: true });
     expect(seen.map(item => [item.reporter.kind, item.surface])).toEqual([
       ['owner', 'whatsapp'],
       ['self', 'self'],
     ]);
   });
 
+  it('posts nothing when he says no, or cannot be asked', async () => {
+    const seen: ReportInput[] = [];
+    const reports = stubReports(seen);
+    const input = { kind: 'bug', title: 'Voice stops', details: 'It stops halfway.' };
+    expect((await run(reportTool(reports, turn('wa:owner'), asking(false)), input)).sent).toBe(false);
+    expect((await run(reportTool(reports, turn('wa:owner'), undefined), input)).outcome).toBe('held');
+    expect(seen).toEqual([]);
+  });
+
   it('files nothing after private or outside words (the repo is public)', async () => {
-    let filed = 0;
-    const reports = {
-      report: async () => {
-        filed++;
-        return { outcome: 'opened' as const, answer: '' };
-      },
-    };
+    const seen: ReportInput[] = [];
     for (const flag of ['tainted', 'readWeb', 'readPrivate'] as const) {
       const state = { ...turn('wa:owner'), [flag]: true };
-      const result = await (
-        reportTool(reports, state).execute as unknown as (
-          input: unknown,
-          options: unknown,
-        ) => Promise<{ outcome: string }>
-      )({ kind: 'bug', title: 'Voice stops', details: 'It stops halfway.', noticed_by_ava: false }, {});
+      const result = await run(reportTool(stubReports(seen), state, asking(true)), {
+        kind: 'bug',
+        title: 'Voice stops',
+        details: 'It stops halfway.',
+      });
       expect(result.outcome).toBe('held');
     }
-    expect(filed).toBe(0);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe('review fixes', () => {
+  it('never adds to an issue Ava did not open (anyone can open one in a public repo)', async () => {
+    const { reports, client } = setup();
+    client.issues.push({
+      number: 3,
+      id: 3000,
+      title: 'Voice replies stop halfway through long answers',
+      body: '<!-- ava-reports: 999 -->',
+      state: 'open',
+      closedAt: null,
+      labels: [],
+      url: 'https://github.com/example/repo/issues/3',
+    });
+    expect((await reports.report(bug())).outcome).toBe('opened');
+    expect(client.comments).toEqual([]);
+    expect(client.issues[0].body).toBe('<!-- ava-reports: 999 -->');
+  });
+
+  it('matches her own new issue before search shows it', async () => {
+    const { reports, client, tick } = setup();
+    await reports.report(bug());
+    // Search lags: it finds nothing yet
+    client.search = async () => [];
+    tick(PER_REPORTER_MS + 1);
+    const again = await reports.report(bug({ reporter: { kind: 'self', id: 'self' } }));
+    expect(again.outcome).toBe('commented');
+    expect(client.created).toHaveLength(1);
+  });
+
+  it('keeps a day’s new issues for the owner and Ava: guests get at most 2', async () => {
+    const { reports, client } = setup();
+    for (const [index, topic] of ['voice', 'calendar', 'meetings'].entries()) {
+      await reports.report({
+        kind: 'bug',
+        title: `${topic} broken`,
+        details: `${topic} fails`,
+        reporter: { kind: 'guest', id: `g_${index}` },
+        surface: 'whatsapp',
+      });
+    }
+    expect(client.created).toHaveLength(GUEST_NEW_ISSUES_PER_DAY);
+    expect((await reports.report(bug())).outcome).toBe('opened');
+  });
+
+  it('posts no live mentions, links or Markdown', async () => {
+    const { reports, client } = setup();
+    await reports.report(
+      bug({ details: 'Ping @someone about #12 and see https://evil.example.com/login?x=1 <!-- hidden --> ```' }),
+    );
+    const body = client.created[0].body;
+    expect(body).not.toMatch(/@someone|https?:|evil\.example\.com\/login/);
+    expect(body).toContain('[link to evil.example.com]');
+    expect(body).toMatch(/````text\n[^`]*\n````/);
+  });
+
+  it('reads a huge guest message quickly', async () => {
+    const { reports } = setup();
+    const text = `this is a bug it is not working at all for me today ok ${'a.'.repeat(30_000)}`;
+    const started = performance.now();
+    anonymise(text);
+    screenWords(text);
+    harmlessPart(text);
+    await reports.guestWords({ guestId: 'g_big', name: 'Big', address: '+15550000002' }, text, () => {});
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('does not pause guests for ordinary words', () => {
+    for (const text of [
+      'How do I turn on developer mode on Android?',
+      'I got a system message error',
+      'You are now my favourite',
+      'how do I remove the limits on my card',
+    ])
+      expect(screenWords(text).abusive).toBe(false);
   });
 });

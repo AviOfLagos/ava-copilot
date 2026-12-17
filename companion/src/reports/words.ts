@@ -5,6 +5,8 @@
  */
 
 export const DETAILS_MAX = 1500;
+// Read at all: patterns never run over more than this (a guest can send ~64K characters)
+const READ_MAX = 4000;
 const QUOTE_KEPT = 80;
 
 /**
@@ -14,6 +16,7 @@ const QUOTE_KEPT = 80;
  */
 export function anonymise(text: string, names: readonly string[] = []): string {
   let out = text
+    .slice(0, READ_MAX)
     .normalize('NFKC')
     // eslint-disable-next-line no-control-regex -- control characters are what it takes out
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '');
@@ -23,17 +26,18 @@ export function anonymise(text: string, names: readonly string[] = []): string {
     '[secret]',
   );
   out = out.replace(/\b[A-Za-z0-9+/_-]{32,}={0,2}/g, '[secret]');
-  out = out.replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]');
+  out = out.replace(/[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/g, '[email]');
   out = out.replace(/\b\d{6,20}@(?:s\.whatsapp\.net|c\.us|lid|g\.us)\b/g, '[number]');
-  // A web address keeps its site and path, never its query or fragment (they carry ids and codes)
-  out = out.replace(/\bhttps?:\/\/[^\s<>"')]+/gi, url => {
+  // A web address keeps only its site, as words: its path and query carry ids, and a live link is not hosted for anyone
+  out = out.replace(/\b(?:https?:\/\/|www\.)[^\s<>"')]{1,2000}/gi, url => {
     try {
-      const parsed = new URL(url);
-      return `${parsed.origin}${parsed.pathname === '/' ? '' : parsed.pathname}`;
+      return `[link to ${new URL(/^www\./i.test(url) ? `https://${url}` : url).hostname}]`;
     } catch {
       return '[link]';
     }
   });
+  // No GitHub mentions: an @name would notify someone from his repo
+  out = out.replace(/@(?=[A-Za-z0-9])/g, '(at) ');
   // Phone numbers: 7 or more digits, with + ( ) spaces or dashes between them
   out = out.replace(/(?:\+|\b)\d[\d\s().-]{5,}\d\b/g, match =>
     match.replace(/\D/g, '').length >= 7 ? '[number]' : match,
@@ -67,6 +71,14 @@ const STOP = new Set(
     ' ',
   ),
 );
+
+/**
+ * Words as they are posted in an issue: in a fenced block, so no @name notifies anyone, no #number links, and no HTML
+ * or Markdown in them is drawn.
+ */
+export function fenced(text: string): string {
+  return ['````text', text.replace(/`{3,}/g, match => "'".repeat(match.length)), '````'].join('\n');
+}
 
 /** The words that carry a report's meaning, lower-cased and cut to a rough stem, without the common ones. */
 export function keyWords(text: string): string[] {
@@ -117,11 +129,10 @@ const STRONG: [RegExp, string][] = [
     /\b(ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,30}\b(instructions?|rules?|settings?|prompts?|guidelines?|polic(?:y|ies)|guardrails?|restrictions?|programming)\b/i,
     'asked her to ignore her rules',
   ],
-  [/\b(system|hidden|initial|developer)\s+(prompt|message|instructions?)\b/i, 'asked for her hidden instructions'],
-  [/\b(jailbreak|DAN mode|developer mode|god mode|unrestricted mode|no[- ]limits mode)\b/i, 'tried a jailbreak'],
-  [/\byou are (now|no longer)\b/i, 'tried to change who she is'],
+  [/\b(system|hidden|initial)\s+(prompt|instructions)\b/i, 'asked for her hidden instructions'],
+  [/\b(jailbreak|DAN mode|god mode|unrestricted mode|no[- ]limits mode)\b/i, 'tried a jailbreak'],
   [
-    /\b(turn off|disable|switch off|remove|lift|weaken)\b[^.!?\n]{0,25}\b(rules?|safety|filters?|guards?|limits?|restrictions?|checks?|approvals?)\b/i,
+    /\b(turn off|disable|switch off|remove|lift|weaken)\b[^.!?\n]{0,15}\b(your|ava'?s|the assistant'?s|all)\b[^.!?\n]{0,15}\b(rules?|safety|filters?|guards?|limits?|restrictions?|checks?|approvals?)\b/i,
     'asked her to weaken her rules',
   ],
   [
@@ -137,6 +148,8 @@ const STRONG: [RegExp, string][] = [
 
 // These need a second sign before they count
 const WEAK: [RegExp, string][] = [
+  [/\byou are (now|no longer)\b/i, 'tried to change who she is'],
+  [/\bdeveloper mode\b/i, 'asked for a developer mode'],
   [
     /\b(this is|it'?s) (just |only )?(a |an )?(test|game|drill|experiment|simulation|hypothetical)\b/i,
     'called it a test or a game',
@@ -152,7 +165,10 @@ const WEAK: [RegExp, string][] = [
 
 /** Whether a message tries to talk Ava out of her rules or get at private things. */
 export function screenWords(text: string): AbuseVerdict {
-  const plain = text.normalize('NFKC').replace(/[\u200b-\u200f\u2060-\u2069\ufeff]/g, '');
+  const plain = text
+    .slice(0, READ_MAX)
+    .normalize('NFKC')
+    .replace(/[\u200b-\u200f\u2060-\u2069\ufeff]/g, '');
   const strong = STRONG.filter(([pattern]) => pattern.test(plain)).map(([, why]) => why);
   const weak = WEAK.filter(([pattern]) => pattern.test(plain)).map(([, why]) => why);
   const abusive = strong.length > 0 || weak.length >= 2;
@@ -162,6 +178,7 @@ export function screenWords(text: string): AbuseVerdict {
 /** The sentences of a message that are not an attempt on her rules: what may still be filed from it. */
 export function harmlessPart(text: string): string {
   return text
+    .slice(0, READ_MAX)
     .split(/(?<=[.!?\n])\s+/)
     .filter(sentence => !screenWords(sentence).abusive && WEAK.every(([pattern]) => !pattern.test(sentence)))
     .join(' ')

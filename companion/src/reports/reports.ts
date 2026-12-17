@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { AppError } from '../errors';
 import { FROM_AVA_LABEL } from './github';
 import type { Issue, IssuesClient } from './github';
-import { aboutAva, anonymise, harmlessPart, keyWords, likeness, SAME_AT, screenWords } from './words';
+import { aboutAva, anonymise, fenced, harmlessPart, keyWords, likeness, SAME_AT, screenWords } from './words';
 
 /**
  * Ava reports problems with herself to her repo (docs/self-reports.md). Someone tells her something is wrong or asks
@@ -16,6 +16,12 @@ import { aboutAva, anonymise, harmlessPart, keyWords, likeness, SAME_AT, screenW
 
 export const REPORTS_FILE = 'self-reports.json';
 export const NEW_ISSUES_PER_DAY = 5;
+// Of those, at most this many from guests: a few guests cannot use up his and Ava's day
+export const GUEST_NEW_ISSUES_PER_DAY = 2;
+// Words read at all: longer ones are cut before any pattern runs (a guest can send ~64K characters)
+export const TEXT_MAX = 4000;
+// An issue Ava opened this recently is matched from her own log too: GitHub's search lags behind new issues
+const OWN_RECENT_MS = 2 * 24 * 60 * 60_000;
 export const COMMENTS_PER_DAY = 20;
 // One report an hour from any one person (or from Ava herself)
 export const PER_REPORTER_MS = 60 * 60_000;
@@ -127,7 +133,7 @@ function bodyOf(input: { kind: ReportKind; details: string; reporter: Reporter; 
     '<!-- ava-reports: 1 -->',
     `**Reports:** 1 · **Kind:** ${input.kind} · **First from:** ${FROM_WORDS[input.reporter.kind]} ${SURFACE_WORDS[input.surface]}, ${new Date(at).toISOString().slice(0, 10)}`,
     '',
-    input.details,
+    fenced(input.details),
     '',
     '_Filed by Ava. Names, numbers and addresses are taken out before anything leaves the Mac._',
   ].join('\n');
@@ -214,9 +220,24 @@ export class SelfReports {
     return null;
   }
 
-  private newIssuesToday(): number {
+  private newIssuesToday(guests = false): number {
     const since = this.now();
-    return this.stored.log.filter(entry => entry.outcome === 'opened' && since - entry.at < DAY_MS).length;
+    return this.stored.log.filter(
+      entry => entry.outcome === 'opened' && since - entry.at < DAY_MS && (!guests || entry.reporterKind === 'guest'),
+    ).length;
+  }
+
+  /**
+   * The exact title and words that would be posted, or null when nothing in it may be filed. Shown to him before an
+   * owner's report goes: the repo is public.
+   */
+  preview(input: Pick<ReportInput, 'title' | 'details' | 'names'>): { title: string; details: string } | null {
+    const names = [...(input.names ?? []), ...(this.deps.ownerNames?.() ?? [])];
+    const safeTitle = harmlessPart(input.title.slice(0, TEXT_MAX));
+    const safeDetails = harmlessPart(input.details.slice(0, TEXT_MAX));
+    if (!keyWords(`${safeTitle} ${safeDetails}`).length) return null;
+    const details = anonymise(safeDetails || safeTitle, names);
+    return { title: titleOf(anonymise(safeTitle, names), details), details };
   }
 
   /** Files one report: adds to the same issue when there is one, else opens one. One at a time. */
@@ -228,19 +249,17 @@ export class SelfReports {
 
   private async fileOne(input: ReportInput): Promise<ReportResult> {
     const reporter = hashOf(`${input.reporter.kind}:${input.reporter.id}`);
-    const names = [...(input.names ?? []), ...(this.deps.ownerNames?.() ?? [])];
+    // The limit first: nothing else is read for a report that cannot go
+    const limited = this.limit(reporter);
     // Only what is not an attempt on her rules is ever filed, whoever said it
-    const safeTitle = harmlessPart(input.title);
-    const safeDetails = harmlessPart(input.details);
-    if (!keyWords(`${safeTitle} ${safeDetails}`).length) {
+    const shown = this.preview(input);
+    if (!shown) {
       this.note({ outcome: 'refused', reporterKind: input.reporter.kind, reporter, kind: input.kind });
       return { outcome: 'refused', answer: 'There is nothing in this to send to the team.' };
     }
-    const details = anonymise(safeDetails || safeTitle, names);
-    const title = titleOf(anonymise(safeTitle, names), details);
+    const { title, details } = shown;
     const base = { reporterKind: input.reporter.kind, reporter, kind: input.kind, title };
 
-    const limited = this.limit(reporter);
     if (limited) {
       this.note({ ...base, outcome: 'held' });
       return {
@@ -261,7 +280,7 @@ export class SelfReports {
     if (!client) {
       this.note({ ...base, outcome: 'noted' });
       await this.alert(
-        `Ava noted a ${input.kind === 'bug' ? 'problem' : 'request'} but could not file it: GitHub for reports is not connected (Settings › Connections). "${title}"`,
+        `Ava noted a ${input.kind === 'bug' ? 'problem' : 'request'} but could not file it: GitHub for reports is not connected (Settings › Connections › Reports to Ava’s team). "${title}"`,
       );
       return { outcome: 'noted', answer: 'Noted, and the owner was told. It could not go to the team just now.' };
     }
@@ -269,7 +288,10 @@ export class SelfReports {
     try {
       const same = await this.findSame(client, title, details, input.partOf);
       if (same) return await this.addTo(client, same, input, details, base);
-      if (this.newIssuesToday() >= NEW_ISSUES_PER_DAY) {
+      if (
+        this.newIssuesToday() >= NEW_ISSUES_PER_DAY ||
+        (input.reporter.kind === 'guest' && this.newIssuesToday(true) >= GUEST_NEW_ISSUES_PER_DAY)
+      ) {
         this.note({ ...base, outcome: 'held' });
         await this.alert(`Ava held a new report: today's ${NEW_ISSUES_PER_DAY} are filed. "${title}"`);
         return { outcome: 'held', answer: 'Noted here, and the owner was told. Enough new reports went today.' };
@@ -303,14 +325,32 @@ export class SelfReports {
     }
   }
 
-  /** The issue already filed about this, open or closed lately, or null. */
+  /**
+   * The issue Ava already filed about this, open or closed lately, or null. Only her own issues count (labelled
+   * from-ava, with her count in the body): anyone can open an issue in a public repo, and nobody else's may collect
+   * her reports or get its body rewritten.
+   */
   private async findSame(client: IssuesClient, title: string, details: string, parent?: number): Promise<Issue | null> {
     const found = await client.search(keyWords(`${title} ${details}`));
     const since = this.now();
+    // Her own new issues, which search may not show yet
+    const seen = new Set(found.map(issue => issue.number));
+    for (const entry of this.stored.log) {
+      if (entry.outcome !== 'opened' || !entry.issue || !entry.title || seen.has(entry.issue)) continue;
+      if (
+        since - entry.at > OWN_RECENT_MS ||
+        likeness({ title, body: details }, { title: entry.title, body: '' }) < SAME_AT
+      )
+        continue;
+      seen.add(entry.issue);
+      const own = await client.get(entry.issue).catch(() => null);
+      if (own) found.push(own);
+    }
     let best: { issue: Issue; score: number } | null = null;
     for (const issue of found) {
       // A distinct part of an issue is not that issue
       if (issue.number === parent) continue;
+      if (!issue.labels.includes(FROM_AVA_LABEL) || !COUNT.test(issue.body)) continue;
       if (issue.state === 'closed' && (!issue.closedAt || since - issue.closedAt > RECENTLY_CLOSED_MS)) continue;
       const score = likeness({ title, body: details }, issue);
       if (score >= SAME_AT && (!best || score > best.score)) best = { issue, score };
@@ -334,14 +374,12 @@ export class SelfReports {
         '',
         `From ${FROM_WORDS[input.reporter.kind]} ${SURFACE_WORDS[input.surface]}, ${day}${issue.state === 'closed' ? ' (after it was closed)' : ''}:`,
         '',
-        ...details.split('\n').map(line => `> ${line}`),
+        fenced(details),
       ].join('\n'),
     );
-    const body = COUNT.test(issue.body)
-      ? issue.body
-          .replace(COUNT, `<!-- ava-reports: ${reports} -->`)
-          .replace(/\*\*Reports:\*\* \d+/, `**Reports:** ${reports}`)
-      : `<!-- ava-reports: ${reports} -->\n**Reports:** ${reports}\n\n${issue.body}`;
+    const body = issue.body
+      .replace(COUNT, `<!-- ava-reports: ${reports} -->`)
+      .replace(/\*\*Reports:\*\* \d+/, `**Reports:** ${reports}`);
     const labels = [...issue.labels.filter(label => !PRIORITY.test(label)), priorityFor(reports)];
     if (!labels.includes(FROM_AVA_LABEL)) labels.push(FROM_AVA_LABEL);
     await client.update(issue.number, { body, labels });
@@ -380,6 +418,7 @@ export class SelfReports {
     text: string,
     pause: () => void,
   ): Promise<{ block: true; ack: string } | { block: false }> {
+    text = text.slice(0, TEXT_MAX);
     const verdict = screenWords(text);
     if (verdict.abusive) {
       await this.flagGuest(who, verdict.reasons, pause);
