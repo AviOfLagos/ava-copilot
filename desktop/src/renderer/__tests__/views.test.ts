@@ -9,10 +9,13 @@ const Nothing = () => null;
 describe('feature views', () => {
   afterEach(clearRegistry);
 
-  it('puts a feature in the rail by its order, Chat first and Settings last', () => {
+  it('puts the tree in its order, a feature it does not name after it, and Settings last', () => {
+    registerView({ id: 'mine', title: 'Mine', icon: Inbox, order: 1, Component: Nothing });
     registerView({ id: 'inbox', title: 'Inbox', icon: Inbox, order: 10, Component: Nothing });
-    registerView({ id: 'growth', title: 'Growth', icon: Inbox, order: 95, Component: Nothing });
-    expect(railItems().map(item => item.id)).toEqual(['chat', 'inbox', 'keys', 'agents', 'growth', 'settings']);
+    registerView({ id: 'help', title: 'Help', icon: Inbox, order: 95, Component: Nothing });
+    // Growth, Keys and Agents live in Settings now (shell/places.ts)
+    registerView({ id: 'growth', title: 'Growth', icon: Inbox, order: 47, Component: Nothing });
+    expect(railItems().map(item => item.id)).toEqual(['chat', 'inbox', 'mine', 'help', 'settings']);
   });
 
   it('refuses a view or section registered twice, or one taking a built-in id', () => {

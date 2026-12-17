@@ -38,7 +38,7 @@ describe('rail', () => {
     expect(statusLines({ ...on, assistantReady: false } as BrainView)[1].tone).toBe('hold');
   });
 
-  it('puts each place in its plain group by its order, Help and Settings at the foot, and drops an empty group', () => {
+  it('lists the places in one group without a title, Help and Settings at the foot', () => {
     const item = (id: string, order: number) => ({ id, title: id, order });
     const { groups, foot } = railGroups([
       item('chat', 0),
@@ -49,12 +49,10 @@ describe('rail', () => {
       item('settings', 100),
     ]);
     expect(groups.map(group => [group.title, group.items.map(entry => entry.id)])).toEqual([
-      ['Your day', ['chat', 'today']],
-      ['What Ava knows', ['people']],
-      ['Set up Ava', ['keys']],
+      ['', ['chat', 'today', 'people', 'keys']],
     ]);
     // Help and Settings stay at the foot, in sight however short the window
     expect(foot.map(entry => entry.id)).toEqual(['help', 'settings']);
-    expect(railGroups([item('chat', 0)]).groups.map(group => group.title)).toEqual(['Your day']);
+    expect(railGroups([item('help', 95)]).groups).toEqual([]);
   });
 });
