@@ -59,7 +59,8 @@ export function readAccountRaw(site: string): AccountRaw {
     Array.from(document.querySelectorAll(selector))
       .slice(0, 5)
       .map(element => (attribute ? element.getAttribute(attribute) : element.textContent) ?? '')
-      .map(text => text.replace(/\s+/g, ' ').trim())
+      // Bounded here, so nothing read from a page can grow what is kept about it
+      .map(text => text.replace(/\s+/g, ' ').trim().slice(0, 300))
       .filter(Boolean);
   const any = (selector: string) => document.querySelector(selector) !== null;
   let labels: string[] = [];
