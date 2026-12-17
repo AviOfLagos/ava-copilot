@@ -1,0 +1,9 @@
+{
+  "kind": "account",
+  "name": "A post on X under another account than the workspace's is refused before it runs",
+  "source": { "found": "2026-12-17", "issue": "AviOfLagos/ava-copilot#43", "spec": "docs/team-plan.md §3" },
+  "url": "https://x.com/compose/post",
+  "workspace_account": "@sampleco",
+  "page": { "labels": ["Someone Else @someoneelse"] },
+  "expect": { "state": "other" }
+}

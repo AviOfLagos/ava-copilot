@@ -27,6 +27,7 @@ import {
   tokens,
 } from './models-text';
 import type { ModelsTab } from './models-text';
+import { ClaudeCodePlan } from './ClaudeCodePlan';
 import './models.css';
 
 const okSchema = z.object({ ok: z.literal(true) });
@@ -60,6 +61,7 @@ export function ModelsView({ active }: ViewProps) {
   return (
     <Page>
       <h1 className="models-title">Models</h1>
+      <ClaudeCodePlan active={active} />
       <Status loaded={loaded}>
         {reply => (
           <>
