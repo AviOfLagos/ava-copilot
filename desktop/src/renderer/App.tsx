@@ -526,6 +526,11 @@ export function App() {
     [toolKey, chats.requests],
   );
   const sides = chatSides({ roomy, listOpen, contextOpen, hasContext: !contextEmpty(context), drawer: chatDrawer });
+  // An emptied context does not leave its drawer waiting to pop open again
+  const hasContext = !contextEmpty(context);
+  useEffect(() => {
+    if (!hasContext) setChatDrawer(open => (open === 'context' ? null : open));
+  }, [hasContext]);
   // Opening a chat from the drawer, or leaving the chat page, closes the drawer
   useEffect(() => setChatDrawer(null), [chat.chatId, tab]);
   useEffect(() => {

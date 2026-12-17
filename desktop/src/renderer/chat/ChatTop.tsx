@@ -1,5 +1,5 @@
 import { Ellipsis, MessagesSquare, PanelRight, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
 import { modelChoices, presetFor } from '../model-presets';
@@ -61,6 +61,23 @@ export function ChatTop({
   const [name, setName] = useState('');
   const [keysOpen, setKeysOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLSpanElement>(null);
+  // The More menu closes on Escape or a click anywhere else
+  useEffect(() => {
+    if (!moreOpen) return;
+    const away = (event: MouseEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('mousedown', away);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [moreOpen]);
   const title = chats.meta?.title ?? 'New chat';
   const auto = chats.meta?.auto ?? false;
   const set = model?.model ?? null;
@@ -177,7 +194,7 @@ export function ChatTop({
             {hasContext && !contextOpen ? <span className="chat-top-dot" aria-hidden /> : null}
           </button>
         ) : null}
-        <span className="chat-more">
+        <span className="chat-more" ref={moreRef}>
           <button
             type="button"
             className="ghost icon chat-top-icon"
