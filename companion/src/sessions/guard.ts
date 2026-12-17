@@ -57,42 +57,54 @@ interface Request {
 }
 
 export class ApprovalLedger {
-  // What eve asked him about, by approval id, as Ava Brain read it from the session's stream
+  // What eve asked him about, by session and approval id, as Ava Brain read it from the session's stream
   private readonly requests = new Map<string, Request>();
+  // Requests already answered or settled: a replayed stream never opens them again
+  private readonly settled = new Set<string>();
   // His yes, for one call of one session
   private readonly grants = new Map<string, { tool: string; hash: string; until: number }>();
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  /** eve opened a request for his click (seen on the session's stream). */
+  /** eve opened a request for his click (seen on the session's stream). One already settled stays settled. */
   requested(sessionId: string, approvalId: string, callId: string, tool: string, input: unknown): void {
     if (!approvalId || !callId) return;
-    this.requests.set(approvalId, { sessionId, callId, tool, input });
+    const key = `${sessionId}|${approvalId}`;
+    if (this.settled.has(key)) return;
+    this.requests.set(key, { sessionId, callId, tool, input });
     while (this.requests.size > REQUESTS_MAX) this.requests.delete(this.requests.keys().next().value as string);
   }
 
+  /** eve settled a request (his answer, a timeout, a cancel): it can no longer be answered. */
+  resolved(sessionId: string, approvalId: string): void {
+    const key = `${sessionId}|${approvalId}`;
+    this.requests.delete(key);
+    this.settled.add(key);
+    while (this.settled.size > REQUESTS_MAX) this.settled.delete(this.settled.values().next().value as string);
+  }
+
   /**
-   * His answer. A yes becomes a grant for exactly that call; `hash` turns the recorded inputs into the form the tool
-   * checks. False when Ava Brain never saw the request (it is then not passed on as a yes).
+   * His answer, before it goes to eve. A yes becomes a grant for exactly that call; `hash` turns the recorded inputs
+   * into the form the tool checks. Returns null when Ava Brain never saw the request, or it is already settled (a yes
+   * is then not passed on), else an undo for when eve refuses the answer: the grant must not outlive a refused yes.
    */
   answered(
     sessionId: string,
     approvalId: string,
     approved: boolean,
     hash: (tool: string, input: unknown) => string | null,
-  ) {
-    const request = this.requests.get(approvalId);
-    if (!request || request.sessionId !== sessionId) return false;
-    this.requests.delete(approvalId);
-    if (!approved) return true;
+  ): (() => void) | null {
+    const key = `${sessionId}|${approvalId}`;
+    const request = this.requests.get(key);
+    if (!request) return null;
+    this.resolved(sessionId, approvalId);
+    if (!approved) return () => {};
     const digest = hash(request.tool, request.input);
-    if (!digest) return false;
-    this.grants.set(`${sessionId}|${request.callId}`, {
-      tool: request.tool,
-      hash: digest,
-      until: this.now() + GRANT_TTL_MS,
-    });
-    return true;
+    if (!digest) return null;
+    this.sweep();
+    const grantKey = `${sessionId}|${request.callId}`;
+    this.grants.set(grantKey, { tool: request.tool, hash: digest, until: this.now() + GRANT_TTL_MS });
+    return () => this.grants.delete(grantKey);
   }
 
   /** Whether he approved this call with these inputs; a grant is used once. */
@@ -102,5 +114,10 @@ export class ApprovalLedger {
     if (!grant) return false;
     this.grants.delete(key);
     return grant.tool === tool && grant.hash === hash && grant.until > this.now();
+  }
+
+  private sweep(): void {
+    const now = this.now();
+    for (const [key, grant] of this.grants) if (grant.until <= now) this.grants.delete(key);
   }
 }

@@ -314,11 +314,17 @@ export function brainRoutes(deps: RouteDeps): Route[] {
         const request = parse(sessionAnswerRequestSchema, body);
         if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
         // A yes counts only for a request Ava Brain saw on this session's stream, for that call's exact inputs (#437)
-        const known = deps.approvals.answered(params.id, request.approvalId, request.approved, approvalHash);
-        if (request.approved && !known) {
+        const undo = deps.approvals.answered(params.id, request.approvalId, request.approved, approvalHash);
+        if (request.approved && !undo) {
           fail('not_found', 'Ava Brain has not seen that request. Open the agent’s chat again, then answer it.');
         }
-        await engine().answer(params.id, request.approvalId, request.approved, request.note);
+        try {
+          await engine().answer(params.id, request.approvalId, request.approved, request.note);
+        } catch (error) {
+          // eve did not take the yes (already settled, or not running): it grants nothing
+          undo?.();
+          throw error;
+        }
         return json({ ok: true });
       },
     },
@@ -346,16 +352,17 @@ export function brainRoutes(deps: RouteDeps): Route[] {
         const sessionId = params.id;
         // What eve holds for his click, kept so his answer can be checked against it (#437)
         const observe = (event: SessionEvent) => {
-          if (event.type !== 'approval.requested') return;
-          for (const item of event.approvals)
-            deps.approvals.requested(sessionId, item.approvalId, item.callId, item.tool, item.input);
+          if (event.type === 'approval.requested') {
+            for (const item of event.approvals)
+              deps.approvals.requested(sessionId, item.approvalId, item.callId, item.tool, item.input);
+          } else if (event.type === 'approval.resolved') {
+            for (const item of event.resolutions) deps.approvals.resolved(sessionId, item.approvalId);
+          }
         };
+        // eve calls observe on every event, the replayed ones before the cursor included
         const events = engine().events(params.id, cursor, signal, observe);
         async function* lines() {
-          for await (const event of events) {
-            observe(event);
-            yield JSON.stringify(event);
-          }
+          for await (const event of events) yield JSON.stringify(event);
         }
         return { kind: 'stream', contentType: 'application/x-ndjson', lines: lines() };
       },

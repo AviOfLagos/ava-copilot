@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toolListReplySchema } from '@protocol';
 import { fingerprintOf, McpManager, toContent } from '../mcp/manager';
 import type { McpConnection } from '../mcp/manager';
-import { mcpSandboxProfile, SANDBOX_EXEC, sandboxedCommand } from '../mcp/sandbox';
+import { anyCase, mcpSandboxProfile, SANDBOX_EXEC, sandboxedCommand } from '../mcp/sandbox';
 import { memoryLogger } from '../log';
 import { AppError } from '../errors';
 import { startTestBrain, tempDir } from './helpers';
@@ -203,6 +203,10 @@ describe('the MCP file fence (#436)', () => {
     expect(linux).toEqual({ command: 'npx', args: ['-y'], sandboxed: false });
   });
 
+  it('matches secret names in any case, since SBPL has no (?i)', () => {
+    expect(anyCase('/\\.env$')).toBe('/\\.[eE][nN][vV]$');
+  });
+
   it('quotes a path so it cannot end the profile string', () => {
     expect(mcpSandboxProfile({ dataDir: '/a"b\\c', ownRoots: [], home: '/h' })).toContain('(subpath "/a\\"b\\\\c")');
   });
@@ -223,6 +227,17 @@ describe('the MCP file fence (#436)', () => {
       expect(run(join(open.path, 'notes.txt'))).toMatchObject({ status: 0, stdout: 'hello' });
       expect(run(join(data.path, 'desktop.token')).status).not.toBe(0);
       expect(run(join(open.path, '.env')).status).not.toBe(0);
+      // Case does not help, and what would run later is never written
+      writeFileSync(join(open.path, 'SERVER.PEM'), 'fake');
+      expect(run(join(open.path, 'SERVER.PEM')).status).not.toBe(0);
+      const hooks = join(open.path, 'repo', '.git', 'hooks');
+      mkdirSync(hooks, { recursive: true });
+      const write = (file: string) => {
+        const { command, args } = sandboxedCommand('/usr/bin/touch', [file], { dataDir: data.path, ownRoots: [] });
+        return spawnSync(command, args, { encoding: 'utf8' });
+      };
+      expect(write(join(hooks, 'pre-commit')).status).not.toBe(0);
+      expect(write(join(open.path, 'ok.txt')).status).toBe(0);
     },
   );
 });
