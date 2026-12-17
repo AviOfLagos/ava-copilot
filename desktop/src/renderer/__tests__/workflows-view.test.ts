@@ -70,6 +70,7 @@ const skill = (changes: Partial<MirrorSkill> = {}): MirrorSkill => ({
   from: null,
   references: 0,
   truncated: false,
+  versions: [],
   ...changes,
 });
 

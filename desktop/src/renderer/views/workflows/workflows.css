@@ -89,3 +89,34 @@
   align-self: stretch;
   width: 100%;
 }
+/* Skills: the title with its + (docs/skills.md), the link field, the red flags and the update's diff */
+.skills-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.skill-url {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font: inherit;
+}
+.skill-flags {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.skill-diff .diff-add {
+  color: rgb(var(--primary-rgb));
+}
+.skill-diff .diff-del {
+  color: rgb(var(--destructive-rgb));
+  text-decoration: line-through;
+}
+.skill-diff .diff-same {
+  color: var(--color-muted-foreground);
+}

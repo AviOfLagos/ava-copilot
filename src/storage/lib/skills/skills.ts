@@ -4,7 +4,8 @@ import type { BaseStorage } from '../base/types';
 import { skillHash } from './external';
 import type { SkillCandidate } from './external';
 import { parseSkill, skillId } from './parse';
-import type { SkillRecord, SkillSource } from './parse';
+import type { ParsedSkill, SkillRecord, SkillReference, SkillSource, SkillVersion } from './parse';
+import { MAX_SKILL_VERSIONS, mergeContentHash, mergeSkill } from './similar';
 import accountSwitching from './builtin/account-switching.md?raw';
 import chatApps from './builtin/chat-apps.md?raw';
 import gmail from './builtin/gmail.md?raw';
@@ -60,6 +61,43 @@ function freeId(base: string, taken: Set<string>): string {
   return `${base}-${n}`;
 }
 
+/** What a skill says now, kept as a version before a change replaces it. */
+export function versionOf(skill: SkillRecord, why: SkillVersion['why'], at: number): SkillVersion {
+  return {
+    at,
+    why,
+    name: skill.name,
+    description: skill.description,
+    urls: skill.urls,
+    keywords: skill.keywords,
+    body: skill.body,
+    ...(skill.trust ? { trust: skill.trust } : {}),
+    ...(skill.origin ? { origin: skill.origin } : {}),
+    ...(skill.sha256 !== undefined ? { sha256: skill.sha256 } : {}),
+    ...(skill.approvedSha256 !== undefined ? { approvedSha256: skill.approvedSha256 } : {}),
+    ...(skill.references ? { references: skill.references } : {}),
+    ...(skill.dropped ? { dropped: skill.dropped } : {}),
+  };
+}
+
+/** A newer stamp than the record had, even in the same millisecond: the app's "base" checks compare these. */
+const stampAfter = (previous?: { updatedAt: number }): number => Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1);
+
+/** `next` with `previous` kept as its newest version (only when what it says changed), the oldest dropped past the cap. */
+function keepVersion(previous: SkillRecord | undefined, next: SkillRecord, why: SkillVersion['why']): SkillRecord {
+  if (!previous) return next;
+  const older = previous.versions ?? [];
+  const same =
+    previous.name === next.name &&
+    previous.description === next.description &&
+    previous.body === next.body &&
+    JSON.stringify(previous.urls) === JSON.stringify(next.urls) &&
+    JSON.stringify(previous.keywords) === JSON.stringify(next.keywords) &&
+    JSON.stringify(previous.references ?? []) === JSON.stringify(next.references ?? []);
+  if (same) return { ...next, versions: older };
+  return { ...next, versions: [versionOf(previous, why, next.updatedAt), ...older].slice(0, MAX_SKILL_VERSIONS) };
+}
+
 export const skillStore = {
   ...storage,
 
@@ -87,32 +125,47 @@ export const skillStore = {
    * that skill (and it waits for review again); otherwise it never takes the name of a skill already here, not even
    * a built-in one, so it can never stand in for the user's own.
    */
-  async install(candidate: SkillCandidate): Promise<SkillRecord> {
+  async install(candidate: SkillCandidate, options: { approved?: boolean } = {}): Promise<SkillRecord> {
+    // Approved: he read exactly this content in the Ava app and clicked to add it, so it is on and counts as read
+    const approved = options.approved === true;
     const current = await state();
-    const same = current.skills.find(
-      skill => skill.trust === 'external' && skill.origin?.url && skill.origin.url === candidate.origin.url,
-    );
+    // The same link installed again in the browser replaces its skill. Never for pasted text or his files (their
+    // "origin" is not unique), and never for a skill he approved in the app: that is a new skill, or a merge
+    const linked = ['url', 'github', 'gist'].includes(candidate.origin.kind);
+    const same =
+      linked && !approved
+        ? current.skills.find(
+            skill => skill.trust === 'external' && skill.origin?.url && skill.origin.url === candidate.origin.url,
+          )
+        : undefined;
     const taken = new Set([
       ...current.skills.filter(skill => skill !== same).map(skill => skill.id),
       ...builtinSkills().map(skill => skill.id),
     ]);
-    const record: SkillRecord = {
-      id: same?.id ?? freeId(skillId(candidate.name), taken),
-      name: candidate.name,
-      description: candidate.description,
-      urls: candidate.urls,
-      keywords: candidate.keywords,
-      body: candidate.body,
-      source: 'imported',
-      enabled: false,
-      updatedAt: Date.now(),
-      trust: 'external',
-      origin: { ...candidate.origin, installedAt: Date.now() },
-      sha256: candidate.sha256,
-      approvedSha256: null,
-      references: candidate.references,
-      dropped: candidate.dropped,
-    };
+    if (approved && (await skillHash(candidate)) !== candidate.sha256) {
+      throw new Error('This skill changed since you read it. Read it again before adding it.');
+    }
+    const record: SkillRecord = keepVersion(
+      same,
+      {
+        id: same?.id ?? freeId(skillId(candidate.name), taken),
+        name: candidate.name,
+        description: candidate.description,
+        urls: candidate.urls,
+        keywords: candidate.keywords,
+        body: candidate.body,
+        source: 'imported',
+        enabled: approved,
+        updatedAt: stampAfter(same),
+        trust: 'external',
+        origin: { ...candidate.origin, installedAt: Date.now() },
+        sha256: candidate.sha256,
+        approvedSha256: approved ? candidate.sha256 : null,
+        references: candidate.references,
+        dropped: candidate.dropped,
+      },
+      'update',
+    );
     await storage.set({ ...current, skills: [record, ...current.skills.filter(skill => skill.id !== record.id)] });
     return record;
   },
@@ -132,7 +185,9 @@ export const skillStore = {
     await storage.set({
       ...current,
       skills: current.skills.map(item =>
-        item.id === id ? { ...item, enabled: true, approvedSha256: item.sha256 ?? null, updatedAt: Date.now() } : item,
+        item.id === id
+          ? { ...item, enabled: true, approvedSha256: item.sha256 ?? null, updatedAt: stampAfter(item) }
+          : item,
       ),
     });
   },
@@ -145,19 +200,23 @@ export const skillStore = {
     const current = await state();
     const skill = current.skills.find(item => item.id === id);
     if (!skill || skill.trust !== 'external') throw new Error('That skill is no longer here.');
-    const record: SkillRecord = {
-      ...skill,
-      name: candidate.name,
-      description: candidate.description,
-      urls: candidate.urls,
-      keywords: candidate.keywords,
-      body: candidate.body,
-      references: candidate.references,
-      dropped: candidate.dropped,
-      sha256: candidate.sha256,
-      approvedSha256: candidate.sha256,
-      updatedAt: Date.now(),
-    };
+    const record: SkillRecord = keepVersion(
+      skill,
+      {
+        ...skill,
+        name: candidate.name,
+        description: candidate.description,
+        urls: candidate.urls,
+        keywords: candidate.keywords,
+        body: candidate.body,
+        references: candidate.references,
+        dropped: candidate.dropped,
+        sha256: candidate.sha256,
+        approvedSha256: candidate.sha256,
+        updatedAt: stampAfter(skill),
+      },
+      'update',
+    );
     await storage.set({ ...current, skills: current.skills.map(item => (item.id === id ? record : item)) });
     return record;
   },
@@ -182,8 +241,8 @@ export const skillStore = {
     if (named?.trust === 'external' && options.editOf !== id) {
       id = freeId(id, new Set([...current.skills.map(skill => skill.id), ...builtinSkills().map(skill => skill.id)]));
     }
-    let record: SkillRecord = { ...parsed, id, source, enabled: true, updatedAt: Date.now() };
     const previous = current.skills.find(skill => skill.id === id);
+    let record: SkillRecord = { ...parsed, id, source, enabled: true, updatedAt: stampAfter(previous) };
     if (previous?.trust === 'external') {
       // Edited by the user, an installed skill is still mostly someone else's words: it keeps where it came from
       // and stays wrapped as untrusted, and the user's own edit counts as read
@@ -191,7 +250,89 @@ export const skillStore = {
       const sha256 = await skillHash({ ...parsed, references });
       record = { ...previous, ...record, sha256, approvedSha256: sha256 };
     }
+    record = keepVersion(previous, { ...record, versions: previous?.versions }, 'edit');
     await storage.set({ ...current, skills: [record, ...current.skills.filter(skill => skill.id !== record.id)] });
+    return record;
+  },
+
+  /**
+   * "Update it instead": what `incoming` adds goes into his skill `id` (see mergeSkill), and the skill as it was is
+   * kept as a version. Made on the copy he saw (`base` is its updatedAt). Words someone else wrote make the whole
+   * skill someone else's (wrapped as untrusted when it loads), approved as he read it: `sha256`, when given, must be
+   * the merged text's hash (mergeContentHash), so what is saved is exactly the diff he approved. It stays on or off as it was.
+   *
+   * @throws When the skill is gone or changed, is built-in, or the merge is not what he read
+   */
+  async merge(
+    id: string,
+    incoming: ParsedSkill & { references?: SkillReference[]; origin?: SkillCandidate['origin'] },
+    options: { base: number; external: boolean; sha256?: string },
+  ): Promise<SkillRecord> {
+    const current = await state();
+    const skill = current.skills.find(item => item.id === id);
+    if (!skill) throw new Error('That skill is no longer here.');
+    if (skill.updatedAt !== options.base) throw new Error('This skill changed a moment ago. Look again.');
+    // Merging into a skill he has not read would count its unread words as read
+    if (awaitingReview(skill)) throw new Error('Read this skill in Skills and turn it on before adding to it.');
+    const { skill: merged, changed } = mergeSkill(skill, incoming);
+    if (!changed) return skill;
+    const external = skill.trust === 'external' || options.external;
+    if (options.sha256 !== undefined && options.sha256 !== (await mergeContentHash(merged))) {
+      throw new Error('This update is not the one you read. Look again.');
+    }
+    const sha256 = external ? await skillHash(merged) : undefined;
+    const now = stampAfter(skill);
+    let record: SkillRecord = {
+      ...skill,
+      ...merged,
+      updatedAt: now,
+    };
+    if (external) {
+      record = {
+        ...record,
+        trust: 'external',
+        origin: skill.origin ?? (incoming.origin ? { ...incoming.origin, installedAt: now } : undefined),
+        sha256,
+        approvedSha256: sha256,
+      };
+    }
+    record = keepVersion(skill, record, 'merge');
+    await storage.set({ ...current, skills: current.skills.map(item => (item.id === id ? record : item)) });
+    return record;
+  },
+
+  /**
+   * Back to an earlier version (his click on Restore): everything it said, and whether he had read it, as it was. The
+   * skill as it is now becomes a version, so this too can be undone. It stays on or off as it is.
+   *
+   * @throws When the skill or the version is gone
+   */
+  async restore(id: string, at: number): Promise<SkillRecord> {
+    const current = await state();
+    const skill = current.skills.find(item => item.id === id);
+    const version = skill?.versions?.find(item => item.at === at);
+    if (!skill || !version) throw new Error('That version is no longer here.');
+    const now = stampAfter(skill);
+    const rest = (skill.versions ?? []).filter(item => item !== version);
+    const record: SkillRecord = {
+      id: skill.id,
+      source: skill.source,
+      enabled: skill.enabled,
+      updatedAt: now,
+      name: version.name,
+      description: version.description,
+      urls: version.urls,
+      keywords: version.keywords,
+      body: version.body,
+      ...(version.trust ? { trust: version.trust } : {}),
+      ...(version.origin ? { origin: version.origin } : {}),
+      ...(version.sha256 !== undefined ? { sha256: version.sha256 } : {}),
+      ...(version.approvedSha256 !== undefined ? { approvedSha256: version.approvedSha256 } : {}),
+      ...(version.references ? { references: version.references } : {}),
+      ...(version.dropped ? { dropped: version.dropped } : {}),
+      versions: [versionOf(skill, 'restore', now), ...rest].slice(0, MAX_SKILL_VERSIONS),
+    };
+    await storage.set({ ...current, skills: current.skills.map(item => (item.id === id ? record : item)) });
     return record;
   },
 

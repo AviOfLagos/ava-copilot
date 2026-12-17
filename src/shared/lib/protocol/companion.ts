@@ -4343,6 +4343,8 @@ export const DESKTOP_WORKFLOWS_ROUTES = {
 export const DESKTOP_SKILLS_ROUTES = {
   read: '/desktop/v1/skills',
   change: '/desktop/v1/skills/change',
+  // "Add a skill" (the + in Skills): what a pasted text, a link or his files hold, checked, before he saves it
+  preview: '/desktop/v1/skills/preview',
 } as const;
 export const MIRROR_WORKFLOWS_MAX = 100;
 export const MIRROR_WORKFLOW_NODES_MAX = 30;
@@ -4445,6 +4447,18 @@ export const mirrorSkillSchema = z.object({
   references: z.number().int().min(0),
   // Something was cut to fit the picture: read it whole, and edit it, in the browser
   truncated: z.boolean().default(false),
+  // What it said before each update, newest first: any can be restored (docs/skills.md)
+  versions: z
+    .array(
+      z.object({
+        at: z.number(),
+        why: z.enum(['edit', 'update', 'merge', 'restore']),
+        name: z.string().max(100),
+        description: z.string().max(500),
+      }),
+    )
+    .max(10)
+    .default([]),
 });
 export type MirrorSkill = z.infer<typeof mirrorSkillSchema>;
 export const skillsMirrorSchema = z.object({
@@ -4452,6 +4466,30 @@ export const skillsMirrorSchema = z.object({
   updatedAt: z.number(),
 });
 export type SkillsMirror = z.infer<typeof skillsMirrorSchema>;
+// The most a skill brought in from the app may carry: its text and its extra Markdown files (as the browser keeps them)
+export const SKILL_WIRE_TOTAL_MAX = 100_000;
+export const skillCandidateWireSchema = z
+  .object({
+    name: z.string().min(1).max(100),
+    description: z.string().max(1000),
+    urls: z.array(z.string().max(300)).max(30),
+    keywords: z.array(z.string().max(100)).max(50),
+    body: z.string().min(1).max(MIRROR_SKILL_BODY_MAX),
+    references: z.array(z.object({ path: z.string().max(300), body: z.string().max(MIRROR_SKILL_BODY_MAX) })).max(20),
+    dropped: z.array(z.object({ path: z.string().max(300), reason: z.enum(['code', 'other', 'too_long']) })).max(200),
+    origin: z.object({
+      url: z.string().max(2048),
+      kind: z.enum(['url', 'github', 'gist', 'file', 'zip', 'paste']),
+    }),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .refine(
+    skill =>
+      skill.body.length + skill.references.reduce((sum, item) => sum + item.body.length, 0) <= SKILL_WIRE_TOTAL_MAX,
+    { message: 'The skill is too long.' },
+  );
+export type SkillCandidateWire = z.infer<typeof skillCandidateWireSchema>;
+
 export const skillsChangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('enabled'), id: mirrorIdSchema, enabled: z.boolean() }),
   // His own skill's whole Markdown, made on the copy whose updatedAt is `base`
@@ -4464,8 +4502,77 @@ export const skillsChangeSchema = z.discriminatedUnion('kind', [
       .max(MIRROR_SKILL_BODY_MAX + 4000),
     base: z.number(),
   }),
+  // A new skill he read in the app and added with his click (docs/skills.md): on at once, as he read it. Its words are
+  // someone else's, so it loads wrapped as untrusted; `candidate.sha256` must be the hash of what it says
+  z.object({ kind: z.literal('add'), id: z.literal(''), candidate: skillCandidateWireSchema }),
+  // What a new skill adds, merged into his similar skill `id` (made on the copy whose updatedAt is `base`); `sha256` is
+  // the merged text's hash (mergeContentHash), so the browser saves exactly the diff he approved
+  z.object({
+    kind: z.literal('merge'),
+    id: mirrorIdSchema,
+    base: z.number(),
+    candidate: skillCandidateWireSchema,
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
+  // Back to the version replaced at `at`
+  z.object({ kind: z.literal('restore'), id: mirrorIdSchema, at: z.number(), base: z.number() }),
 ]);
 export type SkillsChange = z.infer<typeof skillsChangeSchema>;
+
+// What "Add a skill" was given: text he pasted, a link, or files he chose (Markdown with its text, others by name)
+export const SKILL_PREVIEW_FILES_MAX = 200;
+export const desktopSkillPreviewRequestSchema = z.discriminatedUnion('from', [
+  z.object({
+    from: z.literal('text'),
+    text: z
+      .string()
+      .min(1)
+      .max(MIRROR_SKILL_BODY_MAX + 4000),
+  }),
+  z.object({ from: z.literal('url'), url: z.string().min(1).max(2048), name: z.string().max(100).default('') }),
+  z.object({
+    from: z.literal('files'),
+    files: z
+      .array(z.object({ path: z.string().min(1).max(300), text: z.string().max(1_000_000).optional() }))
+      .min(1)
+      .max(SKILL_PREVIEW_FILES_MAX),
+    // A zip he chose, as base64: only its Markdown is read
+    zip: z.string().max(7_000_000).optional(),
+  }),
+]);
+export type DesktopSkillPreviewRequest = z.input<typeof desktopSkillPreviewRequestSchema>;
+
+export const skillDiffLineSchema = z.object({ op: z.enum(['same', 'add', 'del']), text: z.string().max(4000) });
+export const desktopSkillPreviewReplySchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    type: z.literal('skill'),
+    candidate: skillCandidateWireSchema,
+    // What to look at twice before adding it (red flags), and the links in it to other sites
+    flags: z.array(z.enum(['actions', 'credentials', 'outside_urls', 'hidden', 'override', 'long'])),
+    outside: z.array(z.string().max(300)).max(20),
+    // A skill he has that does something similar: Ava proposes to update it, with the diff
+    similar: z
+      .object({
+        id: z.string(),
+        name: z.string(),
+        score: z.number(),
+        reasons: z.array(z.enum(['same_name', 'same_site', 'similar_purpose', 'similar_text'])),
+        base: z.number(),
+        changed: z.boolean(),
+        sha256: z.string(),
+        diff: z.array(skillDiffLineSchema).max(4000),
+      })
+      .nullable(),
+  }),
+  // A link that holds several skills: he picks one
+  z.object({
+    ok: z.literal(true),
+    type: z.literal('collection'),
+    items: z.array(z.object({ name: z.string().max(200), url: z.string().max(2048) })).max(100),
+  }),
+]);
+export type DesktopSkillPreviewReply = z.infer<typeof desktopSkillPreviewReplySchema>;
 
 // Zero-width and direction-changing characters, and Unicode tag characters: text a reader cannot see
 // eslint-disable-next-line no-misleading-character-class

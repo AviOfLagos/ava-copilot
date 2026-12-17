@@ -122,6 +122,10 @@ import { ConnectionsStore } from './connections/store';
 import { workspacesRoutes } from './workspaces/routes';
 import { WorkspacesStore } from './workspaces/store';
 import { skillsStore, workflowsStore, workflowsViewRoutes } from './workflows-view/routes';
+import { followRedirects, SkillsService } from './skills/service';
+import { SkillFinder } from './skills/find';
+import { skillsRoutes } from './skills/routes';
+import type { SkillsForAva } from './skills/tools';
 import { twinRoutes } from './twin/routes';
 import { hostPerson, TwinService } from './twin/service';
 
@@ -405,7 +409,18 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   whatsapp.setGuestScreen((who, text, pause) => selfReports.guestWords(who, text, pause));
   server.add(...reportsRoutes({ reports: selfReports, keys, persist: isMac }));
+  // Skills live in his browser; Ava Brain reads, checks and queues them (docs/skills.md). Links are read through
+  // the public-only fetch, so a skill link can never reach this Mac's own services
+  const skillsMirror = skillsStore(avaStore.database);
+  const skillsFetch = followRedirects((deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch());
+  const skillsService = new SkillsService({ store: skillsMirror, fetch: skillsFetch, now });
+  const skillsForAva: SkillsForAva = {
+    service: skillsService,
+    finder: new SkillFinder({ fetch: skillsFetch, now }),
+    offered: new Map(),
+  };
   const assistant = new Assistant({
+    skills: skillsForAva,
     reports: selfReports,
     questions,
     memory: memoryBook,
@@ -710,10 +725,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(
     ...workflowsViewRoutes({
       workflows: workflowsStore(avaStore.database),
-      skills: skillsStore(avaStore.database),
+      skills: skillsMirror,
       now,
     }),
   );
+  // Adding a skill from the app: pasted, linked or his files, checked before he saves it (docs/skills.md)
+  server.add(...skillsRoutes({ service: skillsService }));
   // Voice in the app (docs/desktop-voice.md, V2): local speech models, fetched only from the pinned catalog on his click
   const listenModels = new ListenModels({
     dir: join(config.dataDir, 'voice-models'),

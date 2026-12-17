@@ -13614,6 +13614,39 @@
   "workspace_product_changedElsewhere": {
     "message": "This product was changed somewhere else a moment ago. Open it again and redo the change."
   },
+  "skills_teach_similar_title": {
+    "message": "Similar skill"
+  },
+  "skills_teach_similar": {
+    "message": "You already have /$ID$ for this. Ava will add these new tips to it instead of keeping two skills for one job. The old version is kept in Skills.",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_nothingNew": {
+    "message": "/$ID$ already says all of this.",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_update": {
+    "message": "Update /$ID$",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_asNew": {
+    "message": "Save as a new skill"
+  },
   "gate_account_signIn": {
     "message": "No one is signed in on $SITE$. Sign in as $ACCOUNT$, then press Continue.",
     "placeholders": {
