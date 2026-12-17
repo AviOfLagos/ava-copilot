@@ -11,7 +11,8 @@ import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
  * - secret files anywhere (`.env`, `.netrc`, `.npmrc`, private keys and certificates);
  * - Ava Brain's own folder (tokens, database, `mcp.json`), Ava's app bundles and the checkout Ava Brain runs from.
  * It also never writes what would later run outside the fence (login items, shell start-up files, git settings and
- * hooks), and never reaches the keychain or Docker's socket. Everything else (the network, the rest of his files) stays as the server needs it. The same list as
+ * hooks), never starts launchctl, crontab, at or osascript, and never reaches the keychain or Docker's socket. A server
+ * that speaks to launchd over XPC by itself is not stopped by this profile. Everything else (the network, the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
 
@@ -54,6 +55,8 @@ const NO_WRITE_HOME = [
   '.zlogin',
   '.bashrc',
   '.bash_profile',
+  '.bash_login',
+  '.zlogout',
   '.profile',
   '.gitconfig',
   '.config/git',
@@ -117,7 +120,12 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     `    ${regex('/\\.git/(hooks|config)(/|$)')})`,
     // The keychain (where gh, git and browsers keep their logins) and Docker's socket are never reached
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
-    '(deny network-outbound (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock"))',
+    '(deny network-outbound (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
+    `    ${regex('/\\.(docker|orbstack|colima|lima)/.*\\.sock$')})`,
+    // Tools that start something later, outside the fence (a server talking to launchd over XPC itself is not
+    // stopped by this; the write-denies above keep it from leaving files that would run)
+    '(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/crontab") (literal "/usr/bin/at")',
+    '    (literal "/usr/bin/osascript") (literal "/usr/bin/batch"))',
     '',
   ].join('\n');
 }

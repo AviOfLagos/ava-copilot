@@ -238,6 +238,8 @@ describe('the MCP file fence (#436)', () => {
       };
       expect(write(join(hooks, 'pre-commit')).status).not.toBe(0);
       expect(write(join(open.path, 'ok.txt')).status).toBe(0);
+      const { command, args } = sandboxedCommand('/bin/launchctl', ['help'], { dataDir: data.path, ownRoots: [] });
+      expect(spawnSync(command, args, { encoding: 'utf8' }).status).not.toBe(0);
     },
   );
 });
