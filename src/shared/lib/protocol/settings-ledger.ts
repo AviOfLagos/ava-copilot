@@ -238,7 +238,12 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   ]),
 
   // ── Ava Brain: the `settings` table ─────────────────────────────────────────────────────────────────────────────
-  ...k('brain.settings', 'setting', 'companion/src/assistant/loop.ts', ['model', 'model-key-set', 'model-set-at']),
+  ...k('brain.settings', 'setting', 'companion/src/assistant/loop.ts', [
+    'model',
+    'model-key-set',
+    'model-set-at',
+    'claude-code',
+  ]),
   ...k('brain.settings', 'setting', 'companion/src/permissions/store.ts', ['permission-mode']),
   ...k('brain.settings', 'setting', 'companion/src/memory/learn.ts', ['memory-learn', 'memory-learn-proposed']),
   ...k('brain.settings', 'cache', 'companion/src', ['model-health', 'agents-synced-at']),
