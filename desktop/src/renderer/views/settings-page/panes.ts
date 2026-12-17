@@ -1,3 +1,4 @@
+import { IN_SETTINGS } from '../../shell/places';
 import type { SettingsSection } from '../registry';
 
 /**
@@ -8,6 +9,10 @@ import type { SettingsSection } from '../registry';
 export interface SettingsPane {
   id: string;
   label: string;
+  // A page that moved here (shell/places.ts): drawn by the window, not by a settings section
+  page?: boolean;
+  // Labs: how far along it is, in one line
+  status?: string;
 }
 
 export interface SettingsGroup {
@@ -15,11 +20,20 @@ export interface SettingsGroup {
   panes: SettingsPane[];
 }
 
-export function settingsPanes(sections: SettingsSection[]): SettingsPane[] {
+/**
+ * Every pane, in order. `pages` are the ids of the pages the window can draw here (shell/places.ts): a page it cannot
+ * draw, or a feature that is not registered, leaves its pane out.
+ */
+export function settingsPanes(sections: SettingsSection[], pages: string[] = []): SettingsPane[] {
+  const drawable = new Set(pages);
   return [
     { id: 'general', label: 'General' },
     { id: 'model', label: 'Model' },
     { id: 'mac', label: 'Get Ava ready' },
+    // The pages before the sections, so Models and usage sits under Model
+    ...Object.entries(IN_SETTINGS)
+      .filter(([view]) => drawable.has(view))
+      .map(([, place]) => ({ id: place.pane, label: place.label, page: true, status: place.status })),
     ...sections
       .filter(section => !section.advanced && section.id !== 'general')
       .map(section => ({ id: section.id, label: section.title })),
@@ -37,15 +51,15 @@ const GROUP_OF: Record<string, string> = {
   personalities: 'Ava',
   skills: 'Ava',
   meetings: 'Ava',
-  connections: 'Connections',
-  permissions: 'Connections',
-  'browser-limits': 'Connections',
   'self-reports': 'Connections',
-  privacy: 'System',
+  permissions: 'Safety',
+  privacy: 'Safety',
   diagnostics: 'System',
   advanced: 'System',
 };
-const GROUPS = ['You', 'Ava', 'Connections', 'System'];
+const GROUPS = ['You', 'Ava', 'Workspaces', 'Connections', 'Safety', 'Labs', 'System'];
+// The pages that moved here sit in the group shell/places.ts gives them
+for (const place of Object.values(IN_SETTINGS)) GROUP_OF[place.pane] = place.group;
 
 /** The panes in their groups, each group in the panes' own order; empty groups are left out. */
 export function settingsGroups(panes: SettingsPane[]): SettingsGroup[] {
@@ -62,6 +76,14 @@ const INSIDE: Record<string, string> = {
   model: 'API key Provider',
   mac: 'Microphone Folders Permissions',
   'self-reports': 'GitHub token Connect GitHub for reports Issues',
+  models: 'Providers Roles Local Usage',
+  connections: 'Connectors MCP',
+  keys: 'Agents Secrets Requests',
+  workspaces: 'Default Sort',
+  products: 'Product profile',
+  twin: 'Replies Drafts Chat exports',
+  growth: 'Metrics Product numbers',
+  agents: 'Team',
 };
 
 /** Where a search hit is: the pane's title, or a setting's title inside it. */

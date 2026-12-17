@@ -137,3 +137,12 @@
 .app:not([data-narrow]) .pane-top .rail-toggle {
   display: none;
 }
+
+/* Knowledge's pages as tabs (shell/places.ts), over the page shown */
+.hub-tabs {
+  flex: none;
+  margin: 0 32px 4px;
+  max-width: 880px;
+  align-self: center;
+  width: calc(100% - 64px);
+}

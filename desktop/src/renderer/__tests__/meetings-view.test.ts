@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesktopMeetingEntry } from '@protocol';
 import { listViews } from '../views/registry';
 import { railItems } from '../rail';
+import { hubTabs } from '../shell/places';
 import '../views/register';
 import {
   askWords,
@@ -43,12 +44,12 @@ const entry = (id: string, startedAt: number): DesktopMeetingEntry => ({
 });
 
 describe('the Meetings view', () => {
-  it('is registered once, after Knowledge and before Keys', () => {
+  it('is registered once, as a tab of Knowledge rather than a row of the tree', () => {
     const ids = listViews().map(view => view.id);
     expect(ids.filter(id => id === 'meetings')).toHaveLength(1);
     const rail = railItems().map(item => item.id);
-    expect(rail.indexOf('meetings')).toBeGreaterThan(rail.indexOf('knowledge'));
-    expect(rail.indexOf('meetings')).toBeLessThan(rail.indexOf('keys'));
+    expect(rail).not.toContain('meetings');
+    expect(hubTabs('meetings')?.map(tab => tab.id)).toEqual(['knowledge', 'memory', 'people', 'meetings']);
   });
 
   it('lists meetings by day, newest first, as Today, Yesterday or the date', () => {

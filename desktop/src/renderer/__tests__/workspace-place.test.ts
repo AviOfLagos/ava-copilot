@@ -126,7 +126,8 @@ describe('a workspace overview', () => {
   it('keeps the overview and General out of the tree', async () => {
     await import('../views/register');
     const ids = railItems().map(entry => entry.id);
-    expect(ids).toContain('workspaces');
+    // The list of workspaces is in Settings, and the rail's + opens it there
+    expect(ids).not.toContain('workspaces');
     expect(ids).not.toContain('workspace');
     expect(ids).not.toContain('general');
   });

@@ -68,7 +68,8 @@ describe('Inbox, Tasks and People in the window', () => {
       railItems()
         .map(item => item.id)
         .filter(ours),
-    ).toEqual(['chat', 'inbox', 'tasks', 'people', 'knowledge', 'keys', 'agents', 'settings']);
+      // People is a tab of Knowledge, and Keys and Agents are in Settings (shell/places.ts)
+    ).toEqual(['chat', 'inbox', 'tasks', 'knowledge', 'settings']);
     // No reading yet: no badge
     expect(
       listViews()

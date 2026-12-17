@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { BrainView } from '../shared/ipc';
 import { Icon } from './icons';
 import { listViews } from './views/registry';
+import { inTree, placeOf, treeOrder } from './shell/places';
 
 /**
  * The tree beside the workspace rail (direction B, #417; shell/WorkspaceRail.tsx): the chosen workspace's name, New
@@ -86,31 +87,21 @@ export interface RailGroup {
 }
 
 /**
- * The places in three plain groups, by their order (a feature's place lands in its group by its order alone):
- * his day, what Ava knows about his world, and setting Ava up. Help and Settings (order 95 and up) stay at the foot,
- * always in sight however short the window.
+ * The places in one short list (shell/places.ts): what he uses every day. What Ava knows is one row, Knowledge, with
+ * its pages as tabs; setting Ava up and the features in preview are in Settings. Help and Settings (order 95 and up)
+ * stay at the foot, always in sight however short the window.
  */
-const GROUPS: { title: string; below: number }[] = [
-  { title: 'Your day', below: 30 },
-  { title: 'What Ava knows', below: 50 },
-  { title: 'Set up Ava', below: 95 },
-  { title: '', below: Infinity },
-];
-
 export function railGroups(items: RailItem[] = railItems()): { groups: RailGroup[]; foot: RailItem[] } {
-  const groups = GROUPS.map(group => ({ title: group.title, items: [] as RailItem[] }));
-  for (const item of items) {
-    const at = GROUPS.findIndex(group => item.order < group.below);
-    groups[at].items.push(item);
-  }
-  const foot = groups.pop()!.items;
-  return { groups: groups.filter(group => group.items.length), foot };
+  const foot = items.filter(item => item.order >= 95);
+  const main = items.filter(item => item.order < 95);
+  return { groups: main.length ? [{ title: '', items: main }] : [], foot };
 }
 
-/** Home, then Chat, then the features by their order (Keys and Agents among them), Settings last. */
+/** The tree's rows: the places of shell/places.ts in its order, a feature it does not name after them, Settings last. */
 export function railItems(): RailItem[] {
   const builtIn = (id: BuiltIn, order: number) => ({ id, title: VIEW_TITLE[id], builtIn: id, order });
-  const middle = [
+  const rows: RailItem[] = [
+    builtIn('chat', 0),
     builtIn('keys', 80),
     builtIn('agents', 90),
     ...listViews()
@@ -122,15 +113,12 @@ export function railItems(): RailItem[] {
         order: item.order,
         count: item.count,
       })),
-  ].sort((a, b) => a.order - b.order);
-  // A place ordered below 0 (Home) comes before Chat
-  const first = middle.filter(item => item.order < 0);
-  return [
-    ...first,
-    { id: 'chat', title: 'Chat', builtIn: 'chat', order: 0 },
-    ...middle.filter(item => item.order >= 0),
-    { id: 'settings', title: 'Settings', builtIn: 'settings', order: 100 },
-  ];
+  ].filter(item => inTree(item.id));
+  const main = rows
+    .filter(item => item.order < 95)
+    .sort((a, b) => treeOrder(a.id) - treeOrder(b.id) || a.order - b.order);
+  const foot = rows.filter(item => item.order >= 95).sort((a, b) => a.order - b.order);
+  return [...main, ...foot, { id: 'settings', title: 'Settings', builtIn: 'settings', order: 100 }];
 }
 
 function RailRow({
@@ -214,12 +202,20 @@ export function Rail({
       </button>
       <nav className="rail-nav" aria-label="Views">
         {groups.map(group => (
-          <div key={group.title} className="rail-group" role="group" aria-label={group.title}>
-            <h2 className="rail-group-title" aria-hidden>
-              {group.title}
-            </h2>
+          <div key={group.title} className="rail-group" role="group" aria-label={group.title || 'Places'}>
+            {group.title ? (
+              <h2 className="rail-group-title" aria-hidden>
+                {group.title}
+              </h2>
+            ) : null}
             {group.items.map(item => (
-              <RailRow key={item.id} item={item} current={view === item.id} count={countOf(item)} onView={onView} />
+              <RailRow
+                key={item.id}
+                item={item}
+                current={placeOf(view) === item.id}
+                count={countOf(item)}
+                onView={onView}
+              />
             ))}
           </div>
         ))}
