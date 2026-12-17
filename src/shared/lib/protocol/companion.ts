@@ -288,11 +288,8 @@ export const toolCallRequestSchema = z.object({
   server: z.string().min(1).max(80),
   tool: z.string().min(1).max(200),
   args: z.record(z.string(), z.unknown()).default({}),
-  // The fingerprint the user approved; a tool that changed since is refused
-  fingerprint: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  // The fingerprint the user approved, always: a tool that changed since is refused
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type ToolCallRequest = z.infer<typeof toolCallRequestSchema>;
 
@@ -324,7 +321,7 @@ export interface CompanionToolSource {
   readonly kind: 'companion';
   listTools(signal?: AbortSignal): Promise<ToolDescriptor[]>;
   callTool(
-    call: { server: string; tool: string; args: Record<string, unknown>; fingerprint?: string },
+    call: { server: string; tool: string; args: Record<string, unknown>; fingerprint: string },
     signal?: AbortSignal,
   ): Promise<Omit<ToolCallReply, 'ok'>>;
 }
@@ -2061,6 +2058,8 @@ export const desktopStatusSchema = z.object({
   whatsapp: z.enum(WHATSAPP_STATES),
   // Messages sent from the app that the extension has not taken yet
   queued: z.number().int().nonnegative(),
+  // Work in hand (#434): turns running or in line, helpers, jobs and agents at work. An older Ava Brain leaves it out
+  working: z.number().int().nonnegative().optional(),
   // The newest answer's number: a window that opens starts reading after it
   lastSeq: z.number().int().nonnegative(),
   // Ava Brain answers the window's chat itself (a model is set on the Mac); an older Ava Brain leaves it out
@@ -3425,7 +3424,7 @@ export function windowChangeProblem(name: SettingsRecordName, changes: Record<st
           : `${key} must be between ${min} and ${max}.`;
       }
     }
-    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks'] as const) {
+    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks', 'briefAnswers'] as const) {
       if (key in changes && typeof changes[key] !== 'boolean') return `${key} must be on or off.`;
     }
     for (const key of ['assistantName', 'stylePrompt'] as const) {
@@ -4656,6 +4655,26 @@ export const jobRunSchema = z.object({
   log: z.array(z.string().max(300)).max(60),
 });
 export type JobRun = z.infer<typeof jobRunSchema>;
+/**
+ * "Keep watching" (#434): a job that checks again every few minutes, for one of his chats, until what she was told
+ * to watch for happens or the time he gave runs out (a week at most). Each check only reads; what it finds comes back
+ * to the chat. After WATCH_CHECKS_MAX checks it pauses, so the cost never runs on without his Resume.
+ */
+export const WATCH_EVERY_MINUTES = [5, 15, 30, 60] as const;
+export const WATCH_FOR_HOURS = [1, 8, 24, 72, 168] as const;
+export const WATCH_LOOK_FOR_MAX = 300;
+export const WATCH_CHECKS_MAX = 60;
+export const jobWatchSchema = z.object({
+  chatId: z.string().regex(/^dc_[a-z0-9]{8,40}$/),
+  lookFor: z.string().max(WATCH_LOOK_FOR_MAX),
+  everyMinutes: z.number().int().min(5).max(60),
+  // When it stops watching (ms)
+  until: z.number().int(),
+  // Checks done since he started it or last pressed Resume
+  checks: z.number().int().nonnegative(),
+});
+export type JobWatch = z.infer<typeof jobWatchSchema>;
+
 export const jobSchema = z.object({
   id: z.string().regex(/^job_[A-Za-z0-9_-]{8,40}$/),
   title: z.string().max(JOB_TITLE_MAX),
@@ -4681,6 +4700,8 @@ export const jobSchema = z.object({
   lastRun: z.object({ id: z.number().int(), status: jobRunSchema.shape.status }).nullable().default(null),
   // The task on his board this job was given from: ticked done when a one-off job finishes
   taskId: z.string().max(200).nullable().default(null),
+  // A watch on one of his chats (#434); null for any other job
+  watch: jobWatchSchema.nullable().default(null),
 });
 export type Job = z.infer<typeof jobSchema>;
 
@@ -4689,7 +4710,25 @@ export const DESKTOP_JOB_ROUTES = {
   get: '/desktop/v1/jobs/get',
   create: '/desktop/v1/jobs/create',
   command: '/desktop/v1/jobs/command',
+  // "Keep watching" on a chat (#434): start one, and the chat's watch if any
+  watch: '/desktop/v1/jobs/watch',
+  watching: '/desktop/v1/jobs/watching',
 } as const;
+export const desktopJobWatchRequestSchema = z.object({
+  requestId: requestIdSchema,
+  chatId: jobWatchSchema.shape.chatId,
+  lookFor: z.string().trim().min(3).max(WATCH_LOOK_FOR_MAX),
+  everyMinutes: z
+    .number()
+    .int()
+    .refine(minutes => (WATCH_EVERY_MINUTES as readonly number[]).includes(minutes)),
+  forHours: z
+    .number()
+    .int()
+    .refine(hours => (WATCH_FOR_HOURS as readonly number[]).includes(hours)),
+});
+export const desktopJobWatchingRequestSchema = z.object({ chatId: jobWatchSchema.shape.chatId });
+export const desktopJobWatchingReplySchema = z.object({ ok: z.literal(true), job: jobSchema.nullable() });
 export const desktopJobsReplySchema = z.object({
   ok: z.literal(true),
   jobs: z.array(jobSchema).max(500),
@@ -4721,6 +4760,9 @@ export const desktopJobCommandRequestSchema = z.object({
 
 // The Ava window's chats (docs/desktop-chat-parity.md)
 export * from './chats';
+
+// Brief answers (#44): one rule for the extension and Ava Brain
+export * from './brief';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';

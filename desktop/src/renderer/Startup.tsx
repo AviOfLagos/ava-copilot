@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { StartupView } from '../main/startup';
-import type { KeepRunningView } from '../shared/ipc';
+import type { KeepRunningView, StayAwakeView } from '../shared/ipc';
 import { watcherLine } from './keep-running-text';
 
 const NEEDS_APPROVAL =
@@ -12,6 +12,7 @@ export function Startup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [keep, setKeep] = useState<KeepRunningView | null>(null);
+  const [awake, setAwake] = useState<StayAwakeView | null>(null);
   useEffect(() => {
     window.ava
       .startup()
@@ -22,9 +23,19 @@ export function Startup() {
         .keepRunning()
         .then(setKeep)
         .catch(() => undefined);
+    const readAwake = () =>
+      void window.ava
+        .stayAwake?.()
+        .then(setAwake)
+        .catch(() => undefined);
     read();
+    readAwake();
+    const awakeTimer = setInterval(readAwake, 5_000);
     const timer = setInterval(read, 10_000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearInterval(awakeTimer);
+    };
   }, []);
   if (!view) return error ? <p className="note note-error">{error}</p> : null;
   const waiting = view.login === 'requires-approval' || view.watcher === 'requires-approval';
@@ -69,6 +80,28 @@ export function Startup() {
         />
         Keep Ava running: open it at login and if it stops (so WhatsApp is answered)
       </label>
+      {awake ? (
+        <>
+          <label className="switch">
+            <input
+              type="checkbox"
+              checked={awake.on}
+              onChange={async event => {
+                setError(null);
+                try {
+                  setAwake(await window.ava.setStayAwake(event.target.checked));
+                } catch {
+                  setError('That did not save. Try again.');
+                }
+              }}
+            />
+            Keep the Mac awake while Ava works
+          </label>
+          <p className={awake.hold ? 'note' : 'muted'} role="status">
+            {awake.line}
+          </p>
+        </>
+      ) : null}
       <div className="actions">
         <button type="button" onClick={() => void window.ava.restart()}>
           Restart Ava

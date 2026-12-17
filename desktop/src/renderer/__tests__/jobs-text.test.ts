@@ -28,6 +28,7 @@ const job = (over: Partial<Job> = {}): Job => ({
   conversation: 'job:job_abcdefghij',
   lastRun: null,
   taskId: null,
+  watch: null,
   ...over,
 });
 

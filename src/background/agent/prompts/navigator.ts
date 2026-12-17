@@ -6,7 +6,7 @@ import { systemMessage } from '@src/background/llm/messages';
 import type { AgentContext } from '@src/background/agent/types';
 import { createLogger } from '@src/background/log';
 import { navigatorSystemPromptTemplate } from './templates/navigator';
-import { buildIdentitySection, buildStyleSection } from './style';
+import { buildBriefSection, buildIdentitySection, buildStyleSection } from './style';
 import { navigatorGateSection } from '@src/background/gate/prompt';
 import { navigatorReaderSection } from '@src/background/reader/reader';
 import { navigatorKnowledgeSection } from '@src/background/kb/action';
@@ -28,6 +28,8 @@ export class NavigatorPrompt extends BasePrompt {
     identitySection?: string,
     // Where the chat is (./channel.ts), after who she is
     channelSection = '',
+    // Brief answers (#44): on unless turned off in Settings
+    briefAnswers = true,
   ) {
     super();
 
@@ -35,7 +37,7 @@ export class NavigatorPrompt extends BasePrompt {
     const promptTemplate = navigatorSystemPromptTemplate.replace(
       '</system_instructions>',
       () =>
-        `${identitySection ? '' : buildIdentitySection(assistantName)}${navigatorGateSection}${navigatorReaderSection}${navigatorKnowledgeSection}${registeredActionPrompts()}${identitySection ?? ''}${channelSection}${buildStyleSection(stylePrompt, 'the text of the done action')}${buildPersonalitySection(personality, 'the text of the done action')}</system_instructions>`,
+        `${identitySection ? '' : buildIdentitySection(assistantName)}${navigatorGateSection}${navigatorReaderSection}${navigatorKnowledgeSection}${registeredActionPrompts()}${identitySection ?? ''}${channelSection}${buildBriefSection(briefAnswers, 'the text of the done action')}${buildStyleSection(stylePrompt, 'the text of the done action')}${buildPersonalitySection(personality, 'the text of the done action')}</system_instructions>`,
     );
     // Format the template with the maxActionsPerStep
     const formattedPrompt = promptTemplate.replace('{{max_actions}}', this.maxActionsPerStep.toString()).trim();

@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { z } from 'zod';
 import type { McpServerState, ToolCallReply, ToolDescriptor } from '@protocol';
 import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
+import { sandboxedCommand } from './sandbox';
+import type { McpSandboxOptions } from './sandbox';
 
 /**
  * Local (stdio) MCP servers, configured on the Mac only, in `<data>/mcp.json`:
@@ -16,8 +20,8 @@ import type { Logger } from '../log';
  * Adding a server means running a program on this Mac, so only a person at the Mac can do it; the
  * extension can list and call tools but never add a server. Each server gets the default safe
  * environment plus its own `env`, never the companion's. Tools carry a fingerprint (name, description,
- * schema): a call that names an older fingerprint is refused, so a server that changes a tool cannot
- * reuse the user's earlier approval.
+ * schema): a call must name the fingerprint and one that names an older one is refused, so a server that
+ * changes a tool cannot reuse the user's earlier approval. Each server starts inside a file fence (mcp/sandbox.ts).
  */
 
 export const mcpConfigSchema = z.object({
@@ -32,6 +36,8 @@ export const mcpConfigSchema = z.object({
         // Tools Avi may call without a click; everything else asks first
         readOnlyTools: z.array(z.string().max(200)).max(200).default([]),
         disabled: z.boolean().default(false),
+        // Off only by his own edit of mcp.json: the server then runs without the file fence (mcp/sandbox.ts)
+        sandbox: z.boolean().default(true),
       }),
     )
     .default({}),
@@ -74,7 +80,7 @@ export interface McpConnection {
   close(): Promise<void>;
 }
 
-export type McpConnect = (name: string, config: McpServerConfig) => Promise<McpConnection>;
+export type McpConnect = (name: string, config: McpServerConfig, fence?: McpSandboxOptions) => Promise<McpConnection>;
 
 /** Turns what an MCP server returned into the protocol's content, keeping only known block kinds. */
 export function toContent(raw: unknown): ToolCallReply['content'] {
@@ -101,13 +107,18 @@ export function toContent(raw: unknown): ToolCallReply['content'] {
   });
 }
 
-/** The SDK's stdio client for one configured server. */
-export const sdkConnect: McpConnect = async (name, config) => {
+/** The SDK's stdio client for one configured server, started inside the file fence unless mcp.json turns it off. */
+export const sdkConnect: McpConnect = async (name, config, fence) => {
+  const run =
+    config.sandbox && fence
+      ? sandboxedCommand(config.command, config.args, fence)
+      : { command: config.command, args: config.args, sandboxed: false };
   const transport = new StdioClientTransport({
-    command: config.command,
-    args: config.args,
+    command: run.command,
+    args: run.args,
     env: { ...getDefaultEnvironment(), ...config.env },
-    cwd: config.cwd,
+    // Never the companion's own folder: his home unless mcp.json names a folder
+    cwd: config.cwd ?? homedir(),
     stderr: 'ignore',
   });
   const client = new Client({ name: 'avi-brain', version: '1' }, { capabilities: {} });
@@ -148,7 +159,15 @@ interface ServerEntry {
 export class McpManager {
   private readonly servers = new Map<string, ServerEntry>();
 
-  constructor(private readonly deps: { configPath: string; log: Logger; connect?: McpConnect }) {}
+  constructor(
+    private readonly deps: {
+      configPath: string;
+      log: Logger;
+      connect?: McpConnect;
+      // The file fence each server starts in; by default Ava Brain's folder is the one holding mcp.json
+      fence?: McpSandboxOptions;
+    },
+  ) {}
 
   /** Reads mcp.json and starts every enabled server; one failing server does not stop the others. */
   async start(): Promise<void> {
@@ -173,7 +192,9 @@ export class McpManager {
     this.servers.set(name, entry);
     if (config.disabled) return;
     try {
-      entry.connection = await (this.deps.connect ?? sdkConnect)(name, config);
+      if (!config.sandbox) this.deps.log.warn('mcp server runs without the file fence (mcp.json)', { server: name });
+      const fence = this.deps.fence ?? { dataDir: dirname(this.deps.configPath) };
+      entry.connection = await (this.deps.connect ?? sdkConnect)(name, config, fence);
       entry.tools = (await entry.connection.listTools()).map(tool => ({
         server: name,
         name: tool.name,
@@ -211,7 +232,9 @@ export class McpManager {
     server: string,
     tool: string,
     args: Record<string, unknown>,
-    options: { fingerprint?: string; signal?: AbortSignal } = {},
+    // fingerprint: the tool as he approved it; null only where each call already waits for his click on that very
+    // call (agent sessions, which check the profile and the recorded approval first)
+    options: { fingerprint: string | null; signal?: AbortSignal },
   ): Promise<ToolCallReply> {
     const entry = this.servers.get(server);
     if (!entry) fail('not_found', `There is no MCP server "${server}" on this Mac.`);
@@ -223,7 +246,7 @@ export class McpManager {
     }
     const descriptor = entry.tools.find(item => item.name === tool);
     if (!descriptor) fail('not_found', `"${server}" has no tool "${tool}".`);
-    if (options.fingerprint && options.fingerprint !== descriptor.fingerprint) {
+    if (options.fingerprint !== null && options.fingerprint !== descriptor.fingerprint) {
       fail('forbidden', `"${tool}" changed since you approved it. Review it again in Connectors.`);
     }
     try {

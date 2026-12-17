@@ -13646,5 +13646,109 @@
   },
   "skills_teach_similar_asNew": {
     "message": "另存為新技能"
+  },
+  "gate_account_signIn": {
+    "message": "$SITE$ 上沒有人登入。請以 $ACCOUNT$ 登入，然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "account": {
+        "content": "$2",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_other": {
+    "message": "$SITE$ 目前登入的是 $SHOWN$，但這個工作區使用 $ACCOUNT$。請切換到 $ACCOUNT$（或以它登入），然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "@someone"
+      },
+      "account": {
+        "content": "$3",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_unknown": {
+    "message": "我無法判斷 $SITE$ 上登入的是哪個帳號。請確認是 $ACCOUNT$，然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "account": {
+        "content": "$2",
+        "example": "Nexprove"
+      }
+    }
+  },
+  "gate_account_continued": {
+    "message": "使用者在被要求於 $SITE$ 使用 $ACCOUNT$ 後按了「繼續」。行動前請再看一次頁面：這一步會再檢查一次。",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "@nexprove"
+      },
+      "site": {
+        "content": "$2",
+        "example": "X"
+      }
+    }
+  },
+  "settings_briefAnswers": {
+    "message": "簡短回答"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava 和每個代理都會直接說重點，除非你要求更多，否則約三句話。語音回答更短。"
+  },
+  "setup_problem_obs_pick": {
+    "message": "Ava 找到了你的資料庫，但尚未選擇任何一個，所以還沒有筆記進入記憶。"
+  },
+  "vault_brain_pick_title": {
+    "message": "選擇你的資料庫"
+  },
+  "vault_brain_pick_hint": {
+    "message": "尚未連線：選擇一個之前，Ava 不會讀取任何筆記。"
+  },
+  "vault_brain_health": {
+    "message": "上次同步 $WHEN$ · 已索引 $NOTES$ 則筆記",
+    "placeholders": {
+      "when": {
+        "content": "$1",
+        "example": "5 分鐘前"
+      },
+      "notes": {
+        "content": "$2",
+        "example": "120"
+      }
+    }
+  },
+  "vault_brain_neverSynced": {
+    "message": "尚未同步"
+  },
+  "gate_account_unsure": {
+    "message": "$SITE$ 顯示的是 $SHOWN$，而這個工作區使用 $ACCOUNT$。如果不是同一個帳號，請切換到 $ACCOUNT$，然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "Sam Example"
+      },
+      "account": {
+        "content": "$3",
+        "example": "Sample Co"
+      }
+    }
   }
 }

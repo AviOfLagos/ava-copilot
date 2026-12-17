@@ -7,6 +7,7 @@ import type { ImportReport, SeenContact, SeenHandle, Settings, TextGenerator, Tw
 import { privateDir } from '../config';
 import { fail } from '../errors';
 import { protectedWhy } from '../security/paths';
+import type { BlockedReport } from '../security/paths';
 import { refusedPlace } from '../knowledge/sources';
 import { SYSTEM_ROOTS } from '../obsidian/paths';
 
@@ -42,6 +43,8 @@ export interface TwinServiceDeps {
   writer?: TwinWriter;
   people?: () => HostPerson[];
   warn?: (message: string) => void;
+  // A refused protected place goes to his permission log
+  blocked?: BlockedReport;
   // ':memory:' in tests that want no file
   file?: string;
 }
@@ -174,7 +177,10 @@ export class TwinService {
     );
     if (refused) fail('invalid', refused);
     const why = protectedWhy(real, { home: realHome });
-    if (why) fail('forbidden', `This is ${why}, so Ava does not read it.`);
+    if (why) {
+      this.deps.blocked?.('twin', real, why);
+      fail('forbidden', `This is ${why}, so Ava does not read it.`);
+    }
     return real;
   }
 

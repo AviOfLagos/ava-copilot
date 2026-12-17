@@ -142,6 +142,7 @@ export class Executor {
       personality,
       extraArgs?.identitySection,
       extraArgs?.channelSection,
+      this.generalSettings?.briefAnswers !== false,
     );
     this.plannerPrompt = new PlannerPrompt(
       stylePrompt,
@@ -149,6 +150,7 @@ export class Executor {
       personality,
       extraArgs?.identitySection,
       `${extraArgs?.channelSection ?? ''}${extraArgs?.abilitiesSection ?? ''}`,
+      this.generalSettings?.briefAnswers !== false,
     );
 
     const actionBuilder = new ActionBuilder(context, extractorLLM);

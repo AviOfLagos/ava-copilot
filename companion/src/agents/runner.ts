@@ -83,6 +83,11 @@ export class AgentRunner {
     await Promise.allSettled([...this.inFlight]);
   }
 
+  /** Agents running now (#434). */
+  workingCount(): number {
+    return this.running.size;
+  }
+
   /** The extension's agents as they are now; the ids whose schedules run here from now on. */
   sync(agents: readonly BrainAgent[]): { held: string[]; ran: { agentId: string; dueAt: number }[] } {
     if (this.stopped) fail('unavailable', 'Ava Brain is stopping.');

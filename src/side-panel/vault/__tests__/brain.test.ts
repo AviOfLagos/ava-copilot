@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ObsidianVault } from '@src/shared/lib/protocol/companion';
-import { showBrowserFolder, typedVaultPath, vaultCardMode, vaultChoices } from '../brain';
+import { showBrowserFolder, typedVaultPath, vaultCardMode, vaultChoices, vaultHealth } from '../brain';
 
 const vault = (id: string, name: string, usable = true): ObsidianVault => ({
   id: id.padEnd(16, '0'),
@@ -45,5 +45,16 @@ describe('typedVaultPath', () => {
     expect(typedVaultPath('/Users/avi/Vault')).toBe('/Users/avi/Vault');
     expect(typedVaultPath('Documents/Vault')).toBeNull();
     expect(typedVaultPath('')).toBeNull();
+  });
+});
+
+describe('vaultHealth (#33)', () => {
+  it('says when the vault last synced and how many notes are in memory', () => {
+    expect(vaultHealth({ lastSyncAt: 1000, read: { 'a.md': 1, 'b/c.md': 2 } })).toEqual({ at: 1000, notes: 2 });
+  });
+
+  it('has no time before the first sync', () => {
+    expect(vaultHealth({ lastSyncAt: null, read: {} })).toEqual({ at: null, notes: 0 });
+    expect(vaultHealth(null)).toEqual({ at: null, notes: 0 });
   });
 });

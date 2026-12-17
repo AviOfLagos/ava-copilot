@@ -25,12 +25,12 @@ import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
-import type { Assistant } from '../assistant/loop';
+import type { Assistant, LateAnswer } from '../assistant/loop';
 import { STOPPED_NOTE, plainTurnError, turnErrorFix } from '../assistant/loop';
 import type { DesktopChannel } from '../desktop/channel';
 import type { AvaStore } from '../assistant/store';
 import { defaultTitle } from './store';
-import type { ChatsStore } from './store';
+import type { Attachment, ChatsStore } from './store';
 import type { Activity } from '../activity/record';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
@@ -62,12 +62,70 @@ export function chatsRoutes(deps: {
   onDelete?: (chatId: string) => void;
   // What she did and needs, kept for Tasks, Today and the Inbox when a turn ends (#434)
   activity?: Pick<Activity, 'turnEnded'>;
+  // Given the way his words start a turn here, for words that come from elsewhere: his late answer to a parked
+  // question card (#434), or a watch's finding
+  onTurnStarter?: (start: (chatId: string, text: string, late?: LateAnswer) => void) => void;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
   const now = deps.now ?? Date.now;
   // Chats with a message gone to the browser, and how many answers are still to come
   const withBrowser = new Map<string, number>();
+  // One turn of Ava's own model on his words, its answer on the window's reply list and its record kept
+  const startTurn = (
+    chatId: string,
+    text: string,
+    attachments: Attachment[] = [],
+    voice = false,
+    // His late answer to a card (#434): only his own typed words count as written by him
+    late?: LateAnswer,
+  ) => {
+    // Ava's own model answers now: an answer the browser still owes is not waited for
+    withBrowser.delete(chatId);
+    channel.reply(chatId, 'working', '');
+    const startedAt = now();
+    // Kept whatever happens to the answer: a record that fails never loses the answer itself
+    const ended = (answer: string, failed: boolean) => {
+      try {
+        if (voice) chats.markVoice(chatId, text, startedAt);
+        const last = chats.messages(chatId).at(-1);
+        const tools = last?.role === 'assistant' && last.at >= startedAt ? last.tools : [];
+        deps.activity?.turnEnded({
+          chatId: chatId,
+          request: text,
+          answer,
+          tools,
+          failed,
+          // Stopped by him: not finished, whatever ran before the stop
+          stopped: !failed && answer.includes(STOPPED_NOTE),
+          outside: chats.taintedSince(chatId, startedAt),
+          workspaceId: chats.meta(chatId).workspaceId,
+          startedAt,
+          at: now(),
+        });
+      } catch {
+        // The chat still has it all
+      }
+    };
+    assistant
+      .answer(chatId, text, undefined, attachments, late)
+      .then(answer => {
+        ended(answer, false);
+        channel.reply(chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX));
+      })
+      .catch(error => {
+        ended(plainTurnError(error), true);
+        channel.reply(chatId, 'error', plainTurnError(error), turnErrorFix(error));
+      });
+  };
+  deps.onTurnStarter?.((chatId, text, late) => {
+    // No model now (it was cleared meanwhile): his words are still kept in the chat
+    if (!assistant.ready()) {
+      store?.add(chatId, { role: 'user', text, at: now(), tainted: Boolean(late?.tainted) });
+      return;
+    }
+    startTurn(chatId, text, [], false, late);
+  });
   channel.onReply((reply, fromBrowser) => {
     // Only the browser's own answers: a model turn, an approval or a compact keeps (or says) its own
     if (!fromBrowser) return;
@@ -156,44 +214,12 @@ export function chatsRoutes(deps: {
           }
           return json({ ok: true, browserOpen: channel.browserOpen() });
         }
-        // Ava's own model answers now: an answer the browser still owes is not waited for
-        withBrowser.delete(request.chatId);
-        channel.reply(request.chatId, 'working', '');
-        const text = request.text || 'Have a look at what I attached.';
-        const startedAt = now();
-        // Kept whatever happens to the answer: a record that fails never loses the answer itself
-        const ended = (answer: string, failed: boolean) => {
-          try {
-            if (request.voice) chats.markVoice(request.chatId, text, startedAt);
-            const last = chats.messages(request.chatId).at(-1);
-            const tools = last?.role === 'assistant' && last.at >= startedAt ? last.tools : [];
-            deps.activity?.turnEnded({
-              chatId: request.chatId,
-              request: text,
-              answer,
-              tools,
-              failed,
-              // Stopped by him: not finished, whatever ran before the stop
-              stopped: !failed && answer.includes(STOPPED_NOTE),
-              outside: chats.taintedSince(request.chatId, startedAt),
-              workspaceId: chats.meta(request.chatId).workspaceId,
-              startedAt,
-              at: now(),
-            });
-          } catch {
-            // The chat still has it all
-          }
-        };
-        assistant
-          .answer(request.chatId, text, undefined, request.attachments)
-          .then(answer => {
-            ended(answer, false);
-            channel.reply(request.chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX));
-          })
-          .catch(error => {
-            ended(plainTurnError(error), true);
-            channel.reply(request.chatId, 'error', plainTurnError(error), turnErrorFix(error));
-          });
+        startTurn(
+          request.chatId,
+          request.text || 'Have a look at what I attached.',
+          request.attachments,
+          request.voice,
+        );
         return json({ ok: true, browserOpen: channel.browserOpen() });
       },
       { dedupe: true, maxBodyBytes: 520_000 },

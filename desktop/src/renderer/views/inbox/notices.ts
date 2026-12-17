@@ -28,8 +28,12 @@ export interface Notice {
   target: OpenTarget;
 }
 
+// A question Ava's turn stopped waiting on (#434): one reminder, browser open or not (Ava Brain's data/views.ts)
+const stillWaiting = (item: DesktopInboxItem) => item.id.startsWith('int:') && item.id.endsWith(':still');
+
 const waitsForHim = (item: DesktopInboxItem, browserOpen: boolean) =>
-  item.status === 'unread' && (item.kind === 'approval' || (item.priority === 'high' && !browserOpen));
+  item.status === 'unread' &&
+  (item.kind === 'approval' || stillWaiting(item) || (item.priority === 'high' && !browserOpen));
 
 /** The notification to show for this read of the Inbox, if any, and the state for the next one. */
 export function inboxNotice(
@@ -53,8 +57,11 @@ export function inboxNotice(
   const notice: Notice =
     fresh.length === 1
       ? {
-          title: first.kind === 'approval' ? 'Ava needs your OK' : 'Ava: needs you',
-          body: first.title.slice(0, TITLE_MAX),
+          title: first.kind === 'approval' ? 'Ava needs your OK' : stillWaiting(first) ? first.title : 'Ava: needs you',
+          // Fixed words for a waiting question: the question itself may name a person
+          body: stillWaiting(first)
+            ? 'Answer her question in the chat, and she carries on.'
+            : first.title.slice(0, TITLE_MAX),
           tag: `inbox:${first.id}`,
           target: { view: 'inbox', id: first.id },
         }

@@ -13646,5 +13646,109 @@
   },
   "skills_teach_similar_asNew": {
     "message": "Save as a new skill"
+  },
+  "gate_account_signIn": {
+    "message": "No one is signed in on $SITE$. Sign in as $ACCOUNT$, then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "account": {
+        "content": "$2",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_other": {
+    "message": "$SITE$ is signed in as $SHOWN$, but this workspace acts as $ACCOUNT$. Switch to $ACCOUNT$ (or sign in as it), then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "@someone"
+      },
+      "account": {
+        "content": "$3",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_unknown": {
+    "message": "I can't tell which account is signed in on $SITE$. Check it is $ACCOUNT$, then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "account": {
+        "content": "$2",
+        "example": "Nexprove"
+      }
+    }
+  },
+  "gate_account_continued": {
+    "message": "The user pressed Continue after being asked to use $ACCOUNT$ on $SITE$. Look at the page again before acting: the step is checked again.",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "@nexprove"
+      },
+      "site": {
+        "content": "$2",
+        "example": "X"
+      }
+    }
+  },
+  "settings_briefAnswers": {
+    "message": "Brief answers"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava and every agent lead with the point, in about three sentences unless you ask for more. Spoken answers are shorter still."
+  },
+  "setup_problem_obs_pick": {
+    "message": "Ava found your vaults but none is chosen, so no notes reach memory yet."
+  },
+  "vault_brain_pick_title": {
+    "message": "Pick your vault"
+  },
+  "vault_brain_pick_hint": {
+    "message": "Not connected yet: Ava reads no notes until you choose one."
+  },
+  "vault_brain_health": {
+    "message": "Last sync $WHEN$ · $NOTES$ notes indexed",
+    "placeholders": {
+      "when": {
+        "content": "$1",
+        "example": "5 min ago"
+      },
+      "notes": {
+        "content": "$2",
+        "example": "120"
+      }
+    }
+  },
+  "vault_brain_neverSynced": {
+    "message": "Not synced yet"
+  },
+  "gate_account_unsure": {
+    "message": "$SITE$ shows $SHOWN$, and this workspace acts as $ACCOUNT$. If that is not the same account, switch to $ACCOUNT$. Then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "Sam Example"
+      },
+      "account": {
+        "content": "$3",
+        "example": "Sample Co"
+      }
+    }
   }
 }

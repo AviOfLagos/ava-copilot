@@ -37,7 +37,13 @@ export interface SessionEngine {
   send(sessionId: string, message: string): Promise<void>;
   answer(sessionId: string, approvalId: string, approved: boolean, note?: string): Promise<void>;
   cancel(sessionId: string): Promise<void>;
-  events(sessionId: string, cursor: number, signal: AbortSignal): AsyncIterable<SessionEvent>;
+  // `observe` sees every event of the session, before the cursor too (the approvals ledger reads it)
+  events(
+    sessionId: string,
+    cursor: number,
+    signal: AbortSignal,
+    observe?: (event: SessionEvent) => void,
+  ): AsyncIterable<SessionEvent>;
 }
 
 export interface EveEngineOptions {
@@ -265,7 +271,12 @@ export class EveEngine implements SessionEngine {
     await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}/cancel`, {});
   }
 
-  async *events(sessionId: string, cursor: number, signal: AbortSignal): AsyncGenerator<SessionEvent> {
+  async *events(
+    sessionId: string,
+    cursor: number,
+    signal: AbortSignal,
+    observe?: (event: SessionEvent) => void,
+  ): AsyncGenerator<SessionEvent> {
     const base = this.ready();
     // From the first line, so the mapper knows every call and part; only events at or after the cursor are sent
     const response = await this.doFetch(`${base}/eve/v1/session/${encodeURIComponent(sessionId)}/stream?startIndex=0`, {
@@ -289,7 +300,10 @@ export class EveEngine implements SessionEngine {
         if (kind.signal === 'position' && kind.next !== undefined) line = Math.max(line, kind.next);
         continue;
       }
-      for (const event of mapper.map(raw, line)) if (event.index >= from) yield event;
+      for (const event of mapper.map(raw, line)) {
+        observe?.(event);
+        if (event.index >= from) yield event;
+      }
       line++;
     }
   }

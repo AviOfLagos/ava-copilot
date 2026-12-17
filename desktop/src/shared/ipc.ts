@@ -36,6 +36,12 @@ export interface KeepRunningView {
   watcher: { state: 'running' | 'not-running' | 'none'; seenAt: number | null };
 }
 
+export interface StayAwakeView {
+  on: boolean;
+  hold: boolean;
+  line: string;
+}
+
 /** What a feature view's call gives back: Ava Brain's reply, or why there is none, in plain words. */
 export type ViewReply = { ok: true; data: unknown } | { ok: false; message: string };
 
@@ -98,6 +104,9 @@ export interface AvaBridge {
   setStartup: (on: boolean) => Promise<StartupView>;
   // Keeping Ava on: a newer Ava.app installed beside this one, and whether its watcher runs
   keepRunning: () => Promise<KeepRunningView>;
+  // Keeping the Mac awake while Ava works (#434): his switch, whether it holds now, and the line that says so
+  stayAwake: () => Promise<StayAwakeView>;
+  setStayAwake: (on: boolean) => Promise<StayAwakeView>;
   // Restarts Ava (and Ava Brain with it); a newer Ava.app on disk is the one that opens
   restart: () => Promise<void>;
   // His recorded words (16 kHz mono samples), written down by the Mac itself (V5), else the model in Ava Brain (V2)
@@ -184,6 +193,8 @@ export const IPC = {
   startup: 'ava:startup',
   setStartup: 'ava:set-startup',
   keepRunning: 'ava:keep-running',
+  stayAwake: 'ava:stay-awake',
+  setStayAwake: 'ava:set-stay-awake',
   restart: 'ava:restart',
   openBrowser: 'ava:open-browser',
   openChatWindow: 'ava:open-chat-window',

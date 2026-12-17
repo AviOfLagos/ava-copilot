@@ -77,6 +77,8 @@ export default defineConfig({
       'notifications',
       // Reading answers aloud with the Mac's own voices, free and on the device
       'tts',
+      // Keeping the computer from sleeping while a task runs (#434); no prompt, the screen may still sleep
+      'power',
       // Signing in to connectors (MCP servers) with OAuth, through Brave's own sign-in window
       'identity',
       // Ollama refuses requests with an extension's Origin: the extension's own calls to model servers on localhost

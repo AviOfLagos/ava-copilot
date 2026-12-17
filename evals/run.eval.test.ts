@@ -18,6 +18,7 @@ import { runNoteUpdatesCase } from './runner/notes';
 import { LIVE_MODEL, runPlannerCase } from './runner/planner';
 import { runSkillsCase } from './runner/skills';
 import { runVoiceCase } from './runner/voice';
+import { runAccountCase } from './runner/account';
 
 vi.mock('@extension/i18n', () => ({ t: enT }));
 
@@ -54,6 +55,7 @@ describe(LIVE_MODEL ? `evals (live: ${LIVE_MODEL})` : 'evals', () => {
       else if (evalCase.kind === 'voice') await runVoiceCase(evalCase);
       else if (evalCase.kind === 'standup') await runStandupCase(evalCase);
       else if (evalCase.kind === 'note_updates') await runNoteUpdatesCase(evalCase);
+      else if (evalCase.kind === 'account') runAccountCase(evalCase);
       else await runTeamCase(evalCase);
     });
   }

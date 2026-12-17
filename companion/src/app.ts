@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
+import type { BlockedReport } from './security/paths';
 import { join } from 'node:path';
 import { ArtifactStore, StudioKeys } from './artifacts/store';
 import { PairingStore } from './auth/pairing';
+import { ApprovalLedger } from './sessions/guard';
 import { currentBuild, snapshotBeforeUpdate } from './backup/before-update';
 import { backupRoutes } from './backup/routes';
 import { MacCalendarReader } from './calendar/macos';
@@ -196,7 +198,20 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   const registry = new ProfileRegistry(config.dataDir, keys);
   const meet = new MeetBot({ dataDir: config.dataDir, log: log.child({ part: 'meet' }), now, ...deps.meet });
+  // A protected file or folder refused by knowledge, WhatsApp or the twin: a line in his permission log in Settings
+  const blocked: BlockedReport = (place, path, why) => {
+    const home = deps.home ?? homedir();
+    const shown = path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
+    permissionsStore.log({
+      conversation: place === 'whatsapp' ? 'wa:files' : place,
+      tool: `${place}_file`,
+      summary: `Blocked ${shown}: ${why}`,
+      outcome: 'not-done',
+      reason: 'protected',
+    });
+  };
   const whatsapp = new WhatsAppService({
+    blocked,
     dataDir: config.dataDir,
     log: log.child({ part: 'whatsapp' }),
     driver: deps.whatsappDriver ?? baileysDriver(log.child({ part: 'whatsapp' })),
@@ -366,7 +381,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const permissionsStore = new PermissionsStore(avaStore.database, now);
   // One content-free line per model run, always on and kept on this Mac (#179)
   const runLog = new RunLog(avaStore.database);
-  const questions = new Questions({ store: interactions, now });
+  // His answer to a question card whose turn ended (#434) starts the chat's next turn, as his words
+  let startChatTurn:
+    ((chatId: string, text: string, late: { kind: 'late'; own: string; tainted: boolean }) => void) | null = null;
+  const questions = new Questions({
+    store: interactions,
+    now,
+    resume: (chatId, text, late) => startChatTurn?.(chatId, text, { kind: 'late', ...late }),
+  });
   // Ava's reports about herself to her repo (docs/self-reports.md), with her own token, never his
   const issues = gitHubIssues({
     token: () => keys.get(GITHUB_TOKEN_REF),
@@ -437,7 +459,22 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       browserRequests,
     }),
   );
-  server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
+  server.add(
+    ...desktopRoutes({
+      channel: desktop,
+      whatsapp,
+      version: config.version,
+      startedAt,
+      now,
+      assistant,
+      // Read only after start-up, when helpers and jobs exist
+      working: () =>
+        assistant.workingCount() +
+        helpers.workingCount() +
+        (jobRunner?.workingCount() ?? 0) +
+        agentRunner.workingCount(),
+    }),
+  );
   // Ava's helpers (docs/agent-ui/spec.md §3.4): started by a window chat, never able to do more than it
   const helpers = new Helpers({
     store: new HelpersStore(avaStore.database, now),
@@ -473,8 +510,17 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       questions,
       helpers,
       helperViews,
-      onDelete: chatId => browserFrames.deleteChat(chatId),
+      onDelete: chatId => {
+        browserFrames.deleteChat(chatId);
+        // Its parked questions and its watch go with it (#434)
+        questions.dropChat(chatId);
+        const watch = jobStore.watching(chatId);
+        if (watch) jobRunner?.command(watch.id, 'delete');
+      },
       activity,
+      onTurnStarter: start => {
+        startChatTurn = (chatId, text, late) => start(chatId, text, late);
+      },
       now,
     }),
   );
@@ -505,6 +551,27 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     assistant,
     browserNeeded: conversation => browserHands.needed(conversation),
     closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
+    // A watch's news reaches its chat as the watch's words, read from outside: never as his (#434)
+    watchReport: (job, text) => {
+      if (!job.watch) return;
+      const from = {
+        kind: 'helper' as const,
+        id: job.id,
+        title: `Watch: ${job.watch.lookFor}`.slice(0, 80),
+        readWeb: true,
+      };
+      if (!assistant.ready()) {
+        chatsStore.addFromHelper(job.watch.chatId, from, text, now());
+        return;
+      }
+      const chatId = job.watch.chatId;
+      void assistant.answer(chatId, text, undefined, [], from).catch(() => {
+        // The chat was deleted meanwhile (a watch starts only on a chat with messages), or the report is already kept
+        const kept = chatsStore.messages(chatId);
+        if (!kept.length || kept.some(message => message.from?.id === job.id && message.text === text)) return;
+        chatsStore.addFromHelper(chatId, from, text, now());
+      });
+    },
     plainError: plainTurnError,
     needsFix: error => turnErrorFix(error) === 'model',
     classify: classifyFailure,
@@ -591,6 +658,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     dataDir: config.dataDir,
     systemRoots: deps.obsidianSystemRoots,
     warn: message => log.warn(message),
+    blocked,
   });
   server.add(
     ...knowledgeRoutes({
@@ -611,6 +679,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     writer: { kind: () => assistant.modelKind(), write: (prompt, signal) => assistant.complete(prompt, signal) },
     people: () => dataStore.list('people').map(hostPerson),
     warn: message => log.warn(message),
+    blocked,
   });
   server.add(...twinRoutes({ service: twinService }));
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
@@ -687,6 +756,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       openApp,
       whatsapp,
       registry,
+      approvals: new ApprovalLedger(now),
       engine,
       startedAt,
       now,

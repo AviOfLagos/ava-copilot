@@ -13646,5 +13646,109 @@
   },
   "skills_teach_similar_asNew": {
     "message": "Salvar como skill nova"
+  },
+  "gate_account_signIn": {
+    "message": "Ninguém está conectado em $SITE$. Entre como $ACCOUNT$ e pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "account": {
+        "content": "$2",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_other": {
+    "message": "$SITE$ está conectado como $SHOWN$, mas este espaço de trabalho age como $ACCOUNT$. Mude para $ACCOUNT$ (ou entre com ela) e pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "@alguem"
+      },
+      "account": {
+        "content": "$3",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_unknown": {
+    "message": "Não consigo saber qual conta está conectada em $SITE$. Confira se é $ACCOUNT$ e pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "account": {
+        "content": "$2",
+        "example": "Nexprove"
+      }
+    }
+  },
+  "gate_account_continued": {
+    "message": "O usuário pressionou Continuar depois do pedido para usar $ACCOUNT$ em $SITE$. Olhe a página de novo antes de agir: a etapa é verificada outra vez.",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "@nexprove"
+      },
+      "site": {
+        "content": "$2",
+        "example": "X"
+      }
+    }
+  },
+  "settings_briefAnswers": {
+    "message": "Respostas breves"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava e todos os agentes vão direto ao ponto, em cerca de três frases, a menos que você peça mais. Respostas faladas são ainda mais curtas."
+  },
+  "setup_problem_obs_pick": {
+    "message": "Ava encontrou seus cofres, mas nenhum foi escolhido, então nenhuma nota chega à memória ainda."
+  },
+  "vault_brain_pick_title": {
+    "message": "Escolha seu cofre"
+  },
+  "vault_brain_pick_hint": {
+    "message": "Ainda não conectado: Ava não lê nenhuma nota até você escolher um."
+  },
+  "vault_brain_health": {
+    "message": "Última sincronização $WHEN$ · $NOTES$ notas indexadas",
+    "placeholders": {
+      "when": {
+        "content": "$1",
+        "example": "há 5 min"
+      },
+      "notes": {
+        "content": "$2",
+        "example": "120"
+      }
+    }
+  },
+  "vault_brain_neverSynced": {
+    "message": "Ainda não sincronizado"
+  },
+  "gate_account_unsure": {
+    "message": "$SITE$ mostra $SHOWN$, e este espaço de trabalho age como $ACCOUNT$. Se não for a mesma conta, mude para $ACCOUNT$. Depois pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "Sam Example"
+      },
+      "account": {
+        "content": "$3",
+        "example": "Sample Co"
+      }
+    }
   }
 }

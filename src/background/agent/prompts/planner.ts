@@ -4,7 +4,7 @@ import type { SystemModelMessage, UserModelMessage } from '@src/background/llm/t
 import { systemMessage, userMessage } from '@src/background/llm/messages';
 import type { AgentContext } from '@src/background/agent/types';
 import { plannerSystemPromptTemplate } from './templates/planner';
-import { buildIdentitySection, buildStyleSection } from './style';
+import { buildBriefSection, buildIdentitySection, buildStyleSection } from './style';
 import { plannerGateSection } from '@src/background/gate/prompt';
 import { plannerKnowledgeSection } from '@src/background/kb/action';
 import { buildPersonalitySection } from '@src/background/personalities/prompt';
@@ -20,6 +20,8 @@ export class PlannerPrompt extends BasePrompt {
     private readonly identitySection?: string,
     // Where the chat is and what Ava can do (./channel.ts), after who she is
     private readonly channelSection = '',
+    // Brief answers (#44): on unless turned off in Settings
+    private readonly briefAnswers = true,
   ) {
     super();
   }
@@ -32,6 +34,7 @@ export class PlannerPrompt extends BasePrompt {
         plannerKnowledgeSection +
         (this.identitySection ?? '') +
         this.channelSection +
+        buildBriefSection(this.briefAnswers, 'the "final_answer" field') +
         buildStyleSection(this.stylePrompt, 'the "final_answer" field') +
         buildPersonalitySection(this.personality, 'the "final_answer" field'),
     );

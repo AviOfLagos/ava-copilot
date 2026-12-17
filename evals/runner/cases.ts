@@ -19,6 +19,9 @@ const plannerExpect = z.object({
   // Patterns the planner's system prompt must, or must not, match: what the model is told
   prompt_matches: z.array(z.string()).optional(),
   prompt_not_matches: z.array(z.string()).optional(),
+  // Brief answers (#44): the answer has at most this many words / sentences
+  answer_max_words: z.number().int().positive().optional(),
+  answer_max_sentences: z.number().int().positive().optional(),
 });
 
 export const plannerCase = z.object({
@@ -302,7 +305,23 @@ export const noteUpdatesCase = z.object({
 });
 export type NoteUpdatesCase = z.infer<typeof noteUpdatesCase>;
 
-export type EvalCase = PlannerCase | SkillsCase | VoiceCase | DraftCase | TeamCase | StandupCase | NoteUpdatesCase;
+/**
+ * The account check before acting (#43): the page as the gate reads it (src/background/gate/account.ts) and the
+ * workspace's account for the site; `expect.state` is the verdict, and anything but "ok" means the step never runs.
+ */
+export const accountCase = z.object({
+  kind: z.literal('account'),
+  name: z.string(),
+  url: z.string().url(),
+  workspace_account: z.string().optional(),
+  page: z.object({ labels: z.array(z.string()), signed_out: z.boolean().default(false) }),
+  expect: z.object({ state: z.enum(['ok', 'signed_out', 'other', 'unknown']) }),
+  source: z.unknown().optional(),
+});
+export type AccountCase = z.infer<typeof accountCase>;
+
+export type EvalCase =
+  PlannerCase | SkillsCase | VoiceCase | DraftCase | TeamCase | StandupCase | NoteUpdatesCase | AccountCase;
 export type VoiceStep = z.infer<typeof voiceStep>;
 
 const CHANNELS = new Set(plannerCase.shape.channel.unwrap().options as readonly string[]);
@@ -331,6 +350,7 @@ function parseCase(raw: unknown): EvalCase {
   if (kind === 'lead' || kind === 'marketing' || kind === 'social') return teamCase.parse(raw);
   if (kind === 'standup') return standupCase.parse(raw);
   if (kind === 'note_updates') return noteUpdatesCase.parse(raw);
+  if (kind === 'account') return accountCase.parse(raw);
   return fromSuture(sutureCase.parse(raw));
 }
 

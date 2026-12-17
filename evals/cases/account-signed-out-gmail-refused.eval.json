@@ -1,0 +1,9 @@
+{
+  "kind": "account",
+  "name": "A send from Gmail with no one signed in is refused until the user signs in as the workspace's account",
+  "source": { "found": "2026-12-17", "issue": "AviOfLagos/ava-copilot#43" },
+  "url": "https://mail.google.com/mail/u/0/",
+  "workspace_account": "team@example.org",
+  "page": { "labels": [], "signed_out": true },
+  "expect": { "state": "signed_out" }
+}

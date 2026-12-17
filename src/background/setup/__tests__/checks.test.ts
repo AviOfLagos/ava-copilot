@@ -91,6 +91,9 @@ describe('setup checks', () => {
       problems({ ...base, calendar: { source: null, error: 'no', configured: true, needsAccess: true } }).calendar,
     ).toBe('cal_denied');
     expect(problems({ ...base, obsidian: { name: null } }).obsidian).toBe('obs_none');
+    // Vaults found, none chosen: a step of its own, not connected (#33)
+    expect(problems({ ...base, obsidian: { name: null, found: 3 } }).obsidian).toBe('obs_pick');
+    expect(problems({ ...base, obsidian: { name: 'Notes', found: 3 } }).obsidian).toBeNull();
     expect(problems({ ...base, backup: { lastBackupAt: null, lastError: null } }).backup).toBe('backup_never');
     expect(problems({ ...base, backup: { lastBackupAt: null, lastError: 'x' } }).backup).toBe('backup_failed');
     expect(problems({ ...base, hasWorkingModel: false }).model).toBe('model_missing');

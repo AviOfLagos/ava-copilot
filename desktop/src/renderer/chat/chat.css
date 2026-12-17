@@ -176,6 +176,27 @@ button.chat-open:hover:not(:disabled) {
   background: var(--color-popover);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
 }
+/* "Keep watching" (#434): the same card, with a form */
+.chat-watch {
+  width: 340px;
+}
+.chat-watch label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.chat-watch textarea {
+  width: 100%;
+  resize: vertical;
+}
+.chat-watch p {
+  margin: var(--s) 0;
+  font-size: 12px;
+}
+.chat-watch-when {
+  display: flex;
+  gap: var(--s);
+}
 .chat-keys dl {
   margin: 0 0 var(--s);
   display: grid;
