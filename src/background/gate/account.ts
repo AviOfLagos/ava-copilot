@@ -59,7 +59,8 @@ export function readAccountRaw(site: string): AccountRaw {
     Array.from(document.querySelectorAll(selector))
       .slice(0, 5)
       .map(element => (attribute ? element.getAttribute(attribute) : element.textContent) ?? '')
-      .map(text => text.replace(/\s+/g, ' ').trim())
+      // Bounded here, so nothing read from a page can grow what is kept about it
+      .map(text => text.replace(/\s+/g, ' ').trim().slice(0, 300))
       .filter(Boolean);
   const any = (selector: string) => document.querySelector(selector) !== null;
   let labels: string[] = [];
@@ -245,7 +246,8 @@ export function confirmKey(
   } catch {
     // An address that does not parse is kept whole
   }
-  return `${taskId}|${site}|${normalizeAccount(account)}|${page}|${shown}`;
+  // A JSON list, so no part (page text included) can run into the next; every part whole
+  return JSON.stringify([taskId, site, normalizeAccount(account), page, shown]);
 }
 
 export function wasConfirmed(key: string): boolean {
