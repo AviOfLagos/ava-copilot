@@ -740,9 +740,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
         await sandbox.startDocker();
         return;
       case 'restart_whatsapp': {
-        // Only the line he linked: restarting one never linked would start linking, which is his second click
-        if (!['disconnected', 'failed'].includes(whatsapp.status().state))
-          fail('invalid', 'WhatsApp is not linked: link it under WhatsApp below.');
+        // Only a line he linked that dropped: restarting one never linked would start linking, his second click
+        if (whatsapp.status().state !== 'disconnected') fail('invalid', 'Restart WhatsApp under WhatsApp below.');
         await whatsapp.restart();
         return;
       }

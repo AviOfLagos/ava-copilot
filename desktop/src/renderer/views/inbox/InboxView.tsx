@@ -105,7 +105,7 @@ export function InboxView({ active, openChat, go }: ViewProps) {
                 }}
                 onSet={status => void set(open.id, status)}
                 onOpenChat={openChat && open.chatId ? () => openChat(open.chatId!) : undefined}
-                onOpenPlace={open.place ? () => go(open.place!) : undefined}
+                onOpenPlace={open.place && KNOWN_PLACES.has(open.place) ? () => go(open.place!) : undefined}
               />
             );
           }
@@ -199,6 +199,8 @@ export function InboxView({ active, openChat, go }: ViewProps) {
   );
 }
 
+// The pages an Inbox item may open: only ones known here, whatever the item says (#12)
+const KNOWN_PLACES = new Set(['connections']);
 // The button for an item whose fix is a page of the app (#12)
 const placeLabel = (place: string | undefined) => (place === 'connections' ? 'Open Connections' : 'Open');
 

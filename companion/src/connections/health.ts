@@ -71,9 +71,12 @@ export function browserHealth(mirror: ConnectionsMirror | null): ConnectionHealt
  * there that Ava Brain no longer has is the "vault gone after an update" case, never OK.
  */
 export function obsidianHealth(
-  vaults: { chosen: ObsidianVault | null },
+  vaults: { chosen: ObsidianVault | null } | null,
   mirror: ConnectionsMirror | null,
 ): ConnectionHealth {
+  // The vaults could not be read: not working, never "not set up" (that would close his Inbox item)
+  if (!vaults)
+    return item('obsidian', 'attention', 'Ava Brain could not read your vaults. It tries again in two minutes.');
   const chosen = vaults.chosen;
   const browser = mirror?.obsidian;
   if (!chosen) {
@@ -181,10 +184,8 @@ export function whatsappHealth(status: WhatsAppStatus): ConnectionHealth {
         label: 'Reconnect WhatsApp',
       });
     case 'failed':
-      return item('whatsapp', 'attention', status.message ?? 'Not working.', {
-        fix: 'restart_whatsapp',
-        label: 'Restart WhatsApp',
-      });
+      // No fix button: a failed state may be one never linked, and linking is his second click under WhatsApp
+      return item('whatsapp', 'attention', `${status.message ?? 'Not working.'} Restart it under WhatsApp below.`);
   }
 }
 
@@ -203,7 +204,7 @@ export async function readHealth(sources: HealthSources): Promise<ConnectionHeal
   const mirror = sources.mirror();
   const model = sources.model();
   const [vaults, calendar, check, docker] = await Promise.all([
-    sources.vaults().catch(() => ({ chosen: null })),
+    sources.vaults().catch(() => null),
     sources.calendar().catch(() => ({ access: 'unavailable' as const })),
     model && isLocal(model.baseUrl)
       ? sources.checkModel(model).catch(() => ({ answering: false, message: 'It did not answer.' }))

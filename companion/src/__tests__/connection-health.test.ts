@@ -76,7 +76,10 @@ describe('connection health in plain words', () => {
 
     expect(whatsappHealth(wa('linked')).state).toBe('ok');
     expect(whatsappHealth(wa('linked', { needsFirstMessage: true })).state).toBe('attention');
-    expect(whatsappHealth(wa('failed')).fix).toBe('restart_whatsapp');
+    expect(whatsappHealth(wa('failed'))).toMatchObject({ state: 'attention', fix: null });
+    expect(whatsappHealth(wa('disconnected')).fix).toBe('restart_whatsapp');
+    // A vault read that failed is not "not set up": that would close his Inbox item
+    expect(obsidianHealth(null, null).state).toBe('attention');
     expect(whatsappHealth(wa('not_linked')).state).toBe('off');
 
     const connector = {
