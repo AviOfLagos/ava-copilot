@@ -288,11 +288,8 @@ export const toolCallRequestSchema = z.object({
   server: z.string().min(1).max(80),
   tool: z.string().min(1).max(200),
   args: z.record(z.string(), z.unknown()).default({}),
-  // The fingerprint the user approved; a tool that changed since is refused
-  fingerprint: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  // The fingerprint the user approved, always: a tool that changed since is refused
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type ToolCallRequest = z.infer<typeof toolCallRequestSchema>;
 
@@ -324,7 +321,7 @@ export interface CompanionToolSource {
   readonly kind: 'companion';
   listTools(signal?: AbortSignal): Promise<ToolDescriptor[]>;
   callTool(
-    call: { server: string; tool: string; args: Record<string, unknown>; fingerprint?: string },
+    call: { server: string; tool: string; args: Record<string, unknown>; fingerprint: string },
     signal?: AbortSignal,
   ): Promise<Omit<ToolCallReply, 'ok'>>;
 }

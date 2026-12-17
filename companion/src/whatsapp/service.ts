@@ -9,6 +9,7 @@ import {
   WHATSAPP_TEXT_MAX,
   WHATSAPP_VOICE_MAX_BYTES,
 } from '@protocol';
+import type { BlockedReport } from '../security/paths';
 import type {
   WhatsAppLink,
   WhatsAppMediaKind,
@@ -302,6 +303,8 @@ export interface WhatsAppServiceDeps {
   home?: string;
   // His workspaces as the extension last showed them, to suggest one for a group (never to confirm it)
   workspaces?: () => WorkspaceHint[];
+  // A refused protected file goes to his permission log
+  blocked?: BlockedReport;
 }
 
 // On his own account her answers in a group come from him: they say whose they are
@@ -412,7 +415,7 @@ export class WhatsAppService {
   /** Loads what was kept and, when a session was linked before, restores it in the background. */
   async init(): Promise<void> {
     privateDir(this.dir);
-    this.files = new PcFiles(this.dir, this.now, this.deps.home);
+    this.files = new PcFiles(this.dir, this.now, this.deps.home, this.deps.blocked);
     this.guests = new Guests(this.dir, this.now);
     this.groups = new GroupBook(this.dir, this.now);
     this.outreach = new Outreach(this.dir, this.now);

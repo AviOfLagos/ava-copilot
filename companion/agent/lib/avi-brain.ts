@@ -85,7 +85,8 @@ export async function loadModel(profileId: string): Promise<AviModel> {
 export async function callAviBrain(
   name: string,
   input: unknown,
-  ctx: Parameters<typeof profileIdOf>[0],
+  // The session and call ids let Ava Brain hold each call to the session's own rights and to his approval of it
+  ctx: Parameters<typeof profileIdOf>[0] & { session: { id: string }; callId?: string },
   { approved = false }: { approved?: boolean } = {},
 ): Promise<unknown> {
   const profileId = profileIdOf(ctx);
@@ -96,7 +97,7 @@ export async function callAviBrain(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profileId, input, approved }),
+      body: JSON.stringify({ profileId, input, approved, sessionId: ctx.session.id, callId: ctx.callId }),
     },
     timeoutMs,
   );

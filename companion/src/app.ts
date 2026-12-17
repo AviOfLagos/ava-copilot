@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
+import type { BlockedReport } from './security/paths';
 import { join } from 'node:path';
 import { ArtifactStore, StudioKeys } from './artifacts/store';
 import { PairingStore } from './auth/pairing';
+import { ApprovalLedger } from './sessions/guard';
 import { currentBuild, snapshotBeforeUpdate } from './backup/before-update';
 import { backupRoutes } from './backup/routes';
 import { MacCalendarReader } from './calendar/macos';
@@ -192,7 +194,20 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   const registry = new ProfileRegistry(config.dataDir, keys);
   const meet = new MeetBot({ dataDir: config.dataDir, log: log.child({ part: 'meet' }), now, ...deps.meet });
+  // A protected file or folder refused by knowledge, WhatsApp or the twin: a line in his permission log in Settings
+  const blocked: BlockedReport = (place, path, why) => {
+    const home = deps.home ?? homedir();
+    const shown = path.startsWith(`${home}/`) ? `~/${path.slice(home.length + 1)}` : path;
+    permissionsStore.log({
+      conversation: place === 'whatsapp' ? 'wa:files' : place,
+      tool: `${place}_file`,
+      summary: `Blocked ${shown}: ${why}`,
+      outcome: 'not-done',
+      reason: 'protected',
+    });
+  };
   const whatsapp = new WhatsAppService({
+    blocked,
     dataDir: config.dataDir,
     log: log.child({ part: 'whatsapp' }),
     driver: deps.whatsappDriver ?? baileysDriver(log.child({ part: 'whatsapp' })),
@@ -576,6 +591,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     dataDir: config.dataDir,
     systemRoots: deps.obsidianSystemRoots,
     warn: message => log.warn(message),
+    blocked,
   });
   server.add(
     ...knowledgeRoutes({
@@ -596,6 +612,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     writer: { kind: () => assistant.modelKind(), write: (prompt, signal) => assistant.complete(prompt, signal) },
     people: () => dataStore.list('people').map(hostPerson),
     warn: message => log.warn(message),
+    blocked,
   });
   server.add(...twinRoutes({ service: twinService }));
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
@@ -670,6 +687,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       openApp,
       whatsapp,
       registry,
+      approvals: new ApprovalLedger(now),
       engine,
       startedAt,
       now,
