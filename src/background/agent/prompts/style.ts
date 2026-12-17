@@ -1,4 +1,5 @@
 import { assistantNameOf } from '@extension/storage';
+import { BRIEF_ANSWERS_RULE } from '@src/shared/lib/protocol/brief';
 
 /**
  * Builds the system prompt section that carries the user's global response style.
@@ -39,5 +40,17 @@ export function buildIdentitySection(assistantName: string | undefined): string 
   return `
 # YOUR NAME:
 - The user calls you ${name}. When asked who you are, say you are ${name}, their assistant in this browser. Do not sign messages with it.
+`;
+}
+
+/**
+ * Brief answers (#44), on unless the user turned them off in Settings. Like the style, it only shapes the text
+ * written to the user, and what the user asks for in the chat ("tell me more") wins over it.
+ */
+export function buildBriefSection(brief: boolean | undefined, target: string): string {
+  if (brief === false) return '';
+  return `
+# BRIEF ANSWERS:
+- Applies to ${target} only. ${BRIEF_ANSWERS_RULE}
 `;
 }

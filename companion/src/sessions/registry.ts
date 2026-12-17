@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { agentProfileSchema } from '@protocol';
 import type { AgentProfile, ModelConfig } from '@protocol';
 import type { KeyStore } from '../workflows/keys';
+import { rightsOf } from './guard';
+import type { SessionRights } from './guard';
 
 /**
  * The agent profiles sessions run as, and their models. A profile (instructions, tools, sandbox limits)
@@ -13,7 +15,8 @@ import type { KeyStore } from '../workflows/keys';
 export class ProfileRegistry {
   private readonly profiles = new Map<string, AgentProfile>();
   private readonly models = new Map<string, Omit<ModelConfig, 'apiKey'>>();
-  private readonly sessions = new Map<string, string>();
+  // Each session's profile and the rights it started with (guard.ts): a later sync never widens them
+  private readonly sessions = new Map<string, { profileId: string; rights: SessionRights | null }>();
   private readonly path: string;
 
   constructor(
@@ -25,14 +28,20 @@ export class ProfileRegistry {
       const saved = JSON.parse(readFileSync(this.path, 'utf8')) as {
         profiles?: unknown[];
         models?: Record<string, Omit<ModelConfig, 'apiKey'>>;
-        sessions?: Record<string, string>;
+        sessions?: Record<string, string | { profileId: string; rights: SessionRights | null }>;
       };
       for (const raw of saved.profiles ?? []) {
         const parsed = agentProfileSchema.safeParse(raw);
         if (parsed.success) this.profiles.set(parsed.data.id, parsed.data);
       }
       for (const [id, model] of Object.entries(saved.models ?? {})) this.models.set(id, model);
-      for (const [session, profile] of Object.entries(saved.sessions ?? {})) this.sessions.set(session, profile);
+      for (const [session, entry] of Object.entries(saved.sessions ?? {})) {
+        // A session saved before rights were kept starts with the profile as it is now
+        if (typeof entry === 'string') {
+          const profile = this.profiles.get(entry);
+          this.sessions.set(session, { profileId: entry, rights: profile ? rightsOf(profile) : null });
+        } else if (entry && typeof entry.profileId === 'string') this.sessions.set(session, entry);
+      }
     } catch {
       // First start
     }
@@ -77,11 +86,17 @@ export class ProfileRegistry {
   }
 
   async bind(sessionId: string, profileId: string): Promise<void> {
-    this.sessions.set(sessionId, profileId);
+    const profile = this.profiles.get(profileId);
+    this.sessions.set(sessionId, { profileId, rights: profile ? rightsOf(profile) : null });
     await this.save();
   }
 
   profileOf(sessionId: string): string | undefined {
-    return this.sessions.get(sessionId);
+    return this.sessions.get(sessionId)?.profileId;
+  }
+
+  /** The rights a session started with; null when none were kept (then it may use nothing). */
+  rightsOf(sessionId: string): SessionRights | null {
+    return this.sessions.get(sessionId)?.rights ?? null;
   }
 }

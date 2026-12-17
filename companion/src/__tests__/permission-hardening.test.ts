@@ -331,7 +331,9 @@ describe('Knowledge never reads Ava’s own code or Ava Brain’s folder unless 
     mkdirSync(dataDir);
     writeFileSync(join(dataDir, 'notes.md'), 'x');
     const ava = new AvaStore(':memory:');
+    const blocked: string[] = [];
     const sources = new KnowledgeSources({
+      blocked: (place, path, why) => blocked.push(`${place}|${path}|${why}`),
       db: ava.database,
       data: new DataStore(ava.database),
       run: async () => ({ code: 1, stdout: '', stderr: '' }) as never,
@@ -345,6 +347,11 @@ describe('Knowledge never reads Ava’s own code or Ava Brain’s folder unless 
     await expect(sources.add('folder', own)).rejects.toThrow(PROTECTED_PLACE_NOTE);
     await expect(sources.add('file', join(dataDir, 'notes.md'))).rejects.toThrow(/Ava Brain/);
     expect(sources.list().filter(item => item.kind !== 'folder' || item.target === own)).toEqual([]);
+    // Each refusal goes to his permission log (app.ts writes it with the reason 'protected')
+    expect(blocked).toEqual([
+      `knowledge|${own}|Ava’s own code`,
+      `knowledge|${join(dataDir, 'notes.md')}|Ava Brain’s own folder`,
+    ]);
     const added = await sources.add('folder', own, true);
     expect(added.target).toBe(own);
     sources.stop?.();

@@ -6,6 +6,7 @@ import { WHATSAPP_SEND_MEDIA_MAX_BYTES } from '@protocol';
 import type { WhatsAppFolder, WhatsAppPcFile, WhatsAppSendMediaKind } from '@protocol';
 import { fail } from '../errors';
 import { inOwnRepository, protectedWhy } from '../security/paths';
+import type { BlockedReport } from '../security/paths';
 
 /**
  * Files from this Mac for the owner on WhatsApp (#204). Only from folders he added in the WhatsApp settings, never
@@ -93,6 +94,8 @@ export class PcFiles {
     private readonly dataDir: string,
     private readonly now: () => number = Date.now,
     private readonly home: string = homedir(),
+    // A refused protected place goes to his permission log
+    private readonly blocked?: BlockedReport,
   ) {
     this.load();
   }
@@ -155,7 +158,10 @@ export class PcFiles {
       fail('invalid', 'Hidden folders and the Mac’s own folders cannot be shared.');
     }
     const why = protectedWhy(path, { home });
-    if (why) fail('forbidden', `This is ${why}, so it cannot be shared.`);
+    if (why) {
+      this.blocked?.('whatsapp', path, why);
+      fail('forbidden', `This is ${why}, so it cannot be shared.`);
+    }
     if (!this.folders.some(folder => folder.path === path)) {
       this.folders = [...this.folders, { path, confirmed: false }];
       this.save();
@@ -245,7 +251,11 @@ export class PcFiles {
       .filter(item => path.startsWith(item.path + sep))
       .sort((a, b) => b.path.length - a.path.length)[0];
     if (!folder) fail('forbidden', 'That file is not in a folder you allowed.');
-    if (protectedWhy(path, { home: this.home })) fail('forbidden', 'That file is protected, so Ava does not send it.');
+    const why = protectedWhy(path, { home: this.home });
+    if (why) {
+      this.blocked?.('whatsapp', path, why);
+      fail('forbidden', 'That file is protected, so Ava does not send it.');
+    }
     const name = basename(path);
     const type = typeOfFile(name);
     if (!type) fail('invalid', 'That kind of file cannot be sent.');

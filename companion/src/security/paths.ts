@@ -15,6 +15,9 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export type PathOp = 'read' | 'write';
 
+/** Tells his permission log that a file or folder was refused: where (knowledge, WhatsApp, twin), the path, and why. */
+export type BlockedReport = (place: 'knowledge' | 'whatsapp' | 'twin', path: string, why: string) => void;
+
 export interface PathGuardOptions {
   home?: string;
   // Ava Brain's data folder (its tokens and database); left out where the caller has none
@@ -40,7 +43,7 @@ const DENIED_SEGMENTS = new Set([
   '.vercel',
 ]);
 // Under the home folder: where macOS and tools keep logins, keychains and cookies
-const DENIED_HOME = [
+export const DENIED_HOME = [
   'Library/Keychains',
   'Library/Cookies',
   'Library/Application Support/com.apple.TCC',
@@ -107,23 +110,28 @@ function gitConfigOf(dotGit: string): string | null {
   }
 }
 
-/** Whether the path is inside a checkout of Ava's own repository: the nearest `.git` above it names her remote. */
-export function inOwnRepository(path: string): boolean {
+/** The checkout of Ava's own repository that holds the path (the nearest `.git` above it names her remote), or null. */
+export function ownCheckoutOf(path: string): string | null {
   let dir = path;
   for (;;) {
     const dotGit = join(dir, '.git');
     if (existsSync(dotGit)) {
       const config = gitConfigOf(dotGit);
       try {
-        return config !== null && OWN_REMOTE.test(readFileSync(config, 'utf8'));
+        return config !== null && OWN_REMOTE.test(readFileSync(config, 'utf8')) ? dir : null;
       } catch {
-        return false;
+        return null;
       }
     }
     const parent = dirname(dir);
-    if (parent === dir) return false;
+    if (parent === dir) return null;
     dir = parent;
   }
+}
+
+/** Whether the path is inside a checkout of Ava's own repository. */
+export function inOwnRepository(path: string): boolean {
+  return ownCheckoutOf(path) !== null;
 }
 
 /**

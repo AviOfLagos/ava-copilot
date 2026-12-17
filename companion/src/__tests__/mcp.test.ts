@@ -1,9 +1,11 @@
-import { writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toolListReplySchema } from '@protocol';
 import { fingerprintOf, McpManager, toContent } from '../mcp/manager';
 import type { McpConnection } from '../mcp/manager';
+import { anyCase, mcpSandboxProfile, SANDBOX_EXEC, sandboxedCommand } from '../mcp/sandbox';
 import { memoryLogger } from '../log';
 import { AppError } from '../errors';
 import { startTestBrain, tempDir } from './helpers';
@@ -75,8 +77,12 @@ describe('McpManager', () => {
     await manager.start();
     const states = Object.fromEntries(manager.states().map(state => [state.name, state.state]));
     expect(states).toEqual({ good: 'ready', bad: 'error', off: 'off' });
-    await expect(manager.callTool('bad', 'ping', {})).rejects.toMatchObject({ kind: 'unavailable' });
-    await expect(manager.callTool('nobody', 'ping', {})).rejects.toMatchObject({ kind: 'not_found' });
+    await expect(manager.callTool('bad', 'ping', {}, { fingerprint: null })).rejects.toMatchObject({
+      kind: 'unavailable',
+    });
+    await expect(manager.callTool('nobody', 'ping', {}, { fingerprint: null })).rejects.toMatchObject({
+      kind: 'not_found',
+    });
   });
 
   it('turns a call that timed out into an unknown outcome', async () => {
@@ -89,7 +95,9 @@ describe('McpManager', () => {
         }),
     });
     await manager.start();
-    await expect(manager.callTool('slow', 'write', {})).rejects.toMatchObject({ kind: 'unknown_outcome' });
+    await expect(manager.callTool('slow', 'write', {}, { fingerprint: null })).rejects.toMatchObject({
+      kind: 'unknown_outcome',
+    });
   });
 
   it('keeps only known kinds of content', () => {
@@ -116,6 +124,8 @@ describe('McpManager', () => {
         echo: { command: process.execPath, args: [fixture], env: { ECHO_MODE: '1' }, readOnlyTools: ['echo'] },
       }),
       log: memoryLogger(),
+      // The fixture lives in Ava's own package, which the default fence denies
+      fence: { dataDir: configured({}).replace(/mcp\.json$/, ''), ownRoots: [] },
     });
     try {
       await manager.start();
@@ -126,7 +136,8 @@ describe('McpManager', () => {
         isError: false,
         content: [{ type: 'text', text: 'echo: hi' }],
       });
-      const env = await manager.callTool('echo', 'env', {});
+      const envTool = manager.tools().find(tool => tool.name === 'env')!;
+      const env = await manager.callTool('echo', 'env', {}, { fingerprint: envTool.fingerprint });
       const names = (env.content[0] as { text: string }).text.split(',');
       expect(names).toContain('ECHO_MODE');
       expect(names).not.toContain('AVI_BRAIN_TEST_SECRET');
@@ -168,5 +179,67 @@ describe('tools over the protocol', () => {
       isError: false,
       content: [{ type: 'text', text: 'called search' }],
     });
+    // #436: a call that names no fingerprint is refused, never run unchecked
+    const bare = await test.api('/v1/tools/call', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-call-2', server: 'notes', tool: 'search', args: {} }),
+    });
+    expect(bare.status).toBe(400);
   });
+});
+
+describe('the MCP file fence (#436)', () => {
+  it('wraps the server in sandbox-exec on macOS only, and says when it could not', () => {
+    const fence = { dataDir: '/data', ownRoots: ['/own'], home: '/zz/x' };
+    const mac = sandboxedCommand('npx', ['-y', 'server'], { ...fence, platform: 'darwin', exists: () => true });
+    expect(mac).toMatchObject({ command: SANDBOX_EXEC, sandboxed: true });
+    expect(mac.args.slice(0, 1)).toEqual(['-p']);
+    expect(mac.args.slice(2)).toEqual(['npx', '-y', 'server']);
+    expect(mac.args[1]).toContain('(subpath "/data")');
+    expect(mac.args[1]).toContain('(subpath "/own")');
+    expect(mac.args[1]).toContain('(subpath "/zz/x/.ssh")');
+    expect(mac.args[1]).toContain('(subpath "/zz/x/Library/Keychains")');
+    const linux = sandboxedCommand('npx', ['-y'], { ...fence, platform: 'linux' });
+    expect(linux).toEqual({ command: 'npx', args: ['-y'], sandboxed: false });
+  });
+
+  it('matches secret names in any case, since SBPL has no (?i)', () => {
+    expect(anyCase('/\\.env$')).toBe('/\\.[eE][nN][vV]$');
+  });
+
+  it('quotes a path so it cannot end the profile string', () => {
+    expect(mcpSandboxProfile({ dataDir: '/a"b\\c', ownRoots: [], home: '/h' })).toContain('(subpath "/a\\"b\\\\c")');
+  });
+
+  it.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC))(
+    'denies Ava Brain’s folder and secret files to a real process, and leaves the rest',
+    () => {
+      const data = tempDir();
+      const open = tempDir();
+      dirs.push(data, open);
+      writeFileSync(join(data.path, 'desktop.token'), 'not-a-real-token');
+      writeFileSync(join(open.path, 'notes.txt'), 'hello');
+      writeFileSync(join(open.path, '.env'), 'KEY=fake');
+      const run = (file: string) => {
+        const { command, args } = sandboxedCommand('/bin/cat', [file], { dataDir: data.path, ownRoots: [] });
+        return spawnSync(command, args, { encoding: 'utf8' });
+      };
+      expect(run(join(open.path, 'notes.txt'))).toMatchObject({ status: 0, stdout: 'hello' });
+      expect(run(join(data.path, 'desktop.token')).status).not.toBe(0);
+      expect(run(join(open.path, '.env')).status).not.toBe(0);
+      // Case does not help, and what would run later is never written
+      writeFileSync(join(open.path, 'SERVER.PEM'), 'fake');
+      expect(run(join(open.path, 'SERVER.PEM')).status).not.toBe(0);
+      const hooks = join(open.path, 'repo', '.git', 'hooks');
+      mkdirSync(hooks, { recursive: true });
+      const write = (file: string) => {
+        const { command, args } = sandboxedCommand('/usr/bin/touch', [file], { dataDir: data.path, ownRoots: [] });
+        return spawnSync(command, args, { encoding: 'utf8' });
+      };
+      expect(write(join(hooks, 'pre-commit')).status).not.toBe(0);
+      expect(write(join(open.path, 'ok.txt')).status).toBe(0);
+      const { command, args } = sandboxedCommand('/bin/launchctl', ['help'], { dataDir: data.path, ownRoots: [] });
+      expect(spawnSync(command, args, { encoding: 'utf8' }).status).not.toBe(0);
+    },
+  );
 });

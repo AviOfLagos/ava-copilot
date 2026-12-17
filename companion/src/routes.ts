@@ -55,7 +55,7 @@ import {
   whatsappOutreachRequestSchema,
   whatsappVoiceRequestSchema,
 } from '@protocol';
-import type { HealthReply, MacApp } from '@protocol';
+import type { HealthReply, MacApp, SessionEvent } from '@protocol';
 import type { ArtifactStore, StudioKeys } from './artifacts/store';
 import type { PairingStore } from './auth/pairing';
 import type { GhRunner } from './cli/gh';
@@ -68,7 +68,8 @@ import type { MeetBot } from './meet/bot';
 import type { SandboxManager } from './sandbox/manager';
 import type { SessionEngine } from './sessions/eve';
 import type { ProfileRegistry } from './sessions/registry';
-import { isToolName, runTool } from './sessions/tools';
+import { approvalHash, isToolName, runTool } from './sessions/tools';
+import type { ApprovalLedger } from './sessions/guard';
 import type { WhatsAppService } from './whatsapp/service';
 import type { MacWorkflows } from './workflows/service';
 
@@ -87,6 +88,8 @@ export interface RouteDeps {
   openApp: (app: MacApp) => Promise<void>;
   whatsapp: WhatsAppService;
   registry: ProfileRegistry;
+  // His answers to agents' held calls, checked on every call (sessions/guard.ts)
+  approvals: ApprovalLedger;
   engine: SessionEngine | null;
   startedAt: number;
   now: () => number;
@@ -258,6 +261,7 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       maxBodyBytes: 1_000_000,
       async handler({ body, signal }) {
         const request = parse(toolCallRequestSchema, body);
+        // The schema requires the fingerprint: a call that names none is refused there, never run unchecked
         return json(
           await deps.mcp.callTool(request.server, request.tool, request.args, {
             fingerprint: request.fingerprint,
@@ -309,7 +313,18 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body, params }) {
         const request = parse(sessionAnswerRequestSchema, body);
         if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
-        await engine().answer(params.id, request.approvalId, request.approved, request.note);
+        // A yes counts only for a request Ava Brain saw on this session's stream, for that call's exact inputs (#437)
+        const undo = deps.approvals.answered(params.id, request.approvalId, request.approved, approvalHash);
+        if (request.approved && !undo) {
+          fail('not_found', 'Ava Brain has not seen that request. Open the agent’s chat again, then answer it.');
+        }
+        try {
+          await engine().answer(params.id, request.approvalId, request.approved, request.note);
+        } catch (error) {
+          // eve did not take the yes (already settled, or not running): it grants nothing
+          undo?.();
+          throw error;
+        }
         return json({ ok: true });
       },
     },
@@ -334,7 +349,18 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body, params, signal }) {
         if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
         const { cursor } = parse(cursorRequestSchema, body);
-        const events = engine().events(params.id, cursor, signal);
+        const sessionId = params.id;
+        // What eve holds for his click, kept so his answer can be checked against it (#437)
+        const observe = (event: SessionEvent) => {
+          if (event.type === 'approval.requested') {
+            for (const item of event.approvals)
+              deps.approvals.requested(sessionId, item.approvalId, item.callId, item.tool, item.input);
+          } else if (event.type === 'approval.resolved') {
+            for (const item of event.resolutions) deps.approvals.resolved(sessionId, item.approvalId);
+          }
+        };
+        // eve calls observe on every event, the replayed ones before the cursor included
+        const events = engine().events(params.id, cursor, signal, observe);
         async function* lines() {
           for await (const event of events) yield JSON.stringify(event);
         }
@@ -1011,10 +1037,18 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       maxBodyBytes: 26_000_000,
       async handler({ body, params, signal }) {
         if (!isToolName(params.name)) fail('not_found', 'Unknown tool.');
-        const request = body as { profileId?: unknown; input?: unknown; approved?: unknown };
+        const request = body as {
+          profileId?: unknown;
+          input?: unknown;
+          approved?: unknown;
+          sessionId?: unknown;
+          callId?: unknown;
+        };
         if (typeof request.profileId !== 'string') fail('invalid', 'Which profile?');
         const output = await runTool(deps, params.name, request.profileId, request.input, signal, {
           approved: request.approved === true,
+          sessionId: typeof request.sessionId === 'string' ? request.sessionId : undefined,
+          callId: typeof request.callId === 'string' ? request.callId : undefined,
         });
         return json({ ok: true, output });
       },

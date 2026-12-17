@@ -288,11 +288,8 @@ export const toolCallRequestSchema = z.object({
   server: z.string().min(1).max(80),
   tool: z.string().min(1).max(200),
   args: z.record(z.string(), z.unknown()).default({}),
-  // The fingerprint the user approved; a tool that changed since is refused
-  fingerprint: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
+  // The fingerprint the user approved, always: a tool that changed since is refused
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type ToolCallRequest = z.infer<typeof toolCallRequestSchema>;
 
@@ -324,7 +321,7 @@ export interface CompanionToolSource {
   readonly kind: 'companion';
   listTools(signal?: AbortSignal): Promise<ToolDescriptor[]>;
   callTool(
-    call: { server: string; tool: string; args: Record<string, unknown>; fingerprint?: string },
+    call: { server: string; tool: string; args: Record<string, unknown>; fingerprint: string },
     signal?: AbortSignal,
   ): Promise<Omit<ToolCallReply, 'ok'>>;
 }
@@ -3468,7 +3465,7 @@ export function windowChangeProblem(name: SettingsRecordName, changes: Record<st
           : `${key} must be between ${min} and ${max}.`;
       }
     }
-    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks'] as const) {
+    for (const key of ['useVision', 'displayHighlights', 'replayHistoricalTasks', 'briefAnswers'] as const) {
       if (key in changes && typeof changes[key] !== 'boolean') return `${key} must be on or off.`;
     }
     for (const key of ['assistantName', 'stylePrompt'] as const) {
@@ -4657,6 +4654,9 @@ export const desktopJobCommandRequestSchema = z.object({
 
 // The Ava window's chats (docs/desktop-chat-parity.md)
 export * from './chats';
+
+// Brief answers (#44): one rule for the extension and Ava Brain
+export * from './brief';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';

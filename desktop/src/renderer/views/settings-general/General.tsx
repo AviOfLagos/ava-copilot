@@ -64,6 +64,16 @@ export function GeneralSettings() {
         {value => (
           <>
             <Section title="How it writes">
+              <Row
+                label="Brief answers"
+                hint="Ava and every agent lead with the point, in about three sentences unless you ask for more. Spoken answers are shorter still.">
+                <Toggle
+                  label="Brief answers"
+                  // On unless turned off (#44): a record from before the setting reads as on
+                  checked={(value as { briefAnswers?: unknown }).briefAnswers !== false}
+                  onChange={briefAnswers => void save({ briefAnswers })}
+                />
+              </Row>
               <div className="settings-block">
                 <span className="row-label">Response style</span>
                 <span className="row-hint">

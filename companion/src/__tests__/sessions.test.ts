@@ -268,8 +268,9 @@ describe('ndjson', () => {
 });
 
 /** An engine that records what it was asked and streams a fixed session. */
-function fakeEngine() {
+function fakeEngine(extra: SessionEvent[] = []) {
   const calls: string[] = [];
+  let made = 0;
   const engine: SessionEngine & { calls: string[] } = {
     calls,
     state: (): EngineState => ({ kind: 'eve', state: 'ready', message: null }),
@@ -277,18 +278,21 @@ function fakeEngine() {
     stop: async () => {},
     create: async (profileId, message) => {
       calls.push(`create ${profileId} ${message}`);
-      return 'wrun_1';
+      return `wrun_${++made}`;
     },
     send: async (id, message) => void calls.push(`send ${id} ${message}`),
     answer: async (id, approvalId, approved, note) =>
       void calls.push(`answer ${id} ${approvalId} ${approved} ${note ?? ''}`),
     cancel: async id => void calls.push(`cancel ${id}`),
-    async *events(_id, cursor) {
+    async *events(_id, cursor, _signal, observe) {
       const all: SessionEvent[] = [
         { type: 'session.started', index: 0 },
         { type: 'turn.started', index: 1, turnId: 'turn_0' },
         { type: 'message', index: 2, turnId: 'turn_0', text: 'hello', final: true },
+        ...extra,
       ];
+      // As the real engine: every event is observed, only those from the cursor are sent
+      for (const event of all) observe?.(event);
       yield* all.filter(event => event.index >= cursor);
     },
   };
@@ -370,30 +374,70 @@ describe('sessions over the protocol', () => {
       model: { model: 'llama3.2', apiKey: model.apiKey },
     });
 
+    // A call that names no session of this agent runs nothing
+    expect(
+      (await internal('/tools/write_file', { profileId: 'writer', input: { path: 'a.md', content: 'x' } })).status,
+    ).toBe(403);
+    expect(
+      (
+        await internal('/tools/write_file', {
+          profileId: 'writer',
+          sessionId: 'wrun_404',
+          input: { path: 'a.md', content: 'x' },
+        })
+      ).status,
+    ).toBe(403);
     const wrote = await internal('/tools/write_file', {
       profileId: 'writer',
+      sessionId: 'wrun_1',
       input: { path: 'notes.md', content: '# Notes' },
     });
     expect(await wrote.json()).toMatchObject({ ok: true, output: { path: 'notes.md' } });
-    const read = await internal('/tools/read_file', { profileId: 'writer', input: { path: 'notes.md' } });
+    const read = await internal('/tools/read_file', {
+      profileId: 'writer',
+      sessionId: 'wrun_1',
+      input: { path: 'notes.md' },
+    });
     expect(await read.json()).toMatchObject({ output: { content: '# Notes' } });
 
     // Not on the profile's list
-    expect((await internal('/tools/run_command', { profileId: 'writer', input: { command: 'ls' } })).status).toBe(403);
     expect(
-      (await internal('/tools/gh_write', { profileId: 'writer', input: { args: ['issue', 'create'] } })).status,
+      (await internal('/tools/run_command', { profileId: 'writer', sessionId: 'wrun_1', input: { command: 'ls' } }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await internal('/tools/gh_write', {
+          profileId: 'writer',
+          sessionId: 'wrun_1',
+          input: { args: ['issue', 'create'] },
+        })
+      ).status,
     ).toBe(403);
     // On the list, but this MCP tool is not
     expect(
-      (await internal('/tools/mcp_read', { profileId: 'writer', input: { server: 'notes', tool: 'delete_all' } }))
-        .status,
+      (
+        await internal('/tools/mcp_read', {
+          profileId: 'writer',
+          sessionId: 'wrun_1',
+          input: { server: 'notes', tool: 'delete_all' },
+        })
+      ).status,
     ).toBe(403);
     // Out of the workspace
     expect(
-      (await internal('/tools/read_file', { profileId: 'writer', input: { path: '../profiles.json' } })).status,
+      (
+        await internal('/tools/read_file', {
+          profileId: 'writer',
+          sessionId: 'wrun_1',
+          input: { path: '../profiles.json' },
+        })
+      ).status,
     ).toBe(400);
     expect((await internal('/tools/read_file', { profileId: 'nobody', input: { path: 'x' } })).status).toBe(404);
-    expect((await internal('/tools/format_disk', { profileId: 'writer', input: {} })).status).toBe(404);
+    expect((await internal('/tools/format_disk', { profileId: 'writer', sessionId: 'wrun_1', input: {} })).status).toBe(
+      404,
+    );
   });
 
   it('runs a held tool only with the click, and builds only for an agent that may run commands', async () => {
@@ -424,25 +468,131 @@ describe('sessions over the protocol', () => {
 
     // Without the click eve relays, nothing that posts, calls or reaches the network runs
     const issue = ['issue', 'create', '--repo', 'a/b', '--title', 't', '--body', 'b'];
-    expect((await internal('/tools/gh_write', { profileId: 'poster', input: { args: issue } })).status).toBe(403);
     expect(
-      (await internal('/tools/mcp_call', { profileId: 'poster', input: { server: 'notes', tool: 'post' } })).status,
+      (await internal('/tools/gh_write', { profileId: 'poster', sessionId: 'wrun_1', input: { args: issue } })).status,
     ).toBe(403);
-    expect((await internal('/tools/run_command', { profileId: 'poster', input: { command: 'curl x' } })).status).toBe(
-      403,
-    );
+    expect(
+      (
+        await internal('/tools/mcp_call', {
+          profileId: 'poster',
+          sessionId: 'wrun_1',
+          input: { server: 'notes', tool: 'post' },
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await internal('/tools/run_command', { profileId: 'poster', sessionId: 'wrun_1', input: { command: 'curl x' } }))
+        .status,
+    ).toBe(403);
     // The model cannot claim the click: approved only counts at the top of the call, set by the forwarder
     expect(
-      (await internal('/tools/gh_write', { profileId: 'poster', input: { args: issue, approved: true } })).status,
+      (
+        await internal('/tools/gh_write', {
+          profileId: 'poster',
+          sessionId: 'wrun_1',
+          input: { args: issue, approved: true },
+        })
+      ).status,
     ).toBe(403);
 
     // A build runs a command, so an agent without run_command gives files instead
     const built = await internal('/tools/publish_artifact', {
       profileId: 'designer',
+      sessionId: 'wrun_2',
       input: { title: 'Page', kind: 'site', build: { command: 'cat ~/.ssh/id_rsa > out/x', outDir: 'out' } },
     });
     expect(built.status).toBe(403);
     expect(run.calls.some(call => call.args.join(' ').includes('id_rsa'))).toBe(false);
     expect(run.calls.some(call => call.command === 'gh')).toBe(false);
+  });
+
+  it('runs a held call only on his yes that Ava Brain saw, for that call and those inputs, once (#437)', async () => {
+    const issue = ['issue', 'create', '--repo', 'a/b', '--title', 't', '--body', 'b'];
+    const engine = fakeEngine([
+      {
+        type: 'approval.requested',
+        index: 3,
+        turnId: 'turn_0',
+        approvals: [{ approvalId: 'int_1', callId: 'call_1', tool: 'gh_write', input: { args: issue }, prompt: '' }],
+      },
+      {
+        type: 'approval.requested',
+        index: 4,
+        turnId: 'turn_0',
+        approvals: [{ approvalId: 'int_2', callId: 'call_2', tool: 'gh_write', input: { args: issue }, prompt: '' }],
+      },
+    ]);
+    const run = fakeRunner(dockerUp);
+    test = await startTestBrain({ engine, run });
+    await test.pair();
+    const poster = { ...profile, id: 'poster', tools: ['gh_write'] };
+    await test.api('/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-led-1', profile: poster, model, message: 'x' }),
+    });
+    const internal = (body: unknown) =>
+      test.api('/internal/tools/gh_write', {
+        origin: null,
+        token: test.brain.internalSecret,
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    const call = { profileId: 'poster', sessionId: 'wrun_1', callId: 'call_1', approved: true, input: { args: issue } };
+    // Holding the internal secret is not enough: nobody said yes yet
+    expect((await internal(call)).status).toBe(403);
+    // A yes to a request Ava Brain never saw is not passed on
+    const unseen = await test.api('/v1/sessions/wrun_1/answer', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-led-2', approvalId: 'int_1', approved: true }),
+    });
+    expect(unseen.status).toBe(404);
+    // The stream shows the request (from any cursor), then his yes is recorded
+    await (await test.api('/v1/sessions/wrun_1/events', { body: JSON.stringify({ cursor: 99 }) })).text();
+    const yes = await test.api('/v1/sessions/wrun_1/answer', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-led-3', approvalId: 'int_1', approved: true }),
+    });
+    expect(yes.status).toBe(200);
+    // Other inputs or another call are not what he approved
+    expect((await internal({ ...call, input: { args: [...issue.slice(0, -1), 'other'] } })).status).toBe(403);
+    // That wrong try used the grant: approvals are single-use whatever happens
+    expect((await internal(call)).status).toBe(403);
+    // His yes to the second request lets exactly that call run, once
+    await test.api('/v1/sessions/wrun_1/answer', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-led-4', approvalId: 'int_2', approved: true }),
+    });
+    const second = { ...call, callId: 'call_2' };
+    expect((await internal(second)).status).toBe(200);
+    expect(run.calls.filter(item => item.command === 'gh')).toHaveLength(1);
+    expect((await internal(second)).status).toBe(403);
+  });
+
+  it('keeps a session to the rights it started with when the profile is widened later (#438)', async () => {
+    const run = fakeRunner(dockerUp);
+    test = await startTestBrain({ engine: fakeEngine(), run });
+    await test.pair();
+    await test.api('/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-wide-1', profile, model, message: 'x' }),
+    });
+    // The same profile sent again with a shell and an open network, for a new session
+    const wider = { ...profile, tools: [...profile.tools, 'run_command'], sandbox: { network: 'open' } };
+    await test.api('/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-wide-2', profile: wider, model, message: 'y' }),
+    });
+    const internal = (sessionId: string) =>
+      test.api('/internal/tools/run_command', {
+        origin: null,
+        token: test.brain.internalSecret,
+        method: 'POST',
+        body: JSON.stringify({ profileId: 'writer', sessionId, input: { command: 'ls' } }),
+      });
+    // The first session never had a shell
+    expect((await internal('wrun_1')).status).toBe(403);
+    // The new one has it, but its network still needs his click
+    expect((await internal('wrun_2')).status).toBe(403);
+    expect(run.calls.some(item => item.args.join(' ').includes(' ls'))).toBe(false);
   });
 });

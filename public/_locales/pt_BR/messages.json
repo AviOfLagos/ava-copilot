@@ -13613,5 +13613,36 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
+  },
+  "settings_briefAnswers": {
+    "message": "Respostas breves"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava e todos os agentes vão direto ao ponto, em cerca de três frases, a menos que você peça mais. Respostas faladas são ainda mais curtas."
+  },
+  "setup_problem_obs_pick": {
+    "message": "Ava encontrou seus cofres, mas nenhum foi escolhido, então nenhuma nota chega à memória ainda."
+  },
+  "vault_brain_pick_title": {
+    "message": "Escolha seu cofre"
+  },
+  "vault_brain_pick_hint": {
+    "message": "Ainda não conectado: Ava não lê nenhuma nota até você escolher um."
+  },
+  "vault_brain_health": {
+    "message": "Última sincronização $WHEN$ · $NOTES$ notas indexadas",
+    "placeholders": {
+      "when": {
+        "content": "$1",
+        "example": "há 5 min"
+      },
+      "notes": {
+        "content": "$2",
+        "example": "120"
+      }
+    }
+  },
+  "vault_brain_neverSynced": {
+    "message": "Ainda não sincronizado"
   }
 }

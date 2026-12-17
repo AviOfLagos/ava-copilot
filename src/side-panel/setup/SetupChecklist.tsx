@@ -216,6 +216,7 @@ function ItemActions({ item, state, api, name, recheck }: RowProps) {
       link('cal', t('setup_action_calendar'), '#connections/calendar');
       break;
     case 'obs_none':
+    case 'obs_pick':
       link('obs', t('setup_action_obsidian'), '#connections/obsidian');
       break;
     case 'backup_never':

@@ -8,6 +8,8 @@ import type { GhRunner } from '../cli/gh';
 import { fail } from '../errors';
 import type { McpManager } from '../mcp/manager';
 import type { SandboxManager } from '../sandbox/manager';
+import { inputHash, narrowed } from './guard';
+import type { ApprovalLedger } from './guard';
 import type { ProfileRegistry } from './registry';
 
 /**
@@ -48,6 +50,8 @@ const inputs = {
 
 export interface ToolDeps {
   registry: ProfileRegistry;
+  // His approvals, as Ava Brain saw him give them (guard.ts)
+  approvals: ApprovalLedger;
   sandbox: SandboxManager;
   gh: GhRunner;
   mcp: McpManager;
@@ -64,13 +68,26 @@ export async function runTool(
   profileId: string,
   rawInput: unknown,
   signal: AbortSignal,
-  { approved = false }: { approved?: boolean } = {},
+  { approved: claimed = false, sessionId, callId }: { approved?: boolean; sessionId?: string; callId?: string } = {},
 ): Promise<unknown> {
-  const profile = deps.registry.profile(profileId);
-  if (!profile) fail('not_found', 'This agent is not known on the Mac; open Ava Copilot to send it again.');
+  const current = deps.registry.profile(profileId);
+  if (!current) fail('not_found', 'This agent is not known on the Mac; open Ava Copilot to send it again.');
+  // The session's own rights: what it started with, narrowed by any later sync and never widened (#438)
+  if (!sessionId || deps.registry.profileOf(sessionId) !== profileId) {
+    fail('forbidden', 'This call names no session of this agent; nothing was run.');
+  }
+  const frozen = deps.registry.rightsOf(sessionId);
+  if (!frozen) fail('forbidden', 'This session’s rights are not known on the Mac; start it again.');
+  const profile = { ...current, ...narrowed(frozen, current) };
   if (!profile.tools.includes(name)) fail('forbidden', `This agent may not use ${name}.`);
   const parsed = inputs[name].safeParse(rawInput);
   if (!parsed.success) fail('invalid', `The input for ${name} is not valid: ${parsed.error.issues[0]?.message ?? ''}`);
+  // A held call counts as approved only on his yes that Ava Brain saw, for this call and these inputs (#437)
+  const approved =
+    claimed && Boolean(callId) && deps.approvals.consume(sessionId, callId!, name, inputHash(parsed.data));
+  if (claimed && !approved) {
+    fail('forbidden', 'Ava Brain has no approval from you for this exact call; nothing was run.');
+  }
 
   switch (name) {
     case 'run_command': {
@@ -124,7 +141,8 @@ export async function runTool(
       if (name === 'mcp_call' && !approved) {
         fail('forbidden', `${input.tool} needs the user’s click first; it was not called.`);
       }
-      const result = await deps.mcp.callTool(input.server, input.tool, input.args, { signal });
+      // No fingerprint here: mcp_read is on his read-only list and mcp_call waits for his click on this very call
+      const result = await deps.mcp.callTool(input.server, input.tool, input.args, { fingerprint: null, signal });
       return { isError: result.isError, content: result.content };
     }
     case 'publish_artifact': {
@@ -147,4 +165,11 @@ export async function runTool(
       return { artifactId: artifact.id, title: artifact.title, files: artifact.files };
     }
   }
+}
+
+/** The approval hash of a call's recorded inputs, as runTool checks them; null when the inputs are not valid. */
+export function approvalHash(tool: string, input: unknown): string | null {
+  if (!isToolName(tool)) return null;
+  const parsed = inputs[tool].safeParse(input);
+  return parsed.success ? inputHash(parsed.data) : null;
 }
