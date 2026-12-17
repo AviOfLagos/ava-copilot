@@ -80,6 +80,9 @@ export function versionOf(skill: SkillRecord, why: SkillVersion['why'], at: numb
   };
 }
 
+/** A newer stamp than the record had, even in the same millisecond: the app's "base" checks compare these. */
+const stampAfter = (previous?: { updatedAt: number }): number => Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1);
+
 /** `next` with `previous` kept as its newest version (only when what it says changed), the oldest dropped past the cap. */
 function keepVersion(previous: SkillRecord | undefined, next: SkillRecord, why: SkillVersion['why']): SkillRecord {
   if (!previous) return next;
@@ -153,7 +156,7 @@ export const skillStore = {
         body: candidate.body,
         source: 'imported',
         enabled: approved,
-        updatedAt: Date.now(),
+        updatedAt: stampAfter(same),
         trust: 'external',
         origin: { ...candidate.origin, installedAt: Date.now() },
         sha256: candidate.sha256,
@@ -182,7 +185,9 @@ export const skillStore = {
     await storage.set({
       ...current,
       skills: current.skills.map(item =>
-        item.id === id ? { ...item, enabled: true, approvedSha256: item.sha256 ?? null, updatedAt: Date.now() } : item,
+        item.id === id
+          ? { ...item, enabled: true, approvedSha256: item.sha256 ?? null, updatedAt: stampAfter(item) }
+          : item,
       ),
     });
   },
@@ -208,7 +213,7 @@ export const skillStore = {
         dropped: candidate.dropped,
         sha256: candidate.sha256,
         approvedSha256: candidate.sha256,
-        updatedAt: Date.now(),
+        updatedAt: stampAfter(skill),
       },
       'update',
     );
@@ -236,8 +241,8 @@ export const skillStore = {
     if (named?.trust === 'external' && options.editOf !== id) {
       id = freeId(id, new Set([...current.skills.map(skill => skill.id), ...builtinSkills().map(skill => skill.id)]));
     }
-    let record: SkillRecord = { ...parsed, id, source, enabled: true, updatedAt: Date.now() };
     const previous = current.skills.find(skill => skill.id === id);
+    let record: SkillRecord = { ...parsed, id, source, enabled: true, updatedAt: stampAfter(previous) };
     if (previous?.trust === 'external') {
       // Edited by the user, an installed skill is still mostly someone else's words: it keeps where it came from
       // and stays wrapped as untrusted, and the user's own edit counts as read
@@ -276,7 +281,7 @@ export const skillStore = {
       throw new Error('This update is not the one you read. Look again.');
     }
     const sha256 = external ? await skillHash(merged) : undefined;
-    const now = Date.now();
+    const now = stampAfter(skill);
     let record: SkillRecord = {
       ...skill,
       ...merged,
@@ -307,7 +312,7 @@ export const skillStore = {
     const skill = current.skills.find(item => item.id === id);
     const version = skill?.versions?.find(item => item.at === at);
     if (!skill || !version) throw new Error('That version is no longer here.');
-    const now = Date.now();
+    const now = stampAfter(skill);
     const rest = (skill.versions ?? []).filter(item => item !== version);
     const record: SkillRecord = {
       id: skill.id,
