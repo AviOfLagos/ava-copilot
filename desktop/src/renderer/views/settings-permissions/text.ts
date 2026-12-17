@@ -21,6 +21,20 @@ export const MODES = [
   },
 ] as const;
 
+/** What he reads before Auto-accept goes on: what it skips, what still asks, and that a banner stays up. */
+export const AUTO_CONFIRM =
+  'Auto-accept lets Ava change her notes, your tasks and her jobs without asking you, even where a rule says Ask first. Messages to people, your connected services and anything after she read a page or file still ask. A banner stays at the top of Ava while it is on.';
+
+/** The banner shown on every screen while a mode that skips asks is on. */
+export const AUTO_BANNER = 'Auto-accept is on: Ava changes notes, tasks and jobs without asking.';
+
+export const PAIR_AGAIN_HINT =
+  'Ava Copilot in Chrome pairs on its own only the first time. To pair a new or reinstalled browser, click here, then open Ava Copilot’s settings in it within 5 minutes.';
+
+/** While a browser may pair on its own, and until when. */
+export const pairAgainOpen = (until: number) =>
+  `A browser can pair until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Open Ava Copilot’s settings in it now.`;
+
 export const POLICY_LABELS = { ask: 'Ask first', always: 'Always allow', off: 'Off' } as const;
 
 export const KIND_TITLES: Record<PermissionTool['kind'], string> = {
@@ -66,6 +80,8 @@ const REASONS: [string, string][] = [
   ['unattended', 'not done: could not ask you'],
   ['off', 'not done: turned off'],
   ['read-only', 'not done: Read-only'],
+  ['protected', 'blocked: a protected file or folder'],
+  ['unconfirmed', 'blocked: a setting change you did not confirm'],
 ];
 
 /** The log's counts by reason as one line ("12 went ahead on your Always allow · 3 asked you first"), or null. */
@@ -110,6 +126,16 @@ export function calendarState(access: string): MacPermissionState {
 }
 
 /** When a site's rule was last used, in his words. */
+/** What a rule covers, as he reads it: a site, or every use of the tool. */
+export const ruleTarget = (rule: PermissionRule) => (rule.scope === '*' ? 'Every time' : rule.scope);
+
+/** When a rule ends and Ava asks again. */
+export function ruleEnds(rule: PermissionRule, now = Date.now()): string {
+  if (rule.expiresAt === null) return 'No end date';
+  const days = Math.ceil((rule.expiresAt - now) / 86_400_000);
+  return days <= 1 ? 'Ends today' : `Ends in ${days} days`;
+}
+
 export function ruleUse(rule: PermissionRule, now = Date.now()): string {
   if (rule.lastUsedAt === null) return 'Not used yet';
   const days = Math.floor((now - rule.lastUsedAt) / 86_400_000);
