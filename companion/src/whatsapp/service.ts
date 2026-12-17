@@ -149,7 +149,7 @@ export const GUEST_WELCOME_TEXT =
 export const stoppedText = (name: string) =>
   `${name} asked Ava to stop writing to them, so she will not message them again.`;
 // What of a guest's message is read by the screen (a guest can send ~64K characters)
-const GUEST_SCREEN_MAX = 4000;
+const GUEST_SCREEN_MAX = Math.min(4000, WHATSAPP_TEXT_MAX);
 const GUEST_PAUSED_ACK = 'Okay, I hear you.';
 
 /** A guest's words, read before they are answered (docs/self-reports.md). Never called for his own chats. */
@@ -1125,6 +1125,8 @@ export class WhatsAppService {
     if (!this.isNew(millisOf(message.at))) return;
     const guest = guests.of(message.chatId);
     if (guest) {
+      // What is screened is exactly what is queued: nothing past the screen's reach reaches the model
+      const words = message.body.trim().slice(0, GUEST_SCREEN_MAX);
       if (!guest.paused && this.guestScreen) {
         // Paused the moment it is decided, so the next message in a burst is already dropped
         let paused = false;
@@ -1136,19 +1138,22 @@ export class WhatsAppService {
         const number = message.senderNumber ?? numberOfJid(message.chatId);
         const verdict = await this.guestScreen(
           { guestId: guest.id, name: guest.name, address: number ? `+${number}` : `WhatsApp id ${message.chatId}` },
-          message.body.slice(0, GUEST_SCREEN_MAX),
+          words,
           pause,
         ).catch(() => ({ block: false as const }));
         if (verdict.block || paused) {
           pause();
           // A calm word back, nothing about why; nothing of theirs is queued
-          await this.sendToGuest(guest.chatId, verdict.block ? verdict.ack : GUEST_PAUSED_ACK)
-            .then(() => guests.sent(null))
-            .catch(() => {});
+          // Within the guests' own hourly sends, like any word to a guest
+          if (guests.canWelcome()) {
+            await this.sendToGuest(guest.chatId, verdict.block ? verdict.ack : GUEST_PAUSED_ACK)
+              .then(() => guests.sent(guest.id))
+              .catch(() => {});
+          }
           return;
         }
       }
-      guests.take(guest, message.id, message.body);
+      guests.take(guest, message.id, words);
       return;
     }
     // Someone Ava wrote to for him lately (#206): their words go to him, and "stop" means stop

@@ -77,10 +77,20 @@ export function gitHubIssues(deps: { token: () => Promise<string | null>; fetch:
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (response.status === 401) fail('auth', 'GitHub refused Ava’s token: connect GitHub for reports again.');
+    // A secondary rate limit may come as a bare 403: its message says so
+    const said =
+      response.status === 403
+        ? await response
+            .clone()
+            .text()
+            .catch(() => '')
+        : '';
     const limited =
       response.status === 429 ||
       (response.status === 403 &&
-        (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')));
+        (response.headers.get('x-ratelimit-remaining') === '0' ||
+          response.headers.has('retry-after') ||
+          /rate limit/i.test(said)));
     if (limited) fail('rate_limit', 'GitHub is limiting Ava’s reports just now.');
     if (response.status === 403)
       fail('forbidden', 'GitHub refused: Ava’s token needs Issues read and write on her repo.');

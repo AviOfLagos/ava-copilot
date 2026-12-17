@@ -214,7 +214,9 @@ export class SelfReports {
   private limit(reporter: string): string | null {
     const since = this.now();
     const filed = this.stored.log.filter(entry => entry.outcome === 'opened' || entry.outcome === 'commented');
-    if (filed.some(entry => entry.reporter === reporter && since - entry.at < PER_REPORTER_MS)) return 'reporter';
+    // Any try counts for the hour, filed or not: one person cannot make her search GitHub or tell him again and again
+    const tried = this.stored.log.filter(entry => entry.outcome !== 'refused' && entry.outcome !== 'blocked');
+    if (tried.some(entry => entry.reporter === reporter && since - entry.at < PER_REPORTER_MS)) return 'reporter';
     const today = filed.filter(entry => since - entry.at < DAY_MS);
     if (today.filter(entry => entry.outcome === 'commented').length >= COMMENTS_PER_DAY) return 'comments';
     return null;
@@ -288,12 +290,19 @@ export class SelfReports {
     try {
       const same = await this.findSame(client, title, details, input.partOf);
       if (same) return await this.addTo(client, same, input, details, base);
-      if (
-        this.newIssuesToday() >= NEW_ISSUES_PER_DAY ||
-        (input.reporter.kind === 'guest' && this.newIssuesToday(true) >= GUEST_NEW_ISSUES_PER_DAY)
-      ) {
-        this.note({ ...base, outcome: 'held' });
-        await this.alert(`Ava held a new report: today's ${NEW_ISSUES_PER_DAY} are filed. "${title}"`);
+      const cap =
+        this.newIssuesToday() >= NEW_ISSUES_PER_DAY
+          ? `today's ${NEW_ISSUES_PER_DAY} new reports are filed`
+          : input.reporter.kind === 'guest' && this.newIssuesToday(true) >= GUEST_NEW_ISSUES_PER_DAY
+            ? `today's ${GUEST_NEW_ISSUES_PER_DAY} new reports from guests are filed`
+            : null;
+      if (cap) {
+        // He is told once a day that reports are being held, not once per report
+        const toldToday = this.stored.log.some(
+          entry => entry.reasons?.includes('daily cap') && this.now() - entry.at < DAY_MS,
+        );
+        this.note({ ...base, outcome: 'held', reasons: ['daily cap'] });
+        if (!toldToday) await this.alert(`Ava is holding new reports on this Mac: ${cap}. "${title}"`);
         return { outcome: 'held', answer: 'Noted here, and the owner was told. Enough new reports went today.' };
       }
       const issue = await client.create({

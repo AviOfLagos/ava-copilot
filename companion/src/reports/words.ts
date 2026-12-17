@@ -29,7 +29,7 @@ export function anonymise(text: string, names: readonly string[] = []): string {
   out = out.replace(/[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/g, '[email]');
   out = out.replace(/\b\d{6,20}@(?:s\.whatsapp\.net|c\.us|lid|g\.us)\b/g, '[number]');
   // A web address keeps only its site, as words: its path and query carry ids, and a live link is not hosted for anyone
-  out = out.replace(/\b(?:https?:\/\/|www\.)[^\s<>"')]{1,2000}/gi, url => {
+  out = out.replace(/\b(?:https?:\/\/|www\.)[^\s<>"')]+/gi, url => {
     try {
       return `[link to ${new URL(/^www\./i.test(url) ? `https://${url}` : url).hostname}]`;
     } catch {

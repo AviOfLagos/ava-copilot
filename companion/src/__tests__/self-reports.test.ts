@@ -454,8 +454,8 @@ describe('review fixes', () => {
   });
 
   it('keeps a day’s new issues for the owner and Ava: guests get at most 2', async () => {
-    const { reports, client } = setup();
-    for (const [index, topic] of ['voice', 'calendar', 'meetings'].entries()) {
+    const { reports, client, told } = setup();
+    for (const [index, topic] of ['voice', 'calendar', 'meetings', 'browser'].entries()) {
       await reports.report({
         kind: 'bug',
         title: `${topic} broken`,
@@ -465,6 +465,8 @@ describe('review fixes', () => {
       });
     }
     expect(client.created).toHaveLength(GUEST_NEW_ISSUES_PER_DAY);
+    // Told once that reports are held, not per report
+    expect(told.filter(line => line.includes('holding new reports'))).toHaveLength(1);
     expect((await reports.report(bug())).outcome).toBe('opened');
   });
 
