@@ -275,6 +275,8 @@ export class Assistant {
    */
   async setModel(model: AssistantModel, key: string | null): Promise<void> {
     const parsed = assistantModelSchema.parse(model);
+    // A model set again (perhaps updated, or another server) is asked with tools again
+    this.toolless.clear();
     const url = new URL(parsed.baseUrl);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal(parsed.baseUrl))) {
       fail('invalid', 'Use https:// for a model that is not on this Mac.');
@@ -822,7 +824,8 @@ export class Assistant {
       try {
         result = await ask(withTools);
       } catch (error) {
-        if (!withTools || !noToolSupport(error) || state.sent.length || signal.aborted) throw error;
+        // An agent's run needs its tools to do its job: it fails visibly rather than "succeed" by only talking
+        if (agent || !withTools || !noToolSupport(error) || state.sent.length || signal.aborted) throw error;
         this.toolless.add(modelKey(model));
         result = await ask(false);
       }
@@ -1062,6 +1065,8 @@ export class Assistant {
       if (withTools && noToolSupport(failure)) {
         withTools = false;
         this.toolless.add(modelKey(model));
+        // Not a try of its own: a busy provider after this still gets every retry
+        tries -= 1;
         continue;
       }
       const plan = retryPlan(failure, tries, this.now());

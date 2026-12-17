@@ -148,7 +148,7 @@ export function classifyFailure(error: unknown): Failure {
 // How providers say a model cannot take tools: Ollama ("… does not support tools"), OpenAI-compatible servers
 // ("tool calling is not supported", "tools are not supported"), LM Studio and llama.cpp
 const NO_TOOLS =
-  /does not support tools|(?:tool|function)[ _-]?(?:calling|use|call)s? (?:is |are )?not supported|tools? (?:is |are )?not supported|no tool support|does not support (?:tool|function)/i;
+  /does not support tools|(?:tool|function) calling is not supported|tools are not supported|does not support function calling/i;
 
 /**
  * Whether the provider refused the turn only because the model cannot take tools (gemma3 and other small local

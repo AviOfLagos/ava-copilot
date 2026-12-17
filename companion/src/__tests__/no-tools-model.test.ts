@@ -87,5 +87,6 @@ describe('A model that takes no tools', () => {
     expect(noToolSupport(other)).toBe(false);
     expect(noToolSupport(Object.assign(new Error('tool calling is not supported'), { statusCode: 500 }))).toBe(false);
     expect(noToolSupport(new Error('This model does not support function calling'))).toBe(true);
+    expect(noToolSupport(new Error('tool_choice is not supported by this model'))).toBe(false);
   });
 });
