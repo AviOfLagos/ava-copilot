@@ -23,6 +23,7 @@ import { SettingsStore } from '../settings/store';
 import { gateTools } from '../permissions/gate';
 import type { PermissionsStore } from '../permissions/store';
 import { localDay } from './clock';
+import { Activity } from '../activity/record';
 import { groupTools, groupWorkspace } from './group-tools';
 import type { GroupsOnWhatsApp } from './group-tools';
 
@@ -656,6 +657,10 @@ export function connectorToolFor(
   });
 }
 
+// Only his window chats can be opened from the Inbox
+const chatOf = (conversation: string): string | null =>
+  /^dc_[a-z0-9]{8,40}$/.test(conversation) ? conversation : null;
+
 const NOT_IMPORTED = (what: string) =>
   `Nothing of his ${what} is in Ava Brain yet: he imports it once from the extension (Ava Brain settings, "Import into Ava Brain"). Until then the browser has it.`;
 
@@ -733,6 +738,18 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
         }
         const task = data.addTask(cleanWords(title), cleanWords(notes), due ?? null, now(), facts);
         return { added: true, id: task.id, ...(facts.workspace ? { workspace: facts.workspace } : {}) };
+      },
+    }),
+    need_from_avi: tool({
+      description:
+        "Puts what you need from him in his Inbox, when you cannot do what he asked because a connection, key, sign-in, permission or tool is missing (e.g. what: 'GitHub connected', why: 'to open the issue he asked for'). Call it once, then tell him it is in his Inbox. Not for questions: ask those in the chat.",
+      inputSchema: z.object({
+        what: z.string().trim().min(2).max(140),
+        why: z.string().max(600).default(''),
+      }),
+      execute: async ({ what, why }) => {
+        const filed = new Activity(data).need(cleanWords(what), cleanWords(why), chatOf(turn.conversation), now());
+        return { filed: true, id: filed.id, note: filed.added ? 'In his Inbox now.' : 'It was already in his Inbox.' };
       },
     }),
     set_task_status: tool({

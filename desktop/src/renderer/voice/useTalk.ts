@@ -7,6 +7,7 @@ import type { TalkPhase, TurnPatience } from './talk';
 import { LIVE_MODEL, liveVoiceOf } from '../../shared/live';
 import { LivePlayer } from './live-player';
 import { LiveTalk } from './live-talk';
+import type { VoiceLine } from './live-talk';
 
 // Which voice Hands-free talks with (Settings › Voice): Gemini Live (default) or the voices on this Mac
 export const TALK_ENGINE_KEY = 'ava.talkEngine';
@@ -15,7 +16,7 @@ export const talkEngine = (): TalkEngine => (localStorage.getItem(TALK_ENGINE_KE
 
 /**
  * Talking with Ava in the chat (V3): one click starts, and it carries on (listen, write down, send, read the answer
- * aloud, listen) until Stop, Escape, or leaving the chat. Words are written down on this Mac, as with the Talk button.
+ * aloud, listen) until Stop or Escape. Leaving the chat for another page does not end it (#434). Words are written down on this Mac, as with the Talk button.
  */
 export function useTalk(opts: {
   lang: string;
@@ -36,6 +37,8 @@ export function useTalk(opts: {
   lastReply: string | undefined;
   // The live voice's way to Ava's tools: his request goes to the chat, her answer comes back as text
   ask: (request: string) => Promise<string>;
+  // What was said in a live conversation, kept in the chat (#434)
+  record?: (lines: VoiceLine[]) => void;
 }) {
   const [phase, setPhase] = useState<TalkPhase>('off');
   // How long a pause ends his turn: his "How long Ava waits for you to finish"
@@ -92,6 +95,7 @@ export function useTalk(opts: {
       bridge: window.ava,
       player: new LivePlayer(),
       ask: request => latest.current.ask(request),
+      record: lines => latest.current.record?.(lines),
       onPhase: phase => {
         if (!liveOn.current) return;
         setPhase(phase);

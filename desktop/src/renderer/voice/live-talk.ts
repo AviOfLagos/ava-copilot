@@ -16,7 +16,14 @@ export interface LiveTalkDeps {
   ask: (request: string) => Promise<string>;
   onPhase: (phase: TalkPhase) => void;
   onError: (message: string | null) => void;
+  // What was said, written down, to keep in the chat (#434): his words, then hers, once each turn ends
+  record?: (lines: VoiceLine[]) => void;
   later?: (run: () => void, ms: number) => void;
+}
+
+export interface VoiceLine {
+  role: 'user' | 'assistant';
+  text: string;
 }
 
 // How often the end of her voice is checked once Gemini finished the turn
@@ -29,6 +36,9 @@ export class LiveTalk {
   private run = 0;
   // A start waiting on the main process: a stop must reach it too
   private starting = false;
+  // The turn's words so far, as Gemini writes them down
+  private heard = '';
+  private said = '';
 
   constructor(private readonly deps: LiveTalkDeps) {}
 
@@ -65,6 +75,8 @@ export class LiveTalk {
   }
 
   stop(): void {
+    // What was said before Stop is kept too
+    this.keep();
     this.run++;
     this.unsubscribe?.();
     this.unsubscribe = null;
@@ -91,6 +103,7 @@ export class LiveTalk {
         if (event.status === 'listening' && this.phase === 'waiting') this.set('listening');
         return;
       case 'heard':
+        this.heard += event.text;
         if (this.phase === 'listening') this.set('hearing');
         return;
       case 'audio':
@@ -98,13 +111,19 @@ export class LiveTalk {
         this.set('speaking');
         return;
       case 'interrupted':
+        // An interrupted turn gets no end of its own: what was said up to his cutting in is kept now (his words come
+        // written down after Gemini heard him start, so they are the next turn's)
+        this.keep();
         this.deps.player.flush();
         this.set('hearing');
         return;
       case 'turn':
+        this.keep();
         this.settle(run);
         return;
       case 'tool':
+        // His words that asked for it go in the chat before the request does
+        this.keep();
         this.set('waiting');
         this.deps.ask(event.request).then(
           answer => {
@@ -119,8 +138,21 @@ export class LiveTalk {
         );
         return;
       case 'said':
+        this.said += event.text;
         return;
     }
+  }
+
+  /** The words of the turn so far into the chat, his first; nothing when nothing was said. */
+  private keep(): void {
+    const lines: VoiceLine[] = [];
+    const heard = this.heard.replace(/\s+/g, ' ').trim();
+    const said = this.said.replace(/\s+/g, ' ').trim();
+    this.heard = '';
+    this.said = '';
+    if (heard) lines.push({ role: 'user', text: heard });
+    if (said) lines.push({ role: 'assistant', text: said });
+    if (lines.length) this.deps.record?.(lines);
   }
 
   /** Gemini finished the turn: once her voice has played out, it is his turn. */

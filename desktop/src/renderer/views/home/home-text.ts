@@ -30,6 +30,13 @@ export function busyTasks(tasks: readonly DesktopTask[], limit = 3): DesktopTask
 }
 
 /** The day so far in a few plain rows; an empty day says so rather than showing zeros. */
+function didLine(done: DesktopTodayReply['done']): string {
+  const finished = done.filter(item => item.status === 'done').length;
+  const open = done.length - finished;
+  if (!done.length) return '';
+  return `${finished} done${open ? `, ${open} not finished` : ''}`;
+}
+
 export function todayRows(today: DesktopTodayReply): { label: string; value: string }[] {
   const asked = today.asks.app + today.asks.whatsapp;
   const rows = [
@@ -38,6 +45,8 @@ export function todayRows(today: DesktopTodayReply): { label: string; value: str
       value: asked ? `${asked}${today.asks.whatsapp ? ` (${today.asks.whatsapp} on WhatsApp)` : ''}` : '',
     },
     { label: 'Ava answered', value: today.answers ? String(today.answers) : '' },
+    // What she did for him (#434): her tasks touched today
+    { label: 'Ava did', value: didLine(today.done ?? []) },
     {
       label: 'Tasks run',
       value:

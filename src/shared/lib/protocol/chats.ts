@@ -21,6 +21,8 @@ export const DESKTOP_CHATS_ROUTES = {
   model: '/desktop/v1/chats/model',
   branch: '/desktop/v1/chats/branch',
   auto: '/desktop/v1/chats/auto',
+  // What was said in a hands-free conversation, kept in the chat as text (#434)
+  voice: '/desktop/v1/chats/voice',
 } as const;
 
 const chatId = z.string().regex(/^dc_[a-z0-9]{8,40}$/);
@@ -61,12 +63,30 @@ export const chatsSendRequestSchema = z
     chatId,
     text: z.string().trim().max(CHAT_TEXT_MAX),
     attachments: z.array(chatAttachmentSchema).max(ATTACHMENTS_MAX).default([]),
+    // He said it aloud (talk or hands-free): kept with a voice mark
+    voice: z.boolean().optional(),
   })
   .refine(request => request.text.length > 0 || request.attachments.length > 0, 'Say something or attach a file.')
   .refine(
     request => request.attachments.reduce((sum, file) => sum + file.content.length, 0) <= ATTACHMENTS_TOTAL_MAX,
     'The attachments are too big together. Attach fewer, or smaller ones.',
   );
+
+/**
+ * A hands-free conversation's words (#434): what he said and what Ava said aloud, written down, kept in the chat so it
+ * is in his history and search. Kept as said: no turn runs for them.
+ */
+export const VOICE_LINES_MAX = 20;
+export const VOICE_LINE_MAX = 8000;
+export const chatsVoiceRequestSchema = z.object({
+  requestId,
+  chatId,
+  lines: z
+    .array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(VOICE_LINE_MAX) }))
+    .min(1)
+    .max(VOICE_LINES_MAX),
+});
+export const chatsVoiceReplySchema = z.object({ ok: z.literal(true), kept: z.number().int() });
 
 export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
 export const chatIdRequestSchema = z.object({ chatId });
@@ -170,6 +190,8 @@ export const chatListItemSchema = z.object({
   sites: z.array(z.string()).default([]),
   // Its helpers at work or ended in the last day, for the rows under it; an older Ava Brain sends none
   helpers: z.array(helperViewSchema).optional(),
+  // Some of it was said aloud (#434)
+  voice: z.boolean().optional(),
 });
 export type ChatListItem = z.infer<typeof chatListItemSchema>;
 export const chatsListReplySchema = z.object({ ok: z.literal(true), chats: z.array(chatListItemSchema) });
@@ -185,6 +207,8 @@ export const chatMessageSchema = z.object({
   ),
   // Not his words: what one of the chat's helpers said (docs/agent-ui/spec.md §3.4). Shown as a quote, never as him
   from: z.object({ kind: z.literal('helper'), id: z.string(), title: z.string() }).optional(),
+  // Said aloud, written down (#434)
+  via: z.literal('voice').optional(),
 });
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 

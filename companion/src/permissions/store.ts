@@ -43,6 +43,12 @@ export const AVA_TOOLS: ToolInfo[] = [
   { name: 'remember', label: 'Keep a note', kind: 'change', description: 'Notes something about you for later.' },
   { name: 'forget', label: 'Remove a note', kind: 'change', description: 'Removes one of her notes.' },
   { name: 'add_task', label: 'Add a task', kind: 'change', description: 'Adds a task to your list in Ava.' },
+  {
+    name: 'need_from_avi',
+    label: 'Tell you what she needs',
+    kind: 'read',
+    description: 'Puts a missing connection, key or permission in your Inbox, so you do not have to remember it.',
+  },
   { name: 'set_task_status', label: 'Change a task', kind: 'change', description: 'Moves a task she added.' },
   {
     name: 'list_ava_tasks',

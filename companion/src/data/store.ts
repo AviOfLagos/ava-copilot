@@ -377,6 +377,41 @@ export class DataStore {
     );
   }
 
+  /** A task or Inbox item of Ava's own (#434: what she did, what she needs), kept here as hers. */
+  addOwn(kind: 'tasks' | 'inbox', title: string, text: string, facts: Record<string, string>, at: number): DataItem {
+    const id = `ava-${this.newId()}`;
+    this.db
+      .prepare(
+        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+         VALUES (?, ?, 'ava', ?, ?, ?, '[]', ?, ?)`,
+      )
+      .run(
+        kind,
+        id,
+        title,
+        text,
+        JSON.stringify(facts),
+        at,
+        JSON.stringify(facts.workspaceId ? [facts.workspaceId] : []),
+      );
+    return this.get(kind, id)!;
+  }
+
+  /** One of Ava's own items written again, and moved to the top. An imported one is the extension's. */
+  updateOwn(
+    kind: 'tasks' | 'inbox',
+    id: string,
+    change: { text?: string; facts?: Record<string, string> },
+    at: number,
+  ): DataItem {
+    const item = this.get(kind, id);
+    if (!item || item.source !== 'ava') fail('not_found', 'That is not one of Ava’s own.');
+    this.db
+      .prepare('UPDATE data_items SET text = ?, facts = ?, updated_at = ? WHERE kind = ? AND id = ?')
+      .run(change.text ?? item.text, JSON.stringify(change.facts ?? item.facts), at, kind, id);
+    return this.get(kind, id)!;
+  }
+
   /** A task Ava adds for him, kept here as hers. */
   addTask(title: string, notes: string, due: string | null, at: number, extra: Record<string, string> = {}): DataItem {
     const id = `ava-${this.newId()}`;
@@ -517,10 +552,10 @@ export class DataStore {
       fail('invalid', 'An approval is answered in the browser’s Inbox: Approve or Decline it there.');
     }
     if (item.source === 'ava') {
-      if (kind !== 'tasks') fail('invalid', 'That item cannot be changed.');
+      // Hers (a task, or a need in the Inbox, #434): changed here at once, nothing for the extension to take
       this.db
-        .prepare("UPDATE data_items SET facts = ?, updated_at = ? WHERE kind = 'tasks' AND id = ?")
-        .run(JSON.stringify(editedFacts('tasks', item.facts, status, at)), at, itemId);
+        .prepare('UPDATE data_items SET facts = ?, updated_at = ? WHERE kind = ? AND id = ?')
+        .run(JSON.stringify(editedFacts(kind, item.facts, status, at)), at, kind, itemId);
       return this.get(kind, itemId)!;
     }
     this.db.exec('BEGIN');

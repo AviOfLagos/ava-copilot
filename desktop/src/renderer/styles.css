@@ -312,6 +312,22 @@ button.rail-row[aria-current='page']::before {
 .pane-top button {
   -webkit-app-region: no-drag;
 }
+/* The chat goes on while he is on another page (#434): one click takes him back */
+button.working-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 10px 3px 6px;
+  font-size: var(--text-s);
+  border-radius: 999px;
+  border: 1px solid rgb(var(--primary-rgb) / 0.35);
+}
+.working-pill .orb-small {
+  width: 12px;
+  height: 12px;
+}
+
 button.pane-back {
   padding: 3px 10px 3px 8px;
   font-size: var(--text-s);

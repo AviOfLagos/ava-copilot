@@ -14,8 +14,18 @@ export interface AttachmentMeta {
 
 // `mid`: the message's id in Ava Brain, once it is kept there (edit, ask again and copy work from it)
 export type ChatLine =
-  | { id: string; role: 'you'; text: string; at: number; failed?: string; mid?: number; attachments?: AttachmentMeta[] }
-  | { id: string; role: 'ava'; text: string; at: number; mid?: number; tools?: ChatToolStep[] }
+  | {
+      id: string;
+      role: 'you';
+      text: string;
+      at: number;
+      failed?: string;
+      mid?: number;
+      attachments?: AttachmentMeta[];
+      // Said aloud, written down (#434)
+      voice?: true;
+    }
+  | { id: string; role: 'ava'; text: string; at: number; mid?: number; tools?: ChatToolStep[]; voice?: true }
   // `fix`: an error his model setting fixes; the chat shows that setting under it
   | {
       id: string;
@@ -237,6 +247,7 @@ export function fromStored(state: ChatState, view: ChatView): ChatState {
             at: message.at,
             mid: message.id,
             ...(message.attachments.length ? { attachments: message.attachments } : {}),
+            ...(message.via === 'voice' ? { voice: true as const } : {}),
           }
         : {
             id: `s${message.id}`,
@@ -245,6 +256,7 @@ export function fromStored(state: ChatState, view: ChatView): ChatState {
             at: message.at,
             mid: message.id,
             tools: message.tools,
+            ...(message.via === 'voice' ? { voice: true as const } : {}),
           },
   );
   const sameChat = state.chatId === view.id;
@@ -345,6 +357,8 @@ export function repliesTo(lines: ChatLine[], request: string, since: number): st
   if (asked < 0) return null;
   const after: string[] = [];
   for (const line of lines.slice(asked + 1)) {
+    // What was said aloud around it is the conversation, not her answer to it (#434)
+    if ((line.role === 'you' || line.role === 'ava') && line.voice) continue;
     if (line.role === 'you') break;
     after.push(line.text);
   }

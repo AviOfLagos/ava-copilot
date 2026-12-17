@@ -1051,3 +1051,12 @@ button.chat-open {
   border-radius: 4px;
   padding: 0 5px;
 }
+
+/* Said aloud, written down (#434) */
+.said-aloud {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 11px;
+}

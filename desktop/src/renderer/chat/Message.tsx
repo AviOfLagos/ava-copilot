@@ -1,4 +1,4 @@
-import { GitBranch, Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
+import { AudioLines, GitBranch, Pencil, RotateCcw, Square, Volume2, VolumeOff } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Icon } from '../icons';
@@ -259,6 +259,7 @@ export function Message({
             </div>
           ) : null}
           <div className="bubble-text">{line.text}</div>
+          {line.voice ? <SaidAloud /> : null}
           {line.failed ? (
             <div className="bubble-failed">
               Not sent: {line.failed}{' '}
@@ -292,6 +293,7 @@ export function Message({
         <div className="bubble bubble-ava">
           {line.tools?.length ? <ToolSteps steps={line.tools} /> : null}
           <Markdown text={line.text} />
+          {line.voice ? <SaidAloud /> : null}
         </div>
         <div className="msg-actions" role="group" aria-label="Ava’s answer">
           <CopyButton text={line.text} className="act" iconOnly />
@@ -314,6 +316,15 @@ export function Message({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Said aloud, written down (#434). */
+function SaidAloud() {
+  return (
+    <span className="said-aloud muted" title="Said aloud, written down">
+      <Icon icon={AudioLines} size={12} /> Said aloud
+    </span>
   );
 }
 

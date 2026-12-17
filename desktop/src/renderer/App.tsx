@@ -285,6 +285,12 @@ function textSizeChange(change: TextSizeChange): Promise<unknown> {
   return textSizeQueue;
 }
 
+/** The pill on other pages while the chat goes on (#434). */
+export function workingLine(talking: boolean, working: boolean): string {
+  if (talking) return working ? 'Talking · Ava is working' : 'Talking with Ava';
+  return 'Ava is working';
+}
+
 export function App() {
   const [settings, setSettings] = useState<AppearanceSettingsConfig>(cachedAppearance);
   const [systemDark, setSystemDark] = useState(true);
@@ -458,7 +464,14 @@ export function App() {
   const bottom = useRef<HTMLDivElement>(null);
   const ready = useRef(false);
   // His chats, kept in Ava Brain (docs/desktop-chat-parity.md)
-  const chats = useChats({ chat, setChat, active: tab === 'chat' && brain?.state === 'on', windowChat: WINDOW_CHAT });
+  // Kept in step on every page (#434): a running answer keeps streaming while he looks at Tasks or Home
+  const chats = useChats({
+    chat,
+    setChat,
+    active: brain?.state === 'on',
+    shown: tab === 'chat',
+    windowChat: WINDOW_CHAT,
+  });
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
   // The open chat's ended browser tasks, each with its last picture
   const [browserEnded, setBrowserEnded] = useState<DesktopBrowserEnded[]>([]);
@@ -612,6 +625,8 @@ export function App() {
     // Until his settings are read, an answer waits: it is not marked heard unread
     if (!newest || newest.key === heard.current || !voiceReady) return;
     heard.current = newest.key;
+    // Words the live voice already said aloud, kept in the chat (#434): never read a second time
+    if (newest.line.role === 'ava' && newest.line.voice) return;
     // "When I used voice": only an answer to a message he spoke
     if (talkOn.current || readsAloud(readAloud, lastSendSpoken.current)) speakVoice(newest.key, newest.line.text);
   }, [chat, readAloud, speakVoice, voiceReady]);
@@ -671,7 +686,7 @@ export function App() {
     stopVoice();
     const meta = files.map(file => ({ name: file.name, kind: file.kind, mime: file.mime, size: file.size }));
     setChat(current => addSent(current, text, Date.now(), id, meta));
-    const result = await chats.send(text, files);
+    const result = await chats.send(text, files, spoken);
     if (!result.ok) setChat(current => markFailed(current, id, result.message ?? 'Ava Brain did not take it.'));
   };
 
@@ -795,9 +810,10 @@ export function App() {
     asking.current = null;
     waiting.resolve(replies.slice(0, 6000));
   }, [chat.working, chat.lines]);
-  // Talking with Ava (V3): hands-free until Stop, Escape or leaving the chat
+  // Talking with Ava (V3): hands-free until Stop or Escape; it carries on while he looks at another page (#434)
   const talk = useTalk({
     ask: askAva,
+    record: chats.keepVoice,
     lang: voice.lang,
     send: words => void send(words, true),
     stopSpeaking: stopVoice,
@@ -823,9 +839,6 @@ export function App() {
     window.addEventListener('keydown', quiet);
     return () => window.removeEventListener('keydown', quiet);
   }, [talk.on, talk.starting, stopTalk]);
-  useEffect(() => {
-    if (tab !== 'chat') stopTalk();
-  }, [tab, stopTalk]);
   const talkClick = () => {
     if (talk.on || talk.starting) return stopTalk();
     // The speech model first: the same question, with its size, as the Talk button (the live voice hears him itself)
@@ -1007,6 +1020,17 @@ export function App() {
           <h1>{viewTitle(face)}</h1>
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
+          {face !== 'chat' && (chat.working || talk.on) ? (
+            <button
+              type="button"
+              className="ghost small working-pill"
+              data-testid="working-pill"
+              onClick={() => setTab('chat')}
+              title="Back to the chat">
+              <span className="orb orb-small" aria-hidden />
+              {workingLine(talk.on, chat.working)}
+            </button>
+          ) : null}
         </header>
         <RestartBanner />
 

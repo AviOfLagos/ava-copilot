@@ -10,6 +10,8 @@ import {
   DESKTOP_INTERACTIONS_ROUTES,
   interactionsAnswerReplySchema,
   chatsSendReplySchema,
+  chatsVoiceReplySchema,
+  VOICE_LINES_MAX,
   DESKTOP_CHATS_ROUTES,
   DESKTOP_HELPERS_ROUTES,
   helpersGetReplySchema,
@@ -78,7 +80,9 @@ export interface Chats {
   refreshList: () => void;
   open: (chatId: string) => Promise<void>;
   startNew: () => void;
-  send: (text: string, attachments: ChatAttachment[]) => Promise<{ ok: boolean; message?: string }>;
+  send: (text: string, attachments: ChatAttachment[], voice?: boolean) => Promise<{ ok: boolean; message?: string }>;
+  // A live conversation's words, kept in the open chat (#434)
+  keepVoice: (lines: { role: 'user' | 'assistant'; text: string }[]) => void;
   stop: () => void;
   // The removed message's attachments, to send again with the edit; null when it could not rewind
   rewind: (messageId: number) => Promise<ChatAttachment[] | null>;
@@ -120,12 +124,14 @@ const message = (error: unknown) => (error instanceof Error ? error.message : 'A
 export function useChats(args: {
   chat: ChatState;
   setChat: Dispatch<SetStateAction<ChatState>>;
-  // The chat is shown and Ava Brain is on
+  // Ava Brain is on: the open chat is kept in step, its turn streams, whichever page he is on (#434)
   active: boolean;
+  // The chat page is the one shown: the list is read only then
+  shown?: boolean;
   // Set in a chat's own window (#213): that window only ever shows this chat
   windowChat?: string | null;
 }): Chats {
-  const { chat, setChat, active, windowChat = null } = args;
+  const { chat, setChat, active, shown: pageShown = true, windowChat = null } = args;
   const [list, setList] = useState<ChatListItem[]>([]);
   const [query, setQuery] = useState('');
   const [meta, setMeta] = useState<ChatMeta | null>(null);
@@ -196,11 +202,11 @@ export function useChats(args: {
 
   // The list: when shown, as he searches, and now and then
   useEffect(() => {
-    if (!active) return;
+    if (!active || !pageShown) return;
     refreshList();
     const timer = setInterval(refreshList, LIST_MS);
     return () => clearInterval(timer);
-  }, [active, refreshList]);
+  }, [active, pageShown, refreshList]);
 
   // The chat's kept requests: read when it opens and when a turn ends (while one runs, the live read brings them)
   const requestsRead = useRef(0);
@@ -330,11 +336,11 @@ export function useChats(args: {
     });
   }, [setChat, windowChat]);
 
-  const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
+  const send = useCallback(async (text: string, attachments: ChatAttachment[], voice = false) => {
     try {
       await callView(
         DESKTOP_CHATS_ROUTES.send,
-        { requestId: requestId(), chatId: chatRef.current.chatId, text, attachments },
+        { requestId: requestId(), chatId: chatRef.current.chatId, text, attachments, ...(voice ? { voice } : {}) },
         chatsSendReplySchema,
       );
       return { ok: true };
@@ -342,6 +348,35 @@ export function useChats(args: {
       return { ok: false, message: message(error) };
     }
   }, []);
+
+  // A live conversation's words (#434): kept in the open chat as said, then shown from what Ava Brain keeps. One at a
+  // time and in order, so his words never land after her answer
+  const voiceQueue = useRef(Promise.resolve());
+  const keepVoice = useCallback(
+    (lines: { role: 'user' | 'assistant'; text: string }[]) => {
+      const chatId = chatRef.current.chatId;
+      const kept = voiceQueue.current.then(async () => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            await callView(
+              DESKTOP_CHATS_ROUTES.voice,
+              { requestId: requestId(), chatId, lines: lines.slice(0, VOICE_LINES_MAX) },
+              chatsVoiceReplySchema,
+            );
+            if (chatRef.current.chatId === chatId) await load(chatId).catch(() => undefined);
+            refreshList();
+            return;
+          } catch {
+            // Ava Brain is busy or restarting: tried again shortly
+            await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
+          }
+        }
+        setProblem('Ava Brain did not keep what was said just now. It is still in the conversation above.');
+      });
+      voiceQueue.current = kept.catch(() => undefined);
+    },
+    [load, refreshList],
+  );
 
   const stop = useCallback(() => {
     void callView(DESKTOP_CHATS_ROUTES.stop, { chatId: chatRef.current.chatId }, chatsOkReplySchema).catch(error =>
@@ -609,6 +644,7 @@ export function useChats(args: {
     open,
     startNew,
     send,
+    keepVoice,
     stop,
     rewind,
     rename,

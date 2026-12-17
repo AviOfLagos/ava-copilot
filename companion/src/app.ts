@@ -52,6 +52,7 @@ import { DesktopChannel } from './desktop/channel';
 import { DesktopAgents, desktopAgentRoutes } from './desktop/agents';
 import { desktopRoutes } from './desktop/routes';
 import { chatsRoutes } from './chats/routes';
+import { Activity } from './activity/record';
 import { askRecorder, InteractionsStore } from './interactions/store';
 import { interactionsRoutes } from './interactions/routes';
 import { Questions } from './interactions/questions';
@@ -352,6 +353,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   });
   // The window's chats: list, names, a model each, summaries (docs/desktop-chat-parity.md)
   const chatsStore = new ChatsStore(avaStore.database);
+  // What Ava did and needs, for Tasks, Today and the Inbox (#434)
+  const activity = new Activity(dataStore);
   // His permissions: a mode, a rule per tool and the log (docs/desktop-chat-parity.md, PR 2)
   const permissionsStore = new PermissionsStore(avaStore.database, now);
   // One content-free line per model run, always on and kept on this Mac (#179)
@@ -438,6 +441,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       helpers,
       helperViews,
       onDelete: chatId => browserFrames.deleteChat(chatId),
+      activity,
       now,
     }),
   );
@@ -516,6 +520,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
       meetings: meetingStore,
       queue: change => void workspacesStore.queue(change, now()),
+      // Her requests waiting in a chat show in the Inbox too, and open that chat (#434)
+      waiting: () => interactions.waiting(20).items,
     }),
   );
   server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, runs: runLog, now }));
@@ -527,6 +533,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       jobs: jobStore,
       now,
       modelHealth: () => modelWatch.latest(),
+      activity,
     }),
   );
   // Ava learns from his quiet app chats: facts proposed, waiting for his OK in the Memory page

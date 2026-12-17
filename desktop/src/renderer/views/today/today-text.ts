@@ -56,3 +56,6 @@ export function modelLine(model: DesktopTodayReply['model'], timeZone?: string):
   const when = new Date(model.at).toLocaleTimeString('en-GB', { timeZone, timeStyle: 'short' });
   return `Ava’s model (${model.provider}) did not answer its check at ${when}: ${model.message}`;
 }
+
+/** A row of "What Ava did" (#434): finished, or still waiting on something. */
+export const doneLabel = (status: 'done' | 'open') => (status === 'done' ? 'Done' : 'Not finished');
