@@ -36,6 +36,8 @@ export interface WaitingInteraction {
   title: string;
   createdAt: number;
   expiresAt: number;
+  // A question whose turn ended before he answered (#434): it still waits, and his answer carries the chat on
+  parked?: boolean;
 }
 export const SHOWN_MS = 24 * 60 * 60_000;
 // Kept this long after they closed, then dropped
@@ -62,6 +64,7 @@ interface Row {
   origin_id: string | null;
   origin_title: string | null;
   browser: string | null;
+  parked: number | null;
 }
 
 /** A kept question card, or none when the row has none or it no longer reads as one. */
@@ -119,11 +122,17 @@ export class InteractionsStore {
       ['origin_id', 'TEXT'],
       ['origin_title', 'TEXT'],
       ['browser', 'TEXT'],
+      ['parked', 'INTEGER'],
     ]) {
       if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE interactions ADD COLUMN ${name} ${type}`);
     }
-    // Ava Brain started again: the turns that asked are gone, so nothing can be allowed under their cards
-    for (const open of db.prepare("SELECT id FROM interactions WHERE status = 'open'").all() as { id: string }[])
+    // Ava Brain started again: the turns that asked are gone, so nothing can be allowed under their cards. A parked
+    // question (#434) has no turn waiting on it: it stays his to answer until its time is up
+    for (const open of db
+      .prepare(
+        "SELECT id FROM interactions WHERE status = 'open' AND NOT (kind = 'question' AND COALESCE(parked, 0) = 1 AND expires_at > ?)",
+      )
+      .all(this.now()) as { id: string }[])
       this.settled(open.id, 'withdrawn', null, null);
     db.prepare("DELETE FROM interactions WHERE status != 'open' AND created_at < ?").run(this.now() - KEPT_MS);
   }
@@ -208,6 +217,26 @@ export class InteractionsStore {
       .run(item.id, item.chatId, item.createdAt, item.expiresAt, JSON.stringify(question));
   }
 
+  /** The question's turn ended before he answered (#434): it stays open until `expiresAt`, and survives a restart. */
+  parkedQuestion(id: string, expiresAt: number): void {
+    this.db
+      .prepare(
+        "UPDATE interactions SET parked = 1, expires_at = ? WHERE id = ? AND kind = 'question' AND status = 'open'",
+      )
+      .run(expiresAt, id);
+  }
+
+  /** Parked questions still open, for Ava Brain starting again. */
+  parkedQuestions(): { id: string; chatId: string; question: QuestionView; expiresAt: number }[] {
+    const rows = this.db
+      .prepare("SELECT * FROM interactions WHERE kind = 'question' AND status = 'open' AND parked = 1")
+      .all() as unknown as Row[];
+    return rows.flatMap(row => {
+      const question = questionOf(row.question);
+      return question ? [{ id: row.id, chatId: row.chat_id, question, expiresAt: row.expires_at }] : [];
+    });
+  }
+
   /** Closes an open question with what he picked, his skip, or its end. */
   settledQuestion(
     id: string,
@@ -261,7 +290,8 @@ export class InteractionsStore {
   forChat(chatId: string): InteractionView[] {
     const rows = this.db
       .prepare(
-        'SELECT * FROM interactions WHERE chat_id = ? AND created_at >= ? ORDER BY created_at DESC, rowid DESC LIMIT ?',
+        // A card still open is shown however old it is (a parked question waits up to a week, #434)
+        "SELECT * FROM interactions WHERE chat_id = ? AND (created_at >= ? OR status = 'open') ORDER BY created_at DESC, rowid DESC LIMIT ?",
       )
       .all(chatId, this.now() - SHOWN_MS, SHOWN_MAX) as unknown as Row[];
     return rows.reverse().flatMap((row): InteractionView[] => {
@@ -319,6 +349,7 @@ export class InteractionsStore {
         title: said.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Ava asks before she goes on',
         createdAt: row.created_at,
         expiresAt: row.expires_at,
+        ...(row.parked === 1 ? { parked: true } : {}),
       };
     });
     return { total: count, items };

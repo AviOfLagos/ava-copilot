@@ -3,6 +3,8 @@ import {
   desktopJobCommandRequestSchema,
   desktopJobCreateRequestSchema,
   desktopJobGetRequestSchema,
+  desktopJobWatchingRequestSchema,
+  desktopJobWatchRequestSchema,
 } from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
@@ -57,6 +59,25 @@ export function jobRoutes(deps: { runner: JobRunner; store: JobStore }): Route[]
         return json(one(job.id));
       },
       true,
+    ),
+    // "Keep watching" on a chat (#434): only his click starts one
+    route(
+      DESKTOP_JOB_ROUTES.watch,
+      'desktop.jobWatch',
+      async ({ body }) => {
+        const request = parse(desktopJobWatchRequestSchema, body);
+        const job = deps.runner.watch({
+          chatId: request.chatId,
+          lookFor: request.lookFor,
+          everyMinutes: request.everyMinutes,
+          forHours: request.forHours,
+        });
+        return json(one(job.id));
+      },
+      true,
+    ),
+    route(DESKTOP_JOB_ROUTES.watching, 'desktop.jobWatching', async ({ body }) =>
+      json({ ok: true, job: deps.store.watching(parse(desktopJobWatchingRequestSchema, body).chatId) }),
     ),
     route(DESKTOP_JOB_ROUTES.command, 'desktop.jobCommand', async ({ body }) => {
       const request = parse(desktopJobCommandRequestSchema, body);

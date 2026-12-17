@@ -1,5 +1,5 @@
-import { JOB_INSTRUCTIONS_MAX, JOB_TITLE_MAX } from '@protocol';
-import type { FailureKind, Job, JobSchedule } from '@protocol';
+import { JOB_INSTRUCTIONS_MAX, JOB_TITLE_MAX, WATCH_CHECKS_MAX } from '@protocol';
+import type { FailureKind, Job, JobSchedule, JobWatch } from '@protocol';
 import { fail } from '../errors';
 import type { Logger } from '../log';
 import type { AgentTurn } from '../assistant/loop';
@@ -21,6 +21,44 @@ export const JOB_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000];
 
 export type JobEvent = 'done' | 'failed' | 'waiting';
 
+// A watch's check ends its answer with one of these lines (#434)
+export const WATCH_FOUND = 'WATCH: FOUND';
+export const WATCH_NOT_YET = 'WATCH: NOT YET';
+const FOUND_LINE = /^\s*WATCH:\s*FOUND\s*$/i;
+const MARK_LINE = /^\s*WATCH:\s*(FOUND|NOT YET)\s*$/gim;
+
+/** What one check of a watch is told to do: look, change nothing, and say whether it happened. */
+export function watchInstructions(lookFor: string): string {
+  return [
+    `Check whether this has happened yet: ${lookFor}`,
+    'Only look: read pages, your notes and connected services. Send, post, change or buy nothing, and start nothing.',
+    'Say in one or two short lines what you found.',
+    `Then end with a line that says exactly "${WATCH_FOUND}" if it has happened, or "${WATCH_NOT_YET}" if not or if you could not tell.`,
+  ].join('\n');
+}
+
+/**
+ * Whether a check's answer says it happened (only its own last line counts, not a line quoted from a page), and the
+ * answer without its marker line.
+ */
+export function watchVerdict(answer: string): { found: boolean; said: string } {
+  const last = answer.trim().split('\n').at(-1) ?? '';
+  return { found: FOUND_LINE.test(last), said: answer.replace(MARK_LINE, '').trim() };
+}
+
+/** What happens after a check: found, out of time, paused at the cap, or the next check's time. */
+export function afterCheck(
+  watch: JobWatch,
+  found: boolean,
+  now: number,
+): { end: 'found' | 'limit' } | { pause: true; nextAt: number } | { nextAt: number } {
+  if (found) return { end: 'found' };
+  const nextAt = now + watch.everyMinutes * 60_000;
+  if (nextAt > watch.until) return { end: 'limit' };
+  if (watch.checks >= WATCH_CHECKS_MAX) return { pause: true, nextAt };
+  return { nextAt };
+}
+
 export interface JobRunnerDeps {
   store: JobStore;
   assistant: { ready(): boolean; runAgent(turn: AgentTurn): Promise<string> };
@@ -36,6 +74,8 @@ export interface JobRunnerDeps {
   tell?: (job: Job, event: JobEvent, text: string) => void;
   // Ticks the board task a one-off job was given from, the way his own checkbox does
   closeTask?: (taskId: string, at: number) => void;
+  // A watch's news for its chat (#434): found, out of time, or paused. Read there in a turn of its own
+  watchReport?: (job: Job, text: string) => void;
   log: Logger;
   now?: () => number;
   timeZone?: string;
@@ -100,6 +140,11 @@ export class JobRunner {
     return Promise.allSettled([...this.inFlight]);
   }
 
+  /** Runs going now (#434). */
+  workingCount(): number {
+    return this.running.size;
+  }
+
   ready(): boolean {
     return this.deps.assistant.ready();
   }
@@ -129,6 +174,36 @@ export class JobRunner {
       at: now,
     });
     if (!input.proposed) this.tick();
+    return job;
+  }
+
+  /**
+   * "Keep watching" on a chat (#434): checks now, then every few minutes, until it happens or his time runs out. One
+   * watch per chat: a new one replaces the old.
+   */
+  watch(input: { chatId: string; lookFor: string; everyMinutes: number; forHours: number }): Job {
+    const old = this.deps.store.watching(input.chatId);
+    if (old) this.command(old.id, 'delete');
+    if (this.deps.store.count() >= JOBS_MAX) fail('invalid', 'Ava has too many tasks; delete some done ones first.');
+    const now = this.now();
+    const lookFor = input.lookFor.replace(/\s+/g, ' ').trim();
+    const job = this.deps.store.add({
+      title: `Watching: ${lookFor}`.slice(0, JOB_TITLE_MAX),
+      instructions: watchInstructions(lookFor).slice(0, JOB_INSTRUCTIONS_MAX),
+      origin: 'chat',
+      status: 'queued',
+      schedule: null,
+      nextAt: now,
+      watch: {
+        chatId: input.chatId,
+        lookFor,
+        everyMinutes: input.everyMinutes,
+        until: now + Math.min(input.forHours, 7 * 24) * 60 * 60_000,
+        checks: 0,
+      },
+      at: now,
+    });
+    this.tick();
     return job;
   }
 
@@ -170,7 +245,16 @@ export class JobRunner {
           job.status === 'queued' && job.schedule && (job.nextAt ?? 0) < now
             ? nextRun(job.schedule, now, this.timeZone)
             : job.nextAt;
-        const resumed = store.update(id, { paused: false, nextAt }, now);
+        // A watch paused at its cap starts counting again from his Resume
+        const resumed = store.update(
+          id,
+          {
+            paused: false,
+            nextAt,
+            ...(job.watch && job.paused ? { watch: { ...job.watch, checks: 0 }, note: null } : {}),
+          },
+          now,
+        );
         this.tick();
         return resumed;
       }
@@ -227,6 +311,10 @@ export class JobRunner {
         this.failed(job, runId, 'Brave wasn’t connected, so the browser part could not be done.', true, answer);
         return;
       }
+      if (job.watch) {
+        this.checked(job, job.watch, runId, answer);
+        return;
+      }
       store.endRun(runId, { status: 'done', result: answer, at: this.now() });
       const next =
         job.schedule && job.schedule.kind !== 'once' ? nextRun(job.schedule, this.now(), this.timeZone) : null;
@@ -244,8 +332,11 @@ export class JobRunner {
     } catch (error) {
       if (entry.byHim) {
         store.endRun(runId, { status: 'stopped', error: 'You stopped it.', at: this.now() });
+        // His Stop ends a watch; a schedule goes on
         const next =
-          job.schedule && job.schedule.kind !== 'once' ? nextRun(job.schedule, this.now(), this.timeZone) : null;
+          !job.watch && job.schedule && job.schedule.kind !== 'once'
+            ? nextRun(job.schedule, this.now(), this.timeZone)
+            : null;
         store.update(
           job.id,
           next !== null
@@ -261,6 +352,66 @@ export class JobRunner {
       this.failed(job, runId, this.deps.plainError(error), mayPass, undefined, failure?.kind ?? null);
     } finally {
       this.running.delete(job.id);
+    }
+  }
+
+  /** One check of a watch ended: it found it, ran out of time, paused at the cap, or checks again later. */
+  private checked(job: Job, watch: JobWatch, runId: number, answer: string): void {
+    const { store } = this.deps;
+    const now = this.now();
+    const { found, said } = watchVerdict(answer);
+    store.endRun(runId, { status: 'done', result: said, at: now });
+    const counted = { ...watch, checks: watch.checks + 1 };
+    const next = afterCheck(counted, found, now);
+    if ('end' in next) {
+      const note = next.end === 'found' ? 'Found it.' : 'Stopped watching: the time you gave ran out.';
+      const ended = store.update(
+        job.id,
+        { status: 'done', nextAt: null, attempts: 0, note, result: said, watch: counted },
+        now,
+      );
+      if (ended)
+        this.report(
+          ended,
+          next.end === 'found'
+            ? `The watch found it: ${watch.lookFor}\n${said}`
+            : `The watch ended without finding it (the time he gave ran out): ${watch.lookFor}\nLast check: ${said}`,
+        );
+      return;
+    }
+    if ('pause' in next) {
+      const paused = store.update(
+        job.id,
+        {
+          status: 'queued',
+          paused: true,
+          nextAt: next.nextAt,
+          attempts: 0,
+          note: `Paused after ${WATCH_CHECKS_MAX} checks, so the cost does not run on. Resume to keep watching.`,
+          result: said,
+          watch: counted,
+        },
+        now,
+      );
+      if (paused)
+        this.report(
+          paused,
+          `The watch paused after ${WATCH_CHECKS_MAX} checks without finding it, so the cost does not run on. He can press Resume in Tasks to keep watching: ${watch.lookFor}\nLast check: ${said}`,
+        );
+      return;
+    }
+    store.update(
+      job.id,
+      { status: 'queued', nextAt: next.nextAt, attempts: 0, note: null, result: said, watch: counted },
+      now,
+    );
+  }
+
+  private report(job: Job, text: string): void {
+    try {
+      this.deps.watchReport?.(job, text);
+    } catch (error) {
+      this.deps.log.warn(`job ${job.id}: its watch report did not reach the chat (${(error as Error).message})`);
     }
   }
 
@@ -291,15 +442,34 @@ export class JobRunner {
       store.update(job.id, { status: 'queued', nextAt, attempts, note: `${why} Trying again at ${when}.` }, now);
       return;
     }
-    // A repeating job keeps its schedule: this run failed, the next one may not
-    const next = job.schedule && job.schedule.kind !== 'once' ? nextRun(job.schedule, now, this.timeZone) : null;
+    // A repeating job keeps its schedule: this run failed, the next one may not. A watch checks again at its time
+    const watchNext = job.watch ? now + job.watch.everyMinutes * 60_000 : null;
+    const next =
+      watchNext !== null
+        ? watchNext <= job.watch!.until
+          ? watchNext
+          : null
+        : job.schedule && job.schedule.kind !== 'once'
+          ? nextRun(job.schedule, now, this.timeZone)
+          : null;
     const failed = store.update(
       job.id,
-      next !== null
-        ? { status: 'queued', nextAt: next, attempts: 0, note: `The last run failed: ${why}` }
-        : { status: 'failed', nextAt: null, attempts, note: why },
+      // A failed check costs too: it counts toward the watch's cap
+      job.watch && next !== null
+        ? {
+            status: 'queued',
+            nextAt: next,
+            attempts: 0,
+            note: `The last check failed: ${why}`,
+            watch: { ...job.watch, checks: job.watch.checks + 1 },
+          }
+        : next !== null
+          ? { status: 'queued', nextAt: next, attempts: 0, note: `The last run failed: ${why}` }
+          : { status: 'failed', nextAt: null, attempts, note: why },
       now,
     );
     if (failed) this.deps.tell?.(failed, 'failed', `Ava could not do "${job.title}": ${why}`);
+    if (failed && job.watch && next === null)
+      this.report(failed, `The watch stopped: its last check failed (${why}): ${job.watch.lookFor}`);
   }
 }

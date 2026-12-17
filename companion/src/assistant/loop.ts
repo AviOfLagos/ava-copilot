@@ -458,6 +458,11 @@ export class Assistant {
     return this.deps.approvals?.decideById(conversation, id, decision, note) ?? false;
   }
 
+  /** Turns running or waiting in line, in every conversation (#434: the Mac stays awake meanwhile). */
+  workingCount(): number {
+    return this.busy.size;
+  }
+
   /** Whether a turn is running or waiting in this conversation. */
   busyWith(conversation: string): boolean {
     return this.busy.has(conversation);

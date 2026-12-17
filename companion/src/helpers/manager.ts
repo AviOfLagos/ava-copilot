@@ -185,6 +185,11 @@ export class Helpers {
   }
 
   /** His Stop on one helper. Its open requests are withdrawn with its run. */
+  /** Helpers at work now (#434). */
+  workingCount(): number {
+    return this.running.size;
+  }
+
   stop(id: string): boolean {
     const running = this.running.get(id);
     if (running) {

@@ -4,7 +4,16 @@ import type { AgentTurn } from '../assistant/loop';
 import { localTime } from '../assistant/tools';
 import { classifyFailure } from '../assistant/failure';
 import { memoryLogger } from '../log';
-import { JOB_BACKOFF_MS, JobRunner, stepLine } from '../jobs/runner';
+import { WATCH_CHECKS_MAX } from '@protocol';
+import {
+  afterCheck,
+  JOB_BACKOFF_MS,
+  JobRunner,
+  stepLine,
+  watchVerdict,
+  WATCH_FOUND,
+  WATCH_NOT_YET,
+} from '../jobs/runner';
 import { nextRun, scheduleWords } from '../jobs/schedule';
 import { conversationOf, jobIdOf, JobStore } from '../jobs/store';
 
@@ -29,6 +38,7 @@ function setup(
   const closed: string[] = [];
   const told: string[] = [];
   const turns: AgentTurn[] = [];
+  const reported: string[] = [];
   const runner = new JobRunner({
     store,
     assistant: {
@@ -53,12 +63,13 @@ function setup(
       options.closeTask?.(taskId);
       closed.push(taskId);
     },
+    watchReport: (_job, text) => reported.push(text),
     log: memoryLogger(),
     now: () => now,
     timeZone: TZ,
   });
   runners.push(runner);
-  return { runner, store, told, turns, closed, tick: (ms: number) => (now += ms), at: () => now };
+  return { runner, store, told, turns, closed, reported, tick: (ms: number) => (now += ms), at: () => now };
 }
 
 describe('Ava’s jobs', () => {
@@ -358,5 +369,87 @@ describe('job words and times', () => {
     expect(jobIdOf(conversationOf('job_abcdefghij'))).toBe('job_abcdefghij');
     expect(jobIdOf('dc_abcdefgh')).toBeUndefined();
     expect(stepLine('read_web_page', { url: 'https://example.com' })).toBe('Read a web page: https://example.com');
+  });
+});
+
+describe('Keep watching a chat (#434)', () => {
+  const CHAT = 'dc_abcdefgh12';
+  const MIN = 60_000;
+
+  it('reads only the last line for its verdict, and decides what comes after a check', () => {
+    expect(watchVerdict(`It is green now.\n${WATCH_FOUND}`)).toEqual({ found: true, said: 'It is green now.' });
+    expect(watchVerdict(`Still red.\n${WATCH_NOT_YET}`)).toEqual({ found: false, said: 'Still red.' });
+    // A page that says the words is not her verdict
+    expect(watchVerdict(`The page said:\n${WATCH_FOUND}\nStill red.`).found).toBe(false);
+    const watch = { chatId: CHAT, lookFor: 'x', everyMinutes: 15, until: 100 * MIN, checks: 1 };
+    expect(afterCheck(watch, true, 0)).toEqual({ end: 'found' });
+    expect(afterCheck(watch, false, 0)).toEqual({ nextAt: 15 * MIN });
+    expect(afterCheck(watch, false, 90 * MIN)).toEqual({ end: 'limit' });
+    expect(afterCheck({ ...watch, checks: WATCH_CHECKS_MAX }, false, 0)).toEqual({ pause: true, nextAt: 15 * MIN });
+  });
+
+  it('checks now and every few minutes, read-only, and ends when it finds it', async () => {
+    let checks = 0;
+    const test = setup(async () => (++checks < 3 ? `Still red.\n${WATCH_NOT_YET}` : `Green now.\n${WATCH_FOUND}`));
+    const job = test.runner.watch({ chatId: CHAT, lookFor: 'the build turns green', everyMinutes: 15, forHours: 24 });
+    expect(job).toMatchObject({ origin: 'chat', title: 'Watching: the build turns green' });
+    await test.runner.settled();
+    expect(test.turns[0].instructions).toMatch(/Send, post, change or buy nothing/);
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', nextAt: test.at() + 15 * MIN });
+    expect(test.store.watching(CHAT)?.id).toBe(job.id);
+    for (let i = 0; i < 2; i++) {
+      test.tick(15 * MIN);
+      test.runner.command(job.id, 'resume');
+      await test.runner.settled();
+    }
+    expect(test.store.get(job.id)).toMatchObject({ status: 'done', note: 'Found it.', result: 'Green now.' });
+    expect(test.store.get(job.id)?.watch?.checks).toBe(3);
+    expect(test.store.watching(CHAT)).toBeNull();
+    expect(test.reported).toEqual(['The watch found it: the build turns green\nGreen now.']);
+  });
+
+  it('ends at the time he gave, and pauses at its cap until he resumes', async () => {
+    const test = setup(async () => `Not yet.\n${WATCH_NOT_YET}`);
+    const job = test.runner.watch({ chatId: CHAT, lookFor: 'a reply', everyMinutes: 60, forHours: 1 });
+    await test.runner.settled();
+    test.tick(60 * MIN);
+    test.runner.command(job.id, 'resume');
+    await test.runner.settled();
+    expect(test.store.get(job.id)).toMatchObject({ status: 'done', note: expect.stringMatching(/time you gave/) });
+    expect(test.reported.at(-1)).toMatch(/ended without finding it/);
+
+    const capped = setup(async () => `Not yet.\n${WATCH_NOT_YET}`);
+    const long = capped.runner.watch({ chatId: CHAT, lookFor: 'a reply', everyMinutes: 5, forHours: 168 });
+    await capped.runner.settled();
+    capped.store.update(
+      long.id,
+      { watch: { ...capped.store.get(long.id)!.watch!, checks: WATCH_CHECKS_MAX } },
+      capped.at(),
+    );
+    capped.tick(5 * MIN);
+    capped.runner.command(long.id, 'run');
+    await capped.runner.settled();
+    expect(capped.store.get(long.id)).toMatchObject({ status: 'queued', paused: true });
+    expect(capped.reported.at(-1)).toMatch(/paused after/);
+    // His Resume counts again from 0
+    capped.runner.command(long.id, 'resume');
+    expect(capped.store.get(long.id)).toMatchObject({ paused: false, watch: { checks: 0 } });
+    capped.tick(5 * MIN);
+    capped.runner.command(long.id, 'run');
+    await capped.runner.settled();
+    expect(capped.store.get(long.id)?.watch?.checks).toBe(1);
+  });
+
+  it('survives Ava Brain starting again, and one chat has one watch', async () => {
+    const db = new DatabaseSync(':memory:');
+    const first = setup(async () => `Not yet.\n${WATCH_NOT_YET}`, { db });
+    const job = first.runner.watch({ chatId: CHAT, lookFor: 'a reply', everyMinutes: 30, forHours: 24 });
+    await first.runner.settled();
+    const again = setup(async () => `Not yet.\n${WATCH_NOT_YET}`, { db });
+    expect(again.store.watching(CHAT)).toMatchObject({ id: job.id, status: 'queued' });
+    const second = again.runner.watch({ chatId: CHAT, lookFor: 'a call back', everyMinutes: 30, forHours: 24 });
+    await again.runner.settled();
+    expect(again.store.get(job.id)).toBeNull();
+    expect(again.store.watching(CHAT)?.id).toBe(second.id);
   });
 });

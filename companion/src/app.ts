@@ -362,7 +362,13 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const permissionsStore = new PermissionsStore(avaStore.database, now);
   // One content-free line per model run, always on and kept on this Mac (#179)
   const runLog = new RunLog(avaStore.database);
-  const questions = new Questions({ store: interactions, now });
+  // His answer to a question card whose turn ended (#434) starts the chat's next turn, as his words
+  let startChatTurn: ((chatId: string, text: string) => void) | null = null;
+  const questions = new Questions({
+    store: interactions,
+    now,
+    resume: (chatId, text) => startChatTurn?.(chatId, text),
+  });
   // Ava's reports about herself to her repo (docs/self-reports.md), with her own token, never his
   const issues = gitHubIssues({
     token: () => keys.get(GITHUB_TOKEN_REF),
@@ -422,7 +428,22 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       browserRequests,
     }),
   );
-  server.add(...desktopRoutes({ channel: desktop, whatsapp, version: config.version, startedAt, now, assistant }));
+  server.add(
+    ...desktopRoutes({
+      channel: desktop,
+      whatsapp,
+      version: config.version,
+      startedAt,
+      now,
+      assistant,
+      // Read only after start-up, when helpers and jobs exist
+      working: () =>
+        assistant.workingCount() +
+        helpers.workingCount() +
+        (jobRunner?.workingCount() ?? 0) +
+        agentRunner.workingCount(),
+    }),
+  );
   // Ava's helpers (docs/agent-ui/spec.md §3.4): started by a window chat, never able to do more than it
   const helpers = new Helpers({
     store: new HelpersStore(avaStore.database, now),
@@ -458,8 +479,16 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       questions,
       helpers,
       helperViews,
-      onDelete: chatId => browserFrames.deleteChat(chatId),
+      onDelete: chatId => {
+        browserFrames.deleteChat(chatId);
+        // Its watch goes with it (#434)
+        const watch = jobStore.watching(chatId);
+        if (watch) jobRunner?.command(watch.id, 'delete');
+      },
       activity,
+      onTurnStarter: start => {
+        startChatTurn = start;
+      },
       now,
     }),
   );
@@ -490,6 +519,23 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     assistant,
     browserNeeded: conversation => browserHands.needed(conversation),
     closeTask: (taskId, at) => void dataStore.requestEdit({ kind: 'tasks', status: 'done' }, taskId, at),
+    // A watch's news reaches its chat as the watch's words, read from outside: never as his (#434)
+    watchReport: (job, text) => {
+      if (!job.watch) return;
+      const from = {
+        kind: 'helper' as const,
+        id: job.id,
+        title: `Watch: ${job.watch.lookFor}`.slice(0, 80),
+        readWeb: true,
+      };
+      if (!assistant.ready()) {
+        chatsStore.addFromHelper(job.watch.chatId, from, text, now());
+        return;
+      }
+      void assistant.answer(job.watch.chatId, text, undefined, [], from).catch(() => {
+        chatsStore.addFromHelper(job.watch!.chatId, from, text, now());
+      });
+    },
     plainError: plainTurnError,
     needsFix: error => turnErrorFix(error) === 'model',
     classify: classifyFailure,

@@ -36,6 +36,9 @@ export function desktopRoutes(deps: {
     approve(conversation: string, text: string): string | null;
     answer(conversation: string, text: string): Promise<string>;
   };
+  // Work Ava Brain has in hand (#434): turns running or in line, helpers at work, jobs running. The Mac app keeps
+  // the Mac from sleeping while this is above 0
+  working?: () => number;
 }): Route[] {
   const { channel } = deps;
   const answerHere = (chatId: string, text: string) => {
@@ -60,6 +63,7 @@ export function desktopRoutes(deps: {
           browserOpen: channel.browserOpen(),
           whatsapp: deps.whatsapp.status().state,
           queued: channel.queued,
+          ...(deps.working ? { working: deps.working() } : {}),
           lastSeq: channel.lastSeq,
           assistant: deps.assistant ? { ready: deps.assistant.ready() } : undefined,
         });

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { failureKindSchema, JOB_RESULT_MAX, jobScheduleSchema } from '@protocol';
-import type { FailureKind, Job, JobRun, JobSchedule, JobStatus } from '@protocol';
+import { failureKindSchema, JOB_RESULT_MAX, jobScheduleSchema, jobWatchSchema } from '@protocol';
+import type { FailureKind, Job, JobRun, JobSchedule, JobStatus, JobWatch } from '@protocol';
 
 /**
  * Ava's jobs in ava.db (docs/desktop-tasks-browser.md, part 2): what to do, when, how it stands, and each run with
@@ -30,6 +30,7 @@ interface JobRow {
   created_at: number;
   updated_at: number;
   task_id: string | null;
+  watch: string | null;
   last_run_id: number | null;
   last_run_status: string | null;
 }
@@ -53,6 +54,16 @@ interface RunRow {
 
 export const conversationOf = (id: string) => `job:${id}`;
 export const jobIdOf = (conversation: string) => (/^job:(job_[A-Za-z0-9_-]{8,40})$/.exec(conversation) ?? [])[1];
+
+function parseWatch(raw: string | null): JobWatch | null {
+  if (!raw) return null;
+  try {
+    const parsed = jobWatchSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 function parseSchedule(raw: string | null): JobSchedule | null {
   if (!raw) return null;
@@ -100,6 +111,8 @@ export class JobStore {
     // Added after the first release of jobs
     const columns = db.prepare('PRAGMA table_info(ava_jobs)').all() as unknown as { name: string }[];
     if (!columns.some(column => column.name === 'task_id')) db.exec('ALTER TABLE ava_jobs ADD COLUMN task_id TEXT');
+    // A watch on a chat (#434)
+    if (!columns.some(column => column.name === 'watch')) db.exec('ALTER TABLE ava_jobs ADD COLUMN watch TEXT');
     // Why a run failed, as code classed it (#175)
     const runColumns = db.prepare('PRAGMA table_info(ava_job_runs)').all() as unknown as { name: string }[];
     if (!runColumns.some(column => column.name === 'failure'))
@@ -123,6 +136,7 @@ export class JobStore {
       updatedAt: row.updated_at,
       conversation: conversationOf(row.id),
       taskId: row.task_id ?? null,
+      watch: parseWatch(row.watch ?? null),
       lastRun:
         row.last_run_id !== null && row.last_run_status !== null
           ? { id: row.last_run_id, status: row.last_run_status as JobRunStatus }
@@ -143,13 +157,14 @@ export class JobStore {
     nextAt: number | null;
     note?: string | null;
     taskId?: string | null;
+    watch?: JobWatch | null;
     at: number;
   }): Job {
     const id = `job_${randomBytes(9).toString('base64url')}`;
     this.db
       .prepare(
-        `INSERT INTO ava_jobs (id, title, instructions, origin, status, schedule, next_at, note, task_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ava_jobs (id, title, instructions, origin, status, schedule, next_at, note, task_id, created_at, updated_at, watch)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -163,6 +178,7 @@ export class JobStore {
         job.taskId ?? null,
         job.at,
         job.at,
+        job.watch ? JSON.stringify(job.watch) : null,
       );
     return this.get(id)!;
   }
@@ -179,6 +195,16 @@ export class JobStore {
     ).map(row => this.view(row));
   }
 
+  /** The watch on a chat still going (#434): queued or running, paused or not. */
+  watching(chatId: string): Job | null {
+    const rows = this.db
+      .prepare(
+        `${SELECT_JOBS} WHERE j.watch IS NOT NULL AND j.status IN ('queued', 'running') ORDER BY j.created_at DESC LIMIT 20`,
+      )
+      .all() as unknown as JobRow[];
+    return rows.map(row => this.view(row)).find(job => job.watch?.chatId === chatId) ?? null;
+  }
+
   /** Queued jobs whose time has come, oldest due first; paused ones wait. */
   due(now: number): Job[] {
     return (
@@ -192,7 +218,7 @@ export class JobStore {
 
   update(
     id: string,
-    changes: Partial<Pick<Job, 'status' | 'paused' | 'nextAt' | 'attempts' | 'note' | 'result'>>,
+    changes: Partial<Pick<Job, 'status' | 'paused' | 'nextAt' | 'attempts' | 'note' | 'result' | 'watch'>>,
     at: number,
   ): Job | null {
     const job = this.get(id);
@@ -200,7 +226,7 @@ export class JobStore {
     const next = { ...job, ...changes };
     this.db
       .prepare(
-        'UPDATE ava_jobs SET status = ?, paused = ?, next_at = ?, attempts = ?, note = ?, result = ?, updated_at = ? WHERE id = ?',
+        'UPDATE ava_jobs SET status = ?, paused = ?, next_at = ?, attempts = ?, note = ?, result = ?, updated_at = ?, watch = ? WHERE id = ?',
       )
       .run(
         next.status,
@@ -210,6 +236,7 @@ export class JobStore {
         cut(next.note, 500),
         cut(next.result, JOB_RESULT_MAX),
         at,
+        next.watch ? JSON.stringify(next.watch) : null,
         id,
       );
     return this.get(id);

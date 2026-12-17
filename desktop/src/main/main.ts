@@ -16,6 +16,7 @@ import {
   nativeTheme,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
   session,
   shell,
   systemPreferences,
@@ -45,6 +46,16 @@ import { readMark, RUNNING_MARK, WATCHER_BEAT, writeMarkText } from './watch';
 import type { MarkState } from './watch';
 import { buildStamp, newBuildInstalled, restartNow, shouldRepairWatcher, watcherHealth } from './keep-running';
 import { bundleOf } from './update-rules';
+import { loadDurable, updateDurable } from './durable';
+import {
+  AWAKE_CHECK_MS,
+  awakeLine,
+  awakeState,
+  batteryPercent,
+  STAY_AWAKE_DEFAULTS,
+  STAY_AWAKE_FILE,
+} from './stay-awake';
+import type { AwakeState } from './stay-awake';
 import { MacSpeech, SPEAK_TEXT_MAX } from './say';
 import { speakEngine } from './voice-engine';
 import { MacListener } from './listen';
@@ -144,6 +155,8 @@ function refreshTray(state: HostState): void {
       { label: hostLine(state), enabled: false },
       ...(state.kind === 'failed' || state.kind === 'missing' ? [{ label: state.message, enabled: false }] : []),
       ...(newBuild ? [{ label: 'Restart to update', click: () => restartAva('new build') }] : []),
+      // Said while it holds (#434), so a Mac that does not sleep is never a mystery
+      ...(awake.hold ? [{ label: 'Keeping your Mac awake while Ava works', enabled: false }] : []),
       { type: 'separator' },
       { label: 'Open Ava', click: () => (window ? window.show() : createWindow()) },
       ...(state.kind === 'launchagent'
@@ -427,6 +440,14 @@ function registerIpc(): void {
   });
   ipcMain.handle(IPC.startup, async () => startup.view(await startup.wanted()));
   ipcMain.handle(IPC.keepRunning, async () => ({ newBuild, watcher: await watcherView() }));
+  ipcMain.handle(IPC.stayAwake, async () => stayAwakeView());
+  ipcMain.handle(IPC.setStayAwake, async (_event, on: unknown) => {
+    if (typeof on !== 'boolean') return stayAwakeView();
+    log('stay awake set', { on });
+    await updateDurable(stayAwakePath(), STAY_AWAKE_DEFAULTS, { on });
+    await checkAwake();
+    return stayAwakeView();
+  });
   ipcMain.handle(IPC.restart, () => restartAva('window'));
   ipcMain.handle(IPC.setStartup, async (_event, on: unknown) => {
     if (typeof on !== 'boolean') return startup.view(await startup.wanted());
@@ -825,6 +846,7 @@ app.whenReady().then(() => {
   startHost();
   createWindow();
   keepRunning();
+  keepAwake();
   // The Mac voice's first render after start-up is slow (the speech engine loads): done now, not on her first answer
   setTimeout(() => void macSpeech.warm(), 3000);
   app.on('activate', () => {
@@ -873,7 +895,8 @@ async function checkWatcher(): Promise<void> {
 
 async function brainBusy(): Promise<boolean> {
   try {
-    return (await brain.status()).queued > 0;
+    const status = await brain.status();
+    return status.queued > 0 || (status.working ?? 0) > 0;
   } catch {
     // Ava Brain does not answer: a restart starts it again, so it is no reason to wait
     return false;
@@ -919,6 +942,64 @@ function keepRunning(): void {
       });
     }
   }, NEW_BUILD_EVERY_MS);
+}
+
+// Keeping the Mac awake while Ava works (stay-awake.ts, #434)
+let awake: AwakeState = { hold: false, why: 'idle', working: 0 };
+let awakeOn = true;
+let blocker: number | null = null;
+
+const stayAwakePath = () => join(app.getPath('userData'), STAY_AWAKE_FILE);
+const stayAwakeView = () => ({ on: awakeOn, hold: awake.hold, line: awakeLine(awake) });
+
+function batteryNow(): Promise<number | null> {
+  return new Promise(resolve =>
+    execFile('/usr/bin/pmset', ['-g', 'batt'], { timeout: 5_000 }, (error, stdout) =>
+      resolve(error ? null : batteryPercent(String(stdout))),
+    ),
+  );
+}
+
+async function brainWorking(): Promise<number | null> {
+  try {
+    const status = await brain.status();
+    // An older Ava Brain says only what waits for the browser
+    return status.working ?? status.queued;
+  } catch {
+    return null;
+  }
+}
+
+let checkingAwake = false;
+async function checkAwake(): Promise<void> {
+  if (checkingAwake) return;
+  checkingAwake = true;
+  try {
+    awakeOn = (await loadDurable(stayAwakePath(), STAY_AWAKE_DEFAULTS)).on;
+    const working = awakeOn ? await brainWorking() : 0;
+    const onBattery = powerMonitor.isOnBatteryPower();
+    const next = awakeState({ on: awakeOn, working, onBattery, battery: onBattery ? await batteryNow() : null });
+    const was = awake.hold;
+    awake = next;
+    if (next.hold && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
+    if (!next.hold && blocker !== null) {
+      if (powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
+      blocker = null;
+    }
+    if (was !== next.hold) {
+      log(next.hold ? 'keeping the Mac awake' : 'letting the Mac sleep', { why: next.why, working: next.working });
+      if (trayState) refreshTray(trayState);
+    }
+  } finally {
+    checkingAwake = false;
+  }
+}
+
+function keepAwake(): void {
+  void checkAwake();
+  setInterval(() => void checkAwake(), AWAKE_CHECK_MS);
+  // Back from sleep (a lid closed, a low battery): the hold is checked at once
+  powerMonitor.on('resume', () => void checkAwake());
 }
 
 /** Restarts Ava: this one quits the usual way (Ava Brain stops cleanly), then the Ava.app on disk opens. */
