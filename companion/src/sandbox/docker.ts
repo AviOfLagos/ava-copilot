@@ -13,6 +13,26 @@ export const SANDBOX_USER = '1000:1000';
 export const SANDBOX_PIDS = 256;
 export const SANDBOX_TMP = '/tmp:rw,nosuid,nodev,size=256m';
 
+/**
+ * The names Docker Desktop, OrbStack, Colima/Lima and Podman give the Mac inside a container. With open network
+ * each is pinned to the container's own loopback (an entry in its /etc/hosts wins over Docker's DNS), so a
+ * sandboxed command cannot reach Ava Brain or any other service listening on the Mac's localhost by name (#439).
+ * The host's raw gateway address cannot be closed from here without giving the container network powers it must
+ * not have; Ava Brain's own routes still need their tokens.
+ */
+export const HOST_ALIASES = [
+  'host.docker.internal',
+  'gateway.docker.internal',
+  'docker.for.mac.host.internal',
+  'docker.for.mac.localhost',
+  'docker.for.mac.gateway.internal',
+  'kubernetes.docker.internal',
+  'host.orb.internal',
+  'host.lima.internal',
+  'host.containers.internal',
+];
+const DEAD_HOST = '127.0.0.1';
+
 export interface SandboxRunSpec {
   name: string;
   profileId: string;
@@ -45,6 +65,7 @@ export function sandboxRunArgs(spec: SandboxRunSpec): string[] {
     `avi-brain.profile=${spec.profileId}`,
     '--network',
     spec.policy.network === 'open' ? 'bridge' : 'none',
+    ...(spec.policy.network === 'open' ? HOST_ALIASES.flatMap(name => ['--add-host', `${name}:${DEAD_HOST}`]) : []),
     '--cpus',
     String(spec.policy.cpus),
     '--memory',

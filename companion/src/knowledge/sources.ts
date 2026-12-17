@@ -11,6 +11,7 @@ import { fail } from '../errors';
 import { SYSTEM_ROOTS, isInside } from '../obsidian/paths';
 import type { ProcessRunner } from '../sandbox/process';
 import { inOwnRepository, protectedWhy } from '../security/paths';
+import type { BlockedReport } from '../security/paths';
 import { htmlToText, readCapped } from '../workflows/executors';
 import type { DataStore } from '../data/store';
 import { FILE_BYTES_MAX, isReadable, readFileWords, splitText, words } from './read';
@@ -67,6 +68,8 @@ export interface SourcesDeps {
   watch?: boolean;
   newId?: () => string;
   warn?: (message: string) => void;
+  // A refused protected place goes to his permission log
+  blocked?: BlockedReport;
 }
 
 export class KnowledgeSources {
@@ -397,6 +400,7 @@ export class KnowledgeSources {
     const why = this.deps.dataDir ? protectedWhy(real, { home: realHome, dataDir: this.deps.dataDir }) : null;
     if (why && !allowProtected) {
       this.deps.warn?.(`A knowledge source was refused: ${why}`);
+      this.deps.blocked?.('knowledge', real, why);
       fail('forbidden', `This is ${why}, so Ava does not read it. ${PROTECTED_PLACE_NOTE}`);
     }
     return real;

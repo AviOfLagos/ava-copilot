@@ -60,6 +60,18 @@ describe('sandboxRunArgs', () => {
     expect(args('open')).toContain('bridge');
   });
 
+  it('never lets an open sandbox reach the Mac by its host names (#439)', () => {
+    const open = args('open');
+    const hosts = open.flatMap((arg, i) => (arg === '--add-host' ? [open[i + 1]] : []));
+    expect(hosts).toContain('host.docker.internal:127.0.0.1');
+    expect(hosts).toContain('gateway.docker.internal:127.0.0.1');
+    expect(hosts).toContain('host.orb.internal:127.0.0.1');
+    expect(hosts.every(host => host.endsWith(':127.0.0.1'))).toBe(true);
+    // Never Docker's "host-gateway", which would point a name at the Mac
+    expect(open.join(' ')).not.toContain('host-gateway');
+    expect(args('none')).not.toContain('--add-host');
+  });
+
   it('refuses a workspace Docker would misread', () => {
     expect(() =>
       sandboxRunArgs({
