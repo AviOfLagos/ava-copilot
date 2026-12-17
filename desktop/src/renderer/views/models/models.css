@@ -58,3 +58,22 @@
 .models-panel .section-body > div + div {
   border-top: 1px solid var(--color-border);
 }
+
+/* Your Claude Code plan: the one Terminal line he may need, copyable */
+.claude-code-fix p {
+  margin: 0 0 6px;
+}
+.claude-code-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.claude-code-line code {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.12));
+  user-select: all;
+  overflow-x: auto;
+  white-space: nowrap;
+}

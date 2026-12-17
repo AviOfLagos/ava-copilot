@@ -568,6 +568,9 @@ export function assistantTools(deps: {
       // No longer than the card shows whole
       inputSchema: z.object({ model: z.string().regex(/^[\w.:/-]{1,60}$/) }),
       execute: async ({ model }) => {
+        // His Claude Code plan is turned on by his own click only (docs/claude-code-model.md)
+        if (model.startsWith('claude-code:'))
+          return { ok: false, answer: 'Only he can move a chat to his Claude Code plan, from the chat’s model menu.' };
         if (model === chatModel.target().model) return { ok: false, answer: 'This chat already uses that model.' };
         chatModel.set(model);
         return { ok: true, answer: `From his next message this chat uses ${model}.` };

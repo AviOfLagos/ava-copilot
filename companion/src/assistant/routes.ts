@@ -7,11 +7,15 @@ import {
   CAPABILITY_ROUTES,
   DESKTOP_BROWSER_ROUTES,
   DESKTOP_ROUTES,
+  DESKTOP_CLAUDE_CODE_ROUTES,
   desktopBrowserCommandRequestSchema,
   desktopBrowserLiveRequestSchema,
   desktopBrowserWatchRequestSchema,
   modelSetRequestSchema,
+  claudeCodeCheckRequestSchema,
+  claudeCodeSetRequestSchema,
 } from '@protocol';
+import { INSTALL_LINE, SIGN_IN_LINE } from '../models/claude-code';
 import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
@@ -39,11 +43,12 @@ export function assistantRoutes(deps: {
   browserFrames?: BrowserFrames;
   browserRequests?: Pick<BrowserRequests, 'settled'>;
 }): Route[] {
-  const status = () => ({
+  const status = async (fresh = false) => ({
     ok: true,
     ...deps.assistant.model(),
-    ready: deps.assistant.ready(),
+    ready: deps.assistant.chatReady(),
     capabilities: deps.capabilities.list().map(item => ({ id: item.id, label: item.label, ...item.status() })),
+    claudeCode: await deps.assistant.claudeCodeStatus(fresh),
   });
   return [
     {
@@ -55,7 +60,7 @@ export function assistantRoutes(deps: {
       async handler() {
         // Read the kept key once, so "kept" here means the Keychain has it now (#349)
         await deps.assistant.modelKey().catch(() => null);
-        return json(status());
+        return json(await status());
       },
     },
     {
@@ -69,7 +74,44 @@ export function assistantRoutes(deps: {
         const request = parse(modelSetRequestSchema, body);
         if (request.model) await deps.assistant.setModel(request.model, request.key?.trim() || null);
         else await deps.assistant.clearModel();
-        return json(status());
+        return json(await status());
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_CLAUDE_CODE_ROUTES.read,
+      name: 'desktop.claudeCode',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const request = parse(claudeCodeCheckRequestSchema, body ?? {});
+        return json(await status(Boolean(request.fresh)));
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_CLAUDE_CODE_ROUTES.set,
+      name: 'desktop.claudeCodeSet',
+      auth: 'desktop',
+      rate: 'desktop',
+      dedupe: true,
+      async handler({ body }) {
+        const request = parse(claudeCodeSetRequestSchema, body);
+        if (request.use) {
+          // Turned on only when the CLI is here and signed in to a plan, checked now
+          const seen = await deps.assistant.claudeCodeStatus(true);
+          if (seen.state === 'not-installed')
+            fail('unavailable', `Claude Code is not installed. Open Terminal and run: ${INSTALL_LINE}`);
+          if (seen.state === 'signed-out')
+            fail('unavailable', `Claude Code is not signed in. Open Terminal and run: ${SIGN_IN_LINE}`);
+          if (seen.state === 'not-plan')
+            fail(
+              'unavailable',
+              `Claude Code is signed in with an API key, not your plan. Open Terminal and run: ${SIGN_IN_LINE}`,
+            );
+        }
+        deps.assistant.setClaudeCode(request.use);
+        return json(await status());
       },
     },
     {

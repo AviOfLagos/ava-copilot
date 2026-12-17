@@ -2,8 +2,17 @@ import type { JobsForAva } from './tools';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { generateText, stepCountIs, streamText } from 'ai';
 import type { LanguageModel, ModelMessage, UserContent } from 'ai';
-import type { AssistantModel } from '@protocol';
-import { assistantModelSchema, BRIEF_ANSWERS_RULE, briefAnswersOn } from '@protocol';
+import type { AssistantModel, ClaudeCodeModelName, ClaudeCodeStatus } from '@protocol';
+import {
+  assistantModelSchema,
+  BRIEF_ANSWERS_RULE,
+  briefAnswersOn,
+  CLAUDE_CODE_CHAT_PREFIX,
+  claudeCodeModelSchema,
+} from '@protocol';
+import { CLAUDE_CODE_PROVIDER, LIMIT_MESSAGE } from '../models/claude-code';
+import type { ClaudeCodeCli } from '../models/claude-code';
+import { claudeCodeModel } from '../models/claude-code-model';
 import { AppError, fail } from '../errors';
 import { redact } from '../log';
 import type { KeyStore } from '../workflows/keys';
@@ -49,6 +58,8 @@ const MODEL_SETTING = 'model';
 const KEY_SETTING = 'model-key-set';
 // When the model was last set or forgotten, so the extension's Smart role and this stay in step (desktop-port, models)
 const SET_AT_SETTING = 'model-set-at';
+// His Claude Code plan as the model for Ava's chats (docs/claude-code-model.md): { model } when on
+const CLAUDE_CODE_SETTING = 'claude-code';
 export const TURN_STEPS = 10;
 // Longer than an approval's 10 minutes, so his "YES <code>" can still land
 export const TURN_MS = 12 * 60_000;
@@ -90,6 +101,8 @@ export interface AssistantDeps {
   reports?: ReportsForAva;
   // Finding and adding skills (docs/skills.md); his own turns only
   skills?: SkillsForAva;
+  // His own Claude Code plan, run through the `claude` CLI on this Mac (docs/claude-code-model.md)
+  claudeCode?: Pick<ClaudeCodeCli, 'run' | 'status' | 'lastStatus'>;
 }
 
 /** What a run measured as it went (#179): tokens, steps and retries, never its words. */
@@ -238,7 +251,64 @@ export class Assistant {
 
   /** Whether this model is known to take no tools; they answer in plain words, with a line saying so. */
   takesNoTools(model: unknown): boolean {
+    // His Claude Code plan is never given tools (docs/claude-code-model.md)
+    if ((model as { provider?: unknown } | null)?.provider === CLAUDE_CODE_PROVIDER) return true;
     return this.toolless.has(modelKey(model));
+  }
+
+  // Until when his Claude Code plan is at its usage limit (ms; 0: not)
+  private claudeLimitUntil = 0;
+  // The plan's model a chat's turn went to, for the run log (cleared when a turn goes elsewhere)
+  private readonly lastClaude = new Map<string, string>();
+
+  /** Whether Ava's chats answer with his Claude Code plan, and which of its models. */
+  claudeCodeChoice(): { on: boolean; model: ClaudeCodeModelName } {
+    const raw = this.deps.store.setting(CLAUDE_CODE_SETTING);
+    if (!raw || !this.deps.claudeCode) return { on: false, model: 'sonnet' };
+    try {
+      const parsed = claudeCodeModelSchema.safeParse((JSON.parse(raw) as { model?: unknown }).model);
+      return parsed.success ? { on: true, model: parsed.data } : { on: false, model: 'sonnet' };
+    } catch {
+      return { on: false, model: 'sonnet' };
+    }
+  }
+
+  /**
+   * Whether a window chat can be answered here: by Settings' model, or by his Claude Code plan when it is on (or the
+   * chat chose it) and not known to be missing or signed out. `ready()` stays about a model that can use Ava's tools,
+   * which agents, jobs, WhatsApp and memory learning need (docs/claude-code-model.md).
+   */
+  chatReady(chatId?: string): boolean {
+    if (this.ready()) return true;
+    const cli = this.deps.claudeCode;
+    if (!cli) return false;
+    const own = chatId ? this.chatModel(chatId) : null;
+    if (!this.claudeCodeChoice().on && !own?.startsWith(CLAUDE_CODE_CHAT_PREFIX)) return false;
+    const seen = cli.lastStatus();
+    return !seen || seen.state === 'ready';
+  }
+
+  /** His click: use his Claude Code plan for Ava's chats (a model), or stop (null). Settings' model stays as it is. */
+  setClaudeCode(use: ClaudeCodeModelName | null): void {
+    this.deps.store.setSetting(CLAUDE_CODE_SETTING, use ? JSON.stringify({ model: use }) : null);
+    if (!use) this.claudeLimitUntil = 0;
+  }
+
+  /** Found, signed in, on, and at its limit or not: for Settings and the chat's model menu. Never the account. */
+  async claudeCodeStatus(fresh = false): Promise<ClaudeCodeStatus> {
+    const cli = this.deps.claudeCode;
+    const seen = cli ? await cli.status(fresh).catch(() => null) : null;
+    const choice = this.claudeCodeChoice();
+    const { model } = this.model();
+    return {
+      state: seen?.state ?? 'not-installed',
+      version: seen?.version ?? null,
+      plan: seen?.plan ?? null,
+      on: choice.on,
+      model: choice.model,
+      limitUntil: this.claudeLimitUntil > this.now() ? this.claudeLimitUntil : null,
+      fallback: model?.model ?? null,
+    };
   }
 
   /** Brief answers (#44), from the general settings he shares with the extension: on unless turned off. */
@@ -354,11 +424,65 @@ export class Assistant {
     return this.deps.chats && CHAT_ID.test(conversation) ? this.deps.chats.meta(conversation).model : null;
   }
 
-  private async languageModel(conversation?: string): Promise<LanguageModel> {
+  /**
+   * The model a turn answers with. His Claude Code plan answers a chat when he chose it in Settings (and the chat
+   * chose nothing else) or for this chat; a run that needs Ava's tools (an agent, a helper) never goes to it. While
+   * the plan is at its usage limit, Settings' model answers in its place.
+   */
+  private async languageModel(conversation?: string, options: { tools?: boolean } = {}): Promise<LanguageModel> {
+    const own = conversation ? this.chatModel(conversation) : null;
+    // Only a window chat: WhatsApp, memory learning and the twin keep Settings' model and its tools
+    const windowChat = Boolean(conversation && this.deps.chats && CHAT_ID.test(conversation));
+    const ownClaude = own?.startsWith(CLAUDE_CODE_CHAT_PREFIX)
+      ? (claudeCodeModelSchema.safeParse(own.slice(CLAUDE_CODE_CHAT_PREFIX.length)).data ?? null)
+      : null;
+    const choice = this.claudeCodeChoice();
+    const cli = this.deps.claudeCode;
+    const wanted = windowChat ? (ownClaude ?? (choice.on && !own ? choice.model : null)) : null;
+    const { model: set } = this.model();
+    if (options.tools && !set && (wanted || choice.on))
+      fail(
+        'invalid',
+        'This needs a model that can use Ava’s tools. Your Claude Code plan answers chat only: set another model in Settings › Models.',
+      );
+    // Only while the CLI is signed in to his plan: signed in with an API key, answers would be billed there instead
+    const usable =
+      wanted && cli && !options.tools ? (cli.lastStatus() ?? (await cli.status())).state === 'ready' : false;
+    if (wanted && !usable && !options.tools && !set)
+      fail('unavailable', 'Claude Code is not signed in to your plan on this Mac. See Settings › Models.');
+    if (wanted && cli && usable) {
+      if (this.claudeLimitUntil > this.now()) {
+        if (conversation) this.lastClaude.delete(conversation);
+        if (set) return this.settingsModel(null);
+        const when = new Date(this.claudeLimitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        fail(
+          'quota',
+          `${LIMIT_MESSAGE} It resets around ${when}. Set another model in Settings › Models to keep going.`,
+        );
+      }
+      if (conversation) this.lastClaude.set(conversation, wanted);
+      return claudeCodeModel({
+        cli,
+        model: wanted,
+        now: this.now,
+        onLimit: until => {
+          this.claudeLimitUntil = until;
+        },
+        fallback: async () => {
+          if (conversation) this.lastClaude.delete(conversation);
+          return set ? { model: await this.settingsModel(null), name: set.model } : null;
+        },
+      });
+    }
+    if (conversation) this.lastClaude.delete(conversation);
+    return this.settingsModel(ownClaude ? null : own);
+  }
+
+  /** The model set in Settings, or another of its provider this chat chose. */
+  private async settingsModel(own: string | null): Promise<LanguageModel> {
     const { model: set } = this.model();
     if (!set) fail('invalid', NO_MODEL);
-    const own = conversation ? this.chatModel(conversation) : null;
-    const model = own ? { ...set, model: own } : set;
+    const model = own && !own.startsWith(CLAUDE_CODE_CHAT_PREFIX) ? { ...set, model: own } : set;
     const key = await this.readKey();
     if (!key && !isLocal(model.baseUrl)) fail('invalid', NO_KEY);
     if (this.deps.modelFor) return this.deps.modelFor(model, key);
@@ -577,7 +701,7 @@ export class Assistant {
     let failed = false;
     let thrown: unknown = undefined;
     try {
-      const model = await this.languageModel(helper.parentChat);
+      const model = await this.languageModel(helper.parentChat, { tools: true });
       const history = run.first ? [] : this.deps.store.history(conversation);
       let told = 0;
       const state: TurnState = {
@@ -693,7 +817,7 @@ export class Assistant {
     let thrown: unknown = undefined;
     let failed = false;
     try {
-      const model = await this.languageModel(chats ? conversation : undefined);
+      const model = await this.languageModel(chats ? conversation : undefined, { tools: Boolean(agent) });
       if (chats && live)
         return await this.chatTurn(
           chats,
@@ -746,7 +870,10 @@ export class Assistant {
     if (!this.deps.runLog) return;
     try {
       const { model: set } = this.model();
-      if (!set) return;
+      // A window chat his Claude Code plan answered is logged as that
+      const own = chat ? this.chatModel(chat) : null;
+      const plan = this.lastClaude.get(conversation) ?? null;
+      if (!set && !plan) return;
       let failure = failed ? classifyFailure(error) : null;
       if (failure?.kind === 'stopped' && !byHim) failure = { kind: 'timeout', temporary: true };
       const stopped = meter.stopped || failure?.kind === 'stopped';
@@ -761,8 +888,8 @@ export class Assistant {
             : conversation.startsWith('wa:')
               ? 'whatsapp'
               : 'chat',
-        provider: set.provider,
-        model: (chat ? this.chatModel(chat) : null) ?? set.model,
+        provider: plan ? CLAUDE_CODE_PROVIDER : set!.provider,
+        model: plan ?? (own && !own.startsWith(CLAUDE_CODE_CHAT_PREFIX) ? own : set!.model),
         tokensIn: meter.tokensIn,
         tokensOut: meter.tokensOut,
         ms: this.now() - started,
@@ -824,7 +951,7 @@ export class Assistant {
           agent
             ? agentSystemPrompt({ name: agent.name, now, capabilities, brief: this.briefAnswers() })
             : systemPrompt({ now, capabilities, memory, brief: this.briefAnswers() }),
-          ...(withTools ? [] : [NO_TOOLS_NOTE]),
+          ...(withTools ? [] : [noToolsNote(model)]),
         ].join('\n'),
         messages,
         tools: withTools
@@ -1026,7 +1153,7 @@ export class Assistant {
       try {
         const result = streamText({
           model,
-          system: withTools ? system : `${system}\n${NO_TOOLS_NOTE}`,
+          system: withTools ? system : `${system}\n${noToolsNote(model)}`,
           messages,
           tools: withTools
             ? assistantTools({
@@ -1190,6 +1317,14 @@ export function withFiles(text: string, attachments: Attachment[], current: bool
 // Told to a model asked without tools, so it does not pretend to have done what it cannot
 export const NO_TOOLS_NOTE =
   'This model cannot use tools, so in this chat you can only talk: you cannot look things up, open pages, send, or remember. Answer from what you know. If he asks for something that needs a tool, say so in one line and suggest choosing a model that uses tools in Settings › Model.';
+
+export const CLAUDE_CODE_NOTE =
+  'You are answering through his own Claude Code plan, which here answers in words only: you cannot look things up, open pages, send, remember, or use any tool. Answer from what you know and what is in this chat. If he asks for something that needs a tool, say so in one line and suggest choosing another model for this chat.';
+
+/** What a model without tools is told: his Claude Code plan has its own line. */
+export function noToolsNote(model: unknown): string {
+  return (model as { provider?: unknown } | null)?.provider === CLAUDE_CODE_PROVIDER ? CLAUDE_CODE_NOTE : NO_TOOLS_NOTE;
+}
 
 /** A model as remembered for "takes no tools": its provider and name. */
 export function modelKey(model: unknown): string {
