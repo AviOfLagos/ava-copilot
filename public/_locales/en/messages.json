@@ -13619,5 +13619,30 @@
   },
   "settings_briefAnswers_hint": {
     "message": "Ava and every agent lead with the point, in about three sentences unless you ask for more. Spoken answers are shorter still."
+  },
+  "setup_problem_obs_pick": {
+    "message": "Ava found your vaults but none is chosen, so no notes reach memory yet."
+  },
+  "vault_brain_pick_title": {
+    "message": "Pick your vault"
+  },
+  "vault_brain_pick_hint": {
+    "message": "Not connected yet: Ava reads no notes until you choose one."
+  },
+  "vault_brain_health": {
+    "message": "Last sync $WHEN$ · $NOTES$ notes indexed",
+    "placeholders": {
+      "when": {
+        "content": "$1",
+        "example": "5 min ago"
+      },
+      "notes": {
+        "content": "$2",
+        "example": "120"
+      }
+    }
+  },
+  "vault_brain_neverSynced": {
+    "message": "Not synced yet"
   }
 }

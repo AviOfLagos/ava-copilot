@@ -1,4 +1,4 @@
-import type { ObsidianVaultSetting } from '@extension/storage';
+import type { ObsidianSyncState, ObsidianVaultSetting } from '@extension/storage';
 import type { ObsidianVault } from '@src/shared/lib/protocol/companion';
 import type { VaultSupport } from './vault';
 
@@ -36,6 +36,17 @@ export function vaultChoices(vaults: ObsidianVault[]): ObsidianVault[] {
   return vaults
     .filter(vault => (seen.has(vault.id) ? false : (seen.add(vault.id), true)))
     .sort((a, b) => Number(b.usable) - Number(a.usable) || a.name.localeCompare(b.name));
+}
+
+/**
+ * The connected card's health line (#33): when the vault last synced and how many of the user's notes are in
+ * memory. `at` is null before the first sync.
+ */
+export function vaultHealth(sync: Pick<ObsidianSyncState, 'lastSyncAt' | 'read'> | null): {
+  at: number | null;
+  notes: number;
+} {
+  return { at: sync?.lastSyncAt ?? null, notes: Object.keys(sync?.read ?? {}).length };
 }
 
 /** A folder path as typed: trimmed; only full paths (/ or ~/) go to Ava Brain, which checks the rest. */
