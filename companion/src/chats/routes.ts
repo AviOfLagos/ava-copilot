@@ -26,7 +26,7 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { Assistant } from '../assistant/loop';
-import { plainTurnError, turnErrorFix } from '../assistant/loop';
+import { STOPPED_NOTE, plainTurnError, turnErrorFix } from '../assistant/loop';
 import type { DesktopChannel } from '../desktop/channel';
 import type { AvaStore } from '../assistant/store';
 import { defaultTitle } from './store';
@@ -164,7 +164,7 @@ export function chatsRoutes(deps: {
         // Kept whatever happens to the answer: a record that fails never loses the answer itself
         const ended = (answer: string, failed: boolean) => {
           try {
-            if (request.voice) chats.markVoice(request.chatId, text);
+            if (request.voice) chats.markVoice(request.chatId, text, startedAt);
             const last = chats.messages(request.chatId).at(-1);
             const tools = last?.role === 'assistant' && last.at >= startedAt ? last.tools : [];
             deps.activity?.turnEnded({
@@ -173,6 +173,9 @@ export function chatsRoutes(deps: {
               answer,
               tools,
               failed,
+              // Stopped by him: not finished, whatever ran before the stop
+              stopped: !failed && answer.includes(STOPPED_NOTE),
+              outside: chats.taintedSince(request.chatId, startedAt),
               workspaceId: chats.meta(request.chatId).workspaceId,
               startedAt,
               at: now(),

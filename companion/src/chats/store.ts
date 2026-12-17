@@ -436,8 +436,16 @@ export class ChatsStore {
   }
 
   /** His message from his voice, marked once the turn kept it (#434). */
-  markVoice(chatId: string, text: string): void {
-    markVoice(this.db, chatId, text);
+  markVoice(chatId: string, text: string, since: number): void {
+    markVoice(this.db, chatId, text, since);
+  }
+
+  /** Whether outside content came into the chat since a time (a turn's start): what it files is not his. */
+  taintedSince(chatId: string, since: number): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS hit FROM messages WHERE conversation = ? AND at >= ? AND tainted = 1 LIMIT 1')
+      .get(chatId, since) as { hit?: number } | undefined;
+    return Boolean(row?.hit);
   }
 
   addFromHelper(chatId: string, helper: { id: string; title: string }, text: string, at: number): void {
@@ -483,11 +491,13 @@ export function addVoice(
 }
 
 /** His message that went to the model from his voice (talk), marked as said aloud once kept. */
-export function markVoice(db: DatabaseSync, chatId: string, text: string): void {
+// Only his words saved by this turn (since its start): an older identical message ("yes") is left as it was
+export function markVoice(db: DatabaseSync, chatId: string, text: string, since: number): void {
   db.prepare(
     `UPDATE messages SET source = ? WHERE id = (
-       SELECT id FROM messages WHERE conversation = ? AND role = 'user' AND source IS NULL AND text = ? ORDER BY id DESC LIMIT 1)`,
-  ).run(VOICE_SOURCE, chatId, text);
+       SELECT id FROM messages WHERE conversation = ? AND role = 'user' AND source IS NULL AND text = ? AND at >= ?
+       ORDER BY id DESC LIMIT 1)`,
+  ).run(VOICE_SOURCE, chatId, text, since);
 }
 
 export const VOICE_SOURCE = '{"kind":"voice"}';

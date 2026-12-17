@@ -13,7 +13,20 @@ import type { DataItem, DataStore } from '../data/store';
  */
 
 // Tools that only keep or read her own notes: a turn with only these is talk, not a task
-const NOT_WORK = new Set(['remember', 'recall', 'forget', 'current_time', 'need_from_avi', 'ask_avi', 'tell_parent']);
+const NOT_WORK = new Set([
+  'remember',
+  'recall',
+  'forget',
+  'current_time',
+  'need_from_avi',
+  'ask_avi',
+  'tell_parent',
+  // Reading his own lists back is an answer, not a task
+  'search_knowledge',
+  'read_inbox',
+  'list_tasks',
+  'find_people',
+]);
 const TITLE_MAX = 120;
 const NOTES_MAX = 1500;
 // The same request asked again soon (a retry, an edit) updates its task instead of adding one
@@ -27,6 +40,10 @@ export interface TurnEnded {
   answer: string;
   tools: readonly { name: string; ok: boolean }[];
   failed: boolean;
+  // He pressed Stop: not finished, whatever ran before it
+  stopped?: boolean;
+  // Outside content (a page, an email) came in this turn: her answer may carry its words, so no need is filed from it
+  outside?: boolean;
   // The chat's workspace: her task goes there too (none: General)
   workspaceId?: string | null;
   // When the turn started: a need she filed since then counts
@@ -41,16 +58,36 @@ export function requestTitle(text: string): string {
   return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1).trimEnd()}…` : line;
 }
 
-// "I can't", "I cannot", "I don't have access", "I'm not able to", "not connected", "I have no way to"
-const CANNOT =
-  /\b(?:I\s+(?:can(?:'|’)?t|cannot|can\s+not|am\s+unable|(?:'|’)?m\s+unable|am\s+not\s+able|(?:'|’)?m\s+not\s+able|do(?:n(?:'|’)?t|\s+not)\s+have\s+(?:access|a\s+way|the\s+(?:tool|ability|permission|key))|have\s+no\s+(?:access|way|tool))|(?:is|isn(?:'|’)?t|are|aren(?:'|’)?t)\s+(?:not\s+)?connected|no\s+(?:access|connection)\s+to)\b/i;
-// Words that make "I can't" about a missing capability, not a refusal of a harmful or impossible ask
+// She says she cannot: "I can't / couldn't / am unable / I'm not able", "I don't have …", "not connected", "no access to"
+const APOS = "(?:'|’)";
+const CANNOT = new RegExp(
+  [
+    `\\bI\\s+(?:can${APOS}?t|cannot|can\\s+not|couldn${APOS}?t|could\\s+not|am\\s+unable|am\\s+not\\s+able)\\b`,
+    `\\bI${APOS}m\\s+(?:unable|not\\s+able)\\b`,
+    // A negation is needed: "Slack is connected" is good news
+    `\\b(?:not|isn${APOS}t|aren${APOS}t|never\\s+been)\\s+(?:yet\\s+)?(?:connected|linked|signed\\s+in|logged\\s+in|set\\s+up)\\b`,
+    `\\bno\\s+(?:access|connection)\\s+to\\b`,
+  ].join('|'),
+  'i',
+);
+// "I don't have a GitHub connection", "I have no Slack access": a missing thing named within a few words
+const LACKS = new RegExp(
+  `\\bI\\s+(?:don${APOS}t\\s+have|do\\s+not\\s+have|have\\s+no|haven${APOS}t\\s+got)\\s+(?:(?:a|an|the|any|your)\\s+)?(?:[\\w.-]+\\s+){0,3}?(?:access|connection|connector|integration|key|token|permission|tool|way\\s+to\\s+(?:reach|open|use|connect))\\b`,
+  'i',
+);
+// Words that make "I can't" about a missing capability, in the same sentence. Not "account" or "find": "I can't find
+// that in your account" is an answer, not a need
 const MISSING =
-  /\b(access|connect|connected|connection|connector|tool|key|token|permission|sign(?:ed)?\s+in|log(?:ged)?\s+in|account|integration|set\s+up|install|enable|plug-?in|api)\b/i;
+  /\b(?:access|connect|connected|connection|connector|tool|key|token|permission|sign(?:ed)?\s+in|log(?:ged)?\s+in|integration|plug-?in|linked|set\s+up)\b/i;
+
+function saysMissing(sentence: string): boolean {
+  return LACKS.test(sentence) || (CANNOT.test(sentence) && MISSING.test(sentence));
+}
 
 /**
  * The sentence of her answer that says she lacks a capability, or null. "I can't use GitHub: it is not connected" is
- * one; "I can't promise that" or "I can't help with that" is not.
+ * one; "I can't promise that", "I can't find that meeting" and "Slack is connected" are not. When the reason is its own
+ * sentence ("I can't open GitHub. It isn't connected."), the two are kept together.
  */
 export function missingCapability(answer: string): string | null {
   const sentences = answer
@@ -59,11 +96,10 @@ export function missingCapability(answer: string): string | null {
     .map(sentence => sentence.trim())
     .filter(Boolean);
   for (let i = 0; i < sentences.length; i++) {
-    const sentence = sentences[i];
-    if (!CANNOT.test(sentence)) continue;
-    // The reason is often the next sentence: "I can't open GitHub. It isn't connected."
-    const withNext = [sentence, sentences[i + 1] ?? ''].join(' ').trim();
-    if (MISSING.test(withNext)) return withNext.length > 300 ? `${withNext.slice(0, 299)}…` : withNext;
+    if (!saysMissing(sentences[i])) continue;
+    const before = sentences[i - 1];
+    const found = before && CANNOT.test(before) && !saysMissing(before) ? `${before} ${sentences[i]}` : sentences[i];
+    return found.length > 300 ? `${found.slice(0, 299)}…` : found;
   }
   return null;
 }
@@ -113,9 +149,9 @@ export class Activity {
   /** A turn of his chat ended: its task, and a need when she said she cannot. */
   turnEnded(turn: TurnEnded): { task: string | null; need: string | null } {
     const work = turn.tools.some(step => !NOT_WORK.has(step.name));
-    const cannot = turn.failed ? null : missingCapability(turn.answer);
+    const cannot = turn.failed || turn.stopped ? null : missingCapability(turn.answer);
     let need: string | null = null;
-    if (cannot && !this.filedSince(turn.chatId, turn.startedAt)) {
+    if (cannot && !turn.outside && !this.filedSince(turn.chatId, turn.startedAt)) {
       need = this.need(
         cannot,
         `From the chat, when you asked: “${requestTitle(turn.request)}”`,
@@ -124,7 +160,7 @@ export class Activity {
       ).id;
     }
     if (!work && !cannot) return { task: null, need };
-    const done = work && !cannot && !turn.failed;
+    const done = work && !cannot && !turn.failed && !turn.stopped;
     const title = requestTitle(turn.request);
     const notes = turn.answer.replace(/\s+\n/g, '\n').trim().slice(0, NOTES_MAX);
     const facts: Record<string, string> = {
@@ -151,14 +187,14 @@ export class Activity {
     return { task: this.data.addOwn('tasks', title, notes, facts, turn.at).id, need };
   }
 
-  /** What she did today, newest first: her tasks touched since his midnight. */
+  /** What she did today, newest first: the tasks his chats made, touched since his midnight. */
   doneToday(
     dayStart: number,
     max = 30,
   ): { title: string; at: number; status: 'done' | 'open'; chatId: string | null }[] {
     return this.data
       .list('tasks')
-      .filter(item => item.source === 'ava' && item.updatedAt >= dayStart)
+      .filter(item => item.source === 'ava' && item.facts.from === 'chat' && item.updatedAt >= dayStart)
       .slice(0, max)
       .map((item: DataItem) => ({
         title: item.title,

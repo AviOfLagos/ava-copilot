@@ -406,6 +406,7 @@ export function useChats(args: {
   // A live conversation's words (#434): kept in the open chat as said, then shown from what Ava Brain keeps. One at a
   // time and in order, so his words never land after her answer
   const voiceQueue = useRef(Promise.resolve());
+  const voiceUnsupported = useRef(false);
   const keepVoice = useCallback(
     (lines: { role: 'user' | 'assistant'; text: string }[]) => {
       const chatId = chatRef.current.chatId;
@@ -413,12 +414,16 @@ export function useChats(args: {
       const target = filingFor(filing.current, workspaceRef.current);
       const first = !opened.current.has(chatId) && !chatRef.current.lines.some(line => line.mid !== undefined);
       const kept = voiceQueue.current.then(async () => {
+        // An older Ava Brain has no place for them: the words stay on screen, and he is not told each turn
+        if (voiceUnsupported.current) return;
+        // One id for every try: a try whose reply was lost is not kept twice
+        const id = requestId();
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             await callView(
               DESKTOP_CHATS_ROUTES.voice,
               {
-                requestId: requestId(),
+                requestId: id,
                 chatId,
                 lines: lines.slice(0, VOICE_LINES_MAX),
                 ...(first ? { workspaceId: target } : {}),
@@ -428,7 +433,11 @@ export function useChats(args: {
             if (chatRef.current.chatId === chatId) await load(chatId).catch(() => undefined);
             refreshList();
             return;
-          } catch {
+          } catch (error) {
+            if (message(error).includes('older than the app')) {
+              voiceUnsupported.current = true;
+              return;
+            }
             // Ava Brain is busy or restarting: tried again shortly
             await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));
           }

@@ -759,6 +759,10 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
         why: z.string().max(600).default(''),
       }),
       execute: async ({ what, why }) => {
+        // Words from a page or an email must not reach his Inbox as hers
+        if (turn.tainted || turn.readWeb) {
+          return { filed: false, note: 'Not filed: outside content is in this turn. Tell him in the chat instead.' };
+        }
         const filed = new Activity(data).need(cleanWords(what), cleanWords(why), chatOf(turn.conversation), now());
         return { filed: true, id: filed.id, note: filed.added ? 'In his Inbox now.' : 'It was already in his Inbox.' };
       },

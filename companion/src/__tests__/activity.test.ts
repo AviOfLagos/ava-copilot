@@ -1,6 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
-import { missingCapability, requestTitle } from '../activity/record';
+import { Activity, missingCapability, requestTitle } from '../activity/record';
+import type { DataStore } from '../data/store';
 import { waitingView } from '../data/views';
 
 /**
@@ -148,25 +149,34 @@ describe('what Ava did and needs (#434)', () => {
     const { DESKTOP_CHATS_ROUTES, DESKTOP_TODAY_ROUTES, DESKTOP_WORK_ROUTES } = await import('@protocol');
     const model = new MockLanguageModelV4({
       doStream: [
-        stream([toolCall('search_knowledge', { query: 'invoice template' }), finish('tool-calls')]),
-        stream([...textParts('I found no invoice template in your notes.'), finish('stop')]),
+        stream([toolCall('add_task', { title: 'Send the invoice to Acme' }), finish('tool-calls')]),
+        stream([...textParts('Added it to your list.'), finish('stop')]),
         stream([...textParts('Hello! How can I help?'), finish('stop')]),
       ],
     });
     const { test, call, settled, midnight } = await brainWith(model);
     try {
       const chatId = 'dc_task00000001';
-      await call(DESKTOP_CHATS_ROUTES.send, { requestId: 'req-send01', chatId, text: 'Find my invoice template' });
+      await call(DESKTOP_CHATS_ROUTES.send, {
+        requestId: 'req-send01',
+        chatId,
+        text: 'Remind me to send the invoice to Acme',
+      });
       await settled(chatId);
       await call(DESKTOP_CHATS_ROUTES.send, { requestId: 'req-send02', chatId, text: 'Hi Ava' });
       await settled(chatId);
       const tasks = (await call(DESKTOP_WORK_ROUTES.tasksList, {})).body.tasks as Record<string, unknown>[];
-      expect(tasks).toEqual([
-        expect.objectContaining({ title: 'Find my invoice template', status: 'done', source: 'ava', from: 'chat' }),
+      expect(tasks.filter(task => task.from === 'chat')).toEqual([
+        expect.objectContaining({
+          title: 'Remind me to send the invoice to Acme',
+          status: 'done',
+          source: 'ava',
+          from: 'chat',
+        }),
       ]);
       const today = await call(DESKTOP_TODAY_ROUTES.read, { dayStart: midnight() });
       expect(today.body.done).toEqual([
-        expect.objectContaining({ title: 'Find my invoice template', status: 'done', chatId }),
+        expect.objectContaining({ title: 'Remind me to send the invoice to Acme', status: 'done', chatId }),
       ]);
       expect(today.body.asks.app).toBe(2);
       expect(today.body.steps).toBe(1);
@@ -242,6 +252,65 @@ describe('activity words', () => {
     expect(missingCapability("I can't promise that.")).toBeNull();
     expect(missingCapability('Here is the summary you asked for.')).toBeNull();
     expect(requestTitle(`  ${'word '.repeat(60)}`).length).toBeLessThanOrEqual(120);
+  });
+
+  it('files nothing for good news or an ordinary "I can’t", and hears the contractions', () => {
+    for (const answer of [
+      'Slack is connected, so I posted the summary.',
+      'Your Gmail and GitHub accounts are connected and working.',
+      "I can't find any meeting with Sam today. Want me to check your other account?",
+      "I can't recommend that. You should set up two-factor first.",
+      "I don't have any notes on that account yet.",
+    ]) {
+      expect(missingCapability(answer), answer).toBeNull();
+    }
+    for (const answer of [
+      "I'm unable to open Linear: it's not connected.",
+      'I’m not able to post there because I have no Slack access.',
+      "I couldn't open the repo. GitHub isn't connected yet.",
+      "I don't have a GitHub connection.",
+    ]) {
+      expect(missingCapability(answer), answer).not.toBeNull();
+    }
+  });
+
+  it('leaves a stopped turn open, and files no need from a turn with outside content', () => {
+    const items: {
+      id: string;
+      kind: string;
+      title: string;
+      text: string;
+      source: string;
+      facts: Record<string, string>;
+      updatedAt: number;
+    }[] = [];
+    const data = {
+      list: (kind: string) => items.filter(item => item.kind === kind),
+      addOwn: (kind: string, title: string, text: string, facts: Record<string, string>, at: number) => {
+        const item = { id: `ava-${items.length}`, kind, title, text, source: 'ava', facts, updatedAt: at };
+        items.push(item);
+        return item;
+      },
+      updateOwn: () => undefined,
+    } as unknown as DataStore;
+    const activity = new Activity(data);
+    const base = { chatId: 'dc_test', failed: false, startedAt: 1, at: 2 };
+    activity.turnEnded({
+      ...base,
+      request: 'Tidy the notes',
+      answer: 'Done half.\n\n(Stopped)',
+      tools: [{ name: 'browser_task', ok: true }],
+      stopped: true,
+    });
+    expect(items.find(item => item.kind === 'tasks')?.facts.status).toBe('todo');
+    activity.turnEnded({
+      ...base,
+      request: 'Read that page',
+      answer: "I can't open GitHub. It isn't connected.",
+      tools: [],
+      outside: true,
+    });
+    expect(items.some(item => item.kind === 'inbox')).toBe(false);
   });
 
   it('shows a request waiting in a chat as an Inbox row that opens that chat', () => {
