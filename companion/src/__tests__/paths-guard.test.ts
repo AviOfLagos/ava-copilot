@@ -100,3 +100,21 @@ describe('Where Ava may read and write files', () => {
     expect(checkPath('', 'read', { home: f.home, dataDir: f.dataDir }).ok).toBe(false);
   });
 });
+
+describe('Path checks the review asked for', () => {
+  it('is not fooled by letter case, names starting with .., or a repo that only starts like Ava’s', () => {
+    const f = fixture();
+    const options = { home: f.home, dataDir: f.dataDir };
+    expect(protectedWhy(join(f.home, 'library', 'keychains', 'login.keychain-db'), options)).not.toBeNull();
+    expect(protectedWhy(join(f.project, '.GIT', 'config'), options)).not.toBeNull();
+    expect(protectedWhy(join(f.dataDir, '..auth'), options)).toBe('Ava Brain’s own folder');
+    const docs = join(f.home, 'code', 'docs');
+    mkdirSync(join(docs, '.git'), { recursive: true });
+    writeFileSync(
+      join(docs, '.git', 'config'),
+      '[remote "origin"]\n\turl = https://github.com/someone/ava-copilot-docs.git\n',
+    );
+    expect(inOwnRepository(join(docs, 'a.md'))).toBe(false);
+    expect(inOwnRepository(join(f.own, 'a.md'))).toBe(true);
+  });
+});

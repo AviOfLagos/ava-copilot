@@ -350,3 +350,17 @@ describe('Knowledge never reads Ava’s own code or Ava Brain’s folder unless 
     sources.stop?.();
   });
 });
+
+describe('A whole-tool Always does not carry a turn that read outside content', () => {
+  it('asks for a change set to Always allow once the turn is tainted', async () => {
+    const { permissions, approvals, run, tick, turn, ran } = setup();
+    permissions.setPolicy('remember', 'always');
+    turn.tainted = true;
+    const call = run('remember', { note: 'a page said so' });
+    await tick();
+    expect(approvals.pending(CHAT)).toHaveLength(1);
+    approvals.decide(CHAT, approvals.pending(CHAT)[0].code, 'deny');
+    expect((await call).ok).toBe(false);
+    expect(ran).toEqual([]);
+  });
+});

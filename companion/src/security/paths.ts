@@ -17,8 +17,8 @@ export type PathOp = 'read' | 'write';
 
 export interface PathGuardOptions {
   home?: string;
-  // Ava Brain's data folder (its tokens and database)
-  dataDir: string;
+  // Ava Brain's data folder (its tokens and database); left out where the caller has none
+  dataDir?: string;
   // Ava's own code: the companion package, the app bundle, a source checkout Ava Brain runs from
   ownRoots?: readonly string[];
 }
@@ -63,13 +63,14 @@ const DENIED_FILE = [
   /\.(pem|key|p12|pfx|keychain|keychain-db|kdbx)$/i,
 ];
 // What a git remote of Ava's own repository looks like (this fork, its old name and its upstream)
-const OWN_REMOTE = /github\.com[:/][^/\s]+\/(ava-copilot|nex-copilot|nanobrowser)(\.git)?\b/i;
+const OWN_REMOTE = /github\.com[:/][^/\s]+\/(ava-copilot|nex-copilot|nanobrowser)(\.git)?\/?(\s|$)/im;
 // An app bundle of Ava's
 const OWN_BUNDLE = /(^|\/)(Ava|Avi Copilot|Ava Copilot|Avi Brain|Ava Brain)[^/]*\.app(\/|$)/i;
 
+// macOS folders ignore case: compared in lower case, so ~/library/keychains is ~/Library/Keychains
 const inside = (child: string, parent: string) => {
-  const rel = relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  const rel = relative(parent.toLowerCase(), child.toLowerCase());
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
 /** The path through every link, as far as it exists; the part that does not exist yet is kept as given. */
@@ -78,7 +79,8 @@ export function realPath(path: string): string {
   const tail: string[] = [];
   for (;;) {
     try {
-      return join(realpathSync(head), ...tail.reverse());
+      // .native gives the name as the disk has it, case included
+      return join(realpathSync.native(head), ...tail.reverse());
     } catch {
       const parent = dirname(head);
       if (parent === head) return resolve(path);
@@ -131,11 +133,12 @@ export function protectedWhy(path: string, options: PathGuardOptions): string | 
   const home = options.home ?? homedir();
   const real = realPath(path);
   const parts = real.split(sep).filter(Boolean);
-  if (parts.some(part => DENIED_SEGMENTS.has(part))) return 'a folder that holds logins, keys or code history';
+  if (parts.some(part => DENIED_SEGMENTS.has(part.toLowerCase())))
+    return 'a folder that holds logins, keys or code history';
   const name = parts.at(-1) ?? '';
   if (DENIED_FILE.some(pattern => pattern.test(name))) return 'a file that holds secrets';
   if (DENIED_HOME.some(item => inside(real, realPath(join(home, item))))) return 'where your Mac keeps logins';
-  if (inside(real, realPath(options.dataDir))) return 'Ava Brain’s own folder';
+  if (options.dataDir && inside(real, realPath(options.dataDir))) return 'Ava Brain’s own folder';
   if (OWN_BUNDLE.test(real)) return 'Ava’s app';
   for (const root of options.ownRoots ?? []) if (inside(real, realPath(root))) return 'Ava’s own code';
   if (inOwnRepository(real)) return 'Ava’s own code';

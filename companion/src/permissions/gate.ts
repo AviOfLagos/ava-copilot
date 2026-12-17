@@ -137,8 +137,12 @@ export function gateTools(
             answer: `This turn read outside content, so "${info.label}" is not done in it. Tell him what you found and let him ask again in a new message.`,
           };
         }
+        // A whole-tool Always he set (or an older card's) does not carry a turn that read outside content
+        const wideRuleTainted =
+          Boolean(turn.tainted) && info.kind === 'change' && permissions.setRule(name)?.policy === 'always';
         const asks =
-          Boolean(cost) || // A helper borrows no mode of his that skips an ask
+          Boolean(cost) ||
+          wideRuleTainted || // A helper borrows no mode of his that skips an ask
           (policy === 'ask' &&
             info.kind !== 'send' &&
             // Auto-accept is not for a turn that read outside content: its words may not skip an ask
