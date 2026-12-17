@@ -59,9 +59,10 @@ export function readAccountRaw(site: string): AccountRaw {
     Array.from(document.querySelectorAll(selector))
       .slice(0, 5)
       .map(element => (attribute ? element.getAttribute(attribute) : element.textContent) ?? '')
-      // Bounded here, so nothing read from a page can grow what is kept about it
-      .map(text => text.replace(/\s+/g, ' ').trim().slice(0, 300))
-      .filter(Boolean);
+      .map(text => text.replace(/\s+/g, ' ').trim())
+      // A label too long to be an account name is dropped, never cut: a cut one could lose the name it ends with and
+      // match the wanted one. With nothing readable the gate asks or stops, it never passes.
+      .filter(text => text.length > 0 && text.length <= 300);
   const any = (selector: string) => document.querySelector(selector) !== null;
   let labels: string[] = [];
   let signedOut = false;
