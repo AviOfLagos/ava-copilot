@@ -1003,7 +1003,8 @@ export function App() {
         onFold={toggleRail}
         view={tab}
         onView={setTab}
-        counts={{ keys: waiting, agents: agentsWaiting }}
+        // Keys and Agents are Settings panes now: what waits for him there shows on the Settings row
+        counts={{ settings: waiting + agentsWaiting }}
         brain={brain}
         collapsed={collapsed && !narrow}
         open={drawer}
