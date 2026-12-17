@@ -301,8 +301,9 @@ async function checkAccount(
     logger.warning('Could not read the signed-in account', error);
   }
   const verdict = accountVerdict(site, expected, raw);
-  const confirmed = confirmKey(context.taskId, site, expected);
-  if (verdict.state === 'ok' || (verdict.state === 'unknown' && wasConfirmed(confirmed))) {
+  const confirmed = confirmKey(context.taskId, site, expected, page.url());
+  // A page that could not be read at all is asked about every time; a page that showed no account, once
+  if (verdict.state === 'ok' || (verdict.state === 'unknown' && raw !== null && wasConfirmed(confirmed))) {
     return { outcome: null, key };
   }
   const name = accountName(site, expected);
@@ -323,7 +324,7 @@ async function checkAccount(
     await context.stop();
     return { outcome: blocked(t('gate_userStopped')), key };
   }
-  if (verdict.state === 'unknown') markConfirmed(confirmed);
+  if (verdict.state === 'unknown' && raw !== null) markConfirmed(confirmed);
   return {
     outcome: {
       proceed: false,

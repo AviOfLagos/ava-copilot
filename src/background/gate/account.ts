@@ -67,7 +67,8 @@ export function readAccountRaw(site: string): AccountRaw {
   if (site === 'google') {
     // Only the account button: an address elsewhere on the page (an email in the inbox) says nothing
     labels = texts('a[aria-label^="Google Account"], [role="button"][aria-label^="Google Account"]', 'aria-label');
-    signedOut = any('a[href*="ServiceLogin"]') || location.hostname === 'accounts.google.com';
+    // A "Sign in" link counts only where no account button shows (a signed-in page may link to sign-in too)
+    signedOut = (labels.length === 0 && any('a[href*="ServiceLogin"]')) || location.hostname === 'accounts.google.com';
   } else if (site === 'x') {
     labels = texts('[data-testid="SideNav_AccountSwitcher_Button"]');
     signedOut = any('[data-testid="loginButton"]') || any('a[href="/login"]');
@@ -94,6 +95,9 @@ export function readAccountRaw(site: string): AccountRaw {
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 const HANDLE = /@([A-Za-z0-9_.]{1,30})/g;
+
+// Sites whose signed-in account is a handle or an email, read exactly
+const EXACT_SITES = new Set<AccountSite>(['x', 'instagram', 'google']);
 
 /** An account as compared: lowercase, no leading @, spaces collapsed. */
 export function normalizeAccount(text: string): string {
@@ -164,12 +168,19 @@ export function accountVerdict(
   // A sign-in form on the page wins over anything it seemed to show
   if (raw.signedOut) return { state: 'signed_out' };
   if (!shown.length) return { state: 'unknown' };
-  // One identity shown: it must be the workspace's. Several (a person and the company page whose admin page it is
-  // on, on LinkedIn, is the one expected pair): the workspace's must be among them, anywhere else the page is unclear
-  if (shown.length === 1)
-    return shown[0] && wanted.includes(shown[0]) ? { state: 'ok' } : { state: 'other', shown: shown[0] };
-  const pageOk = site === 'linkedin' && shown.some(account => wanted.includes(account));
-  return pageOk ? { state: 'ok' } : { state: 'unknown' };
+  // Every identity the page shows must be the workspace's: a second one (a name with an @ in it, another avatar) is
+  // the wrong account, never a pass. The one pair allowed is LinkedIn's person and the company page whose admin
+  // pages they are on (only the page's admins reach those).
+  const others = shown.filter(account => !wanted.includes(account));
+  if (!others.length) return { state: 'ok' };
+  const linkedinPage =
+    site === 'linkedin' && others.length === 1 && shown.length === 2 && /\/company\/[^/]+\/admin/.test(raw.url);
+  if (linkedinPage && shown.some(account => wanted.includes(account))) return { state: 'ok' };
+  // Only a handle or an email is exact enough to refuse on. A LinkedIn name or company page, a YouTube channel name
+  // or handle, a Slack workspace's display name may be written another way than the workspace has it: the user
+  // checks it once on that page, so a right account is never refused forever.
+  if (!EXACT_SITES.has(site)) return { state: 'unknown' };
+  return { state: 'other', shown: others.join(', ') };
 }
 
 /** The account as the user wrote it, for a sentence: a handle keeps its @. */
@@ -207,8 +218,17 @@ export async function noteCommittedAs(taskId: string, key: string): Promise<void
 // memory: after a restart the user is asked again, which is the safe side.
 const confirmedUnknown = new Set<string>();
 
-export const confirmKey = (taskId: string, site: AccountSite, account: string) =>
-  `${taskId}|${site}|${normalizeAccount(account)}`;
+/** Scoped to the page: a later page that cannot be read either is asked about again. */
+export function confirmKey(taskId: string, site: AccountSite, account: string, url: string): string {
+  let page = url;
+  try {
+    const parsed = new URL(url);
+    page = `${parsed.host}${parsed.pathname}`;
+  } catch {
+    // An address that does not parse is kept whole
+  }
+  return `${taskId}|${site}|${normalizeAccount(account)}|${page}`;
+}
 
 export function wasConfirmed(key: string): boolean {
   return confirmedUnknown.has(key);

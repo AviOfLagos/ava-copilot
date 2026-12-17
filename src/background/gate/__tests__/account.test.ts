@@ -36,8 +36,8 @@ describe('the account each site shows (#43)', () => {
   it('LinkedIn: the person, or the company page whose admin page it is on', () => {
     const feed = raw('https://www.linkedin.com/feed/', ['Photo of Sam Example']);
     expect(accountVerdict('linkedin', 'Sam Example', feed)).toEqual({ state: 'ok' });
-    // The workspace posts as a page, but this is the person's own feed
-    expect(accountVerdict('linkedin', 'sample-co', feed)).toEqual({ state: 'other', shown: 'sam example' });
+    // The workspace posts as a page, but this is the person's own feed: a name is not exact, the user checks it once
+    expect(accountVerdict('linkedin', 'sample-co', feed)).toEqual({ state: 'unknown' });
     const admin = raw('https://www.linkedin.com/company/sample-co/admin/feed/posts/', ['Photo of Sam Example']);
     expect(accountVerdict('linkedin', 'sample-co', admin)).toEqual({ state: 'ok' });
   });
@@ -63,7 +63,7 @@ describe('the account each site shows (#43)', () => {
       },
     );
     expect(accountVerdict('youtube', '@samplechannel', raw('https://studio.youtube.com/', ['@another'])).state).toBe(
-      'other',
+      'unknown',
     );
   });
 
@@ -81,7 +81,11 @@ describe('the account each site shows (#43)', () => {
       state: 'ok',
     });
     expect(accountVerdict('slack', 'Acme', raw('https://app.slack.com/client/T1', ['Acme']))).toEqual({ state: 'ok' });
-    expect(accountVerdict('slack', 'acme', raw('https://other.slack.com/messages', [])).state).toBe('other');
+    expect(accountVerdict('slack', 'acme', raw('https://other.slack.com/messages', [])).state).toBe('unknown');
+    // The workspace's address against a display name written another way: checked by the user, never refused forever
+    expect(accountVerdict('slack', 'acme.slack.com', raw('https://app.slack.com/client/T1', ['Acme HQ'])).state).toBe(
+      'unknown',
+    );
   });
 
   it('a site the page says nothing about is unknown, and no account set means nothing to check', () => {
@@ -91,16 +95,22 @@ describe('the account each site shows (#43)', () => {
     expect(accountVerdict('x', '  ', null)).toEqual({ state: 'ok' });
   });
 
-  it('a sign-in form wins, and two identities on one page are unclear (except a LinkedIn admin page)', () => {
+  it('a sign-in form wins, and two identities on one page are the wrong account (except a LinkedIn admin page)', () => {
     expect(accountVerdict('x', '@sampleco', raw('https://x.com/', ['@sampleco'], true)).state).toBe('signed_out');
-    expect(accountVerdict('x', '@sampleco', raw('https://x.com/', ['@sampleco', '@someone'])).state).toBe('unknown');
+    expect(accountVerdict('x', '@sampleco', raw('https://x.com/', ['@sampleco', '@someone']))).toEqual({
+      state: 'other',
+      shown: 'someone',
+    });
     expect(
       accountVerdict(
         'google',
         'sam@example.com',
         raw('https://mail.google.com/', ['(sam@example.com) (x@example.org)']),
       ).state,
-    ).toBe('unknown');
+    ).toBe('other');
+    // The person and a company page are a pair only on that page's admin pages
+    const feed = raw('https://www.linkedin.com/feed/', ['Photo of Sam Example', 'Sample Co']);
+    expect(accountVerdict('linkedin', 'Sample Co', feed).state).toBe('unknown');
   });
 
   it('names a handle with its @', () => {
