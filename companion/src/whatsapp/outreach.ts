@@ -4,6 +4,7 @@ import { WHATSAPP_TEXT_MAX } from '@protocol';
 import type { WhatsAppContact, WhatsAppOutreachMessage } from '@protocol';
 import { fail } from '../errors';
 import { guestName } from './guests';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * People Ava writes to on the owner's say-so (#206). The extension decides whether a message may go (his click, or a
@@ -114,7 +115,8 @@ export class Outreach {
         seen: list<string>(parsed.seen, item => typeof item === 'string'),
         sentAt: nums(parsed.sentAt),
       };
-    } catch {
+    } catch (error) {
+      setAsideUnreadable(this.file(), error);
       this.stored = empty();
     }
   }

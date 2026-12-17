@@ -97,6 +97,12 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   passes), a check after 3 days. `LocalTts` holds the first sentences back (`headStartSeconds`) so a slow voice speaks
   through instead of stopping at each full stop. Never put words said or heard in the trace. Settings commands must start
   with a prefix in `background/settings/port.ts`.
+- Settings survive every update (`docs/settings.md`): every key the extension, the app and Ava Brain keep is listed with its
+  store, owner and version in `src/shared/lib/protocol/settings-ledger.ts`. Never rename, move or drop a key in code
+  alone: declare a migration (old key → new key, plus a transform that keeps unknown fields) or a retirement, add a new
+  key to the ledger and to `settings-ledger.lock.json` (it only grows). Migrations run at startup before anything reads
+  settings, back up first and roll back on failure; a default never replaces a saved value, and an unreadable file is
+  set aside, never written over. `settings-ledger.test.ts` and its fixtures of older builds enforce this.
 - Wave 2 (`docs/wave2-plan.md`; rules for changing code in `.claude/skills/avi-conventions/SKILL.md`): features plug in
   through `src/background/registry` and `src/side-panel/registry.ts` from their own `register.ts`, imported in
   `src/background/registers.ts` and `src/side-panel/registers.ts`. Long work is a job (`src/background/jobs/runner.ts`).

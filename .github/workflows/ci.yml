@@ -41,6 +41,12 @@ jobs:
         run: pnpm eval
       - name: Locales
         run: node scripts/check-locales.mjs
+      # A settings key is never taken out of the lock (docs/settings.md); compared with the branch a PR goes into
+      - name: Settings lock only grows
+        run: |
+          base="${{ github.base_ref || 'feat/restyle' }}"
+          git fetch --no-tags --depth=1 origin "$base"
+          node scripts/check-settings-lock.mjs "origin/$base"
       - name: Build
         run: pnpm build
 

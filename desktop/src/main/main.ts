@@ -30,6 +30,7 @@ import type { OpenTarget } from '../shared/targets';
 import { zoomFactor } from '../shared/text-size';
 import type { TextSizeChange } from '../shared/text-size';
 import { AppearanceStore } from './appearance-store';
+import { runDesktopSettingsMigrations } from './settings-migrate';
 import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
 import { avaFolders, makeFolders, READY_FILE, seenReady } from './ready';
@@ -770,8 +771,10 @@ app.on('open-url', (event, url) => {
   } else createWindow();
   deliverTarget();
 });
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!primary) return;
+  // This build's settings ledger, before anything reads his files (docs/settings.md)
+  await runDesktopSettingsMigrations(app.getPath('userData'));
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
   setAppMenu();
   // An update quits to restart: the watcher gives the new Ava time to open

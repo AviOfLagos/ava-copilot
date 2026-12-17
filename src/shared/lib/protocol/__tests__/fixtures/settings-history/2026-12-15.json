@@ -1,0 +1,170 @@
+{
+  "brain.records": {
+    "about-you": {
+      "facts": [
+        {
+          "category": "fake-text",
+          "createdAt": 7,
+          "id": "fake-text",
+          "previous": [],
+          "source": "fake-text",
+          "status": "fake-text",
+          "text": "fake-text",
+          "updatedAt": 7,
+          "via": "fake-text",
+          "workspaceId": "fake-text"
+        },
+        {
+          "category": "fake-text",
+          "createdAt": 7,
+          "id": "fake-text",
+          "previous": [],
+          "source": "fake-text",
+          "status": "fake-text",
+          "text": "fake-text",
+          "updatedAt": 7,
+          "via": "fake-text",
+          "workspaceId": "fake-text"
+        }
+      ],
+      "goals": [
+        {
+          "createdAt": 7,
+          "id": "fake-text",
+          "source": "fake-text",
+          "text": "fake-text",
+          "updatedAt": 7,
+          "workspaceId": "fake-text"
+        },
+        {
+          "createdAt": 7,
+          "id": "fake-text",
+          "source": "fake-text",
+          "text": "fake-text",
+          "updatedAt": 7,
+          "workspaceId": "fake-text"
+        }
+      ],
+      "insights": [
+        {
+          "createdAt": 7,
+          "id": "fake-text",
+          "text": "fake-text",
+          "workspaceId": "fake-text"
+        },
+        {
+          "createdAt": 7,
+          "id": "fake-text",
+          "text": "fake-text",
+          "workspaceId": "fake-text"
+        }
+      ],
+      "lastReflectionAt": 7
+    },
+    "appearance-settings": {
+      "density": "fake-text",
+      "textScale": 7,
+      "theme": "fake-text"
+    },
+    "ava-core": {
+      "character": "fake-text",
+      "purpose": "fake-text",
+      "updatedAt": null,
+      "values": "fake-text"
+    },
+    "brief-settings": {
+      "enabled": true,
+      "hour": 7,
+      "minute": 7
+    },
+    "general-settings": {
+      "assistantName": "fake-text",
+      "dailyCostCapUsd": 7,
+      "displayHighlights": true,
+      "maxActionsPerStep": 7,
+      "maxConcurrentThreads": 7,
+      "maxFailures": 7,
+      "maxSteps": 7,
+      "minWaitPageLoad": 7,
+      "planningInterval": 7,
+      "replayHistoricalTasks": true,
+      "stylePrompt": "fake-text",
+      "useVision": true,
+      "useVisionForPlanner": false
+    },
+    "inbox-settings": {
+      "quietHoursEnd": null,
+      "quietHoursStart": null,
+      "speakUp": true,
+      "watchGmail": true,
+      "watchSlack": true,
+      "watchWhatsapp": true
+    },
+    "meeting-settings": {
+      "autoNotes": true,
+      "chunkSeconds": 7,
+      "firstChunkSeconds": 7,
+      "includeMic": true,
+      "keepAudio": false,
+      "liveCaptions": true,
+      "liveModel": "fake-text",
+      "nothingCapturedSeconds": 7,
+      "overlapSeconds": 7,
+      "silenceWarnSeconds": 7,
+      "summaryEverySeconds": 7,
+      "turnPatience": "fake-text",
+      "wakeWord": false
+    },
+    "personalities": {
+      "activeId": "fake-text",
+      "custom": [],
+      "voiceOverrides": {},
+      "workspaceDefaults": {
+        "item1": "fake-text",
+        "item2": "fake-text",
+        "item3": "fake-text",
+        "item4": "fake-text"
+      }
+    },
+    "recording-settings": {
+      "maxMinutes": 7
+    },
+    "rounds": {
+      "enabled": true
+    },
+    "tracing-settings": {
+      "captureContent": false,
+      "hostedEnabled": false
+    },
+    "tts-settings": {
+      "engine": "fake-text",
+      "engineChosen": true,
+      "rate": 1.5,
+      "readAloud": "fake-text",
+      "voice": "fake-text"
+    },
+    "voice-identity": {
+      "language": "fake-text",
+      "liveVoice": "fake-text"
+    },
+    "whatsapp-remote-settings": {
+      "notify": {
+        "approval": true,
+        "brief": true,
+        "meeting": true,
+        "routine": true,
+        "tasks": true
+      },
+      "quietEnd": "fake-text",
+      "quietStart": "fake-text",
+      "voiceForText": false,
+      "voiceReplies": true
+    }
+  },
+  "brain.settings": {
+    "agents-synced-at": "fake-text",
+    "model": "{\"provider\": \"fake-text\", \"baseUrl\": \"fake-text\", \"model\": \"fake-text\"}",
+    "model-health": "{\"answering\": true, \"message\": \"fake-text\", \"at\": 7, \"provider\": \"fake-text\"}",
+    "model-set-at": "fake-text"
+  }
+}

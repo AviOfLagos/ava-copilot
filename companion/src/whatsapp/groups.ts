@@ -7,6 +7,7 @@ import { fail } from '../errors';
 import { findByName, inQuietHours } from './group-rules';
 import type { AskedBy } from './group-rules';
 import { guestName } from './guests';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * WhatsApp groups (#20). Ava reads only the groups he turned on, and answers there only when someone asks her
@@ -164,7 +165,8 @@ export class GroupBook {
         seen: strings(parsed.seen),
         sentAt: nums(parsed.sentAt),
       };
-    } catch {
+    } catch (error) {
+      setAsideUnreadable(this.file(), error);
       this.stored = empty();
     }
   }

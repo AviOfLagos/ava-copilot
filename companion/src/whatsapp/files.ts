@@ -7,6 +7,7 @@ import type { WhatsAppFolder, WhatsAppPcFile, WhatsAppSendMediaKind } from '@pro
 import { fail } from '../errors';
 import { inOwnRepository, protectedWhy } from '../security/paths';
 import type { BlockedReport } from '../security/paths';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * Files from this Mac for the owner on WhatsApp (#204). Only from folders he added in the WhatsApp settings, never
@@ -110,7 +111,8 @@ export class PcFiles {
       this.folders = (parsed.folders ?? []).filter(
         folder => typeof folder?.path === 'string' && typeof folder.confirmed === 'boolean',
       );
-    } catch {
+    } catch (error) {
+      setAsideUnreadable(this.file(), error);
       this.folders = [];
     }
   }

@@ -62,6 +62,7 @@ import { Outreach } from './outreach';
 import type { PendingFile } from './files';
 import { numberOfJid } from './driver';
 import type { WaAccount, WaDriver, WaDriverFactory, WaIncoming, WaQuote, WaRef } from './driver';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * Ava on WhatsApp, in Ava Brain. One person only, the owner: the linked account's own "Message yourself"
@@ -421,8 +422,10 @@ export class WhatsAppService {
     this.outreach = new Outreach(this.dir, this.now);
     try {
       if (existsSync(this.file)) this.saved = { ...EMPTY, ...JSON.parse(readFileSync(this.file, 'utf8')) };
-    } catch {
+    } catch (error) {
       this.deps.log.warn('WhatsApp state could not be read; starting unlinked');
+      // Set aside, so his quiet hours and linked number are not written over by the next save
+      setAsideUnreadable(this.file, error);
       this.saved = { ...EMPTY };
     }
     if (this.saved.linked) void this.link().catch(() => {});

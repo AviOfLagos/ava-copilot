@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { WHATSAPP_GUEST_NAME_MAX, WHATSAPP_GUESTS_MAX, WHATSAPP_JOIN_CODES_MAX, WHATSAPP_TEXT_MAX } from '@protocol';
 import type { WhatsAppGuest, WhatsAppGuestMessage, WhatsAppJoinCode } from '@protocol';
 import { fail } from '../errors';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * People the owner lets talk to Ava (#205). Someone becomes a guest only by sending, in a chat of their own, one of
@@ -120,7 +121,8 @@ export class Guests {
         seen: list<string>(parsed.seen, item => typeof item === 'string'),
         sentAt: nums(parsed.sentAt),
       };
-    } catch {
+    } catch (error) {
+      setAsideUnreadable(this.file(), error);
       this.stored = empty();
     }
   }

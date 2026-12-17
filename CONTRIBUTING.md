@@ -79,3 +79,10 @@ Don't open a public issue for a vulnerability. Report it privately; see [SECURIT
 Ava Copilot is free for personal and noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 The parts that come from Nanobrowser stay under Apache-2.0 ([LICENSE-APACHE](LICENSE-APACHE)). Signing off your
 commits covers your contributions (see above).
+
+## Changing a setting
+
+Ava keeps his settings through every update, so a setting's key is never renamed, moved or removed in code alone.
+Every key is in `src/shared/lib/protocol/settings-ledger.ts`; a rename is a migration there, a removed key is retired
+there, and a new key goes in the ledger and in `settings-ledger.lock.json`. `pnpm test` fails until it is. The rules
+and the steps are in [docs/settings.md](docs/settings.md).
