@@ -505,3 +505,15 @@ describe('Ava Brain answers the app with the browser closed', () => {
     expect(lastToolOutput(model)).toContain('Rain expected tomorrow');
   });
 });
+
+describe('brief answers (#44)', () => {
+  it('Ava and every agent get the brief rule unless it is turned off', async () => {
+    const { BRIEF_ANSWERS_RULE } = await import('@protocol');
+    const { systemPrompt, agentSystemPrompt } = await import('../assistant/loop');
+    const base = { now: 'Monday', capabilities: [] };
+    expect(systemPrompt(base)).toContain(BRIEF_ANSWERS_RULE);
+    expect(systemPrompt({ ...base, brief: false })).not.toContain(BRIEF_ANSWERS_RULE);
+    expect(agentSystemPrompt({ ...base, name: 'Scout' })).toContain(BRIEF_ANSWERS_RULE);
+    expect(agentSystemPrompt({ ...base, name: 'Scout', brief: false })).not.toContain(BRIEF_ANSWERS_RULE);
+  });
+});

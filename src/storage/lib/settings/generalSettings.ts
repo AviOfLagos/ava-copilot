@@ -21,6 +21,8 @@ export interface GeneralSettingsConfig {
   maxConcurrentThreads: number;
   // What the user calls the assistant (see ./assistant.ts); "Ava" unless they chose another name
   assistantName: string;
+  // Brief answers (#44): lead with the point, about three sentences unless asked for more; spoken ones shorter still
+  briefAnswers: boolean;
 }
 
 export type GeneralSettingsStorage = BaseStorage<GeneralSettingsConfig> & {
@@ -46,6 +48,7 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsConfig = {
   dailyCostCapUsd: 5,
   maxConcurrentThreads: 3,
   assistantName: 'Ava',
+  briefAnswers: true,
 };
 
 const storage = createStorage<GeneralSettingsConfig>('general-settings', DEFAULT_GENERAL_SETTINGS, {

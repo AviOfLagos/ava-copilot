@@ -58,6 +58,7 @@ import type { Speaker } from '../personalities/voices';
 import type { EconomyEngines } from './engines/wire';
 import { switchedGreeting } from '../personalities/prompt';
 import { aboutYouSection, economyModelOf, providerName } from './engines/self';
+import { BRIEF_ANSWERS_RULE, BRIEF_SPOKEN_RULE } from '@src/shared/lib/protocol/brief';
 import { tabPanels } from '../threads/tabPanels';
 import { OWN_SWITCH_MS, PAUSE_LIMIT_MS, onTabMove, recentChatsSection } from './presence';
 import type { RecentChat, VoicePlace } from './presence';
@@ -340,7 +341,13 @@ export class VoiceManager {
     if (await this.overCap()) throw new Error(t('usage_capReached_short'));
 
     const settings = await meetingSettingsStore.getSettings();
-    const { stylePrompt, assistantName } = await generalSettingsStore.getSettings();
+    const general = await generalSettingsStore.getSettings();
+    const { assistantName } = general;
+    // Brief answers (#44): spoken ones shorter still; the user's own style follows
+    const stylePrompt =
+      [general.briefAnswers !== false ? `${BRIEF_ANSWERS_RULE} ${BRIEF_SPOKEN_RULE}` : '', general.stylePrompt?.trim()]
+        .filter(Boolean)
+        .join('\n') || undefined;
     this.assistantName = assistantNameOf(assistantName);
     // The same voice and language every time; the identity and what she knows go after the rules
     const voiceIdentity = threadVoiceIdentity(await voiceIdentityStore.getSettings(), previous?.voice);
