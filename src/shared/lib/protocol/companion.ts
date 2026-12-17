@@ -3721,6 +3721,39 @@ export const desktopWhatsAppRequestSchema = z.object({
 // extension's connectors (mirrored above), which stay the browser's. Tokens and sign-ins stay in Ava Brain, encrypted
 // under a Keychain key: the window sees only whether one is saved. Adding one, turning one on or letting a tool run
 // more freely is his second click (`confirmed`).
+// ── Ava's reports to her own repo (docs/self-reports.md) ──
+// Her own fine-grained token (Issues: read and write, this one repo) in the Keychain; the window sees only whether one
+// is saved, what she filed and the notes for him that could not go on WhatsApp.
+export const DESKTOP_REPORTS_ROUTES = {
+  status: '/desktop/v1/self-reports',
+  token: '/desktop/v1/self-reports/token',
+  dismiss: '/desktop/v1/self-reports/dismiss',
+} as const;
+export const desktopReportsTokenRequestSchema = z.object({
+  // null takes it away
+  token: z
+    .string()
+    .trim()
+    .regex(/^github_pat_[A-Za-z0-9_]{20,255}$/)
+    .nullable(),
+});
+export const desktopReportsReplySchema = z.object({
+  ok: z.literal(true),
+  connected: z.boolean(),
+  repo: z.string(),
+  recent: z.array(
+    z.object({
+      at: z.number(),
+      outcome: z.string(),
+      title: z.string().optional(),
+      issue: z.number().optional(),
+      url: z.string().optional(),
+    }),
+  ),
+  alerts: z.array(z.object({ at: z.number(), text: z.string() })),
+});
+export type DesktopReportsReply = z.infer<typeof desktopReportsReplySchema>;
+
 export const DESKTOP_BRAIN_CONNECTORS_ROUTES = {
   list: '/desktop/v1/brain-connectors',
   change: '/desktop/v1/brain-connectors/change',

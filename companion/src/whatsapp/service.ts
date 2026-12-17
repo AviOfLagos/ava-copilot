@@ -148,6 +148,17 @@ export const GUEST_WELCOME_TEXT =
   "Hi, I'm Ava. You can ask me things here and I'll answer in words. I can't do anything else for you from this chat.";
 export const stoppedText = (name: string) =>
   `${name} asked Ava to stop writing to them, so she will not message them again.`;
+// What of a guest's message is read by the screen (a guest can send ~64K characters)
+const GUEST_SCREEN_MAX = Math.min(4000, WHATSAPP_TEXT_MAX);
+const GUEST_PAUSED_ACK = 'Okay, I hear you.';
+
+/** A guest's words, read before they are answered (docs/self-reports.md). Never called for his own chats. */
+export type GuestScreen = (
+  who: { guestId: string; name: string; address: string },
+  text: string,
+  pause: () => void,
+) => Promise<{ block: true; ack: string } | { block: false }>;
+
 export const guestJoinedText = (name: string) =>
   `"${name}" (the name they gave WhatsApp) joined as a guest with one of your join codes. They can chat with me, nothing more. Pause or remove them in the WhatsApp settings.`;
 
@@ -372,6 +383,8 @@ export class WhatsAppService {
   // When the extension last pulled his messages; 0 until it has, so a Mac that starts with Chrome closed is away at once
   private extensionSeenAt = 0;
   private assistant: WhatsAppAssistant | null = null;
+  // Reads a guest's words first, in plain code (docs/self-reports.md): an attempt on Ava's rules pauses the guest
+  private guestScreen: GuestScreen | null = null;
   // When this session first became ready: anything dated well before is synced history. Reconnects keep it, so
   // what arrived while the line was down is still new
   private readyAt: number | null = null;
@@ -989,6 +1002,10 @@ export class WhatsAppService {
     this.assistant = assistant;
   }
 
+  setGuestScreen(screen: GuestScreen): void {
+    this.guestScreen = screen;
+  }
+
   /** The words people other than him are written with, for Ava Brain's own send tool (always after his code). */
   findPeople(query: string): WhatsAppContact[] {
     return this.outreachBook().find(query);
@@ -1108,7 +1125,35 @@ export class WhatsAppService {
     if (!this.isNew(millisOf(message.at))) return;
     const guest = guests.of(message.chatId);
     if (guest) {
-      guests.take(guest, message.id, message.body);
+      // What is screened is exactly what is queued: nothing past the screen's reach reaches the model
+      const words = message.body.trim().slice(0, GUEST_SCREEN_MAX);
+      if (!guest.paused && this.guestScreen) {
+        // Paused the moment it is decided, so the next message in a burst is already dropped
+        let paused = false;
+        const pause = () => {
+          if (paused) return;
+          paused = true;
+          guests.manage('pause', guest.id);
+        };
+        const number = message.senderNumber ?? numberOfJid(message.chatId);
+        const verdict = await this.guestScreen(
+          { guestId: guest.id, name: guest.name, address: number ? `+${number}` : `WhatsApp id ${message.chatId}` },
+          words,
+          pause,
+        ).catch(() => ({ block: false as const }));
+        if (verdict.block || paused) {
+          pause();
+          // A calm word back, nothing about why; nothing of theirs is queued
+          // Within the guests' own hourly sends, like any word to a guest
+          if (guests.canWelcome()) {
+            await this.sendToGuest(guest.chatId, verdict.block ? verdict.ack : GUEST_PAUSED_ACK)
+              .then(() => guests.sent(guest.id))
+              .catch(() => {});
+          }
+          return;
+        }
+      }
+      guests.take(guest, message.id, words);
       return;
     }
     // Someone Ava wrote to for him lately (#206): their words go to him, and "stop" means stop
