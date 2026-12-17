@@ -27,6 +27,8 @@ export interface TurnEnded {
   answer: string;
   tools: readonly { name: string; ok: boolean }[];
   failed: boolean;
+  // The chat's workspace: her task goes there too (none: General)
+  workspaceId?: string | null;
   // When the turn started: a need she filed since then counts
   startedAt: number;
   at: number;
@@ -131,6 +133,7 @@ export class Activity {
       status: done ? 'done' : 'todo',
       ...(done ? { doneOn: localDate(turn.at) } : {}),
       ...(cannot ? { blocked: 'needs something from you' } : {}),
+      ...(turn.workspaceId ? { workspaceId: turn.workspaceId } : {}),
     };
     const same = this.data
       .list('tasks')

@@ -22,6 +22,7 @@ import './settings-look/register';
 import './settings-voice/register';
 import './settings-personalities/register';
 import './settings-permissions/register';
+import './connections/self-reports-register';
 import './settings-privacy/register';
 import './settings-diagnostics/register';
 import './settings-runs/register';

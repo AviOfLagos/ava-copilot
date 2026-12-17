@@ -187,10 +187,13 @@ describe('pairing with no code', () => {
   const autoPair = (origin?: string | null) =>
     test.api('/v1/pair/auto', { method: 'POST', token: null, origin, body: JSON.stringify({ client: 'Ava Copilot' }) });
 
-  it('gives Ava Copilot a token it then recognises, and replaces the browser paired before', async () => {
+  it('gives Ava Copilot a token it then recognises, and replaces the browser paired before only on his click', async () => {
     test = await startTestBrain();
     const first = pairReplySchema.parse(await (await autoPair()).json());
     expect((await test.api('/v1/health', { token: first.token })).status).toBe(200);
+    // The Origin is only a header: a paired browser is replaced only once he opened the window in Settings
+    expect((await autoPair()).status).toBe(403);
+    test.brain.pairing.allowAutoPair();
     const second = pairReplySchema.parse(await (await autoPair()).json());
     expect(second.companionId).toBe(first.companionId);
     expect((await test.api('/v1/health', { token: first.token })).status).toBe(401);

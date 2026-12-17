@@ -22,7 +22,7 @@ export const WHY = {
 } as const;
 
 /** Tools whose step cannot be taken back: their card says so, and never offers more than Allow once. */
-const FINAL = new Set(['forget', 'send_whatsapp']);
+const FINAL = new Set(['forget', 'send_whatsapp', 'report_to_team']);
 
 /** Whether "Always allow" may be offered for a tool at all: only for looking and for changes that can be undone. */
 export function mayAlways(tool: string): boolean {
@@ -226,6 +226,18 @@ export function sendCard(who: string, text: string): AskCardView {
     effect: 'Sends it from your WhatsApp.',
     final: true,
     where: `WhatsApp, ${who}`,
+    ...payloadOf(text),
+    why: WHY.send,
+  };
+}
+
+/** A report for Ava's public repo, asked about with the exact words that would be posted (docs/self-reports.md). */
+export function reportCard(where: string, text: string): AskCardView {
+  return {
+    ask: 'Allow Ava to post this report to her team? Anyone on GitHub can read it.',
+    effect: 'Posts it publicly on GitHub. Check that nothing private is in it.',
+    final: true,
+    where,
     ...payloadOf(text),
     why: WHY.send,
   };

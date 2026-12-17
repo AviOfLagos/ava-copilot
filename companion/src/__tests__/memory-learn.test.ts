@@ -57,6 +57,7 @@ describe('ChatLearner', () => {
             messages: messages.length,
             model: null,
             sites: [],
+            workspaceId: null,
           },
         ],
         messages: () => messages,

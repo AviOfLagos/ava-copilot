@@ -9,6 +9,7 @@ const view = (messages: { id: number; role: 'user' | 'assistant'; text: string; 
   pinned: false,
   model: null,
   auto: false,
+  workspaceId: null,
   busy: false,
   summary: upTo ? { upTo, at: 5 } : null,
   messages: messages.map(message => ({ ...message, tools: [], attachments: [] })),

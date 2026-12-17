@@ -233,7 +233,7 @@ const go = (page, title) =>
 const until = (page, check, arg) => page.waitForFunction(check, { timeout: 15000, polling: 200 }, arg);
 const say = (page, event) => page.evaluate(e => window.__live(e), event);
 
-test('a hands-free conversation is kept in the chat as said aloud, and carries on while he looks at Today', async () => {
+test('a hands-free conversation is kept in the chat as said aloud, and carries on while he looks at Tasks', async () => {
   const page = await openWindow();
   await go(page, 'Chat');
   await until(page, () =>
@@ -264,8 +264,8 @@ test('a hands-free conversation is kept in the chat as said aloud, and carries o
   // In his chat list, marked as talked aloud
   await until(page, () => Boolean(document.querySelector('.chat-voice')));
 
-  // He looks at Today: the conversation goes on, and the pill says so
-  await go(page, 'Today');
+  // He looks at Tasks: the conversation goes on, and the pill says so
+  await go(page, 'Tasks');
   await until(page, () => document.querySelector('[data-testid="working-pill"]')?.textContent.includes('Talking'));
   assert.equal(await page.evaluate(() => window.__liveStopped ?? 0), 0, 'Leaving the chat must not stop talking');
   await say(page, { type: 'heard', text: 'And an umbrella?' });
@@ -288,8 +288,8 @@ test('an answer still being written goes on while he is on another page, and is 
   await page.keyboard.press('Enter');
   await until(page, () => /How is my week looking\?/.test(document.querySelector('main.chat')?.textContent ?? ''));
 
-  // Mid-answer he opens Today: the pill shows Ava is still working, and the stream is still read
-  await go(page, 'Today');
+  // Mid-answer he opens Tasks: the pill shows Ava is still working, and the stream is still read
+  await go(page, 'Tasks');
   await until(page, () =>
     document.querySelector('[data-testid="working-pill"]')?.textContent.includes('Ava is working'),
   );
@@ -331,7 +331,14 @@ test('Today lists what Ava did, and the Inbox says what she needs and opens the 
       },
     ],
   });
-  await go(page, 'Today');
+  // Today opens from Home
+  await go(page, 'Home');
+  await until(page, () =>
+    [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Open Today'),
+  );
+  await page.evaluate(() =>
+    [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open Today').click(),
+  );
   await until(page, () => Boolean(document.querySelector('.today-done')));
   const did = await page.$eval('.today-done', node => node.textContent);
   assert.match(did, /Done.*Find my invoice template/);

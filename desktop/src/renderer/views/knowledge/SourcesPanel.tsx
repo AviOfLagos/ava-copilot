@@ -1,4 +1,4 @@
-import { DESKTOP_KNOWLEDGE_ROUTES, knowledgeSourcesReplySchema } from '@protocol';
+import { DESKTOP_KNOWLEDGE_ROUTES, PROTECTED_PLACE_NOTE, knowledgeSourcesReplySchema } from '@protocol';
 import type { KnowledgeSourceView } from '@protocol';
 import { useState } from 'react';
 import { Status, callView, useView } from '../ui';
@@ -16,6 +16,8 @@ export function SourcesPanel({ active }: { active: boolean }) {
   const [link, setLink] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Places refused as protected (Ava's own code, Ava Brain's folder): his "Add anyway" allows those, once each
+  const [held, setHeld] = useState<[string, unknown][]>([]);
   // One call, its error shown; `quiet` keeps busy and the error for a run of several (adding files)
   const send = async (path: string, body: unknown): Promise<string | null> => {
     try {
@@ -27,13 +29,17 @@ export function SourcesPanel({ active }: { active: boolean }) {
   };
   const run = async (calls: [string, unknown][]) => {
     setError(null);
+    setHeld([]);
     setBusy(true);
     const errors: string[] = [];
+    const protectedOnes: [string, unknown][] = [];
     try {
       for (const [path, body] of calls) {
         const why = await send(path, body);
+        if (why?.includes(PROTECTED_PLACE_NOTE)) protectedOnes.push([path, body]);
         if (why && !errors.includes(why)) errors.push(why);
       }
+      setHeld(protectedOnes);
     } finally {
       setBusy(false);
       if (errors.length) setError(errors.join(' '));
@@ -92,6 +98,19 @@ export function SourcesPanel({ active }: { active: boolean }) {
       {error ? (
         <div className="note note-error note-wide" role="alert">
           {error}
+          {held.length ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void run(held.map(([path, body]) => [path, { ...(body as object), allowProtected: true }]))
+                }>
+                Add anyway
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
       <Status loaded={loaded}>

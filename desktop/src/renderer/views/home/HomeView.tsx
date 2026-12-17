@@ -12,6 +12,8 @@ import {
 import { ArrowUp, Clock, Hand, Sparkles, Video } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { greeting, STARTERS } from '../../chat/starters';
+import { GENERAL, shownWorkspace } from '../../chat/chat-workspace';
+import { useRailWorkspaces } from '../../shell/useRailWorkspaces';
 import { Icon } from '../../icons';
 import type { ViewProps } from '../registry';
 import { useView } from '../ui';
@@ -23,7 +25,7 @@ import './home.css';
  * Home (direction B, docs: desktop/design/samples/b, #417): a question box, and under it what waits for his click
  * first, the day so far, and what Ava is working on. Nothing is answered here: a waiting item opens where it waits.
  */
-export function HomeView({ active, go, ask, startChat, openChat, model }: ViewProps) {
+export function HomeView({ active, go, ask, startChat, openChat, model, workspace = null }: ViewProps) {
   const records = useView(DESKTOP_INTERACTIONS_ROUTES.waiting, interactionsWaitingReplySchema, {
     active,
     everyMs: 5000,
@@ -46,6 +48,10 @@ export function HomeView({ active, go, ask, startChat, openChat, model }: ViewPr
   });
   const [words, setWords] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
+  // Where the new chat is filed (#418): the workspace chosen in the rail until he picks another here ('' is General)
+  const places = useRailWorkspaces(workspace).items;
+  const [place, setPlace] = useState<string | null>(null);
+  const placeShown = shownWorkspace(place ?? workspace, places);
   const box = useRef<HTMLTextAreaElement>(null);
 
   // An older Ava Brain without the waiting route still shows the Inbox's approvals
@@ -65,7 +71,7 @@ export function HomeView({ active, go, ask, startChat, openChat, model }: ViewPr
     const text = words.trim();
     if (!text) return;
     setWords('');
-    if (startChat) startChat(text, chosen);
+    if (startChat) startChat(text, chosen, places.length ? placeShown || null : undefined);
     else ask(text);
   };
   const openRow = (row: WaitingRow) => {
@@ -120,6 +126,21 @@ export function HomeView({ active, go, ask, startChat, openChat, model }: ViewPr
                     {choice.label}
                   </option>
                 ))}
+              </select>
+            ) : null}
+            {places.length && startChat ? (
+              <select
+                className="home-chip"
+                aria-label="Workspace for the new chat"
+                title="The new chat is filed here"
+                value={placeShown}
+                onChange={event => setPlace(event.target.value)}>
+                {places.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+                <option value="">{GENERAL}</option>
               </select>
             ) : null}
             <span className="home-hint">Enter to send · a new chat starts</span>

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { Approvals } from '../assistant/approvals';
 import { AvaStore } from '../assistant/store';
 import { gateTools, logSummary, refusesAnyway } from '../permissions/gate';
-import { PermissionsStore } from '../permissions/store';
+import { PermissionsStore, RULE_TTL_MS } from '../permissions/store';
 
 const MODEL = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-test' };
 const CHAT = 'dc_abcdefgh12';
@@ -119,7 +119,9 @@ describe('Permissions', () => {
     await new Promise(resolve => setTimeout(resolve, 5));
     expect(approvals.decide(CHAT, approvals.pending(CHAT)[0].code, 'always')).toBe(true);
     expect((await second).ok).toBe(true);
-    expect(permissions.policy('remember')).toBe('always');
+    // The card's Always is a rule of its own that ends (#169): the tool's own rule in Settings stays Ask first
+    expect(permissions.policy('remember')).toBe('ask');
+    expect(permissions.rules()).toMatchObject([{ tool: 'remember', scope: '*', expiresAt: 1000 + RULE_TTL_MS }]);
     await run('remember', { note: 'likes coffee' });
     expect(ran).toEqual(['remember', 'remember']);
     expect(permissions.recent().map(entry => entry.outcome)).toEqual(['ran', 'allowed-always', 'denied']);

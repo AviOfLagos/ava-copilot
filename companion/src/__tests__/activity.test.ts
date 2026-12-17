@@ -97,9 +97,19 @@ describe('what Ava did and needs (#434)', () => {
         expect.objectContaining({ role: 'user', text: 'What should I pack for the Lisbon trip', via: 'voice' }),
         expect.objectContaining({ role: 'assistant', text: 'A light jacket and walking shoes.', via: 'voice' }),
       ]);
+      // A conversation that starts by voice is filed where he started it, as a typed one is
+      await call(DESKTOP_CHATS_ROUTES.voice, {
+        requestId: 'req-voice03',
+        chatId: 'dc_voice0000002',
+        workspaceId: 'ws_trips',
+        lines: [{ role: 'user', text: 'Book the Porto ferry' }],
+      });
+      expect((await call(DESKTOP_CHATS_ROUTES.list, { query: '', workspace: 'ws_trips' })).body.chats).toEqual([
+        expect.objectContaining({ id: 'dc_voice0000002', voice: true }),
+      ]);
       // It counts on Today as something he asked
       const today = await call(DESKTOP_TODAY_ROUTES.read, { dayStart: midnight() });
-      expect(today.body.asks.app).toBe(1);
+      expect(today.body.asks.app).toBe(2);
       // A chat id that is not a window chat is refused
       const bad = await call(DESKTOP_CHATS_ROUTES.voice, {
         requestId: 'req-voice02',

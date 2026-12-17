@@ -63,6 +63,8 @@ export interface ChatSummaryRow {
   sites: string[];
   // Some of it was said aloud (#434)
   voice?: boolean;
+  // The workspace it is filed in (#418); null is General
+  workspaceId: string | null;
 }
 
 export interface ChatSummaryNote {
@@ -92,6 +94,10 @@ export class ChatsStore {
     if (!chatColumns.some(existing => existing.name === 'auto')) {
       db.exec('ALTER TABLE chats ADD COLUMN auto INTEGER NOT NULL DEFAULT 0');
     }
+    // Workspaces (#418): a chat from before has none, so it opens in General; nothing is moved for him
+    if (!chatColumns.some(existing => existing.name === 'workspace_id')) {
+      db.exec('ALTER TABLE chats ADD COLUMN workspace_id TEXT');
+    }
     const columns = db.prepare('PRAGMA table_info(messages)').all() as { name: string }[];
     for (const column of ['tools', 'attachments', 'source']) {
       if (!columns.some(existing => existing.name === column)) {
@@ -102,9 +108,10 @@ export class ChatsStore {
 
   /**
    * His chats, pinned first then newest; `query` matches the name, the sites or any message's words. `withSites` false
-   * skips reading the sites, for callers that do not show them (the learner).
+   * skips reading the sites, for callers that do not show them (the learner). `workspace` left out lists every chat;
+   * null lists General (the chats in no workspace); an id, that workspace's.
    */
-  list(query = '', withSites = true): ChatSummaryRow[] {
+  list(query = '', withSites = true, workspace?: string | null): ChatSummaryRow[] {
     const words = query
       .toLowerCase()
       .split(/\s+/)
@@ -113,7 +120,7 @@ export class ChatsStore {
     const rows = this.db
       .prepare(
         `SELECT m.conversation AS id, MAX(m.at) AS updatedAt, COUNT(*) AS messages,
-                c.title AS title, c.pinned AS pinned, c.model AS model,
+                c.title AS title, c.pinned AS pinned, c.model AS model, c.workspace_id AS workspaceId,
                 (SELECT text FROM messages f WHERE f.conversation = m.conversation AND f.role = 'user' ORDER BY f.id LIMIT 1) AS first,
                 MAX(CASE WHEN m.source = '${VOICE_SOURCE}' THEN 1 ELSE 0 END) AS voice
          FROM messages m LEFT JOIN chats c ON c.id = m.conversation
@@ -128,6 +135,7 @@ export class ChatsStore {
       title: string | null;
       pinned: number | null;
       model: string | null;
+      workspaceId: string | null;
       first: string | null;
       voice: number;
     }[];
@@ -151,6 +159,7 @@ export class ChatsStore {
     for (const row of rows) {
       if (shown.length >= LIST_MAX) break;
       if (!CHAT_ID.test(row.id)) continue;
+      if (workspace !== undefined && (row.workspaceId ?? null) !== workspace) continue;
       const title = row.title || defaultTitle(row.first ?? '');
       if (!matches(row.id, title)) continue;
       shown.push({
@@ -161,6 +170,7 @@ export class ChatsStore {
         messages: row.messages,
         model: row.model,
         sites: withSites ? sites(row.id) : [],
+        workspaceId: row.workspaceId ?? null,
         ...(row.voice === 1 ? { voice: true } : {}),
       });
     }
@@ -228,10 +238,33 @@ export class ChatsStore {
     }
   }
 
-  meta(chatId: string): { title: string | null; pinned: boolean; model: string | null } {
-    const row = this.db.prepare('SELECT title, pinned, model FROM chats WHERE id = ?').get(chatId) as
-      { title: string | null; pinned: number; model: string | null } | undefined;
-    return { title: row?.title ?? null, pinned: row?.pinned === 1, model: row?.model ?? null };
+  meta(chatId: string): { title: string | null; pinned: boolean; model: string | null; workspaceId: string | null } {
+    const row = this.db.prepare('SELECT title, pinned, model, workspace_id FROM chats WHERE id = ?').get(chatId) as
+      { title: string | null; pinned: number; model: string | null; workspace_id: string | null } | undefined;
+    return {
+      title: row?.title ?? null,
+      pinned: row?.pinned === 1,
+      model: row?.model ?? null,
+      workspaceId: row?.workspace_id ?? null,
+    };
+  }
+
+  /** Files the chat in a workspace, or in General (null). His click in the window, or where he started it. */
+  setWorkspace(chatId: string, workspaceId: string | null): void {
+    this.ensure(chatId);
+    this.db.prepare('UPDATE chats SET workspace_id = ? WHERE id = ?').run(workspaceId, chatId);
+  }
+
+  /**
+   * A chat he starts is filed where he started it: only a chat Ava Brain has never kept (no message, no record), so
+   * neither a later send from another workspace nor an edit of a chat's first message ever moves it.
+   */
+  fileNew(chatId: string, workspaceId: string | null): boolean {
+    const any = this.db.prepare('SELECT 1 FROM messages WHERE conversation = ? LIMIT 1').get(chatId);
+    const kept = this.db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
+    if (any || kept) return false;
+    this.setWorkspace(chatId, workspaceId);
+    return true;
   }
 
   private ensure(chatId: string) {
@@ -311,6 +344,8 @@ export class ChatsStore {
     this.ensure(newId);
     this.rename(newId, `${meta.title ?? defaultTitle(first?.text ?? '')} (branch)`);
     if (meta.model) this.setModel(newId, meta.model);
+    // A branch stays in the workspace of the chat it came from
+    if (meta.workspaceId) this.setWorkspace(newId, meta.workspaceId);
     // How far Ava read it to learn about him carries over, so the copied words are not learned from twice
     const learned = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(learnedKey(chatId)) as
       { value: string } | undefined;

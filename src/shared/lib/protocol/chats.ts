@@ -23,10 +23,14 @@ export const DESKTOP_CHATS_ROUTES = {
   auto: '/desktop/v1/chats/auto',
   // What was said in a hands-free conversation, kept in the chat as text (#434)
   voice: '/desktop/v1/chats/voice',
+  // Which workspace a chat is filed in (#418); none is General
+  workspace: '/desktop/v1/chats/workspace',
 } as const;
 
 const chatId = z.string().regex(/^dc_[a-z0-9]{8,40}$/);
 const requestId = z.string().min(8).max(100);
+// A workspace's id as the browser keeps it; null is General
+const chatWorkspaceId = z.string().min(1).max(80).nullable();
 
 export const CHAT_TEXT_MAX = 20_000;
 export const ATTACHMENTS_MAX = 4;
@@ -65,6 +69,8 @@ export const chatsSendRequestSchema = z
     attachments: z.array(chatAttachmentSchema).max(ATTACHMENTS_MAX).default([]),
     // He said it aloud (talk or hands-free): kept with a voice mark
     voice: z.boolean().optional(),
+    // Where a new chat is filed (the workspace on screen when he started it); ignored once the chat has messages
+    workspaceId: chatWorkspaceId.optional(),
   })
   .refine(request => request.text.length > 0 || request.attachments.length > 0, 'Say something or attach a file.')
   .refine(
@@ -72,6 +78,13 @@ export const chatsSendRequestSchema = z
     'The attachments are too big together. Attach fewer, or smaller ones.',
   );
 
+// `workspace` left out lists every chat; null lists General (chats in no workspace); an id, that workspace's
+export const chatsListRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  workspace: chatWorkspaceId.optional(),
+});
+// His move of a chat to another workspace, or back to General (null)
+export const chatsWorkspaceRequestSchema = z.object({ requestId, chatId, workspaceId: chatWorkspaceId });
 /**
  * A hands-free conversation's words (#434): what he said and what Ava said aloud, written down, kept in the chat so it
  * is in his history and search. Kept as said: no turn runs for them.
@@ -85,10 +98,11 @@ export const chatsVoiceRequestSchema = z.object({
     .array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().trim().min(1).max(VOICE_LINE_MAX) }))
     .min(1)
     .max(VOICE_LINES_MAX),
+  // Where a new chat is filed, as with a first send; ignored once the chat has messages
+  workspaceId: chatWorkspaceId.optional(),
 });
 export const chatsVoiceReplySchema = z.object({ ok: z.literal(true), kept: z.number().int() });
 
-export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
 export const chatIdRequestSchema = z.object({ chatId });
 export const chatsLiveRequestSchema = z.object({
   chatId,
@@ -192,6 +206,8 @@ export const chatListItemSchema = z.object({
   helpers: z.array(helperViewSchema).optional(),
   // Some of it was said aloud (#434)
   voice: z.boolean().optional(),
+  // The workspace it is filed in; null is General. An older Ava Brain sends none: General
+  workspaceId: z.string().nullable().default(null),
 });
 export type ChatListItem = z.infer<typeof chatListItemSchema>;
 export const chatsListReplySchema = z.object({ ok: z.literal(true), chats: z.array(chatListItemSchema) });
@@ -244,6 +260,8 @@ export const chatsGetReplySchema = z.object({
     model: z.string().nullable(),
     // Auto mode (#211); an older Ava Brain sends none
     auto: z.boolean().default(false),
+    // The workspace it is filed in; null is General
+    workspaceId: z.string().nullable().default(null),
     messages: z.array(chatMessageSchema),
     // Older messages the model reads as this summary (all still shown)
     summary: z.object({ upTo: z.number(), at: z.number() }).nullable(),
@@ -435,6 +453,8 @@ export const DESKTOP_PERMISSIONS_ROUTES = {
   clearLog: '/desktop/v1/permissions/clear-log',
   decide: '/desktop/v1/permissions/decide',
   ruleRemove: '/desktop/v1/permissions/rule-remove',
+  // His click: for a few minutes a browser may pair without a code, replacing the one paired
+  pairAgain: '/desktop/v1/permissions/pair-again',
 } as const;
 
 export const PERMISSION_MODES = ['ask', 'auto', 'read-only'] as const;
@@ -442,7 +462,12 @@ export const TOOL_POLICIES = ['ask', 'always', 'off'] as const;
 export const permissionModeSchema = z.enum(PERMISSION_MODES);
 export const toolPolicyChoiceSchema = z.enum(TOOL_POLICIES);
 
-export const permissionsModeRequestSchema = z.object({ requestId, mode: permissionModeSchema });
+export const permissionsModeRequestSchema = z.object({
+  requestId,
+  mode: permissionModeSchema,
+  // His yes on the window's "are you sure" for a mode that skips asks (Auto-accept); Ava Brain refuses it without
+  confirmed: z.boolean().optional(),
+});
 export const permissionsToolRequestSchema = z.object({
   requestId,
   tool: z.string().regex(/^[a-z_]{2,40}$/),
@@ -480,6 +505,8 @@ export const permissionRuleSchema = z.object({
   createdAt: z.number(),
   lastUsedAt: z.number().nullable(),
   uses: z.number().int(),
+  // When it ends and Ava asks again (#169); an older Ava Brain sends none
+  expiresAt: z.number().nullable().default(null),
 });
 export type PermissionRule = z.infer<typeof permissionRuleSchema>;
 export const permissionsRuleRemoveRequestSchema = z.object({
@@ -487,6 +514,7 @@ export const permissionsRuleRemoveRequestSchema = z.object({
   tool: z.string().regex(/^[a-z_]{2,40}$/),
   scope: z.string().min(1).max(260),
 });
+export const permissionsPairAgainReplySchema = z.object({ ok: z.literal(true), until: z.number() });
 export const permissionsReadReplySchema = z.object({
   ok: z.literal(true),
   mode: permissionModeSchema,
@@ -522,6 +550,10 @@ export const PERMISSION_REASONS = [
   'unattended',
   'off',
   'read-only',
+  // A file or folder Ava may not touch (security/paths.ts)
+  'protected',
+  // A setting change that skips asks, without his yes on the confirm
+  'unconfirmed',
 ] as const;
 export type PermissionReason = (typeof PERMISSION_REASONS)[number];
 export const permissionLogEntrySchema = z.object({

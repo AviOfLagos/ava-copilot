@@ -34,6 +34,8 @@ import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId, newRequests
 import type { ChatState } from '../chat';
 import type { HelperActions } from './HelpersCard';
 import { helperActive, helperNotices, noticeMemory, noticeWords } from './helpers-text';
+import { filingFor, scopeFilter } from './chat-workspace';
+import type { ChatScope } from './chat-workspace';
 
 /**
  * The window's side of its chats (docs/desktop-chat-parity.md): the list, opening one, the turn as it streams, Stop,
@@ -52,12 +54,26 @@ const CARDS: ['question'] = ['question'];
 
 export const requestId = () => `rq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
-export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary' | 'auto'>;
+export type ChatMeta = Pick<ChatView, 'title' | 'pinned' | 'model' | 'summary' | 'auto' | 'workspaceId'>;
+
+const NEW_META: ChatMeta = {
+  title: 'New chat',
+  pinned: false,
+  summary: null,
+  model: null,
+  auto: false,
+  workspaceId: null,
+};
 
 export interface Chats {
   list: ChatListItem[];
   query: string;
   setQuery: (query: string) => void;
+  // Which chats the list shows (#418): the workspace chosen in the rail, General, or all
+  scope: ChatScope;
+  setScope: (scope: ChatScope) => void;
+  // Where the open chat is filed once its first words go, while it has none (Ava Brain has no record of it yet)
+  newIn: string | null;
   meta: ChatMeta | null;
   live: ChatLive | null;
   // The chat last read from Ava Brain since it opened: until then its busy state is not known
@@ -79,7 +95,10 @@ export interface Chats {
   refresh: () => Promise<void>;
   refreshList: () => void;
   open: (chatId: string) => Promise<void>;
-  startNew: () => void;
+  // A new chat; `workspaceId` files it there (null: General) instead of the workspace on screen
+  startNew: (workspaceId?: string | null) => void;
+  // His move of a chat to another workspace, or to General (null)
+  setWorkspace: (chatId: string, workspaceId: string | null) => Promise<void>;
   send: (text: string, attachments: ChatAttachment[], voice?: boolean) => Promise<{ ok: boolean; message?: string }>;
   // A live conversation's words, kept in the open chat (#434)
   keepVoice: (lines: { role: 'user' | 'assistant'; text: string }[]) => void;
@@ -130,10 +149,19 @@ export function useChats(args: {
   shown?: boolean;
   // Set in a chat's own window (#213): that window only ever shows this chat
   windowChat?: string | null;
+  // The workspace chosen in the rail (#418), or null when there are none: new chats are filed there
+  workspace?: string | null;
 }): Chats {
-  const { chat, setChat, active, shown: pageShown = true, windowChat = null } = args;
+  const { chat, setChat, active, shown: pageShown = true, windowChat = null, workspace = null } = args;
   const [list, setList] = useState<ChatListItem[]>([]);
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<ChatScope>('here');
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  // Where the chat started by startNew is filed; undefined: the workspace on screen when its first words go
+  const filing = useRef<string | null | undefined>(undefined);
+  // Chats he opened from the list: kept ones, which a send never files again (only a new chat is filed)
+  const opened = useRef(new Set<string>());
   const [meta, setMeta] = useState<ChatMeta | null>(null);
   const [live, setLive] = useState<ChatLive | null>(null);
   // Asks waiting for his click in the open chat, as last read; null before the first read
@@ -168,14 +196,15 @@ export function useChats(args: {
 
   const listWhole = useRef(false);
   const refreshList = useCallback(() => {
-    void callView(DESKTOP_CHATS_ROUTES.list, { query }, chatsListReplySchema)
+    const filter = scopeFilter(scope, workspace);
+    void callView(DESKTOP_CHATS_ROUTES.list, { query, ...filter }, chatsListReplySchema)
       .then(reply => {
-        // Only a whole list says which helpers there are: a search leaves chats out
-        listWhole.current = !query;
+        // Only a whole list says which helpers there are: a search or a workspace leaves chats out
+        listWhole.current = !query && !('workspace' in filter);
         setList(reply.chats);
       })
       .catch(() => undefined);
-  }, [query]);
+  }, [query, scope, workspace]);
 
   const load = useCallback(
     async (chatId: string) => {
@@ -188,6 +217,11 @@ export function useChats(args: {
         model: reply.chat.model,
         summary: reply.chat.summary,
         auto: reply.chat.auto,
+        // A chat with no message is not kept yet: it shows where its first words will file it
+        workspaceId:
+          reply.chat.messages.length || opened.current.has(chatId)
+            ? reply.chat.workspaceId
+            : filingFor(filing.current, workspaceRef.current),
       });
       setChat(current => (current.chatId === chatId ? fromStored(current, reply.chat) : current));
       setLoadedId(chatId);
@@ -303,6 +337,8 @@ export function useChats(args: {
         return;
       }
       if ((await window.ava.chatWindow(chatId, 'focus').catch(() => ({ ok: false }))).ok) return;
+      filing.current = undefined;
+      opened.current.add(chatId);
       setLoadedId(null);
       setLive(null);
       setAsks(null);
@@ -320,29 +356,47 @@ export function useChats(args: {
     [load, setChat, windowChat],
   );
 
-  const startNew = useCallback(() => {
-    if (windowChat) {
-      setProblem('This window keeps one chat. Start a new chat in the main Ava window.');
-      return;
-    }
-    setLive(null);
-    setAsks(null);
-    setRequests(null);
-    setHelpers([]);
-    setMeta(null);
-    setChat(current => {
-      shown.current.set(current.chatId, current.lines);
-      return emptyChat(newChatId(), current.seq);
-    });
-  }, [setChat, windowChat]);
+  const startNew = useCallback(
+    (workspaceId?: string | null) => {
+      if (windowChat) {
+        setProblem('This window keeps one chat. Start a new chat in the main Ava window.');
+        return;
+      }
+      filing.current = workspaceId;
+      setLive(null);
+      setAsks(null);
+      setRequests(null);
+      setHelpers([]);
+      setMeta(null);
+      setChat(current => {
+        shown.current.set(current.chatId, current.lines);
+        return emptyChat(newChatId(), current.seq);
+      });
+    },
+    [setChat, windowChat],
+  );
 
   const send = useCallback(async (text: string, attachments: ChatAttachment[], voice = false) => {
+    const chatId = chatRef.current.chatId;
+    const target = filingFor(filing.current, workspaceRef.current);
+    const first = !opened.current.has(chatId) && !chatRef.current.lines.some(line => line.mid !== undefined);
     try {
       await callView(
         DESKTOP_CHATS_ROUTES.send,
-        { requestId: requestId(), chatId: chatRef.current.chatId, text, attachments, ...(voice ? { voice } : {}) },
+        {
+          requestId: requestId(),
+          chatId,
+          text,
+          attachments,
+          ...(voice ? { voice } : {}),
+          // Only a new chat is filed (Ava Brain also files only a chat it never kept): an opened one never moves
+          ...(first ? { workspaceId: target } : {}),
+        },
         chatsSendReplySchema,
       );
+      // Its first words filed it: the header shows where, before Ava Brain is read again
+      if (first && chatRef.current.chatId === chatId)
+        setMeta(current => (current ? { ...current, workspaceId: target } : current));
       return { ok: true };
     } catch (error) {
       return { ok: false, message: message(error) };
@@ -355,12 +409,20 @@ export function useChats(args: {
   const keepVoice = useCallback(
     (lines: { role: 'user' | 'assistant'; text: string }[]) => {
       const chatId = chatRef.current.chatId;
+      // A chat that starts by voice is filed as a typed one is (only a new chat: an opened one never moves)
+      const target = filingFor(filing.current, workspaceRef.current);
+      const first = !opened.current.has(chatId) && !chatRef.current.lines.some(line => line.mid !== undefined);
       const kept = voiceQueue.current.then(async () => {
         for (let attempt = 0; attempt < 3; attempt++) {
           try {
             await callView(
               DESKTOP_CHATS_ROUTES.voice,
-              { requestId: requestId(), chatId, lines: lines.slice(0, VOICE_LINES_MAX) },
+              {
+                requestId: requestId(),
+                chatId,
+                lines: lines.slice(0, VOICE_LINES_MAX),
+                ...(first ? { workspaceId: target } : {}),
+              },
               chatsVoiceReplySchema,
             );
             if (chatRef.current.chatId === chatId) await load(chatId).catch(() => undefined);
@@ -491,9 +553,7 @@ export function useChats(args: {
       { requestId: requestId(), chatId: chatRef.current.chatId, model },
       chatsOkReplySchema,
     ).catch(error => setProblem(message(error)));
-    setMeta(current =>
-      current ? { ...current, model } : { title: 'New chat', pinned: false, summary: null, model, auto: false },
-    );
+    setMeta(current => (current ? { ...current, model } : { ...NEW_META, model }));
   }, []);
 
   const setAuto = useCallback(async (on: boolean) => {
@@ -506,10 +566,30 @@ export function useChats(args: {
     }
     // He moved to another chat while this was saved: that chat's switch is its own
     if (chatRef.current.chatId !== chatId) return;
-    setMeta(current =>
-      current ? { ...current, auto: on } : { title: 'New chat', pinned: false, summary: null, model: null, auto: on },
-    );
+    setMeta(current => (current ? { ...current, auto: on } : { ...NEW_META, auto: on }));
   }, []);
+
+  const setWorkspace = useCallback(
+    async (chatId: string, workspaceId: string | null) => {
+      try {
+        await callView(
+          DESKTOP_CHATS_ROUTES.workspace,
+          { requestId: requestId(), chatId, workspaceId },
+          chatsOkReplySchema,
+        );
+      } catch (error) {
+        setProblem(message(error));
+        return;
+      }
+      if (chatRef.current.chatId === chatId) {
+        // A chat with no message yet: its first words keep it where he just put it
+        filing.current = workspaceId;
+        setMeta(current => (current ? { ...current, workspaceId } : { ...NEW_META, workspaceId }));
+      }
+      refreshList();
+    },
+    [refreshList],
+  );
 
   // While a helper works the chat itself is quiet: its requests, its end and its report are read here
   const helpersAtWork = helpers.some(helperActive);
@@ -633,6 +713,9 @@ export function useChats(args: {
     list,
     query,
     setQuery,
+    scope,
+    setScope,
+    newIn: filingFor(filing.current, workspace),
     meta,
     live,
     loadedId,
@@ -653,5 +736,6 @@ export function useChats(args: {
     compact,
     setModel,
     setAuto,
+    setWorkspace,
   };
 }

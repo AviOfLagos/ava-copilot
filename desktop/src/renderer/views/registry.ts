@@ -14,9 +14,9 @@ export interface ViewProps {
   go: (id: string) => void;
   // Sends words to Ava in the chat, and shows the chat
   ask: (words: string) => void;
-  // Starts a new chat with these words (Home's box), on a model of his choice (null: Settings' model); a window
-  // without it uses ask
-  startChat?: (words: string, model?: string | null) => void;
+  // Starts a new chat with these words (Home's box), on a model of his choice (null: Settings' model), filed in a
+  // workspace he chose (null: General; left out: the one chosen in the rail); a window without it uses ask
+  startChat?: (words: string, model?: string | null, workspaceId?: string | null) => void;
   // Opens a chat by its id (Home's "Waiting for you": the request is answered there)
   openChat?: (chatId: string) => void;
   // The model Settings gives Ava, and the others of its provider he may pick for one chat

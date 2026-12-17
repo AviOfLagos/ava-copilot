@@ -64,7 +64,7 @@ describe('Help view: registration', () => {
     const ids = railItems().map(item => item.id);
     expect(ids.at(-1)).toBe('settings');
     expect(ids.at(-2)).toBe('help');
-    expect(ids.indexOf('agents')).toBeLessThan(ids.indexOf('help'));
+    expect(ids.indexOf('knowledge')).toBeLessThan(ids.indexOf('help'));
   });
 });
 

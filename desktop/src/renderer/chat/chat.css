@@ -161,6 +161,10 @@ button.chat-open:hover:not(:disabled) {
   font-size: 12px;
   color: var(--color-foreground);
 }
+/* The chat's workspace (#418): short, so the header keeps room for the name */
+.chat-ws select {
+  max-width: 130px;
+}
 .chat-keys {
   position: absolute;
   right: var(--s);

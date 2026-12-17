@@ -7,7 +7,7 @@ describe('Settings, grouped and searchable (#423)', () => {
     await import('../views/register');
     const panes = settingsPanes(listSettingsSections());
     const groups = settingsGroups(panes);
-    expect(groups.map(group => group.title)).toEqual(['You', 'Ava', 'Connections', 'System']);
+    expect(groups.map(group => group.title)).toEqual(['You', 'Ava', 'Connections', 'Safety', 'System']);
     const grouped = groups.flatMap(group => group.panes.map(pane => pane.id));
     expect([...grouped].sort()).toEqual(panes.map(pane => pane.id).sort());
     for (const group of groups) {

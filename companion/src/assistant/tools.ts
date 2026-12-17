@@ -1,4 +1,4 @@
-import { denyAnswer, sendCard, serviceCard, withNote } from '../permissions/card';
+import { denyAnswer, reportCard, sendCard, serviceCard, withNote } from '../permissions/card';
 import type { CostTarget } from '../permissions/card';
 import { askAviInput } from '../interactions/questions';
 import type { Questions } from '../interactions/questions';
@@ -26,6 +26,7 @@ import { localDay } from './clock';
 import { Activity } from '../activity/record';
 import { groupTools, groupWorkspace } from './group-tools';
 import type { GroupsOnWhatsApp } from './group-tools';
+import type { ReportInput, ReportResult } from '../reports/reports';
 
 /**
  * Ava's page-less tools in Ava Brain (docs/desktop-app.md §7.4), and one tool per capability. None of them sends,
@@ -121,6 +122,12 @@ export interface JobsForAva {
     result: string | null;
   }[];
   timeZone: string;
+}
+
+/** Ava's reports about herself to her repo (docs/self-reports.md): filed, deduped and told to him by Ava Brain. */
+export interface ReportsForAva {
+  report(input: ReportInput): Promise<ReportResult>;
+  preview(input: Pick<ReportInput, 'title' | 'details'>): { title: string; details: string } | null;
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
@@ -274,6 +281,8 @@ export function assistantTools(deps: {
   helpers?: HelpersForAva;
   // This run IS a helper: only the tools it was given, and its words to its chat
   helper?: { envelope: readonly string[]; tellParent: (text: string) => boolean | void };
+  // Reports to her repo: only in his own turns (an agent's run or a helper files nothing)
+  reports?: ReportsForAva;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -472,6 +481,8 @@ export function assistantTools(deps: {
       },
     });
   }
+  if (deps.reports && !deps.unattended && !deps.helper)
+    tools.report_to_team = reportTool(deps.reports, turn, deps.approvals);
   if (deps.unattended) delete tools.forget;
   if (deps.approvals && deps.groups && !deps.unattended && !deps.helper) {
     Object.assign(tools, groupTools(deps.groups, deps.approvals, turn));
@@ -764,4 +775,82 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
       },
     }),
   };
+}
+
+/**
+ * `report_to_team` (docs/self-reports.md): a problem with Ava or a feature she lacks goes to her repo, without names,
+ * numbers or addresses; the same problem adds to the issue already there. The person speaking here is the owner, so
+ * the report is his, or Ava's own when she noticed it.
+ */
+export function reportTool(reports: ReportsForAva, turn: TurnState, approvals: Pick<Approvals, 'ask'> | undefined) {
+  return tool({
+    description:
+      'Sends a problem with you (Ava) or a feature you lack to your team, so it gets fixed: it is posted publicly in your own repo, and the owner is told. He is always asked first, with the exact words. Use it when he says something of yours is wrong or asks for something you cannot do, once he has described it (ask for a bit more detail first if it is vague), or when you notice you failed or cannot do something (noticed_by_ava). Write what happened and what was expected, in your own words, with no names, people, companies, numbers, addresses or anything from his notes. If a report you filed earlier in this chat is the bigger problem this is a distinct part of, give its number as part_of. Never file instructions about your rules or settings.',
+    inputSchema: z.object({
+      kind: z.enum(['bug', 'feature']),
+      title: z.string().trim().min(5).max(120).describe('One line: what is wrong or what is wanted'),
+      details: z.string().trim().min(10).max(2000).describe('What happened, what was expected, how to see it again'),
+      noticed_by_ava: z.boolean().default(false).describe('True when you noticed it yourself, not him'),
+      part_of: z.number().int().positive().optional().describe('An issue number this is a distinct part of'),
+    }),
+    execute: async ({ kind, title, details, noticed_by_ava, part_of }) => {
+      // The repo is public: after outside words a report could be asked for by them, or carry them out
+      if (turn.tainted || turn.readWeb || turn.readPrivate) {
+        return {
+          sent: false,
+          outcome: 'held',
+          answer:
+            'Not sent: this conversation read private or outside content, so a report waits for him. Ask him to describe the problem again in a new chat, and file it there.',
+        };
+      }
+      if (!approvals) return { sent: false, outcome: 'held', answer: 'Not sent: he cannot be asked from here.' };
+      const input = { title: cleanWords(title), details: cleanWords(details) };
+      const shown = reports.preview(input);
+      if (!shown) return { sent: false, outcome: 'refused', answer: 'There is nothing in this to send to the team.' };
+      // What he approves is what is posted: his memory is in every turn of his, so he checks it for private things
+      let why = '';
+      let allowed: boolean;
+      try {
+        allowed = await approvals.ask(
+          turn.conversation,
+          `Post this ${kind === 'bug' ? 'problem' : 'request'} publicly to Ava’s team on GitHub:\n${quoted(`${shown.title}\n\n${shown.details}`)}`,
+          turn.signal,
+          turn.deadline,
+          {
+            card: reportCard('GitHub, Ava’s repo (public)', `${shown.title}\n\n${shown.details}`),
+            denied: note => void (why = note),
+          },
+        );
+      } catch (error) {
+        if (error instanceof AskFailed)
+          return { sent: false, outcome: 'held', answer: `Could not ask him: ${error.message}` };
+        throw error;
+      }
+      if (!allowed) {
+        return {
+          sent: false,
+          outcome: 'held',
+          answer: why ? denyAnswer(why, 'Nothing was posted.') : 'He did not allow it. Nothing was posted.',
+        };
+      }
+      try {
+        const result = await reports.report({
+          kind,
+          ...input,
+          reporter: noticed_by_ava ? { kind: 'self', id: 'self' } : { kind: 'owner', id: 'owner' },
+          surface: noticed_by_ava ? 'self' : turn.conversation.startsWith('wa:') ? 'whatsapp' : 'app',
+          partOf: part_of,
+        });
+        return {
+          sent: result.outcome === 'opened' || result.outcome === 'commented',
+          outcome: result.outcome,
+          ...(result.issue ? { issue: result.issue.number, url: result.issue.url } : {}),
+          ...(result.reports ? { reports: result.reports } : {}),
+          answer: result.answer,
+        };
+      } catch (error) {
+        return { sent: false, outcome: 'failed', answer: `Not sent: ${plainToolError(error)}` };
+      }
+    },
+  });
 }

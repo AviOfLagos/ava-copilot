@@ -12,8 +12,9 @@ import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
 import type { Assistant } from '../assistant/loop';
-import { ASKS_EACH_TIME, AVA_TOOLS } from './store';
+import { ASKS_EACH_TIME, AVA_TOOLS, DANGEROUS_MODES } from './store';
 import type { PermissionsStore } from './store';
+import type { PairingStore } from '../auth/pairing';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
   const parsed = schema.safeParse(body);
@@ -28,6 +29,8 @@ function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
 export function permissionsRoutes(deps: {
   permissions: PermissionsStore;
   assistant: Pick<Assistant, 'decide'>;
+  // His "Pair a browser again": a browser already paired is replaced only through this click or a code
+  pairing?: Pick<PairingStore, 'allowAutoPair'>;
 }): Route[] {
   const { permissions, assistant } = deps;
   const route = (path: string, name: string, handler: Route['handler'], extra: Partial<Route> = {}): Route => ({
@@ -47,7 +50,19 @@ export function permissionsRoutes(deps: {
       DESKTOP_PERMISSIONS_ROUTES.mode,
       'permissions.mode',
       async ({ body }) => {
-        permissions.setMode(parse(permissionsModeRequestSchema, body).mode);
+        const { mode, confirmed } = parse(permissionsModeRequestSchema, body);
+        // A mode that skips asks needs his yes on the window's "are you sure" (DANGEROUS_MODES)
+        if (DANGEROUS_MODES.has(mode) && confirmed !== true) {
+          permissions.log({
+            conversation: 'settings',
+            tool: 'permission_mode',
+            summary: `to ${mode}`,
+            outcome: 'not-done',
+            reason: 'unconfirmed',
+          });
+          fail('invalid', 'Auto-accept skips asks, so it needs your yes in Settings › Permissions & safety.');
+        }
+        permissions.setMode(mode);
         return view();
       },
       { dedupe: true },
@@ -84,6 +99,16 @@ export function permissionsRoutes(deps: {
         const { tool, scope } = parse(permissionsRuleRemoveRequestSchema, body);
         permissions.removeRule(tool, scope);
         return view();
+      },
+      { dedupe: true },
+    ),
+    route(
+      DESKTOP_PERMISSIONS_ROUTES.pairAgain,
+      'permissions.pairAgain',
+      async ({ body }) => {
+        parse(permissionsResetRequestSchema, body);
+        if (!deps.pairing) fail('unavailable', 'This Ava Brain cannot pair a browser from here.');
+        return json({ ok: true, until: deps.pairing.allowAutoPair() });
       },
       { dedupe: true },
     ),

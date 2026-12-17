@@ -6,6 +6,7 @@ import { openTwin, TwinError } from '@twin';
 import type { ImportReport, SeenContact, SeenHandle, Settings, TextGenerator, Twin } from '@twin';
 import { privateDir } from '../config';
 import { fail } from '../errors';
+import { protectedWhy } from '../security/paths';
 import { refusedPlace } from '../knowledge/sources';
 import { SYSTEM_ROOTS } from '../obsidian/paths';
 
@@ -172,6 +173,8 @@ export class TwinService {
       this.deps.systemRoots ?? SYSTEM_ROOTS,
     );
     if (refused) fail('invalid', refused);
+    const why = protectedWhy(real, { home: realHome });
+    if (why) fail('forbidden', `This is ${why}, so Ava does not read it.`);
     return real;
   }
 
