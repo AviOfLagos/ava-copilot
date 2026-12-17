@@ -222,12 +222,17 @@ export function vaultToAdopt(
 }
 
 /**
- * The vault to choose on its own when this browser had no folder of its own (#33): the one Ava Brain already uses,
- * else the only usable vault it found. With several found and none chosen there is no guess: the card asks the user
- * to pick one, and nothing reads as connected until then.
+ * The vault to choose on its own when this browser had no folder of its own (#33): the only usable vault Ava Brain
+ * found, and only for a browser that never chose or let go of one (`untouched`). A vault Ava Brain already has
+ * chosen is another browser's or the app's choice and is never taken over. Several found: no guess, the card asks
+ * the user to pick, and nothing reads as connected until then.
  */
-export function vaultToChoose(vaults: ObsidianVault[], chosen: ObsidianVault | null): ObsidianVault | null {
-  if (chosen) return chosen.usable ? chosen : null;
+export function vaultToChoose(
+  vaults: ObsidianVault[],
+  chosen: ObsidianVault | null,
+  untouched: boolean,
+): ObsidianVault | null {
+  if (!untouched || chosen) return null;
   const usable = vaults.filter(vault => vault.usable);
   return usable.length === 1 ? usable[0] : null;
 }

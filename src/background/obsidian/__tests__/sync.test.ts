@@ -274,18 +274,21 @@ describe('vaultToChoose (#33)', () => {
     usable,
   });
 
-  it('chooses the only usable vault found', () => {
-    expect(vaultToChoose([vault('Notes')], null)?.name).toBe('Notes');
-    expect(vaultToChoose([vault('Notes'), vault('Old', false)], null)?.name).toBe('Notes');
+  it('chooses the only usable vault found, on a browser that never chose one', () => {
+    expect(vaultToChoose([vault('Notes')], null, true)?.name).toBe('Notes');
+    expect(vaultToChoose([vault('Notes'), vault('Old', false)], null, true)?.name).toBe('Notes');
   });
 
   it('chooses none when several are found: the card asks the user to pick', () => {
-    expect(vaultToChoose([vault('Notes'), vault('Work')], null)).toBeNull();
-    expect(vaultToChoose([], null)).toBeNull();
+    expect(vaultToChoose([vault('Notes'), vault('Work')], null, true)).toBeNull();
+    expect(vaultToChoose([], null, true)).toBeNull();
   });
 
-  it('takes the vault Ava Brain already uses, unless it is gone', () => {
-    expect(vaultToChoose([vault('Notes'), vault('Work')], vault('Work'))?.name).toBe('Work');
-    expect(vaultToChoose([vault('Notes')], vault('Work', false))).toBeNull();
+  it('never chooses again after the user chose or let go of a vault', () => {
+    expect(vaultToChoose([vault('Notes')], null, false)).toBeNull();
+  });
+
+  it('never takes over a vault Ava Brain already has chosen for another browser or the app', () => {
+    expect(vaultToChoose([vault('Notes')], vault('Notes'), true)).toBeNull();
   });
 });

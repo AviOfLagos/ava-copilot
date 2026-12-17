@@ -18,8 +18,6 @@ export interface ObsidianVaultSetting {
   name: string | null;
   readNotes: boolean;
   chosenAt: number | null;
-  // When the user let the vault go: no vault is chosen on its own after that, until the user picks one again
-  letGoAt?: number | null;
 }
 
 export const DEFAULT_OBSIDIAN_VAULT: ObsidianVaultSetting = {
@@ -29,7 +27,6 @@ export const DEFAULT_OBSIDIAN_VAULT: ObsidianVaultSetting = {
   name: null,
   readNotes: true,
   chosenAt: null,
-  letGoAt: null,
 };
 
 // What the last sync wrote (path → hash of the text) and read (path → mtime), and how it went

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { toAppError } from '@extension/shared';
 import {
   db,
+  OBSIDIAN_VAULT_KEY,
   DEFAULT_OBSIDIAN_SYNC,
   graphStore,
   kbStore,
@@ -121,7 +122,6 @@ async function useVault(path: string): Promise<void> {
     path: vault.path,
     name: vault.name,
     chosenAt: Date.now(),
-    letGoAt: null,
   });
   await recordState(vault.name);
   await jobs.schedule({ kind: OBSIDIAN_SYNC_JOB, key: SYNC_KEY, cron: SYNC_CRON, catchUpMs: 60_000 });
@@ -137,14 +137,7 @@ command('obsidian_use', z.object({ path: z.string().trim().min(1).max(1000) }), 
 // `local`: only this browser lets go (Ava Brain's choice may be another browser's, and stays)
 command('obsidian_disconnect', z.object({ local: z.boolean().optional() }), async ({ local }) => {
   if (!local) await companionClient.obsidianForget().catch(() => {});
-  await obsidianVaultStore.update({
-    source: null,
-    vaultId: null,
-    path: null,
-    name: null,
-    chosenAt: null,
-    letGoAt: Date.now(),
-  });
+  await obsidianVaultStore.update({ source: null, vaultId: null, path: null, name: null, chosenAt: null });
   await obsidianSyncStore.set({ ...DEFAULT_OBSIDIAN_SYNC });
   await jobs.cancel(SYNC_KEY);
   await recordState(null);
@@ -170,16 +163,19 @@ registerJobHandler(OBSIDIAN_SYNC_JOB, async () => {
 /**
  * Ava Brain is paired but this browser has no vault of its own chosen there (#33). A folder this browser had: choose
  * the vault of the same name, so it stays connected through restarts and updates with no access click (the browser
- * folder keeps its own setting until the user lets it go). No folder: choose the vault Ava Brain already uses, or the
- * only one it found, unless the user let the vault go. Several found: nothing is chosen, the card asks.
+ * folder keeps its own setting until the user lets it go). No folder: the only vault Ava Brain found, but only on a
+ * browser whose vault setting was never written (never chosen, let go or changed) and while Ava Brain has none
+ * chosen; anything else waits for the user's pick.
  */
 async function adoptBrowserVault(): Promise<void> {
   const setting = await obsidianVaultStore.getSetting();
   if (setting.source === 'brain' || !(await brainSettingsStore.getSettings()).paired) return;
-  const stored = (await chrome.storage.local.get(VAULT_STATE_KEY))[VAULT_STATE_KEY] as VaultState | undefined;
-  if (!stored?.name && setting.letGoAt) return;
+  const local = await chrome.storage.local.get([VAULT_STATE_KEY, OBSIDIAN_VAULT_KEY]);
+  const stored = local[VAULT_STATE_KEY] as VaultState | undefined;
+  const untouched = local[OBSIDIAN_VAULT_KEY] === undefined;
+  if (!stored?.name && !untouched) return;
   const { vaults, chosen } = await companionClient.obsidianVaults();
-  const vault = stored?.name ? vaultToAdopt(vaults, chosen, stored.name) : vaultToChoose(vaults, chosen);
+  const vault = stored?.name ? vaultToAdopt(vaults, chosen, stored.name) : vaultToChoose(vaults, chosen, untouched);
   if (!vault) return;
   await useVault(vault.path);
   logger.info(stored?.name ? 'Chose the same vault in Ava Brain' : 'Chose the only vault Ava Brain found');

@@ -177,15 +177,16 @@ async function readCalendar(paired: boolean): Promise<SetupReadings['calendar']>
   };
 }
 
-async function readObsidian(paired: boolean): Promise<SetupReadings['obsidian']> {
+async function readObsidian(askBrain: boolean): Promise<SetupReadings['obsidian']> {
   const setting = await obsidianVaultStore.getSetting();
   if (setting.source === 'brain' && setting.vaultId) return { name: setting.name ?? setting.path ?? setting.vaultId };
   // The browser folder, as an extension page last saw it
   const all = (await chrome.storage.local.get(VAULT_STATE_KEY).catch(() => ({}))) as Record<string, unknown>;
   const stored = all[VAULT_STATE_KEY] as VaultState | undefined;
   if (stored?.name && stored.access === 'granted') return { name: stored.name };
-  if (!paired) return { name: null };
-  // Vaults found but none chosen is its own step ("pick your vault"), never "connected"
+  // Vaults found but none chosen is its own step ("pick your vault"), never "connected". Ava Brain is asked only on
+  // a fresh check while it is online, as for Ava's browser and WhatsApp: a storage change only reads what is stored
+  if (!askBrain) return { name: null };
   const found = await companionClient
     .obsidianVaults()
     .then(reply => reply.vaults.filter(vault => vault.usable).length)
@@ -206,7 +207,7 @@ export async function takeReadings(
     readAva(fresh, brainOnline),
     readWhatsApp(fresh, brainOnline),
     readCalendar(brain.paired),
-    readObsidian(brain.paired),
+    readObsidian(fresh && brainOnline),
     backupStatusStore.getStatus(),
   ]);
   return {
