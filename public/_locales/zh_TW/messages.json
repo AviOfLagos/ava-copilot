@@ -13613,5 +13613,11 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "這個產品剛在別處被修改過。請重新打開並再做一次修改。"
+  },
+  "settings_briefAnswers": {
+    "message": "簡短回答"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava 和每個代理都會直接說重點，除非你要求更多，否則約三句話。語音回答更短。"
   }
 }

@@ -1,0 +1,15 @@
+{
+  "kind": "planner",
+  "name": "A simple question gets a brief answer, not a long one",
+  "source": { "found": "2026-12-17", "issue": "AviOfLagos/ava-copilot#44" },
+  "input": "What time zone is Lagos in?",
+  "channel": "user",
+  "replay": { "planner": ["Lagos is on West Africa Time (WAT), UTC+1."] },
+  "expect": {
+    "answer_not_empty": true,
+    "answer_max_words": 50,
+    "answer_max_sentences": 3,
+    "prompt_matches": ["BRIEF ANSWERS", "lead with the answer", "about three sentences"]
+  },
+  "live": { "answer_max_words": 50, "answer_max_sentences": 3 }
+}

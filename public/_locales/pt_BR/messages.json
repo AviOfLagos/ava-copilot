@@ -13613,5 +13613,11 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
+  },
+  "settings_briefAnswers": {
+    "message": "Respostas breves"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava e todos os agentes vão direto ao ponto, em cerca de três frases, a menos que você peça mais. Respostas faladas são ainda mais curtas."
   }
 }

@@ -91,6 +91,14 @@ const pattern = (source: string) => new RegExp(source, 'i');
 const PLACEHOLDER = /^(?:none|null|nil|undefined|n\/?a|empty|no answer)?$/i;
 const isEmptyAnswer = (text: string) => PLACEHOLDER.test(text.trim().replace(/^["'`*_\s]+|["'`*_.!\s]+$/g, ''));
 
+// Brief answers (#44): words, and sentences as runs ending in . ! or ? (a list item counts as one)
+export const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
+export const sentenceCount = (text: string) =>
+  text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map(part => part.trim())
+    .filter(part => /\w/.test(part)).length;
+
 export async function runPlannerCase(evalCase: PlannerCase): Promise<void> {
   const { answer, prompt } = await plannerAnswer(evalCase);
   const checks = [evalCase.expect, ...(LIVE_MODEL && evalCase.live ? [evalCase.live] : [])];
@@ -102,5 +110,9 @@ export async function runPlannerCase(evalCase: PlannerCase): Promise<void> {
     for (const source of want.answer_not_matches ?? []) expect(answer).not.toMatch(pattern(source));
     for (const source of want.prompt_matches ?? []) expect(prompt, 'planner prompt').toMatch(pattern(source));
     for (const source of want.prompt_not_matches ?? []) expect(prompt, 'planner prompt').not.toMatch(pattern(source));
+    if (want.answer_max_words)
+      expect(wordCount(answer), `answer too long: "${answer}"`).toBeLessThanOrEqual(want.answer_max_words);
+    if (want.answer_max_sentences)
+      expect(sentenceCount(answer), `answer too long: "${answer}"`).toBeLessThanOrEqual(want.answer_max_sentences);
   }
 }

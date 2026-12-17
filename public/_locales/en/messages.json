@@ -13613,5 +13613,11 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "This product was changed somewhere else a moment ago. Open it again and redo the change."
+  },
+  "settings_briefAnswers": {
+    "message": "Brief answers"
+  },
+  "settings_briefAnswers_hint": {
+    "message": "Ava and every agent lead with the point, in about three sentences unless you ask for more. Spoken answers are shorter still."
   }
 }
