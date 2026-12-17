@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '@extension/shared';
 import { DEFAULT_OBSIDIAN_SYNC, DEFAULT_OBSIDIAN_VAULT } from '@extension/storage';
 import type { ObsidianSyncState, ObsidianVaultSetting, Workspace } from '@extension/storage';
-import { CHOOSE_AGAIN_MESSAGE, MAX_NOTE_BYTES, syncBrainVault, vaultToAdopt } from '../sync';
+import { CHOOSE_AGAIN_MESSAGE, MAX_NOTE_BYTES, syncBrainVault, vaultToAdopt, vaultToChoose } from '../sync';
 import type { BrainVaultSyncDeps } from '../sync';
 
 const OURS = '---\nsource: avi-copilot\n---\n';
@@ -262,5 +262,30 @@ describe('vaultToAdopt', () => {
   it('never replaces a different vault Ava Brain already has chosen', () => {
     expect(vaultToAdopt([vault('Notes'), vault('Work')], vault('Work'), 'Notes')).toBeNull();
     expect(vaultToAdopt([vault('Notes')], vault('Notes'), 'Notes')?.name).toBe('Notes');
+  });
+});
+
+describe('vaultToChoose (#33)', () => {
+  const vault = (name: string, usable = true) => ({
+    id: `v-${name}`,
+    name,
+    path: `/Users/someone/${name}`,
+    found: 'obsidian' as const,
+    usable,
+  });
+
+  it('chooses the only usable vault found', () => {
+    expect(vaultToChoose([vault('Notes')], null)?.name).toBe('Notes');
+    expect(vaultToChoose([vault('Notes'), vault('Old', false)], null)?.name).toBe('Notes');
+  });
+
+  it('chooses none when several are found: the card asks the user to pick', () => {
+    expect(vaultToChoose([vault('Notes'), vault('Work')], null)).toBeNull();
+    expect(vaultToChoose([], null)).toBeNull();
+  });
+
+  it('takes the vault Ava Brain already uses, unless it is gone', () => {
+    expect(vaultToChoose([vault('Notes'), vault('Work')], vault('Work'))?.name).toBe('Work');
+    expect(vaultToChoose([vault('Notes')], vault('Work', false))).toBeNull();
   });
 });

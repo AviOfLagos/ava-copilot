@@ -264,7 +264,10 @@ function Obsidian({ reply, change }: { reply: DesktopConnectionsReply; change: C
     ? chosen.lastError
       ? `The last sync failed: ${chosen.lastError}`
       : 'Through Ava Brain on your Mac, every 10 minutes, with the browser closed too.'
-    : 'Ava Brain reads and writes the vault on your Mac.';
+    : reply.vaults.vaults.some(vault => vault.usable)
+      ? // Found but none chosen is not connected: no note reaches memory until he picks one (#33)
+        'Pick your vault: not connected yet, Ava reads no notes until you choose one.'
+      : 'Ava Brain reads and writes the vault on your Mac.';
   return (
     <Section title={SECTIONS.obsidian} hint={syncHint}>
       {reply.vaults.vaults.length === 0 ? (

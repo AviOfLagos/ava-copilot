@@ -220,3 +220,14 @@ export function vaultToAdopt(
   const same = vaults.filter(vault => vault.usable && vault.name.trim().toLowerCase() === name);
   return same.length === 1 ? same[0] : null;
 }
+
+/**
+ * The vault to choose on its own when this browser had no folder of its own (#33): the one Ava Brain already uses,
+ * else the only usable vault it found. With several found and none chosen there is no guess: the card asks the user
+ * to pick one, and nothing reads as connected until then.
+ */
+export function vaultToChoose(vaults: ObsidianVault[], chosen: ObsidianVault | null): ObsidianVault | null {
+  if (chosen) return chosen.usable ? chosen : null;
+  const usable = vaults.filter(vault => vault.usable);
+  return usable.length === 1 ? usable[0] : null;
+}

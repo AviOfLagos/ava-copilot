@@ -28,7 +28,8 @@ export interface SetupReadings {
   ava: MeetStatus | null;
   whatsapp: WhatsAppState | null;
   calendar: { source: 'mac' | 'ics' | null; error: string | null; configured: boolean; needsAccess?: boolean };
-  obsidian: { name: string | null };
+  // `found`: Ava Brain found vaults but none is chosen, so no note reaches memory yet (#33)
+  obsidian: { name: string | null; found?: number };
   backup: { lastBackupAt: number | null; lastError: string | null };
 }
 
@@ -88,7 +89,11 @@ export function evaluateSetup(readings: SetupReadings): SetupItemState[] {
               ? 'cal_error'
               : 'cal_none',
         ),
-    item('obsidian', readings.obsidian.name ? null : 'obs_none', readings.obsidian.name),
+    readings.obsidian.name
+      ? item('obsidian', null, readings.obsidian.name)
+      : readings.obsidian.found
+        ? item('obsidian', 'obs_pick')
+        : item('obsidian', 'obs_none'),
     backup.lastBackupAt
       ? item('backup', null, String(backup.lastBackupAt))
       : item('backup', !readings.brain.paired ? 'needs_brain' : backup.lastError ? 'backup_failed' : 'backup_never'),

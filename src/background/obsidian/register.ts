@@ -21,7 +21,7 @@ import { jobs, registerJobHandler } from '../jobs/runner';
 import { createLogger } from '../log';
 import { answerOneOff, registerCommand, registerRecovery } from '../registry';
 import { services } from '../registry/services';
-import { syncBrainVault, vaultToAdopt } from './sync';
+import { syncBrainVault, vaultToAdopt, vaultToChoose } from './sync';
 
 const logger = createLogger('Obsidian');
 
@@ -121,6 +121,7 @@ async function useVault(path: string): Promise<void> {
     path: vault.path,
     name: vault.name,
     chosenAt: Date.now(),
+    letGoAt: null,
   });
   await recordState(vault.name);
   await jobs.schedule({ kind: OBSIDIAN_SYNC_JOB, key: SYNC_KEY, cron: SYNC_CRON, catchUpMs: 60_000 });
@@ -136,7 +137,14 @@ command('obsidian_use', z.object({ path: z.string().trim().min(1).max(1000) }), 
 // `local`: only this browser lets go (Ava Brain's choice may be another browser's, and stays)
 command('obsidian_disconnect', z.object({ local: z.boolean().optional() }), async ({ local }) => {
   if (!local) await companionClient.obsidianForget().catch(() => {});
-  await obsidianVaultStore.update({ source: null, vaultId: null, path: null, name: null, chosenAt: null });
+  await obsidianVaultStore.update({
+    source: null,
+    vaultId: null,
+    path: null,
+    name: null,
+    chosenAt: null,
+    letGoAt: Date.now(),
+  });
   await obsidianSyncStore.set({ ...DEFAULT_OBSIDIAN_SYNC });
   await jobs.cancel(SYNC_KEY);
   await recordState(null);
@@ -160,20 +168,21 @@ registerJobHandler(OBSIDIAN_SYNC_JOB, async () => {
 });
 
 /**
- * Ava Brain is paired but its vault is not chosen, while this browser had its own folder: choose the vault of the
- * same name in Ava Brain, so it stays connected through restarts and updates with no access click. The browser
- * folder keeps its own setting until the user lets it go.
+ * Ava Brain is paired but this browser has no vault of its own chosen there (#33). A folder this browser had: choose
+ * the vault of the same name, so it stays connected through restarts and updates with no access click (the browser
+ * folder keeps its own setting until the user lets it go). No folder: choose the vault Ava Brain already uses, or the
+ * only one it found, unless the user let the vault go. Several found: nothing is chosen, the card asks.
  */
 async function adoptBrowserVault(): Promise<void> {
   const setting = await obsidianVaultStore.getSetting();
   if (setting.source === 'brain' || !(await brainSettingsStore.getSettings()).paired) return;
   const stored = (await chrome.storage.local.get(VAULT_STATE_KEY))[VAULT_STATE_KEY] as VaultState | undefined;
-  if (!stored?.name) return;
+  if (!stored?.name && setting.letGoAt) return;
   const { vaults, chosen } = await companionClient.obsidianVaults();
-  const vault = vaultToAdopt(vaults, chosen, stored.name);
+  const vault = stored?.name ? vaultToAdopt(vaults, chosen, stored.name) : vaultToChoose(vaults, chosen);
   if (!vault) return;
   await useVault(vault.path);
-  logger.info('Chose the same vault in Ava Brain');
+  logger.info(stored?.name ? 'Chose the same vault in Ava Brain' : 'Chose the only vault Ava Brain found');
 }
 
 const adoptQuietly = () =>
