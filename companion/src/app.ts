@@ -85,6 +85,7 @@ import { BrowserFrames } from './assistant/capabilities/browser-frames';
 import { BrowserRequests } from './interactions/browser';
 import { Capabilities } from './assistant/capabilities/capability';
 import { classifyFailure } from './assistant/failure';
+import { ClaudeCodeCli } from './models/claude-code';
 import { Assistant, plainTurnError, turnErrorFix } from './assistant/loop';
 import { Approvals } from './assistant/approvals';
 import type { AssistantDeps } from './assistant/loop';
@@ -153,6 +154,8 @@ export interface BrainDeps {
   platform?: NodeJS.Platform;
   // Ava's own loop: tests give a scripted model instead of the one set in Settings
   assistantModelFor?: AssistantDeps['modelFor'];
+  // Tests give a fake `claude` CLI
+  claudeCode?: AssistantDeps['claudeCode'];
 }
 
 export type Brain = Awaited<ReturnType<typeof createBrain>>;
@@ -424,6 +427,10 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     },
     now,
     modelFor: deps.assistantModelFor,
+    // His own Claude Code plan (docs/claude-code-model.md): the `claude` CLI on this Mac, tools off
+    claudeCode:
+      deps.claudeCode ??
+      new ClaudeCodeCli({ workDir: join(config.dataDir, 'claude-code'), bin: process.env.AVA_CLAUDE_BIN || undefined }),
     runLog,
   });
   // Is the kept key still in the Keychain? Every status says what this read finds (#349)
