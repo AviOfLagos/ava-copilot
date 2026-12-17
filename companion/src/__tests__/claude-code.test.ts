@@ -63,7 +63,8 @@ const SIGNED_IN = {
   email: 'someone@example.test',
   orgName: 'Example Org',
 };
-const RESETS = 1_900_000_000;
+// An hour from now, in seconds as the CLI says it
+const RESETS = Math.floor(Date.now() / 1000) + 3600;
 const LIMITED: Scenario = {
   auth: SIGNED_IN,
   lines: [
@@ -212,6 +213,9 @@ describe('the claude CLI', () => {
     // Words before the CLI said its tools are off are never passed on
     const early = await collect(fakeCli({ lines: [delta('Hi'), RESULT('Hi')] }).cli).catch(e => e);
     expect(early.kind).toBe('tools-on');
+    // Nor an answer that comes only as the result, with no init at all
+    const bare = await collect(fakeCli({ lines: [RESULT('Hi')] }).cli).catch(e => e);
+    expect(bare.kind).toBe('tools-on');
   });
 
   it('tells a usage limit, with its reset, from a sign-out and other failures', async () => {

@@ -363,6 +363,9 @@ export class ClaudeCodeCli {
           );
         throw new ClaudeCodeError('failed', 'Claude Code could not answer this time.');
       }
+      // No answer is passed on from a run that never said its tools are off
+      if (!checked)
+        throw new ClaudeCodeError('tools-on', 'Claude Code did not say its tools are off, so Ava stopped it.');
       if (!streamed && result.text) yield { type: 'text', text: result.text };
       yield { type: 'done', usage: result.usage };
     } finally {

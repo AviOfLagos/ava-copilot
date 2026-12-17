@@ -104,7 +104,11 @@ export function claudeCodeModel(options: ClaudeCodeModelOptions): ModelV4 {
 
   /** At the limit: told to Ava Brain, then answered by his other model if he has one. */
   const atLimit = async (error: ClaudeCodeError) => {
-    const until = error.resetsAt && error.resetsAt > now() ? error.resetsAt : now() + LIMIT_PAUSE_MS;
+    // A reset time the CLI gave is kept to within a week (its longest window); none or a past one waits 30 minutes
+    const until =
+      error.resetsAt && error.resetsAt > now()
+        ? Math.min(error.resetsAt, now() + 7 * 24 * 60 * 60_000)
+        : now() + LIMIT_PAUSE_MS;
     options.onLimit?.(until);
     const other = (await options.fallback?.()) ?? null;
     if (!other)
