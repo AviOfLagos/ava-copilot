@@ -34,6 +34,7 @@ import type { Attachment, ChatsStore } from '../chats/store';
 import type { PermissionsStore } from '../permissions/store';
 import type { Decision, PendingAsk } from './approvals';
 import type { PeopleOnWhatsApp, TurnState } from './tools';
+import type { GroupsOnWhatsApp } from './group-tools';
 import { promptNow } from './clock';
 
 /**
@@ -68,6 +69,7 @@ export interface AssistantDeps {
   // Ava's own connectors (docs/desktop-app.md §7.12)
   connectors?: ConnectorsForAva;
   people?: PeopleOnWhatsApp;
+  groups?: GroupsOnWhatsApp;
   // The window's chats (docs/desktop-chat-parity.md): when given, a window chat streams, shows its tools, keeps its
   // own model and is summarised when it grows long
   chats?: ChatsStore;
@@ -784,6 +786,7 @@ export class Assistant {
           // An agent run sends nothing from here (no WhatsApp to others); its browser steps ask in the panel
           approvals: agent ? undefined : this.deps.approvals,
           people: agent ? undefined : this.deps.people,
+          groups: agent ? undefined : this.deps.groups,
           capabilities: this.deps.capabilities,
           connectors: this.deps.connectors,
           fetch: this.deps.fetch,
@@ -956,6 +959,7 @@ export class Assistant {
             data: this.deps.data,
             approvals: this.deps.approvals,
             people: this.deps.people,
+            groups: this.deps.groups,
             capabilities: this.deps.capabilities,
             connectors: this.deps.connectors,
             fetch: this.deps.fetch,

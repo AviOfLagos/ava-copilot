@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ava — Sample B · Graphite rail</title>
+<script src="../shared/kit.js"></script>
+<style>
+/* Sample B — "Graphite rail": every workspace one click away on a narrow rail, its contents as a tree,
+   the chat in the middle and a context pane on the right that shows what Ava is using. Dark, dense, keyboard-first. */
+:root {
+  --bg: #141517; --rail: #0e0f10; --side: #18191c; --raised: #1f2125; --raised-2: #26292e; --sunk: #111214;
+  --ink: #e8e9eb; --ink-2: #a6a9b0; --ink-3: #6f737b; --line: #2a2d32; --line-2: #363a40;
+  --mint: #5fd4a8; --mint-soft: rgba(95, 212, 168, .12); --hold: #e9b04f; --hold-soft: rgba(233, 176, 79, .12); --red: #ef7b6c;
+  --sans: "Geist", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: 13.5px/1.5 var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.app { display: grid; grid-template-columns: 60px 256px 1fr; height: 100vh; transition: grid-template-columns .18s ease; }
+body.nav-slim .app { grid-template-columns: 60px 52px 1fr; }
+@media (prefers-reduced-motion: reduce) { .app { transition: none; } }
+.side .full { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.side .slim { display: none; flex-direction: column; align-items: center; gap: 4px; padding: 12px 0; flex: 1; }
+body.nav-slim .side .full { display: none; }
+body.nav-slim .side .slim { display: flex; }
+.slim .sb { width: 36px; height: 36px; border-radius: 9px; display: grid; place-items: center; color: var(--ink-2); position: relative; }
+.slim .sb:hover, .slim .sb.on { background: var(--raised-2); color: var(--ink); }
+.slim .sb.new { color: var(--mint); background: var(--mint-soft); }
+.slim .sb .dot { position: absolute; right: 6px; top: 6px; }
+.slim hr { width: 22px; border: 0; border-top: 1px solid var(--line-2); margin: 4px 0; }
+.slim .sp { flex: 1; }
+[data-tip] { position: relative; }
+[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); white-space: nowrap; background: var(--raised-2); color: var(--ink); border: 1px solid var(--line-2); font-size: 12px; padding: 3px 8px; border-radius: 6px; z-index: 20; pointer-events: none; }
+.navtoggle .kbd { display: none; }
+/* Home */
+.hello { max-width: 820px; margin: 0 auto; padding: 84px 28px 30px; }
+.hello h1 { text-align: center; font-size: 32px; margin: 0 0 4px; }
+.hello .sub { text-align: center; color: var(--ink-2); margin: 0 0 24px; }
+.hello .composer { max-width: none; padding: 16px 16px 12px; border-radius: 18px; }
+.hello .composer .ph { font-size: 15.5px; min-height: 52px; }
+.suggest { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 14px; }
+.suggest span { border: 1px solid var(--line-2); border-radius: 99px; padding: 5px 12px; font-size: 12.5px; color: var(--ink-2); }
+.home-cards { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 12px; margin-top: 34px; }
+.hc { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--raised); }
+.hc h4 { margin: 0 0 8px; font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 500; display: flex; gap: 6px; align-items: center; }
+.hc .r { font-size: 13px; padding: 5px 0; display: flex; gap: 8px; align-items: center; color: var(--ink-2); }
+.hc .r b { color: var(--ink); font-weight: 550; }
+.hc .r small { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+.hc.wait { border-color: rgba(233, 176, 79, .45); background: linear-gradient(var(--hold-soft), transparent 80%), var(--raised); }
+.hc.wait h4 { color: var(--hold); }
+.hc.wait .r { border-top: 1px solid var(--line); }
+.hc.wait .r:first-of-type { border-top: 0; }
+.hc .go { margin-left: auto; font-size: 12px; color: var(--hold); border: 1px solid rgba(233,176,79,.4); border-radius: 6px; padding: 1px 8px; }
+body[data-route="settings"] .app { filter: brightness(.45); }
+
+/* Rail of workspaces */
+.rail { background: var(--rail); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 8px; border-right: 1px solid var(--line); }
+.orb { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #b8f5dc, var(--mint) 55%, #1d7e5d); box-shadow: 0 0 18px rgba(95, 212, 168, .35); margin-bottom: 8px; }
+.wsb { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-weight: 650; font-size: 13px; position: relative; color: #fff; transition: border-radius .15s; }
+.wsb:hover { border-radius: 14px; }
+.wsb.on::before { content: ""; position: absolute; left: -11px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ink); }
+.wsb .badge { position: absolute; right: -4px; top: -4px; min-width: 16px; height: 16px; border-radius: 8px; background: var(--hold); color: #1a1406; font-size: 10px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--rail); }
+.wsb.gen { background: var(--raised-2); color: var(--ink-2); }
+.wsb.add { background: none; border: 1px dashed var(--line-2); color: var(--ink-3); }
+.rail hr { width: 24px; border: 0; border-top: 1px solid var(--line-2); margin: 2px 0; }
+.rail .sp { flex: 1; }
+.rb { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: var(--ink-3); position: relative; }
+.rb:hover, .rb.on { background: var(--raised); color: var(--ink); }
+.rb .badge { position: absolute; right: 2px; top: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--hold); }
+
+/* Tree column */
+.side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.side-head { padding: 14px 14px 10px; display: flex; align-items: center; gap: 8px; }
+.side-head b { font-size: 14.5px; font-weight: 600; flex: 1; }
+.kbd { font: 11px var(--mono); color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 0 5px; }
+.find { margin: 0 12px 8px; display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--line); color: var(--ink-3); }
+.find .kbd { margin-left: auto; }
+.newb { margin: 0 12px 10px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: var(--mint-soft); color: var(--mint); font-weight: 550; }
+.tree { flex: 1; overflow: auto; padding: 0 8px 12px; }
+.grp { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 6px; color: var(--ink-2); font-size: 12.5px; }
+.grp:hover { background: var(--raised); }
+.grp .caret { color: var(--ink-3); }
+.grp .n { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+.grp.on { background: var(--raised-2); color: var(--ink); }
+.leaf { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 30px; border-radius: 6px; color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; }
+.leaf .t { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.leaf:hover { background: var(--raised); }
+.leaf.on { background: var(--raised-2); color: var(--ink); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-2); flex: none; }
+.dot.run { background: var(--mint); box-shadow: 0 0 6px var(--mint); } .dot.hold { background: var(--hold); } .dot.ok { background: #6f8a7d; }
+.tree .sec-label { font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); padding: 14px 6px 4px; }
+.status { border-top: 1px solid var(--line); padding: 10px 14px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
+.status .live { width: 7px; height: 7px; border-radius: 50%; background: var(--mint); }
+
+/* Main */
+.main { display: flex; min-width: 0; }
+.col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.top { height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
+.top b { color: var(--ink); font-weight: 550; }
+.top .sp { flex: 1; }
+.tag { font: 11px var(--mono); color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 6px; }
+.iconbtn { border: 0; background: none; width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--ink-2); }
+.iconbtn:hover, .iconbtn.on { background: var(--raised); color: var(--ink); }
+.scroll { flex: 1; overflow: auto; }
+.thread { max-width: 760px; margin: 0 auto; padding: 20px 28px 40px; }
+.turn { display: grid; grid-template-columns: 26px 1fr; gap: 12px; margin: 18px 0; }
+.who { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font-size: 11px; font-weight: 650; }
+.who.me { background: var(--raised-2); color: var(--ink-2); }
+.who.ava { background: radial-gradient(circle at 35% 30%, #b8f5dc, var(--mint) 55%, #1d7e5d); border-radius: 50%; }
+.turn .txt { font-size: 14.5px; line-height: 1.65; padding-top: 2px; }
+.turn .txt ul { padding-left: 18px; margin: 6px 0; }
+.tool { font: 12px var(--mono); color: var(--ink-3); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; margin: 2px 0 10px; display: flex; flex-direction: column; gap: 3px; background: var(--sunk); }
+.tool span { display: flex; gap: 8px; align-items: center; }
+.tool .ok { color: var(--mint); }
+.ref { font: 11px var(--mono); color: var(--mint); background: var(--mint-soft); border-radius: 4px; padding: 0 5px; }
+.composer-wrap { padding: 0 28px 18px; }
+.composer { max-width: 760px; margin: 0 auto; background: var(--raised); border: 1px solid var(--line-2); border-radius: 14px; padding: 12px 14px 10px; }
+.composer .ph { color: var(--ink-3); min-height: 22px; }
+.composer .bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.composer .bar .sp { flex: 1; }
+.sendbtn { width: 30px; height: 30px; border-radius: 9px; border: 0; background: var(--mint); color: #0b241a; display: grid; place-items: center; }
+
+/* Approval — a permission block, as in a coding agent */
+.perm { border: 1px solid rgba(233, 176, 79, .45); border-radius: 12px; background: linear-gradient(var(--hold-soft), transparent 60%), var(--raised); margin: 8px 0 14px; overflow: hidden; }
+.perm .ph2 { display: flex; align-items: center; gap: 8px; padding: 10px 14px; color: var(--hold); font-weight: 600; font-size: 13px; border-bottom: 1px solid var(--line); }
+.perm .ph2 .tag { margin-left: auto; color: var(--hold); border-color: rgba(233, 176, 79, .4); }
+.perm pre { margin: 0; padding: 12px 14px; font: 12.5px/1.6 var(--mono); color: var(--ink); white-space: pre-wrap; }
+.perm pre .k { color: var(--ink-3); }
+.opts { padding: 4px 8px 10px; }
+.opt { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; font-size: 13.5px; }
+.opt .num { font: 11px var(--mono); color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 5px; width: 20px; text-align: center; }
+.opt.pick { background: var(--raised-2); box-shadow: inset 2px 0 0 var(--hold); }
+.opt small { color: var(--ink-3); margin-left: auto; font-size: 12px; }
+
+/* Right context pane */
+.ctx { width: 300px; border-left: 1px solid var(--line); background: var(--side); display: flex; flex-direction: column; }
+.ctx .h { height: 46px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--line); font-weight: 550; }
+.ctx .h .sp { flex: 1; }
+.ctx .b { padding: 12px 14px; overflow: auto; }
+.ctx h5 { font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin: 14px 0 6px; font-weight: 500; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; margin: 6px 0; background: var(--raised); font-size: 12.5px; }
+.card small { display: block; color: var(--ink-3); font-size: 11.5px; }
+.av { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 9.5px; font-weight: 650; color: #fff; flex: none; }
+.rowp { display: flex; gap: 8px; align-items: center; }
+
+/* Workspace overview */
+.page { max-width: 1000px; margin: 0 auto; padding: 24px 32px 40px; }
+.eyebrow { font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+h1 { font-size: 26px; font-weight: 600; letter-spacing: -.02em; margin: 6px 0 4px; }
+.lead { color: var(--ink-2); margin: 0 0 20px; }
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 18px; }
+.stat { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.stat b { font: 600 20px var(--mono); display: block; }
+.stat small { color: var(--ink-3); }
+.cols { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; }
+.panel { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+.panel .ph3 { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.panel .ph3 .n { margin-left: auto; font: 11px var(--mono); color: var(--ink-3); }
+.li { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.li:last-child { border-bottom: 0; }
+.li .t { flex: 1; }
+.li small { color: var(--ink-3); font: 11px var(--mono); }
+
+/* People table */
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); font-weight: 500; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+td { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+tr.on td { background: var(--raised); }
+tr.on td:first-child { box-shadow: inset 2px 0 0 var(--mint); }
+.pill { font: 11px var(--mono); border-radius: 5px; padding: 1px 6px; background: var(--raised-2); color: var(--ink-2); }
+.pill.hold { background: var(--hold-soft); color: var(--hold); }
+.pill.mint { background: var(--mint-soft); color: var(--mint); }
+
+/* Settings overlay */
+.settings { position: fixed; inset: 40px 90px; background: var(--side); border: 1px solid var(--line-2); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.6); display: grid; grid-template-columns: 230px 1fr; overflow: hidden; }
+.sidx { background: var(--sunk); border-right: 1px solid var(--line); padding: 14px 10px; overflow: auto; }
+.sidx .find { margin: 0 2px 10px; }
+.sx { display: flex; align-items: center; gap: 9px; padding: 6px 9px; border-radius: 7px; color: var(--ink-2); }
+.sx.on { background: var(--raised-2); color: var(--ink); }
+.sidx .sec-label { font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); padding: 12px 9px 4px; }
+.sbody { overflow: auto; padding: 22px 30px; }
+.sbody .close { position: absolute; right: 14px; top: 12px; }
+.grpbox { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; margin: 10px 0 20px; }
+.setrow { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.setrow:last-child { border-bottom: 0; }
+.setrow .t { flex: 1; }
+.setrow .t small { display: block; color: var(--ink-3); }
+.toggle { width: 34px; height: 20px; border-radius: 99px; background: var(--line-2); position: relative; flex: none; }
+.toggle::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; top: 2px; left: 2px; }
+.toggle.on { background: var(--mint); } .toggle.on::after { left: 16px; }
+.sel { border: 1px solid var(--line-2); border-radius: 7px; padding: 4px 10px; font-size: 12.5px; background: var(--sunk); display: inline-flex; align-items: center; gap: 6px; }
+.btn { border: 1px solid var(--line-2); background: var(--raised-2); border-radius: 8px; padding: 5px 12px; font-size: 12.5px; }
+h3.gh { font-size: 13px; font-weight: 600; margin: 18px 0 0; color: var(--ink-2); }
+.health { display: flex; gap: 8px; align-items: center; font: 12px var(--mono); }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail">
+    <span class="orb" title="Ava"></span>
+    <a class="wsb gen" href="#general" title="General — not sorted yet" data-i="tray" data-size="17"><span class="badge">4</span></a>
+    <hr />
+    <a class="wsb on" href="#workspace" title="Northwind launch" style="background:#3c6e91">N</a>
+    <a class="wsb" href="#workspace" title="Harbor Café" style="background:#8a6a3b">H<span class="badge">1</span></a>
+    <a class="wsb" href="#workspace" title="Home &amp; family" style="background:#5e7445">F</a>
+    <a class="wsb add" href="#workspace" title="New workspace" data-i="plus"></a>
+    <span class="sp"></span>
+    <a class="rb" data-nav="home" href="#home" title="Home — 2 wait for you" data-i="today" data-size="18"><span class="badge"></span></a>
+    <a class="rb" data-nav="settings" href="#settings" title="Settings" data-i="settings" data-size="18"></a>
+  </nav>
+
+  <aside class="side">
+   <div class="full">
+    <div class="side-head"><b>Northwind launch</b><button class="iconbtn" data-i="more"></button><button class="iconbtn navtoggle" data-i="sidebar" title="Collapse sidebar (⌘\ or ⌘B)" aria-label="Collapse sidebar"></button></div>
+    <div class="find" data-i="search">Search this workspace<span class="kbd">⌘K</span></div>
+    <a class="newb" href="#home" data-i="plus">New chat<span class="kbd" style="margin-left:auto;color:var(--mint);border-color:rgba(95,212,168,.35)">⌘N</span></a>
+    <div class="tree">
+      <a class="grp" data-nav="workspace" href="#workspace"><span data-i="folder" data-size="14"></span>Overview</a>
+      <a class="grp" href="#chat"><span class="caret" data-i="down" data-size="12"></span><span data-i="chat" data-size="14"></span>Chats<span class="n">12</span></a>
+      <a class="leaf" data-nav="chat" href="#chat"><span class="dot run"></span><span class="t">What's left before Thursday</span></a>
+      <a class="leaf" data-nav="approval" href="#approval"><span class="dot hold"></span><span class="t">Beta invite for Priya</span></a>
+      <a class="leaf" href="#chat"><span class="dot"></span><span class="t">Pricing page copy, second pass</span></a>
+      <a class="leaf" href="#chat"><span class="dot"></span><span class="t">Summarise beta feedback</span></a>
+      <a class="grp" href="#workspace"><span class="caret" data-i="right" data-size="12"></span><span data-i="tasks" data-size="14"></span>Tasks<span class="n">5</span></a>
+      <a class="grp" data-nav="people" href="#people"><span class="caret" data-i="right" data-size="12"></span><span data-i="people" data-size="14"></span>People<span class="n">8</span></a>
+      <a class="grp" href="#workspace"><span class="caret" data-i="right" data-size="12"></span><span data-i="meetings" data-size="14"></span>Meetings<span class="n">3</span></a>
+      <a class="grp" href="#workspace"><span class="caret" data-i="down" data-size="12"></span><span data-i="knowledge" data-size="14"></span>Knowledge<span class="n">27</span></a>
+      <a class="leaf" href="#workspace"><span data-i="file" data-size="12"></span><span class="t">Launch brief.pdf</span></a>
+      <a class="leaf" href="#workspace"><span data-i="whatsapp" data-size="12"></span><span class="t">Launch crew (group)</span></a>
+      <a class="leaf" href="#workspace"><span data-i="globe" data-size="12"></span><span class="t">Competitor pricing · 4 pages</span></a>
+      <a class="grp" href="#workspace"><span class="caret" data-i="right" data-size="12"></span><span data-i="memory" data-size="14"></span>Memory<span class="n">9</span></a>
+      <div class="sec-label">Running now</div>
+      <a class="leaf" style="padding-left:8px" href="#chat"><span class="dot run"></span><span class="t">Drafting launch email</span><span class="tag">2m</span></a>
+    </div>
+    <div class="status"><span class="live"></span>Ava Brain · Balanced model<span style="margin-left:auto" class="kbd">⌘,</span></div>
+   </div>
+   <div class="slim">
+    <button class="sb navtoggle" data-i="sidebar" data-tip="Expand sidebar  ⌘\" aria-label="Expand sidebar"></button>
+    <a class="sb new" href="#home" data-i="plus" data-tip="New chat  ⌘N"></a>
+    <a class="sb" href="#home" data-i="search" data-tip="Search  ⌘K"></a>
+    <hr />
+    <a class="sb" data-nav="workspace" href="#workspace" data-i="folder" data-tip="Overview"></a>
+    <a class="sb" data-nav="chat approval" href="#chat" data-i="chat" data-tip="Chats · 12"><span class="dot hold"></span></a>
+    <a class="sb" href="#workspace" data-i="tasks" data-tip="Tasks · 5"></a>
+    <a class="sb" data-nav="people" href="#people" data-i="people" data-tip="People · 8"></a>
+    <a class="sb" href="#workspace" data-i="meetings" data-tip="Meetings · 3"></a>
+    <a class="sb" href="#workspace" data-i="knowledge" data-tip="Knowledge · 27"></a>
+    <a class="sb" href="#workspace" data-i="memory" data-tip="Memory · 9"></a>
+    <span class="sp"></span>
+    <span class="sb" data-tip="Ava Brain · running"><span class="dot run" style="position:static"></span></span>
+   </div>
+  </aside>
+
+  <main class="main">
+    <!-- HOME: question box, with what waits for you first -->
+    <section class="col" data-screen="home">
+      <div class="top"><button class="iconbtn navtoggle" data-i="sidebar" title="Toggle sidebar (⌘\)"></button><b>Home</b><span class="tag">all workspaces</span><span class="sp"></span></div>
+      <div class="scroll"><div class="hello">
+        <h1>Good morning</h1>
+        <p class="sub">Thursday is launch day. Two things wait for you.</p>
+        <div class="composer">
+          <div class="ph">What should Ava do?</div>
+          <div class="bar"><button class="iconbtn" data-i="clip"></button><span class="tag">Northwind launch ▾</span><span class="tag">Balanced</span><span class="sp"></span><button class="iconbtn" data-i="mic"></button><button class="sendbtn" data-i="up"></button></div>
+        </div>
+        <div class="suggest"><span>Summarise yesterday's WhatsApp groups</span><span>Prep me for the venue call</span><span>What did I promise this week?</span></div>
+        <div class="home-cards">
+          <div class="hc wait"><h4><span data-i="hand" data-size="13"></span>Waiting for you · 2</h4>
+            <a class="r" href="#approval"><span class="dot hold"></span><b>Send WhatsApp to Priya</b><span class="go">Review</span></a>
+            <a class="r" href="#approval"><span class="dot hold"></span><span>Keep memory: "Closed Mondays in Jan"</span><span class="go">Review</span></a>
+          </div>
+          <div class="hc"><h4><span data-i="clock" data-size="13"></span>Today</h4>
+            <div class="r"><b>10:00</b>Launch sync<small>N</small></div>
+            <div class="r"><b>15:00</b>Supplier call<small>H</small></div>
+          </div>
+          <div class="hc"><h4><span data-i="sparkle" data-size="13"></span>Ava is on it</h4>
+            <a class="r" href="#chat"><span class="dot run"></span><b>Drafting launch email</b><small>2m</small></a>
+            <div class="r"><span class="dot"></span>Watching 2 WhatsApp groups</div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- CHAT -->
+    <section class="col" data-screen="chat settings" hidden>
+      <div class="top"><b>What's left before Thursday</b><span class="tag">Northwind</span><span class="sp"></span><button class="iconbtn on" data-i="panel" title="Context pane"></button></div>
+      <div class="scroll"><div class="thread">
+        <div class="turn"><span class="who me">You</span><div class="txt">What's left before Thursday's launch?</div></div>
+        <div class="turn"><span class="who ava"></span><div class="txt">
+          <div class="tool"><span class="ok" data-i="check" data-size="12">tasks.list · Northwind · 5 open</span><span class="ok" data-i="check" data-size="12">meetings.read · Design review, Launch sync</span><span class="ok" data-i="check" data-size="12">knowledge.search · "launch" · 3 sources</span></div>
+          Three things are still open:
+          <ul>
+            <li><b>Launch email</b> — drafting it now from <span class="ref">Launch brief.pdf</span></li>
+            <li><b>Beta invites</b> — 4 of 6 sent; <span class="ref">@Priya Kumar</span> is still waiting</li>
+            <li><b>Venue call</b> — Wednesday 15:00 with <span class="ref">@Tomás Reyes</span></li>
+          </ul>
+          Pricing copy was signed off in <span class="ref">Design review</span>. Shall I send Priya's invite?
+        </div></div>
+      </div></div>
+      <div class="composer-wrap"><div class="composer">
+        <div class="ph">Ask Ava, or type / for commands, @ for people and files</div>
+        <div class="bar"><button class="iconbtn" data-i="clip"></button><span class="tag">Northwind launch</span><span class="tag">Balanced</span><span class="sp"></span><button class="iconbtn" data-i="mic"></button><button class="sendbtn" data-i="up"></button></div>
+      </div></div>
+    </section>
+    <aside class="ctx" data-screen="chat settings" hidden>
+      <div class="h"><span data-i="panel" data-size="14"></span>Context<span class="sp"></span><button class="iconbtn" data-i="x"></button></div>
+      <div class="b">
+        <h5>Used in this answer</h5>
+        <div class="card rowp"><span data-i="file" data-size="14"></span><span>Launch brief.pdf<small>Knowledge · p. 2–3</small></span></div>
+        <div class="card rowp"><span data-i="meetings" data-size="14"></span><span>Design review · Mon<small>Meeting notes · 4 actions</small></span></div>
+        <h5>People</h5>
+        <div class="card rowp"><span class="av" style="background:#9b5c7a">PK</span><span>Priya Kumar<small>Waiting on beta invite</small></span></div>
+        <div class="card rowp"><span class="av" style="background:#4f7b6b">TR</span><span>Tomás Reyes<small>Venue call Wed 15:00</small></span></div>
+        <h5>Tasks</h5>
+        <div class="card"><span class="rowp"><span class="dot run"></span>Draft launch email</span><small>Ava · running · 2 min</small></div>
+        <div class="card"><span class="rowp"><span class="dot hold"></span>Send beta invite</span><small>Waits for your click</small></div>
+      </div>
+    </aside>
+
+    <!-- APPROVAL -->
+    <section class="col" data-screen="approval" hidden>
+      <div class="top"><b>Beta invite for Priya</b><span class="tag">Northwind</span><span class="sp"></span><button class="iconbtn" data-i="panel"></button></div>
+      <div class="scroll"><div class="thread">
+        <div class="turn"><span class="who me">You</span><div class="txt">Tell Priya the beta opens Thursday and send her the invite link.</div></div>
+        <div class="turn"><span class="who ava"></span><div class="txt">
+          <div class="tool"><span class="ok" data-i="check" data-size="12">people.find · "Priya" · Priya Kumar (Northwind)</span><span class="ok" data-i="check" data-size="12">links.make · beta invite</span></div>
+          Message is ready.
+          <div class="perm">
+            <div class="ph2"><span data-i="hand" data-size="15"></span>Ava wants to send a WhatsApp message<span class="tag">waits for you</span></div>
+            <pre><span class="k">to    </span>Priya Kumar · +•• ••• ••• 218
+<span class="k">via   </span>WhatsApp · your number
+<span class="k">text  </span>Hi Priya — the Northwind beta opens this Thursday.
+      Here's your invite: northwind.example/beta/7Q2</pre>
+            <div class="opts">
+              <div class="opt pick"><span class="num">1</span>Send it<small>↵</small></div>
+              <div class="opt"><span class="num">2</span>Edit the message first<small>E</small></div>
+              <div class="opt"><span class="num">3</span>Don't send — tell Ava what to change<small>esc</small></div>
+            </div>
+          </div>
+          <span style="color:var(--ink-3);font-size:12.5px">Every send asks. There is no "always" for messages.</span>
+        </div></div>
+      </div></div>
+      <div class="composer-wrap"><div class="composer"><div class="ph">Ava is waiting for your answer above…</div><div class="bar"><span class="sp"></span><button class="sendbtn" data-i="up"></button></div></div></div>
+    </section>
+    <aside class="ctx" data-screen="approval" hidden>
+      <div class="h"><span class="av" style="background:#9b5c7a">PK</span>Priya Kumar<span class="sp"></span><button class="iconbtn" data-i="x"></button></div>
+      <div class="b">
+        <div style="color:var(--ink-2)">Beta user · Northwind launch</div>
+        <h5>Reach on</h5>
+        <div class="card">WhatsApp · last message 9 days ago<small>Asked when the beta opens</small></div>
+        <h5>Ava remembers</h5>
+        <div class="card">Prefers short messages, mornings<small>Memory · Northwind</small></div>
+      </div>
+    </aside>
+
+    <!-- WORKSPACE -->
+    <section class="col" data-screen="workspace general" hidden>
+      <div class="top"><b>Overview</b><span class="tag">Northwind launch</span><span class="sp"></span><button class="btn">Workspace settings</button></div>
+      <div class="scroll"><div class="page">
+        <div class="eyebrow">Workspace</div>
+        <h1>Northwind launch</h1>
+        <p class="lead">Launch on Thursday. Everything Ava does here stays here; anything it isn't sure about lands in General first.</p>
+        <div class="stats">
+          <div class="stat"><b>12</b><small>chats</small></div>
+          <div class="stat"><b>5</b><small>open tasks</small></div>
+          <div class="stat"><b>8</b><small>people</small></div>
+          <div class="stat"><b>3</b><small>meetings</small></div>
+          <div class="stat"><b>27</b><small>sources</small></div>
+        </div>
+        <div class="cols">
+          <div class="panel"><div class="ph3"><span data-i="tasks" data-size="14"></span>Tasks<span class="n">5 open</span></div>
+            <div class="li"><span class="dot run"></span><span class="t">Draft launch email</span><small>Ava · running</small></div>
+            <div class="li"><span class="dot hold"></span><span class="t">Send beta invite to Priya</span><small>waits for you</small></div>
+            <div class="li"><span class="dot"></span><span class="t">Press list — final 10</span><small>you · Wed</small></div>
+            <div class="li"><span class="dot"></span><span class="t">Check Android build with Tomás</span><small>you · Wed</small></div>
+            <div class="li"><span class="dot ok"></span><span class="t">Book venue call</span><small>done</small></div>
+          </div>
+          <div class="panel"><div class="ph3"><span data-i="meetings" data-size="14"></span>Meetings<span class="n">3</span></div>
+            <div class="li"><span class="t">Launch sync<br /><small>Tue 10:00 · notes · 6 actions</small></span></div>
+            <div class="li"><span class="t">Design review<br /><small>Mon · notes · 4 actions</small></span></div>
+            <div class="li"><span class="t">Venue call<br /><small>Wed 15:00 · upcoming</small></span></div>
+          </div>
+        </div>
+        <div class="panel" style="margin-top:14px"><div class="ph3"><span data-i="tray" data-size="14"></span>From General — Ava thinks these belong here<span class="n">2</span></div>
+          <div class="li"><span data-i="people" data-size="14"></span><span class="t">Jun Lee · investor intro</span><button class="btn">Move here</button><button class="btn" style="background:none">Not this one</button></div>
+          <div class="li"><span data-i="file" data-size="14"></span><span class="t">launch-faq-draft.md</span><button class="btn">Move here</button><button class="btn" style="background:none">Not this one</button></div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- PEOPLE -->
+    <section class="col" data-screen="people" hidden>
+      <div class="top"><b>People</b><span class="tag">Northwind launch</span><span class="sp"></span><button class="btn" data-i="plus" data-size="12"> Add</button></div>
+      <div class="scroll"><div style="padding:8px 14px">
+        <table>
+          <thead><tr><th>Name</th><th>Role</th><th>Reach on</th><th>Follow-up</th><th>Last talked</th></tr></thead>
+          <tbody>
+            <tr class="on"><td><span class="rowp"><span class="av" style="background:#9b5c7a">PK</span>Priya Kumar</span></td><td>Beta user</td><td>WhatsApp</td><td><span class="pill hold">waits for you</span></td><td>9d</td></tr>
+            <tr><td><span class="rowp"><span class="av" style="background:#4f7b6b">TR</span>Tomás Reyes</span></td><td>Engineer</td><td>WhatsApp, email</td><td><span class="pill">call Wed</span></td><td>1d</td></tr>
+            <tr><td><span class="rowp"><span class="av" style="background:#5a6fa0">MO</span>Maya Osei</span></td><td>Designer</td><td>Email</td><td><span class="pill mint">done</span></td><td>2d</td></tr>
+            <tr><td><span class="rowp"><span class="av" style="background:#a0784a">SB</span>Sam Bello</span></td><td>Press</td><td>Email</td><td><span class="pill">send list Wed</span></td><td>3w</td></tr>
+            <tr><td><span class="rowp"><span class="av" style="background:#6f6a9c">EN</span>Elena Novak</span></td><td>Beta user</td><td>WhatsApp</td><td><span class="pill mint">replied</span></td><td>1d</td></tr>
+            <tr><td><span class="rowp"><span class="av" style="background:#7a8a5a">DW</span>Dev Walker</span></td><td>Venue</td><td>Phone</td><td><span class="pill">—</span></td><td>5d</td></tr>
+          </tbody>
+        </table>
+      </div></div>
+    </section>
+    <aside class="ctx" data-screen="people" hidden>
+      <div class="h"><span class="av" style="background:#9b5c7a">PK</span>Priya Kumar<span class="sp"></span><button class="iconbtn" data-i="x"></button></div>
+      <div class="b">
+        <div style="color:var(--ink-2)">Beta user · Northwind launch</div>
+        <h5>Open</h5>
+        <div class="card"><span class="rowp"><span class="dot hold"></span>Send beta invite</span><small>Due Thursday · drafted</small></div>
+        <h5>History</h5>
+        <div class="card">Asked when the beta opens<small>Dec 4 · WhatsApp</small></div>
+        <div class="card">"Wants Android first"<small>Nov 28 · Launch sync</small></div>
+        <h5>Ava remembers</h5>
+        <div class="card">Prefers short messages, mornings<small>Memory · Northwind</small></div>
+        <a class="btn" href="#approval" style="display:inline-block;margin-top:10px">Message Priya…</a>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- SETTINGS (overlay) -->
+<div class="settings" data-screen="settings" hidden>
+  <nav class="sidx">
+    <div class="find" data-i="search">Search settings</div>
+    <div class="sec-label">You</div>
+    <a class="sx" data-i="settings">General</a>
+    <a class="sx" data-i="palette">Look</a>
+    <a class="sx" data-i="wave">Voice</a>
+    <a class="sx" data-i="memory">Memory</a>
+    <div class="sec-label">Ava</div>
+    <a class="sx on" data-i="cpu">Models</a>
+    <a class="sx" data-i="people">Personalities &amp; agents</a>
+    <a class="sx" data-i="bolt">Workflows &amp; skills</a>
+    <a class="sx" data-i="meetings">Meetings</a>
+    <div class="sec-label">Connections</div>
+    <a class="sx" data-i="whatsapp">WhatsApp &amp; groups</a>
+    <a class="sx" data-i="plug">Connectors</a>
+    <a class="sx" data-i="globe">Chrome extension</a>
+    <div class="sec-label">System</div>
+    <a class="sx" data-i="shield">Privacy &amp; safety</a>
+    <a class="sx" data-i="refresh">Updates &amp; diagnostics</a>
+  </nav>
+  <div class="sbody" style="position:relative">
+    <a class="iconbtn close" href="#chat" data-i="x"></a>
+    <div class="eyebrow">Settings</div>
+    <h1>Models</h1>
+    <p class="lead">One choice for the app and the browser. Keys stay in your Mac's Keychain.</p>
+    <h3 class="gh">Which model answers</h3>
+    <div class="grpbox">
+      <div class="setrow"><span class="t">Chat<small>Day-to-day answers</small></span><span class="sel">Balanced <span data-i="down" data-size="12"></span></span></div>
+      <div class="setrow"><span class="t">Browser tasks<small>Planning and clicking on pages</small></span><span class="sel">Strong <span data-i="down" data-size="12"></span></span></div>
+      <div class="setrow"><span class="t">Light jobs<small>Names, sorting into workspaces, summaries</small></span><span class="sel">Fast <span data-i="down" data-size="12"></span></span></div>
+    </div>
+    <h3 class="gh">Providers</h3>
+    <div class="grpbox">
+      <div class="setrow"><span class="t">Provider A<small>Key in Keychain · added Nov 12</small></span><span class="health"><span class="dot run"></span>healthy · 420 ms</span><button class="btn">Manage</button></div>
+      <div class="setrow"><span class="t">Local model<small>Runs on this Mac</small></span><span class="health"><span class="dot"></span>off</span><span class="toggle"></span></div>
+    </div>
+    <h3 class="gh">This month</h3>
+    <div class="grpbox"><div class="setrow"><span class="t">Spent $6.40 of $20<small>Ava pauses and asks at the limit</small></span><span class="sel">Limit $20</span></div></div>
+  </div>
+</div>
+<script>
+{
+  // Collapsible left nav: rail + tree <-> rail + slim icons. ⌘\ or ⌘B; remembered across reloads.
+  const KEY = 'ava-sample-b-nav';
+  const q = new URLSearchParams(location.search).get('nav');
+  let slim = q ? q === 'slim' : (() => { try { return localStorage.getItem(KEY) === 'slim'; } catch { return false; } })();
+  const apply = () => document.body.classList.toggle('nav-slim', slim);
+  const toggle = () => { slim = !slim; apply(); try { localStorage.setItem(KEY, slim ? 'slim' : 'full'); } catch {} };
+  apply();
+  document.addEventListener('click', e => { if (e.target.closest('.navtoggle')) { e.preventDefault(); toggle(); } });
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key.toLowerCase() === 'b')) { e.preventDefault(); toggle(); }
+  });
+}
+</script>
+</body>
+</html>

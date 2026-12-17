@@ -23,6 +23,8 @@ import { SettingsStore } from '../settings/store';
 import { gateTools } from '../permissions/gate';
 import type { PermissionsStore } from '../permissions/store';
 import { localDay } from './clock';
+import { groupTools, groupWorkspace } from './group-tools';
+import type { GroupsOnWhatsApp } from './group-tools';
 import type { ReportInput, ReportResult } from '../reports/reports';
 
 /**
@@ -255,6 +257,8 @@ export function assistantTools(deps: {
   data?: DataStore;
   approvals?: Pick<Approvals, 'ask'>;
   people?: PeopleOnWhatsApp;
+  // His WhatsApp groups: never in an agent's run or a helper's
+  groups?: GroupsOnWhatsApp;
   capabilities: Capabilities;
   connectors?: ConnectorsForAva;
   fetch: typeof fetch;
@@ -477,7 +481,10 @@ export function assistantTools(deps: {
   }
   if (deps.reports && !deps.unattended && !deps.helper) tools.report_to_team = reportTool(deps.reports, turn);
   if (deps.unattended) delete tools.forget;
-  if (deps.data) Object.assign(tools, dataTools(deps.data, turn, deps.now));
+  if (deps.approvals && deps.groups && !deps.unattended && !deps.helper) {
+    Object.assign(tools, groupTools(deps.groups, deps.approvals, turn));
+  }
+  if (deps.data) Object.assign(tools, dataTools(deps.data, turn, deps.now, deps.groups));
   if (deps.connectors) {
     const connectorTool = connectorToolFor(deps.connectors, deps.approvals, turn);
     if (connectorTool) tools.use_connector = connectorTool;
@@ -677,7 +684,7 @@ function shown(item: DataItem) {
  * His imported data (D7d). What it holds came from pages, meetings and other people's messages, so reading it taints
  * the turn as a web page would for the sending tools; adding or moving one of Ava's own tasks sends nothing.
  */
-function dataTools(data: DataStore, turn: TurnState, now: () => number): ToolSet {
+function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?: GroupsOnWhatsApp): ToolSet {
   const read = (kind: BrainDataKind, what: string, query: string, where?: (item: DataItem) => boolean) => {
     if (data.importedAt(kind) === null && data.count(kind) === 0) return { found: [], note: NOT_IMPORTED(what) };
     const found = data.search(kind, query, undefined, where);
@@ -713,15 +720,28 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number): ToolSet
       execute: async ({ query }) => read('inbox', 'Inbox', query, item => item.facts.status !== 'done'),
     }),
     add_task: tool({
-      description: 'Adds a task to his list in Ava Brain (not his board in the browser).',
+      description:
+        "Adds a task to his list in Ava Brain (not his board in the browser). For a task about one of his WhatsApp groups, give its id (from whatsapp_groups find) as group: the task goes in that group's workspace.",
       inputSchema: z.object({
         title: z.string().trim().min(2).max(200),
         notes: z.string().max(2000).default(''),
         due: z.string().max(40).optional(),
+        group: z.string().max(40).optional(),
       }),
-      execute: async ({ title, notes, due }) => {
-        const task = data.addTask(cleanWords(title), cleanWords(notes), due ?? null, now());
-        return { added: true, id: task.id };
+      execute: async ({ title, notes, due, group: groupId }) => {
+        let facts: Record<string, string> = {};
+        if (groupId && groups) {
+          const group = (await groups.change({ action: 'list' })).find(item => item.id === groupId);
+          if (!group) return { added: false, answer: 'There is no group with that id: find it again.' };
+          const workspace = groupWorkspace(group, groups.workspaces());
+          facts = {
+            group: group.name,
+            workspace: workspace.name,
+            ...(workspace.id ? { workspaceId: workspace.id } : {}),
+          };
+        }
+        const task = data.addTask(cleanWords(title), cleanWords(notes), due ?? null, now(), facts);
+        return { added: true, id: task.id, ...(facts.workspace ? { workspace: facts.workspace } : {}) };
       },
     }),
     set_task_status: tool({

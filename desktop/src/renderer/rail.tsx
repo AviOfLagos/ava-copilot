@@ -1,10 +1,13 @@
-import { Bot, KeyRound, MessageSquare, Plus, SlidersHorizontal } from 'lucide-react';
+import { Bot, KeyRound, MessageSquare, PanelLeft, Plus, SlidersHorizontal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { BrainView } from '../shared/ipc';
 import { Icon } from './icons';
 import { listViews } from './views/registry';
 
-/** The window's left rail (Nextmail's shell, docs/desktop-app.md): views, New chat, and how Ava Brain is. */
+/**
+ * The tree beside the workspace rail (direction B, #417; shell/WorkspaceRail.tsx): the chosen workspace's name, New
+ * chat, the places, and how Ava Brain is. It folds to icons (⌘\ or ⌘B), and is a drawer when the window is narrow.
+ */
 
 // The built-in views, and any a feature registers (views/registry.ts) by its id
 export type View = string;
@@ -104,23 +107,28 @@ export function railGroups(items: RailItem[] = railItems()): { groups: RailGroup
   return { groups: groups.filter(group => group.items.length), foot };
 }
 
-/** Chat first, then the features by their order (Keys and Agents among them), Settings last. */
+/** Home, then Chat, then the features by their order (Keys and Agents among them), Settings last. */
 export function railItems(): RailItem[] {
   const builtIn = (id: BuiltIn, order: number) => ({ id, title: VIEW_TITLE[id], builtIn: id, order });
   const middle = [
     builtIn('keys', 80),
     builtIn('agents', 90),
-    ...listViews().map(item => ({
-      id: item.id,
-      title: item.title,
-      icon: item.icon,
-      order: item.order,
-      count: item.count,
-    })),
+    ...listViews()
+      .filter(item => item.inTree !== false)
+      .map(item => ({
+        id: item.id,
+        title: item.title,
+        icon: item.icon,
+        order: item.order,
+        count: item.count,
+      })),
   ].sort((a, b) => a.order - b.order);
+  // A place ordered below 0 (Home) comes before Chat
+  const first = middle.filter(item => item.order < 0);
   return [
+    ...first,
     { id: 'chat', title: 'Chat', builtIn: 'chat', order: 0 },
-    ...middle,
+    ...middle.filter(item => item.order >= 0),
     { id: 'settings', title: 'Settings', builtIn: 'settings', order: 100 },
   ];
 }
@@ -162,6 +170,8 @@ export function Rail({
   collapsed,
   open,
   onNewChat,
+  workspace,
+  onFold,
 }: {
   view: View;
   onView: (view: View) => void;
@@ -172,6 +182,9 @@ export function Rail({
   // The drawer, in a narrow window
   open: boolean;
   onNewChat: () => void;
+  // The workspace chosen in the rail, shown at the top (null: none yet)
+  workspace: string | null;
+  onFold: () => void;
 }) {
   const { groups, foot } = railGroups();
   const countOf = (item: RailItem) => counts[item.id] ?? item.count?.() ?? 0;
@@ -179,8 +192,18 @@ export function Rail({
     <aside className="rail" data-collapsed={collapsed || undefined} data-open={open || undefined} aria-label="Ava">
       <div className="rail-lights" />
       <div className="rail-brand">
-        <span className="orb" aria-hidden />
-        <span className="rail-label">Ava</span>
+        <span className="rail-label rail-workspace" title={workspace ?? 'Ava'}>
+          {workspace ?? 'Ava'}
+        </span>
+        <button
+          type="button"
+          className="icon rail-fold"
+          aria-label={collapsed ? 'Unfold the sidebar (⌘\\)' : 'Fold the sidebar (⌘\\)'}
+          title={collapsed ? 'Unfold (⌘\\ or ⌘B)' : 'Fold (⌘\\ or ⌘B)'}
+          aria-expanded={!collapsed}
+          onClick={onFold}>
+          <Icon icon={PanelLeft} size={15} />
+        </button>
       </div>
       <button type="button" className="primary rail-new" onClick={onNewChat} title="New chat (⌘N)">
         <Icon icon={Plus} />

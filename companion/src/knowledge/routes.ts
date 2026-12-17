@@ -12,6 +12,7 @@ import type { DesktopKnowledgeEntry, DesktopMemoryNote } from '@protocol';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
+import { inWorkspace } from '../data/store';
 import type { DataItem, DataStore } from '../data/store';
 import type { ChatLearner } from '../memory/learn';
 import type { MemoryBook, Remembered } from '../memory/book';
@@ -43,6 +44,7 @@ export function knowledgeEntry(item: DataItem): DesktopKnowledgeEntry {
     date: item.facts.date ?? null,
     snippet: text.length > SNIPPET_CHARS ? `${text.slice(0, SNIPPET_CHARS)}…` : text,
     updatedAt: item.updatedAt,
+    workspaceIds: item.workspaceIds,
   };
 }
 
@@ -88,9 +90,11 @@ export function knowledgeRoutes(deps: {
   });
   return [
     route(DESKTOP_KNOWLEDGE_ROUTES.list, 'desktop.knowledge', async ({ body }) => {
-      const { query, from } = parse(desktopKnowledgeListRequestSchema, body);
-      const all = data.list('knowledge');
-      const ofKind = (item: DataItem) => !from || (item.facts.from ?? 'other') === from;
+      const { query, from, workspace } = parse(desktopKnowledgeListRequestSchema, body);
+      // In one workspace (#429), the counts and the total are that workspace's
+      const all = data.list('knowledge').filter(item => inWorkspace(item, workspace));
+      const ofKind = (item: DataItem) =>
+        (!from || (item.facts.from ?? 'other') === from) && inWorkspace(item, workspace);
       const found = query.trim() ? data.search('knowledge', query, KNOWLEDGE_SHOWN, ofKind) : all.filter(ofKind);
       return json({
         ok: true,
@@ -110,7 +114,12 @@ export function knowledgeRoutes(deps: {
     }),
     route(DESKTOP_KNOWLEDGE_ROUTES.memory, 'desktop.memory', async ({ body }) => {
       const { query } = parse(desktopKnowledgeListRequestSchema, body);
-      const notes = query.trim() ? memory.recall(query, MEMORY_SHOWN) : memory.all().slice(0, MEMORY_SHOWN);
+      // What waits for his OK comes first, so a long memory never pushes it past the cut (#422 review)
+      const notes = query.trim()
+        ? memory.recall(query, MEMORY_SHOWN)
+        : [...memory.all()]
+            .sort((a, b) => Number(b.status === 'proposed') - Number(a.status === 'proposed'))
+            .slice(0, MEMORY_SHOWN);
       return json({
         ok: true,
         shared: memory.shared(),

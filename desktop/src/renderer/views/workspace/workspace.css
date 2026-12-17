@@ -1,0 +1,344 @@
+/* Workspace overview and General (direction B, #420) */
+.wsv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: calc(var(--s) * 2);
+  margin-bottom: calc(var(--s) * 2);
+}
+.wsv-head h1 {
+  margin: 6px 0 4px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.wsv-eyebrow {
+  font: 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+.wsv-lead {
+  margin: 0;
+  max-width: 64ch;
+}
+.wsv-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--s);
+  margin-bottom: calc(var(--s) * 1.75);
+}
+.wsv-stat {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+.wsv-stat b {
+  display: block;
+  font: 600 20px var(--font-mono);
+}
+.wsv-stat small {
+  color: var(--color-muted-foreground);
+}
+.wsv-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: calc(var(--s) * 1.5);
+}
+.wsv-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  min-width: 0;
+}
+.wsv-from {
+  margin-top: calc(var(--s) * 1.75);
+}
+.wsv-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+}
+.wsv-panel h2 > .icon-svg {
+  color: var(--color-muted-foreground);
+}
+.wsv-n {
+  margin-left: auto;
+  font: 11px var(--font-mono);
+  font-weight: 400;
+  color: var(--color-muted-foreground);
+}
+.wsv-panel ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+.wsv-panel li {
+  display: flex;
+  align-items: center;
+  gap: var(--s);
+  padding: 7px 14px;
+  font-size: 13px;
+}
+.wsv-panel li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.wsv-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsv-kind {
+  flex: none;
+  font: 10.5px var(--font-mono);
+  color: var(--color-muted-foreground);
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+.wsv-none {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.wsv-offer-foot {
+  justify-content: flex-end;
+}
+
+/* A workspace's pages (#421): the row of tabs under its name */
+.wsv-tabs {
+  display: flex;
+  gap: 2px;
+  margin: -8px 0 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.wsv-tabs button.ghost {
+  border-radius: 6px 6px 0 0;
+  color: var(--color-muted-foreground);
+}
+.wsv-tabs button.ghost[aria-current='page'] {
+  color: var(--color-foreground);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 rgb(var(--primary-rgb));
+}
+
+/* People in a workspace: the table, and the person's pane beside it */
+.wsp-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.wsp-layout > .page {
+  flex: 1;
+  min-width: 0;
+}
+.wsp-search {
+  width: 220px;
+  align-self: center;
+}
+.wsp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wsp-table th {
+  white-space: nowrap;
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+.wsp-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.wsp-table tr.wsp-on td {
+  background: var(--surface-raised);
+}
+.wsp-table tr.wsp-on td:first-child {
+  box-shadow: inset 2px 0 0 rgb(var(--primary-rgb));
+}
+.wsp-name {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.wsp-badge {
+  width: 24px;
+  height: 24px;
+  font-size: 10.5px;
+  color: #fff;
+}
+.wsp-pill {
+  display: inline-block;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  font: 11px var(--font-mono);
+  border-radius: 5px;
+  padding: 1px 6px;
+  background: var(--surface-raised);
+  color: var(--color-muted-foreground);
+}
+.wsp-pane {
+  flex: none;
+  width: 320px;
+  overflow: auto;
+  padding: 18px 18px 32px;
+  border-left: 1px solid var(--line-soft);
+  background: var(--surface-sunk);
+}
+.wsp-pane header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wsp-pane header b {
+  flex: 1;
+}
+.wsp-pane h3 {
+  margin: 18px 0 6px;
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+.wsp-card {
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  font-size: 13px;
+}
+.wsp-card small {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-muted-foreground);
+}
+.wsp-none {
+  margin: 0;
+  font-size: 13px;
+}
+.wsp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+.wsp-move {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+/* Tasks, Meetings, Knowledge and Memory in a workspace (#422) */
+.wsp-past {
+  color: var(--color-muted-foreground);
+  text-decoration: line-through;
+}
+.wsp-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wsp-rows li {
+  border-bottom: 1px solid var(--line-soft);
+}
+.wsp-rows li.wsp-on {
+  background: var(--surface-raised);
+  box-shadow: inset 2px 0 0 rgb(var(--primary-rgb));
+}
+.wsp-rows button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wsp-row-title {
+  font-weight: 500;
+}
+.wsp-row-meta {
+  font-size: 12px;
+}
+.wsp-row-snippet {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsp-text {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.wsp-bullets {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+.wsm-group {
+  margin-bottom: 18px;
+}
+.wsm-group h2 {
+  margin: 0 0 8px;
+  font: 500 10.5px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-muted-foreground);
+}
+/* What waits for his click: amber, as everywhere else */
+.wsm-waiting h2 {
+  color: rgb(var(--hold-rgb));
+}
+.wsm-waiting .wsm-note {
+  border-color: rgb(var(--hold-rgb) / 0.4);
+}
+.wsm-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  font-size: 13px;
+}
+.wsm-text {
+  flex: 1;
+}
+.wsm-actions {
+  display: inline-flex;
+  gap: 6px;
+}

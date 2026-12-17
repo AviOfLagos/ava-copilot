@@ -1,0 +1,139 @@
+/* Direction B's workspace rail (desktop/design/samples/b, #417): a narrow strip at the window's edge, darker than the
+   tree beside it. Squares for workspaces; amber only for what waits for his click. */
+.ws-rail {
+  width: 60px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 12px;
+  background: color-mix(in srgb, var(--surface-sunk) 70%, #000);
+  border-right: 1px solid var(--line-soft);
+}
+/* Room for the window's traffic lights, and a place to drag it by */
+.ws-rail-lights {
+  height: 40px;
+  width: 100%;
+  flex: none;
+  -webkit-app-region: drag;
+}
+.ws-rail-orb {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 6px;
+}
+.ws-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 2px 0;
+}
+.ws-square {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 11px;
+  color: #fff;
+  font-weight: 650;
+  font-size: var(--text-s);
+  cursor: pointer;
+  transition: border-radius var(--dur-fast) var(--ease-out);
+}
+.ws-square:hover {
+  border-radius: 14px;
+}
+.ws-square[aria-current]::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--color-foreground);
+}
+.ws-general {
+  background: var(--surface-raised);
+  color: var(--color-muted-foreground);
+}
+.ws-add {
+  background: none;
+  border: 1px dashed var(--line-strong);
+  color: var(--color-muted-foreground);
+}
+.ws-badge {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgb(var(--hold-rgb));
+  color: #1a1406;
+}
+.ws-rule {
+  width: 24px;
+  border-top: 1px solid var(--line);
+  margin: 2px 0;
+}
+.ws-grow {
+  flex: 1;
+}
+.ws-foot {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+}
+.ws-foot:hover,
+.ws-foot[aria-current] {
+  background: var(--surface-raised);
+  color: var(--color-foreground);
+}
+.ws-dot {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(var(--hold-rgb));
+}
+
+/* The tree's head: the chosen workspace's name and the fold button */
+.rail-workspace {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail-fold {
+  flex: none;
+}
+.rail[data-collapsed] .rail-brand {
+  padding-inline: 0;
+}
+/* Wide, the tree's own button folds it; the header keeps its button only for the narrow drawer */
+.app:not([data-narrow]) .pane-top .rail-toggle {
+  display: none;
+}

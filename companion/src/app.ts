@@ -199,6 +199,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     // The folders he shares must be inside it (tests give their own)
     home: deps.home,
     now,
+    // A suggestion for a group's workspace only; he confirms it
+    workspaces: () =>
+      (workspacesStore.mirror()?.mirror.workspaces ?? []).map(({ id, name, keywords }) => ({ id, name, keywords })),
   });
   const engine =
     deps.engine === undefined
@@ -389,6 +392,11 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       check: number => void whatsapp.outreachCheck(number, 2),
       send: (number, name, text) => whatsapp.outreachRequest({ action: 'send', number, name, text }),
     },
+    groups: {
+      find: query => whatsapp.groupFind(query),
+      change: request => whatsapp.groupList(request),
+      workspaces: () => (workspacesStore.mirror()?.mirror.workspaces ?? []).map(({ id, name }) => ({ id, name })),
+    },
     now,
     modelFor: deps.assistantModelFor,
     runLog,
@@ -451,7 +459,15 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       now,
     }),
   );
-  server.add(...interactionsRoutes({ assistant, questions, browserRequests }));
+  server.add(
+    ...interactionsRoutes({
+      assistant,
+      questions,
+      browserRequests,
+      interactions,
+      chatTitle: chatId => chatsStore.meta(chatId).title,
+    }),
+  );
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
@@ -507,7 +523,19 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       watch: modelWatch,
     }),
   );
-  server.add(...workViewRoutes({ store: dataStore, now }));
+  // His meeting notes; a meeting sent with only its workspace's name gets the id from the workspaces list (#429)
+  const meetingStore = new MeetingStore(avaStore.database, name => {
+    const wanted = name.trim().toLowerCase();
+    return workspaceList().find(workspace => workspace.name.trim().toLowerCase() === wanted)?.id ?? null;
+  });
+  server.add(
+    ...workViewRoutes({
+      store: dataStore,
+      now,
+      meetings: meetingStore,
+      queue: change => void workspacesStore.queue(change, now()),
+    }),
+  );
   server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, runs: runLog, now }));
   server.add(...runLogRoutes({ runs: runLog }));
   server.add(
@@ -565,7 +593,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // His meeting notes from the browser, to read and search in the window; they come once he imported his data
   server.add(
     ...meetingRoutes({
-      store: new MeetingStore(avaStore.database),
+      store: meetingStore,
       imported: () => BRAIN_DATA_KINDS.some(kind => dataStore.importedAt(kind) !== null),
       now,
     }),
@@ -583,7 +611,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     }),
   );
   // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
-  server.add(...whatsappViewRoutes({ whatsapp }));
+  server.add(
+    ...whatsappViewRoutes({
+      whatsapp,
+      workspaces: () => (workspacesStore.mirror()?.mirror.workspaces ?? []).map(({ id, name }) => ({ id, name })),
+    }),
+  );
   // Workspaces, product profile and growth in the app (docs/desktop-port.md §3, wave 2)
   server.add(...workspacesRoutes({ store: workspacesStore, now }));
   // Workflows and Skills in the app (docs/desktop-port.md §3): the extension's, mirrored here on its paired tick

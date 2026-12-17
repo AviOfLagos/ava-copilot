@@ -1,14 +1,39 @@
+import { Hand } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { InteractionView } from '@protocol';
+import { Icon } from '../icons';
 
 /**
  * Ava's ask in a window chat (docs/agent-ui/spec.md §3.1), made from the record Ava Brain keeps of it: what she would
  * do, with its exact inputs, and his click: Allow once, Always allow (where the ask offers it), or Deny. The record
  * also says what became of it, so the card reads the same after the window reloads. Typing "YES <code>" still works,
- * as on WhatsApp. Amber: it waits for his click.
+ * as on WhatsApp. Amber: it waits for his click. Drawn as a permission block (direction B, #419): the ask, the facts and
+ * the exact text, then the choices numbered 1, 2, 3… that the number keys pick while the card is the newest open one.
  */
 
 export type AskDecision = 'once' | 'job' | 'always' | 'deny';
+
+/**
+ * The choices an open request offers, in the order the card numbers them. A browser step's choices are Brave's, and a
+ * hold-to-allow card is never keyed, so neither gets numbers.
+ */
+export function choicesFor(request: InteractionView): AskDecision[] {
+  const approval = request.approval;
+  if (!approval) return [];
+  if (request.browser || approval.card?.hold) return [];
+  return [
+    'once',
+    ...(approval.canJob ? ['job' as const] : []),
+    ...(approval.canAlways ? ['always' as const] : []),
+    'deny',
+  ];
+}
+
+/** The number key (1–9, no modifier) as a choice's place, or null. */
+export function choiceKey(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || !/^[1-9]$/.test(event.key)) return null;
+  return Number(event.key) - 1;
+}
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -187,21 +212,38 @@ export function AskCard({
   const root = useRef<HTMLDivElement>(null);
   const live = useRef(answer);
   live.current = answer;
+  const choices = useRef(choicesFor(request));
+  choices.current = choicesFor(request);
+  const num = (decision: AskDecision) => {
+    const place = choices.current.indexOf(decision);
+    return place < 0 ? undefined : String(place + 1);
+  };
   // A browser step (§3.5): the extension in Brave owns it. A sign-in or a code is his to do, never a key's
   const browser = request.browser;
   const keyed = Boolean(approval) && shortcut && open && !sending && !card?.hold && !browser;
   useEffect(() => {
     if (!keyed) return;
     const keys = (event: KeyboardEvent) => {
-      if (event.key !== 'Enter' || !event.metaKey || event.repeat || !document.hasFocus()) return;
+      const place = choiceKey(event);
+      const allow = event.key === 'Enter' && event.metaKey;
+      if ((!allow && place === null) || event.repeat || !document.hasFocus()) return;
       // Never while he types (a message, an edit, a note): there ⌘↵ is his text's own key
       const at = event.target instanceof HTMLElement ? event.target : null;
-      if (at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))) return;
+      if (event.isComposing) return;
+      if (
+        at &&
+        (at.isContentEditable || at.closest('[role="textbox"]') || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))
+      )
+        return;
       // Only a card he can see whole
+      // A card in a hidden page measures 0 × 0 at the top: that is not one he can see
       const box = root.current?.getBoundingClientRect();
-      if (!box || box.top < 0 || box.bottom > window.innerHeight) return;
+      if (!box || !box.width || !box.height || root.current?.closest('[hidden]')) return;
+      if (box.top < 0 || box.bottom > window.innerHeight) return;
+      const decision = allow ? 'once' : choices.current[place ?? -1];
+      if (!decision) return;
       event.preventDefault();
-      void live.current('once');
+      void live.current(decision);
     };
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
@@ -226,14 +268,18 @@ export function AskCard({
   return (
     <div
       ref={root}
-      className={`ask-card${open ? ' ask-card-open' : ''}`}
+      className={`ask-card perm${open ? ' ask-card-open' : ''}`}
       role="group"
       aria-label="Ava asks before she does this"
       data-request={request.id}
       data-status={request.status}>
       {card ? (
         <>
-          <div className="ask-card-ask">{card.ask}</div>
+          <div className="perm-head">
+            <Icon icon={Hand} size={15} aria-hidden />
+            <div className="ask-card-ask">{card.ask}</div>
+            {open ? <span className="perm-tag">waits for you</span> : null}
+          </div>
           <dl className="ask-card-facts">
             <dt>What happens</dt>
             <dd>
@@ -272,8 +318,12 @@ export function AskCard({
         </>
       ) : (
         <>
-          <div className="ask-card-title">
-            Ava asks before she does this: <strong>{title.replace(/, with:$/, '')}</strong>
+          <div className="perm-head">
+            <Icon icon={Hand} size={15} aria-hidden />
+            <div className="ask-card-title">
+              Ava asks before she does this: <strong>{title.replace(/, with:$/, '')}</strong>
+            </div>
+            {open ? <span className="perm-tag">waits for you</span> : null}
           </div>
           {inputs ? (
             // Focusable, so the whole of a long input can be read with the keyboard
@@ -307,7 +357,7 @@ export function AskCard({
           )}
         </div>
       ) : open ? (
-        <div className="ask-card-actions">
+        <div className="ask-card-actions perm-opts">
           {card?.hold ? (
             <HoldButton disabled={sending} onHeld={() => void answer('once')}>
               Allow once
@@ -317,7 +367,8 @@ export function AskCard({
               type="button"
               className="primary"
               disabled={sending}
-              aria-keyshortcuts={shortcut ? 'Meta+Enter' : undefined}
+              data-num={keyed ? num('once') : undefined}
+              aria-keyshortcuts={keyed ? `Meta+Enter ${num('once')}` : undefined}
               onClick={() => void answer('once')}>
               Allow once
             </button>
@@ -326,17 +377,30 @@ export function AskCard({
             <button
               type="button"
               disabled={sending}
+              data-num={keyed ? num('job') : undefined}
+              aria-keyshortcuts={keyed ? num('job') : undefined}
               title="This and the like of it, until Ava finishes this answer"
               onClick={() => void answer('job')}>
               Allow for this job
             </button>
           ) : null}
           {approval.canAlways ? (
-            <button type="button" disabled={sending} onClick={() => void answer('always')}>
+            <button
+              type="button"
+              disabled={sending}
+              data-num={keyed ? num('always') : undefined}
+              aria-keyshortcuts={keyed ? num('always') : undefined}
+              onClick={() => void answer('always')}>
               {approval.alwaysScope ? `Always allow on ${approval.alwaysScope}` : 'Always allow'}
             </button>
           ) : null}
-          <button type="button" className="ghost" disabled={sending} onClick={() => void answer('deny')}>
+          <button
+            type="button"
+            className="ghost"
+            disabled={sending}
+            data-num={keyed ? num('deny') : undefined}
+            aria-keyshortcuts={keyed ? num('deny') : undefined}
+            onClick={() => void answer('deny')}>
             Deny
           </button>
           {noting ? null : (
@@ -351,7 +415,7 @@ export function AskCard({
           <span className="muted ask-card-code">
             {closesIn(request, now) ? <span className="ask-card-countdown">{closesIn(request, now)}</span> : null}
             {closesIn(request, now) && approval.code ? ' · ' : null}
-            {keyed ? <span className="ask-card-keys">⌘↵ allows once · </span> : null}
+            {keyed ? <span className="ask-card-keys">Keys 1–{choices.current.length} · ⌘↵ allows once · </span> : null}
             {approval.code ? `or type YES ${approval.code}` : null}
           </span>
           {noting ? (

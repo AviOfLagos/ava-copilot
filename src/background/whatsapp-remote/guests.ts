@@ -41,6 +41,10 @@ export interface WordsKind<M> {
   keyOf: (message: M) => string;
   lineOf: (message: M) => string;
   systemPrompt: (message: M) => string;
+  // Read-only context for the turn (a group's own workspace notes), added inside the untrusted block
+  contextOf?: (messages: M[]) => Promise<string>;
+  // An answer that is exactly this is not sent (she chose to stay out of it)
+  silence?: string;
 }
 
 /**
@@ -75,7 +79,9 @@ export class WordsDesk<M extends { id: string }> {
     for (const [key, theirs] of byKey) {
       // Taken first: a model that fails is not asked again and again for the same words
       await this.deps.ack(theirs.map(message => message.id));
-      const said = theirs.map(this.kind.lineOf).join('\n');
+      let said = theirs.map(this.kind.lineOf).join('\n');
+      const context = await this.kind.contextOf?.(theirs).catch(() => '');
+      if (context) said = `${context}\n\n${said}`;
       const past = this.history.get(key) ?? [];
       const turn: ModelMessage = { role: 'user', content: wrapUntrustedContent(said) };
       const system: ModelMessage = { role: 'system', content: this.kind.systemPrompt(theirs[theirs.length - 1]) };
@@ -86,7 +92,7 @@ export class WordsDesk<M extends { id: string }> {
         logger.warning(`A ${this.kind.label} message was not answered (${toAppError(error).kind})`);
         continue;
       }
-      if (!answer) continue;
+      if (!answer || (this.kind.silence && answer.replace(/[.\s]/g, '') === this.kind.silence)) continue;
       answer = answer.slice(0, WHATSAPP_TEXT_MAX);
       try {
         await this.deps.reply(key, theirs[theirs.length - 1].id, answer);

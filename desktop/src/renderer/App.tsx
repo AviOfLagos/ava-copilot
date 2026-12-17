@@ -12,7 +12,7 @@ import {
   Square,
   Zap,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatAttachment, DesktopAgentsView, DesktopBrowserEnded, KeysView, ModelStatusReply } from '@protocol';
 import type { AvaBridge, BrainView } from '../shared/ipc';
 import { RESTART_BANNER, RESTART_BANNER_DETAIL } from './keep-running-text';
@@ -47,6 +47,8 @@ import type { ChatState } from './chat';
 import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
 import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
+import { ContextPane } from './chat/ContextPane';
+import { chatContext, contextPaneOpen, keepContextPane } from './chat/context';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
 
@@ -74,7 +76,11 @@ import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Icon } from './icons';
+import { modelChoices, presetFor } from './model-presets';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
+import { chosenWorkspace, isNavToggle, keepWorkspace } from './shell/nav';
+import { WorkspaceRail } from './shell/WorkspaceRail';
+import { useRailWorkspaces } from './shell/useRailWorkspaces';
 import { OPEN_VIEW_EVENT, listViews } from './views/registry';
 import { SettingsPage } from './views/settings-page/SettingsPage';
 import { openTarget } from './views/focus';
@@ -285,7 +291,9 @@ export function App() {
   const [brain, setBrain] = useState<BrainView | null>(null);
   const [chat, setChat] = useState<ChatState>(loadChat);
   const [draft, setDraft] = useState('');
-  const [tab, setTabState] = useState<View>('chat');
+  const [tab, setTabState] = useState<View>('home');
+  // The page drawn under Settings (direction B, #423)
+  const faceRef = useRef<View>('home');
   const [collapsed, setCollapsed] = useState(railCollapsed);
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   const [drawer, setDrawer] = useState(false);
@@ -296,7 +304,21 @@ export function App() {
   const [opened, setOpened] = useState<Set<string>>(() => new Set());
   // First open: the window starts on "Get Ava ready" until he is past it (docs/desktop-app.md §7.11)
   const [firstRun, setFirstRun] = useState(false);
-  useEffect(() => void window.ava.ready().then(view => setFirstRun(view.firstRun)), []);
+  // Home's box holds its words until this is known, so they never land under the walk-through
+  const [readyKnown, setReadyKnown] = useState(false);
+  useEffect(
+    () =>
+      void window.ava.ready().then(view => {
+        setFirstRun(view.firstRun);
+        setReadyKnown(true);
+        // The first run's walk-through lives in the chat page
+        if (view.firstRun && tabRef.current === 'home') {
+          tabRef.current = 'chat';
+          setTabState('chat');
+        }
+      }),
+    [],
+  );
   // The part of Settings shown, kept while he is on another page
   const [settingsPane, setSettingsPane] = useState('general');
   const toModel = () => {
@@ -305,16 +327,66 @@ export function App() {
   };
   // Where Back goes: the pages he came from
   const [history, setHistory] = useState<string[]>([]);
-  const tabRef = useRef<View>('chat');
+  const tabRef = useRef<View>('home');
   const setTab = useCallback((view: View) => {
     // Read before the update runs: React may run it later, when the ref already holds the new page
     const from = tabRef.current;
-    setHistory(current => moved(current, from, view));
+    // Settings sits over a page and is never a step of Back: leaving it counts from the page under it
+    const page = from === 'settings' ? faceRef.current : from;
+    if (view !== 'settings') setHistory(current => moved(current, page, view));
     tabRef.current = view;
     setTabState(view);
     setOpened(current => (current.has(view) ? current : new Set(current).add(view)));
     setDrawer(false);
   }, []);
+  // Settings opens over the page he was on (direction B, #423): that page stays drawn under it
+  if (tab !== 'settings') faceRef.current = tab;
+  const face = tab === 'settings' ? faceRef.current : tab;
+  const closeSettings = useCallback(() => setTab(faceRef.current), [setTab]);
+  useEffect(() => {
+    if (tab !== 'settings') return;
+    // Where his keys were before, so closing gives them back
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        // Tab stays inside the sheet while it is open
+        const sheet = document.querySelector<HTMLElement>('.settings-sheet');
+        const stops = sheet
+          ? [
+              ...sheet.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+              ),
+            ].filter(stop => stop.offsetParent !== null)
+          : [];
+        if (!stops.length) return;
+        const at = stops.indexOf(document.activeElement as HTMLElement);
+        const next = event.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : at === stops.length - 1 ? 0 : at + 1;
+        if (at === -1 || at === (event.shiftKey ? 0 : stops.length - 1)) {
+          event.preventDefault();
+          stops[at === -1 ? 0 : next].focus();
+        }
+        return;
+      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // Escape in a field he is typing in leaves the field first, so an edit is not lost with the sheet
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const typing =
+        target &&
+        !target.matches('.settings-search input') &&
+        (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'));
+      event.preventDefault();
+      if (typing) {
+        target.blur();
+        return;
+      }
+      closeSettings();
+    };
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('keydown', close);
+      if (before?.isConnected) before.focus();
+    };
+  }, [tab, closeSettings]);
   const goBack = () => {
     const step = back(history);
     if (!step) return;
@@ -361,6 +433,26 @@ export function App() {
         return !current;
       });
   };
+  // ⌘\ or ⌘B folds the tree on every page (direction B, #417)
+  const toggleRef = useRef(toggleRail);
+  toggleRef.current = toggleRail;
+  useEffect(() => {
+    const fold = (event: KeyboardEvent) => {
+      if (!isNavToggle(event) || event.defaultPrevented) return;
+      event.preventDefault();
+      toggleRef.current();
+    };
+    window.addEventListener('keydown', fold);
+    return () => window.removeEventListener('keydown', fold);
+  }, []);
+  // The workspace chosen in the rail; the tree shows its name
+  const [workspaceId, setWorkspaceId] = useState<string | null>(chosenWorkspace);
+  const workspaces = useRailWorkspaces(workspaceId);
+  const chooseWorkspace = (id: string) => {
+    setWorkspaceId(id);
+    keepWorkspace(id);
+    setTab('workspace');
+  };
   const chatRef = useRef(chat);
   chatRef.current = chat;
   const bottom = useRef<HTMLDivElement>(null);
@@ -376,6 +468,22 @@ export function App() {
       return !open;
     });
   }, []);
+  // The context pane on the right of the chat (#419): open unless he closed it
+  const [contextOpen, setContextOpen] = useState(contextPaneOpen);
+  const toggleContext = useCallback(() => {
+    setContextOpen(open => {
+      keepContextPane(!open);
+      return !open;
+    });
+  }, []);
+  // Read again only when the kept tool steps or the requests change, not on every streamed word
+  const toolLines = useMemo(() => chat.lines.filter(line => line.role === 'ava' && line.tools?.length), [chat.lines]);
+  const toolKey = toolLines.map(line => `${line.id}:${line.role === 'ava' ? (line.tools?.length ?? 0) : 0}`).join(',');
+  const context = useMemo(
+    () => (contextOpen ? chatContext(toolLines, chats.requests ?? []) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [toolKey, chats.requests, contextOpen],
+  );
   const searchRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // The kept message ↑ brought back into the box: sending it edits that message
@@ -760,9 +868,9 @@ export function App() {
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
   }, [tab, firstRun, newChat, stopTurn, working, listOpen, toggleList]);
-  // The chat's model picker offers the provider set in Settings
+  // The chat's model picker, and Home's chip, offer the provider set in Settings
   useEffect(() => {
-    if (tab === 'chat' && brain?.state === 'on') readModel();
+    if ((tab === 'chat' || tab === 'home') && brain?.state === 'on') readModel();
   }, [tab, brain?.state, readModel]);
 
   // A view hands words to Ava: the chat shows, and they are sent
@@ -770,6 +878,44 @@ export function App() {
     setTab('chat');
     void send(words);
   };
+  // Home's box: a new chat, then the words, sent once the new chat is the one shown
+  const [opening, setOpening] = useState<{ words: string; model: string | null } | null>(null);
+  const startChat = (words: string, chosen: string | null = null) => {
+    // A window pinned to one chat cannot start another: the words go to that chat, as any view's would
+    if (WINDOW_CHAT) return ask(words);
+    chats.startNew();
+    setTab('chat');
+    setOpening({ words, model: chosen });
+  };
+  const openChat = (chatId: string) => {
+    setTab('chat');
+    void chats.open(chatId);
+  };
+  // Home's model chip: Settings' model and the others of its provider, as the chat's own picker offers
+  const homeModel = (() => {
+    const set = model?.model;
+    if (!set) return null;
+    // A chip has room for the name only: "Claude Opus 5.5", not what it is best for
+    const short = (label: string) => label.split(' · ')[0] ?? label;
+    const all = modelChoices(presetFor(set.provider));
+    const own = all.find(choice => choice.id === set.model);
+    return {
+      name: own ? short(own.label) : set.model,
+      choices: all
+        .filter(choice => choice.id !== set.model)
+        .map(choice => ({ id: choice.id, label: short(choice.label) })),
+    };
+  })();
+  useEffect(() => {
+    // Held through the first-run walk-through; sent once the new, empty chat is the one shown
+    if (opening === null || !readyKnown || firstRun || chat.lines.length) return;
+    setOpening(null);
+    // The chosen model is the new chat's before its first words go
+    void (opening.model ? chats.setModel(opening.model).catch(() => {}) : Promise.resolve()).then(() =>
+      send(opening.words),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opening, chat.chatId, readyKnown, firstRun]);
 
   // Only a wait when Ava Brain has no model of its own: then the browser answers the chat
   const lastAvaIndex = chat.lines.findLastIndex(line => line.role === 'ava');
@@ -806,7 +952,26 @@ export function App() {
 
   return (
     <div className="app" data-narrow={narrow || undefined}>
+      {narrow ? null : (
+        <WorkspaceRail
+          view={tab}
+          items={workspaces.items}
+          current={workspaces.current}
+          toPlace={workspaces.toPlace}
+          onChoose={chooseWorkspace}
+          onView={setTab}
+          homeCount={
+            (listViews()
+              .find(item => item.id === 'inbox')
+              ?.count?.() ?? 0) +
+            waiting +
+            agentsWaiting
+          }
+        />
+      )}
       <Rail
+        workspace={workspaces.current?.name ?? null}
+        onFold={toggleRail}
         view={tab}
         onView={setTab}
         counts={{ keys: waiting, agents: agentsWaiting }}
@@ -839,41 +1004,61 @@ export function App() {
               Back
             </button>
           ) : null}
-          <h1>{viewTitle(tab)}</h1>
+          <h1>{viewTitle(face)}</h1>
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
         </header>
         <RestartBanner />
 
-        {tab === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
-        {tab === 'agents' ? (
+        {face === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
+        {face === 'agents' ? (
           <Agents view={agents} now={now} onChanged={readAgents} onDescribe={words => ask(describeRequest(words))} />
         ) : null}
         {tab === 'settings' ? (
-          <SettingsPage
-            pane={settingsPane}
-            onPane={setSettingsPane}
-            look={settings}
-            onLook={changeLook}
-            brain={brain}
-            model={model}
-            onModelChanged={readModel}
-          />
+          <div className="settings-overlay">
+            <button
+              type="button"
+              className="settings-backdrop"
+              aria-label="Close Settings"
+              tabIndex={-1}
+              onClick={closeSettings}
+            />
+            <div className="settings-sheet" role="dialog" aria-modal="true" aria-label="Settings">
+              <SettingsPage
+                pane={settingsPane}
+                onPane={setSettingsPane}
+                look={settings}
+                onLook={changeLook}
+                brain={brain}
+                model={model}
+                onModelChanged={readModel}
+                onClose={closeSettings}
+              />
+            </div>
+          </div>
         ) : null}
         {/* Feature views stay mounted once opened, so they keep their place; only the shown one reads often */}
         {listViews()
           .filter(item => item.id === tab || opened.has(item.id))
           .map(item => (
-            <div key={item.id} className="view" hidden={item.id !== tab}>
-              <item.Component active={item.id === tab} go={setTab} ask={ask} />
+            <div key={item.id} className="view" hidden={item.id !== face}>
+              <item.Component
+                active={item.id === tab}
+                go={setTab}
+                ask={ask}
+                startChat={startChat}
+                openChat={WINDOW_CHAT ? undefined : openChat}
+                model={homeModel}
+                workspace={workspaces.current?.id ?? null}
+              />
             </div>
           ))}
-        {firstRun && tab === 'chat' ? (
+        {firstRun && face === 'chat' ? (
           <div className="settings-view ready-view">
             <Ready brain={brain} first onDone={() => setFirstRun(false)} onSettings={toModel} />
           </div>
         ) : null}
-        <div className="chat-wrap" hidden={tab !== 'chat' || firstRun}>
+        <div className="chat-wrap" hidden={face !== 'chat' || firstRun}>
           {listOpen ? <ChatList chats={chats} currentId={chat.chatId} searchRef={searchRef} /> : null}
           <div className="chat-col">
             <ChatTop
@@ -884,6 +1069,8 @@ export function App() {
               onToggleList={toggleList}
               hasMessages={chat.lines.some(line => line.mid !== undefined)}
               busy={chat.working}
+              contextOpen={contextOpen && !narrow}
+              onToggleContext={narrow ? undefined : toggleContext}
             />
             {chats.problem ? (
               <div className="note note-error chat-problem" role="alert">
@@ -964,7 +1151,8 @@ export function App() {
                           key={row.request.id}
                           request={row.request}
                           onAnswer={chats.answer}
-                          shortcut={row.request.id === newestOpen}
+                          // Keys only while the chat is the page he sees
+                          shortcut={row.request.id === newestOpen && tab === 'chat' && !firstRun}
                           // Only on the last thing in the chat: once he has said anything after it, it is history
                           onAskAgain={chat.working || at !== rows.length - 1 ? undefined : text => void send(text)}
                         />
@@ -1210,6 +1398,7 @@ export function App() {
               ) : null}
             </footer>
           </div>
+          {context && !narrow ? <ContextPane context={context} onClose={toggleContext} /> : null}
         </div>
       </section>
     </div>

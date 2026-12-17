@@ -1284,6 +1284,13 @@ export type WhatsAppGuestReplyRequest = z.infer<typeof whatsappGuestReplyRequest
 // Groups Ava's number is in. She reads only the ones he turned on, answers only when @mentioned or replied to, and
 // takes no instruction from anyone there: every member's words are outside content. Counts only are kept.
 export const WHATSAPP_GROUP_NAME_MAX = 100;
+// 'quiet': she answers only when asked (@mention, her name, a reply to her). 'answer': anyone there, within its limits
+export const WHATSAPP_GROUP_MODES = ['quiet', 'answer'] as const;
+export type WhatsAppGroupMode = (typeof WHATSAPP_GROUP_MODES)[number];
+// Answers a group may get in an hour, as he sets it
+export const WHATSAPP_GROUP_REPLIES_MIN = 1;
+export const WHATSAPP_GROUP_REPLIES_MAX = 30;
+const groupClockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export const whatsappGroupDaySchema = z.object({
   day: z.string().max(10),
@@ -1310,12 +1317,26 @@ export const whatsappGroupSchema = z.object({
   lastInAt: z.number().nullable(),
   // The last 7 days with anything in them, oldest first; empty for a group that is off
   days: z.array(whatsappGroupDaySchema),
+  mode: z.enum(WHATSAPP_GROUP_MODES).default('quiet'),
+  // The workspace it belongs to: null is General. Only one he confirmed is used; an unconfirmed one is a suggestion
+  workspaceId: z.string().max(80).nullable().default(null),
+  workspaceConfirmed: z.boolean().default(false),
+  repliesPerHour: z.number().int().default(6),
+  // Hours she answers no one there (counts go on), as "22:00"; null for none
+  quietStart: groupClockSchema.nullable().default(null),
+  quietEnd: groupClockSchema.nullable().default(null),
 });
 export type WhatsAppGroup = z.infer<typeof whatsappGroupSchema>;
 
 export const whatsappGroupsRequestSchema = z.object({
-  action: z.enum(['list', 'on', 'off']),
+  action: z.enum(['list', 'on', 'off', 'mode', 'workspace', 'limits']),
   groupId: z.string().max(40).optional(),
+  mode: z.enum(WHATSAPP_GROUP_MODES).optional(),
+  // For 'workspace': null puts it back in General
+  workspaceId: z.string().min(1).max(80).nullable().optional(),
+  repliesPerHour: z.number().int().min(WHATSAPP_GROUP_REPLIES_MIN).max(WHATSAPP_GROUP_REPLIES_MAX).optional(),
+  quietStart: groupClockSchema.nullable().optional(),
+  quietEnd: groupClockSchema.nullable().optional(),
 });
 export type WhatsAppGroupsRequest = z.infer<typeof whatsappGroupsRequestSchema>;
 export const whatsappGroupsReplySchema = z.object({ ok: z.literal(true), groups: z.array(whatsappGroupSchema) });
@@ -1328,6 +1349,11 @@ export const whatsappGroupMessageSchema = z.object({
   name: z.string().max(WHATSAPP_GUEST_NAME_MAX),
   text: z.string().max(WHATSAPP_TEXT_MAX),
   at: z.number(),
+  // How it was taken: it asked her (mention, name, reply), or the group answers people and it did not
+  addressed: z.boolean().default(true),
+  mode: z.enum(WHATSAPP_GROUP_MODES).default('quiet'),
+  // The workspace he confirmed for the group, whose knowledge alone she may use; null is General (none)
+  workspaceId: z.string().max(80).nullable().default(null),
 });
 export type WhatsAppGroupMessage = z.infer<typeof whatsappGroupMessageSchema>;
 export const whatsappGroupInboxReplySchema = z.object({
@@ -1760,6 +1786,8 @@ export const CALENDAR_ROUTES = {
 export const DESKTOP_CALENDAR_ROUTES = {
   status: '/desktop/v1/calendar/status',
   request: '/desktop/v1/calendar/request',
+  // Home's Today card (#418): the rest of his day, titles and times only
+  today: '/desktop/v1/calendar/today',
 } as const;
 
 export const CALENDAR_LIMITS = {
@@ -1826,6 +1854,34 @@ export const macEventSchema = z.object({
   joinUrl: z.string().max(2000).nullable(),
 });
 export type MacEvent = z.infer<typeof macEventSchema>;
+
+// Home's Today card: from now (or the day's start, for all-day ones) to midnight, read from the Mac on his own
+// screen. Only what a card shows: no notes, no attendees, no links
+export const DESKTOP_TODAY_EVENTS = 8;
+export const desktopCalendarTodayRequestSchema = z.object({
+  // His day, in his own clock: the window says when it starts and ends
+  from: z.number().int().nonnegative(),
+  to: z.number().int().nonnegative(),
+});
+export const desktopCalendarTodayReplySchema = z.object({
+  ok: z.literal(true),
+  access: z.enum(CALENDAR_ACCESS),
+  events: z
+    .array(
+      z.object({
+        title: z.string().max(200),
+        start: z.number(),
+        end: z.number(),
+        allDay: z.boolean(),
+        calendar: z.string().max(200),
+        // A Meet, Zoom or Teams link is there (not the link itself)
+        call: z.boolean(),
+      }),
+    )
+    .max(DESKTOP_TODAY_EVENTS),
+  more: z.number().int().nonnegative(),
+});
+export type DesktopCalendarTodayReply = z.infer<typeof desktopCalendarTodayReplySchema>;
 
 export const calendarEventsReplySchema = z.object({
   ok: z.literal(true),
@@ -2486,6 +2542,9 @@ export const brainDataItemSchema = z.object({
   // Other names or handles to find it by (a person's emails, numbers, nicknames)
   aliases: z.array(z.string().max(200)).max(30).default([]),
   updatedAt: z.number(),
+  // The workspaces it belongs to (#429): none is General. A person may be in several; a task or a note in one at most.
+  // Left out by an older extension, which reads as General
+  workspaceIds: z.array(z.string().min(1).max(80)).max(20).optional(),
 });
 export type BrainDataItem = z.infer<typeof brainDataItemSchema>;
 export const brainDataImportRequestSchema = z.object({
@@ -2890,7 +2949,25 @@ export const DESKTOP_WORK_ROUTES = {
   tasksList: '/desktop/v1/tasks/list',
   tasksSet: '/desktop/v1/tasks/set',
   peopleList: '/desktop/v1/people/list',
+  // One person, task, note or meeting into another workspace, or back to General (#429)
+  move: '/desktop/v1/work/move',
 } as const;
+// Which workspace a list shows (#429): left out, all of them; null, General (what is in none); an id, that workspace
+export const workspaceFilterSchema = z.string().min(1).max(80).nullable().optional();
+export const WORK_MOVE_KINDS = ['people', 'tasks', 'knowledge', 'meetings'] as const;
+export const desktopWorkMoveRequestSchema = z.object({
+  kind: z.enum(WORK_MOVE_KINDS),
+  id: z.string().min(1).max(200),
+  // null: General
+  to: z.string().min(1).max(80).nullable(),
+});
+export type DesktopWorkMoveRequest = z.infer<typeof desktopWorkMoveRequestSchema>;
+export const desktopWorkMoveReplySchema = z.object({
+  ok: z.literal(true),
+  workspaceIds: z.array(z.string()),
+  // The browser was asked to make the same move (a task, a note or a meeting into a workspace)
+  handedOver: z.boolean(),
+});
 // When the extension's copy last reached Ava Brain, and whether it keeps it current
 const desktopWorkFreshness = {
   importedAt: z.number().nullable(),
@@ -2938,8 +3015,11 @@ export const desktopTaskSchema = z.object({
   source: z.enum(['import', 'ava']),
   updatedAt: z.number(),
   pending: z.boolean(),
+  // Where it belongs (#429): none is General
+  workspaceIds: z.array(z.string()).optional(),
 });
 export type DesktopTask = z.infer<typeof desktopTaskSchema>;
+export const desktopTasksRequestSchema = z.object({ workspace: workspaceFilterSchema });
 export const desktopTasksReplySchema = z.object({
   ok: z.literal(true),
   ...desktopWorkFreshness,
@@ -2958,9 +3038,14 @@ export const desktopPersonSchema = z.object({
   aliases: z.array(z.string()),
   lastSeen: z.string().nullable(),
   updatedAt: z.number(),
+  // The workspaces they are in (#429): none is General
+  workspaceIds: z.array(z.string()).optional(),
 });
 export type DesktopPerson = z.infer<typeof desktopPersonSchema>;
-export const desktopPeopleRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const desktopPeopleRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  workspace: workspaceFilterSchema,
+});
 export const desktopPeopleReplySchema = z.object({
   ok: z.literal(true),
   ...desktopWorkFreshness,
@@ -3013,6 +3098,7 @@ export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),
   // A kind of item: 'note', 'meeting', 'thread', 'page'…; none: all
   from: z.string().max(40).optional(),
+  workspace: workspaceFilterSchema,
 });
 export const desktopKnowledgeEntrySchema = z.object({
   id: z.string(),
@@ -3024,6 +3110,7 @@ export const desktopKnowledgeEntrySchema = z.object({
   date: z.string().nullable(),
   snippet: z.string(),
   updatedAt: z.number(),
+  workspaceIds: z.array(z.string()).optional(),
 });
 export type DesktopKnowledgeEntry = z.infer<typeof desktopKnowledgeEntrySchema>;
 export const desktopKnowledgeListReplySchema = z.object({
@@ -3470,6 +3557,13 @@ export const desktopWhatsAppReplySchema = z.object({
   guests: z.array(whatsappGuestSchema),
   codes: z.array(whatsappJoinCodeSchema),
   groups: z.array(whatsappGroupSchema),
+  // The workspaces a group can belong to (General is none of them), from the extension's last picture
+  workspaces: z
+    .array(z.object({ id: z.string().max(80), name: z.string().max(60) }))
+    .max(200)
+    .default([]),
+  // Ava is linked to his own account: in a group she is him, so only her name calls her and answers say "Ava:"
+  ownAccount: z.boolean().default(false),
   // What could not be read this time (e.g. groups while WhatsApp starts), in plain words
   problems: z.array(z.string().max(300)).max(5).default([]),
 });
@@ -4086,7 +4180,9 @@ export const brainMeetingSchema = z.object({
   status: z.enum(['done', 'failed']),
   // Where the words came from: the tab's audio, or the call's captions
   source: z.enum(['audio', 'captions']),
+  // The workspace's name when it was sent, and its id (#429; null: General, or an older extension that sent the name only)
   workspace: z.string().max(200).nullable(),
+  workspaceId: z.string().max(80).nullable().optional(),
   topic: z.string().max(500).nullable(),
   // The note's lines (empty when no note was written, e.g. a failed one, which has `summary` so far)
   tldr: meetingLines,
@@ -4149,7 +4245,10 @@ export const brainMeetingsChangesReplySchema = z.object({
 });
 export type BrainMeetingsChangesReply = z.infer<typeof brainMeetingsChangesReplySchema>;
 
-export const desktopMeetingsListRequestSchema = z.object({ query: z.string().max(200).default('') });
+export const desktopMeetingsListRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  workspace: workspaceFilterSchema,
+});
 export const desktopMeetingEntrySchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -4158,6 +4257,7 @@ export const desktopMeetingEntrySchema = z.object({
   endedAt: z.number().nullable(),
   status: z.enum(['done', 'failed']),
   workspace: z.string().nullable(),
+  workspaceId: z.string().nullable().optional(),
   // The first line of the note, or where the search found its words
   snippet: z.string(),
   actions: z.number().int(),

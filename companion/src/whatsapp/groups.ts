@@ -2,15 +2,19 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WHATSAPP_GROUP_NAME_MAX, WHATSAPP_TEXT_MAX } from '@protocol';
-import type { WhatsAppGroup, WhatsAppGroupDay, WhatsAppGroupMessage } from '@protocol';
+import type { WhatsAppGroup, WhatsAppGroupDay, WhatsAppGroupMessage, WhatsAppGroupMode } from '@protocol';
 import { fail } from '../errors';
+import { findByName, inQuietHours } from './group-rules';
+import type { AskedBy } from './group-rules';
 import { guestName } from './guests';
 
 /**
- * WhatsApp groups (#20). Ava reads only the groups he turned on in the WhatsApp settings, and answers there only
- * when someone @mentions her or replies to one of her messages. No one in a group can instruct her: their words
- * wait in a queue of their own and are answered with words only. Of everything else said in a group, counts are
- * kept (messages, people who wrote, questions, the hour), never the words or who said them.
+ * WhatsApp groups (#20). Ava reads only the groups he turned on, and answers there only when someone asks her
+ * (an @mention, her name, a reply to her), or, in a group he set to answer people, anyone, within the group's own
+ * limits and quiet hours. No one in a group can instruct her: their words wait in a queue of their own and are
+ * answered with words only. Of everything else said in a group, counts are kept (messages, people who wrote,
+ * questions, the hour), never the words or who said them. Each group belongs to a workspace he confirmed, or to
+ * General (none) until he does; only a confirmed one's knowledge is used there.
  */
 
 export const GROUPS_FILE = 'whatsapp-groups.json';
@@ -45,8 +49,29 @@ interface SavedGroup {
   mentionsAt: number[];
   repliedAt: number[];
   // Messages that asked her, by id: an answer goes only to one of these
-  asked: { id: string; at: number }[];
+  // `addressed` false: taken only because the group answered people (refused once it is quiet again)
+  asked: { id: string; at: number; addressed?: boolean }[];
+  mode: WhatsAppGroupMode;
+  workspaceId: string | null;
+  workspaceConfirmed: boolean;
+  repliesPerHour: number;
+  quietStart: string | null;
+  quietEnd: string | null;
 }
+
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clockOf = (value: unknown) => (typeof value === 'string' && CLOCK.test(value) ? value : null);
+const settingsOf = (item: Partial<SavedGroup>) => ({
+  mode: item.mode === 'answer' ? ('answer' as const) : ('quiet' as const),
+  workspaceId: typeof item.workspaceId === 'string' && item.workspaceId ? item.workspaceId : null,
+  workspaceConfirmed: item.workspaceConfirmed === true,
+  repliesPerHour:
+    typeof item.repliesPerHour === 'number' && item.repliesPerHour >= 1 && item.repliesPerHour <= 30
+      ? Math.round(item.repliesPerHour)
+      : GROUP_REPLIES_PER_HOUR,
+  quietStart: clockOf(item.quietStart),
+  quietEnd: clockOf(item.quietEnd),
+});
 
 interface Stored {
   groups: SavedGroup[];
@@ -133,6 +158,7 @@ export class GroupBook {
             asked: Array.isArray(item.asked)
               ? item.asked.filter(entry => typeof entry?.id === 'string' && typeof entry.at === 'number')
               : [],
+            ...settingsOf(item),
           })),
         queue: Array.isArray(parsed.queue) ? parsed.queue.filter(item => typeof item?.chatId === 'string') : [],
         seen: strings(parsed.seen),
@@ -170,8 +196,11 @@ export class GroupBook {
     this.save();
   }
 
-  /** The groups WhatsApp says this number is in now; a group it left is forgotten with its counts. */
-  sync(groups: { chatId: string; name: string; size: number }[]): void {
+  /**
+   * The groups WhatsApp says this number is in now; a group it left is forgotten with its counts. `guess` suggests
+   * a workspace for a group with none (never confirmed: it stays in General until he says).
+   */
+  sync(groups: { chatId: string; name: string; size: number }[], guess?: (name: string) => string | null): void {
     // An empty answer is more likely WhatsApp not ready than every group left at once
     if (!groups.length && this.stored.groups.length) return;
     this.listedAt = this.now();
@@ -185,8 +214,10 @@ export class GroupBook {
     this.stored.groups = ordered.slice(0, GROUPS_MAX).map(group => {
       const kept = known.get(group.chatId);
       const name = nameOf(group.name) || kept?.name || 'Group';
+      const suggested = (current: SavedGroup | undefined) =>
+        current?.workspaceConfirmed ? current.workspaceId : (guess?.(name) ?? current?.workspaceId ?? null);
       return kept
-        ? { ...kept, name, size: group.size }
+        ? { ...kept, name, size: group.size, workspaceId: suggested(kept) }
         : {
             id: idOf(group.chatId),
             chatId: group.chatId,
@@ -199,6 +230,8 @@ export class GroupBook {
             mentionsAt: [],
             repliedAt: [],
             asked: [],
+            ...settingsOf({}),
+            workspaceId: suggested(undefined),
           };
     });
     const live = new Set(this.stored.groups.map(group => group.chatId));
@@ -219,13 +252,77 @@ export class GroupBook {
       on: group.on,
       lastInAt: group.on ? group.lastInAt : null,
       days: group.on ? group.days.slice(-DAYS_SHOWN).map(day => ({ ...day, hours: [...day.hours] })) : [],
+      mode: group.mode,
+      workspaceId: group.workspaceId,
+      workspaceConfirmed: group.workspaceConfirmed,
+      repliesPerHour: group.repliesPerHour,
+      quietStart: group.quietStart,
+      quietEnd: group.quietEnd,
     }));
   }
 
-  /** On, or off (which forgets its counts and anything waiting from it). */
-  set(groupId: string, on: boolean): WhatsAppGroup[] {
+  private byId(groupId: string): SavedGroup {
     const group = this.stored.groups.find(item => item.id === groupId);
     if (!group) fail('not_found', 'There is no group with that id. Look again: Ava may have left it.');
+    return group;
+  }
+
+  /** The groups a name he said may mean, best first. */
+  find(query: string): WhatsAppGroup[] {
+    const ids = new Set(findByName(this.stored.groups, query).map(group => group.id));
+    const listed = this.list().filter(group => ids.has(group.id));
+    const order = [...ids];
+    return listed.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  }
+
+  /** Quiet (answers only who asks her) or answering people. Back to quiet drops what waited unasked. */
+  setMode(groupId: string, mode: WhatsAppGroupMode): WhatsAppGroup[] {
+    const group = this.byId(groupId);
+    group.mode = mode;
+    if (mode === 'quiet') {
+      this.stored.queue = this.stored.queue.filter(item => item.groupId !== groupId || item.addressed !== false);
+    }
+    this.save();
+    return this.list();
+  }
+
+  /** The workspace he chose for it (confirmed), or null: General. */
+  setWorkspace(groupId: string, workspaceId: string | null): WhatsAppGroup[] {
+    const group = this.byId(groupId);
+    group.workspaceId = workspaceId;
+    group.workspaceConfirmed = workspaceId !== null;
+    this.save();
+    return this.list();
+  }
+
+  /** Its answers in an hour and its quiet hours (both clocks, or neither). */
+  setLimits(
+    groupId: string,
+    limits: { repliesPerHour?: number; quietStart?: string | null; quietEnd?: string | null },
+  ): WhatsAppGroup[] {
+    const group = this.byId(groupId);
+    if (limits.repliesPerHour !== undefined) {
+      if (!Number.isInteger(limits.repliesPerHour) || limits.repliesPerHour < 1 || limits.repliesPerHour > 30) {
+        fail('invalid', 'A group may get 1 to 30 answers an hour.');
+      }
+      group.repliesPerHour = limits.repliesPerHour;
+    }
+    if (limits.quietStart !== undefined || limits.quietEnd !== undefined) {
+      const start = limits.quietStart ?? null;
+      const end = limits.quietEnd ?? null;
+      if ((start === null) !== (end === null) || (start && !CLOCK.test(start)) || (end && !CLOCK.test(end))) {
+        fail('invalid', 'Quiet hours are two times like 22:00 and 07:00, or none.');
+      }
+      group.quietStart = start;
+      group.quietEnd = end;
+    }
+    this.save();
+    return this.list();
+  }
+
+  /** On, or off (which forgets its counts and anything waiting from it, and goes back to quiet). */
+  set(groupId: string, on: boolean): WhatsAppGroup[] {
+    const group = this.byId(groupId);
     group.on = on;
     if (!on) {
       group.days = [];
@@ -234,6 +331,7 @@ export class GroupBook {
       group.repliedAt = [];
       group.asked = [];
       group.lastInAt = null;
+      group.mode = 'quiet';
       this.people.delete(group.id);
       this.stored.queue = this.stored.queue.filter(item => item.groupId !== groupId);
     }
@@ -281,8 +379,9 @@ export class GroupBook {
   }
 
   /**
-   * One message in a group he turned on: counted, and when it asks Ava (`toAva`), kept for an answer. Returns
-   * whether it was kept.
+   * One message in a group he turned on: counted, and kept for an answer when it asks Ava (`asked`: an @mention or
+   * her name; a reply to one of her messages here is found here), or when the group answers people. Nothing is kept
+   * in the group's quiet hours. Returns whether it was kept.
    */
   take(
     group: SavedGroup,
@@ -292,8 +391,10 @@ export class GroupBook {
       sender: string;
       senderName: string | null | undefined;
       quotedId: string | null;
+      // His own message, on his own account: answered only when it asks her, never by the group's mode
+      fromOwner?: boolean;
     },
-    toAva: boolean,
+    asked: AskedBy | null,
   ): boolean {
     if (this.stored.seen.includes(message.id)) return false;
     this.stored.seen = [...this.stored.seen, message.id].slice(-SEEN_MAX);
@@ -313,10 +414,11 @@ export class GroupBook {
       day.active += 1;
     }
     if (message.text.trim().endsWith('?')) day.questions += 1;
-    const asked = toAva || (message.quotedId !== null && group.own.includes(message.quotedId));
+    const addressed = asked !== null || (message.quotedId !== null && group.own.includes(message.quotedId));
+    const wanted = addressed || (group.mode === 'answer' && !message.fromOwner && message.text.trim().length > 0);
     let kept = false;
-    if (asked) {
-      day.mentions += 1;
+    if (addressed) day.mentions += 1;
+    if (wanted && !inQuietHours(at, group.quietStart, group.quietEnd)) {
       const since = at - HOUR_MS;
       group.mentionsAt = group.mentionsAt.filter(item => item > since);
       const words = withoutMentions(message.text).slice(0, WHATSAPP_TEXT_MAX);
@@ -331,12 +433,17 @@ export class GroupBook {
             name: guestName(message.senderName, message.sender, 'Someone'),
             text: words,
             at,
+            addressed,
+            mode: group.mode,
+            // Only a workspace he confirmed: an unconfirmed guess is General
+            workspaceId: group.workspaceConfirmed ? group.workspaceId : null,
             chatId: group.chatId,
           },
         ].slice(-QUEUE_MAX);
-        group.asked = [...group.asked.filter(item => item.at > at - QUEUE_TTL_MS), { id: message.id, at }].slice(
-          -ASKED_MAX,
-        );
+        group.asked = [
+          ...group.asked.filter(item => item.at > at - QUEUE_TTL_MS),
+          { id: message.id, at, addressed },
+        ].slice(-ASKED_MAX);
         kept = true;
       }
     }
@@ -368,7 +475,17 @@ export class GroupBook {
   pull(): WhatsAppGroupMessage[] {
     const since = this.now() - QUEUE_TTL_MS;
     this.stored.queue = this.stored.queue.filter(item => item.at > since);
-    return this.stored.queue.map(({ id, groupId, group, name, text, at }) => ({ id, groupId, group, name, text, at }));
+    return this.stored.queue.map(({ id, groupId, group, name, text, at, addressed, mode, workspaceId }) => ({
+      id,
+      groupId,
+      group,
+      name,
+      text,
+      at,
+      addressed: addressed !== false,
+      mode: mode ?? 'quiet',
+      workspaceId: workspaceId ?? null,
+    }));
   }
 
   ack(ids: string[]): void {
@@ -385,13 +502,18 @@ export class GroupBook {
   replyChat(groupId: string, replyTo: string): string {
     const group = this.stored.groups.find(item => item.id === groupId);
     if (!group?.on) fail('forbidden', 'That group is off, or Ava is no longer in it.');
-    if (!group.asked.some(item => item.id === replyTo && item.at > this.now() - QUEUE_TTL_MS)) {
+    if (inQuietHours(this.now(), group.quietStart, group.quietEnd)) {
+      fail('forbidden', 'It is quiet hours in that group: Ava answers no one there now.');
+    }
+    // A message taken only because the group answered people is answered only while it still does
+    const entry = group.asked.find(item => item.id === replyTo && item.at > this.now() - QUEUE_TTL_MS);
+    if (!entry || (entry.addressed === false && group.mode !== 'answer')) {
       fail('forbidden', 'Ava answers in a group only a message that asked her.');
     }
     const since = this.now() - HOUR_MS;
     group.repliedAt = group.repliedAt.filter(at => at > since);
     this.stored.sentAt = this.stored.sentAt.filter(at => at > since);
-    if (group.repliedAt.length >= GROUP_REPLIES_PER_HOUR || this.stored.sentAt.length >= GROUP_SENDS_PER_HOUR) {
+    if (group.repliedAt.length >= group.repliesPerHour || this.stored.sentAt.length >= GROUP_SENDS_PER_HOUR) {
       const oldest = Math.min(group.repliedAt[0] ?? Infinity, this.stored.sentAt[0] ?? Infinity);
       fail('rate_limit', 'Ava has answered in groups as often as she may this hour.', {
         retryAfterMs: oldest + HOUR_MS - this.now(),

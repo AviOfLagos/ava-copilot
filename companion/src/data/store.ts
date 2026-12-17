@@ -21,6 +21,8 @@ export type DataSource = 'import' | 'ava';
 export interface DataItem extends BrainDataItem {
   kind: BrainDataKind;
   source: DataSource;
+  // Where it is, his move from the app on top (#429): none (or left out) is General
+  workspaceIds?: string[];
 }
 
 // What one search or list gives the model
@@ -28,6 +30,8 @@ export const DATA_RESULTS_MAX = 8;
 // A found item's text is cut to this, so a few items fit in a turn
 export const DATA_SNIPPET_CHARS = 1500;
 export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
+// The browser makes a move he handed it on its next tick; after this, its copy is what stands (#429)
+export const PLACE_GRACE_MS = 10 * 60_000;
 
 const IMPORTED_AT = (kind: BrainDataKind) => `data-imported-at:${kind}`;
 // The import whose parts wait aside, and the last one swapped in
@@ -72,7 +76,31 @@ export class DataStore {
         at INTEGER NOT NULL,
         UNIQUE (kind, item_id)
       );
+      -- Where he put an item from the app (#429): on top of where the import says it is
+      CREATE TABLE IF NOT EXISTS data_places (
+        kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        workspaces TEXT NOT NULL,
+        -- 1: the browser was asked to make the same move, so its next copy of the item carries it
+        handed INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (kind, item_id)
+      );
     `);
+    // The workspaces each item belongs to (#429). A database from before has none: everything opens in General
+    for (const table of ['data_items', 'data_staged']) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+      if (!columns.some(column => column.name === 'workspaces')) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN workspaces TEXT NOT NULL DEFAULT '[]'`);
+        // Once, as the column comes: Ava's own tasks for a WhatsApp group kept their workspace in their facts
+        if (table === 'data_items') {
+          db.exec(`
+            UPDATE data_items SET workspaces = json_array(json_extract(facts, '$.workspaceId'))
+            WHERE source = 'ava' AND json_type(facts, '$.workspaceId') = 'text' AND json_extract(facts, '$.workspaceId') != ''
+          `);
+        }
+      }
+    }
   }
 
   // When the extension last kept the data current (in memory: a restart waits for its next tick)
@@ -99,9 +127,10 @@ export class DataStore {
         fail('invalid', 'That import was interrupted: click Import into Ava Brain again.');
       }
       const put = this.db.prepare(
-        `INSERT INTO data_staged (kind, id, title, text, facts, aliases, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO data_staged (kind, id, title, text, facts, aliases, updated_at, workspaces)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
-           aliases = excluded.aliases, updated_at = excluded.updated_at`,
+           aliases = excluded.aliases, updated_at = excluded.updated_at, workspaces = excluded.workspaces`,
       );
       for (const item of items) {
         put.run(
@@ -112,6 +141,7 @@ export class DataStore {
           JSON.stringify(item.facts),
           JSON.stringify(item.aliases),
           item.updatedAt,
+          JSON.stringify(item.workspaceIds ?? []),
         );
       }
       const waiting = this.staged(kind);
@@ -123,11 +153,18 @@ export class DataStore {
         // Ava's own tasks keep their place: an imported id that is hers is left out
         this.db
           .prepare(
-            `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-             SELECT kind, id, 'import', title, text, facts, aliases, updated_at FROM data_staged WHERE kind = ?
+            `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+             SELECT kind, id, 'import', title, text, facts, aliases, updated_at, workspaces FROM data_staged WHERE kind = ?
              ON CONFLICT (kind, id) DO NOTHING`,
           )
           .run(kind);
+        const copies = this.db
+          .prepare('SELECT id, updated_at AS updatedAt FROM data_staged WHERE kind = ?')
+          .all(kind) as {
+          id: string;
+          updatedAt: number;
+        }[];
+        this.settlePlaces(kind, copies, at);
         this.db.prepare('DELETE FROM data_staged WHERE kind = ?').run(kind);
         this.reapplyEdits(kind);
         this.setMeta(DONE(kind), importId);
@@ -199,7 +236,7 @@ export class DataStore {
       .filter(word => word.length > 1)
       .slice(0, 8);
     const rows = this.db
-      .prepare('SELECT * FROM data_items WHERE kind = ? ORDER BY updated_at DESC')
+      .prepare(`${SELECT_ITEMS} WHERE d.kind = ? ORDER BY d.updated_at DESC`)
       .all(kind) as unknown as Row[];
     const scored = rows
       .map(row => toItem(row))
@@ -215,7 +252,7 @@ export class DataStore {
   }
 
   get(kind: BrainDataKind, id: string): DataItem | null {
-    const row = this.db.prepare('SELECT * FROM data_items WHERE kind = ? AND id = ?').get(kind, id) as Row | undefined;
+    const row = this.db.prepare(`${SELECT_ITEMS} WHERE d.kind = ? AND d.id = ?`).get(kind, id) as Row | undefined;
     return row ? toItem(row) : null;
   }
 
@@ -341,15 +378,16 @@ export class DataStore {
   }
 
   /** A task Ava adds for him, kept here as hers. */
-  addTask(title: string, notes: string, due: string | null, at: number): DataItem {
+  addTask(title: string, notes: string, due: string | null, at: number, extra: Record<string, string> = {}): DataItem {
     const id = `ava-${this.newId()}`;
-    const facts: Record<string, string> = { status: 'todo', ...(due ? { due } : {}) };
+    // `extra`: where it belongs (a WhatsApp group's workspace); never overrides its status or due
+    const facts: Record<string, string> = { ...extra, status: 'todo', ...(due ? { due } : {}) };
     this.db
       .prepare(
-        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-         VALUES ('tasks', ?, 'ava', ?, ?, ?, '[]', ?)`,
+        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+         VALUES ('tasks', ?, 'ava', ?, ?, ?, '[]', ?, ?)`,
       )
-      .run(id, title, notes, JSON.stringify(facts), at);
+      .run(id, title, notes, JSON.stringify(facts), at, JSON.stringify(extra.workspaceId ? [extra.workspaceId] : []));
     return this.get('tasks', id)!;
   }
 
@@ -363,10 +401,10 @@ export class DataStore {
     this.db.exec('BEGIN');
     try {
       const put = this.db.prepare(
-        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at)
-         VALUES (?, ?, 'import', ?, ?, ?, ?, ?)
+        `INSERT INTO data_items (kind, id, source, title, text, facts, aliases, updated_at, workspaces)
+         VALUES (?, ?, 'import', ?, ?, ?, ?, ?, ?)
          ON CONFLICT (kind, id) DO UPDATE SET title = excluded.title, text = excluded.text, facts = excluded.facts,
-           aliases = excluded.aliases, updated_at = excluded.updated_at
+           aliases = excluded.aliases, updated_at = excluded.updated_at, workspaces = excluded.workspaces
          WHERE data_items.source = 'import'`,
       );
       for (const item of items) {
@@ -378,6 +416,7 @@ export class DataStore {
           JSON.stringify(item.facts),
           JSON.stringify(item.aliases),
           item.updatedAt,
+          JSON.stringify(item.workspaceIds ?? []),
         );
         const edit = this.editOf(kind, item.id);
         if (edit && item.updatedAt > edit.at) {
@@ -408,6 +447,7 @@ export class DataStore {
       this.db
         .prepare(`DELETE FROM data_edits WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`)
         .run(kind, kind);
+      this.settlePlaces(kind, items, at);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -506,11 +546,60 @@ export class DataStore {
     return Boolean(this.editOf(kind, itemId));
   }
 
+  /**
+   * He put an item in other workspaces from the app (none: General). It shows there at once. `handed`: the browser was
+   * asked to make the same move, so the place gives way once the browser's copy is newer than the move; otherwise
+   * (a person, or back to General, which the browser has no move for) Ava Brain keeps it until he moves it again.
+   */
+  place(kind: BrainDataKind, id: string, workspaceIds: readonly string[], handed: boolean, at: number): DataItem {
+    const item = this.get(kind, id);
+    if (!item) fail('not_found', 'That is not in Ava Brain any more: the list may be out of date.');
+    const ids = [...new Set(workspaceIds)];
+    if (item.source === 'ava') {
+      // Ava's own: the place is the item's own
+      this.db
+        .prepare('UPDATE data_items SET workspaces = ? WHERE kind = ? AND id = ?')
+        .run(JSON.stringify(ids), kind, id);
+      this.db.prepare('DELETE FROM data_places WHERE kind = ? AND item_id = ?').run(kind, id);
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO data_places (kind, item_id, workspaces, handed, at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (kind, item_id) DO UPDATE SET workspaces = excluded.workspaces, handed = excluded.handed,
+             at = excluded.at`,
+        )
+        .run(kind, id, JSON.stringify(ids), handed ? 1 : 0, at);
+    }
+    return this.get(kind, id)!;
+  }
+
+  /**
+   * A place whose item is gone goes with it. A handed-over place gives way to a copy from the browser written after the
+   * move (by the browser's own time, never a write here), or to any copy once the browser had time to make the move
+   * (PLACE_GRACE_MS): if it refused, what the browser has is what stands.
+   */
+  private settlePlaces(kind: BrainDataKind, copies: readonly { id: string; updatedAt: number }[], at: number): void {
+    this.db
+      .prepare(`DELETE FROM data_places WHERE kind = ? AND item_id NOT IN (SELECT id FROM data_items WHERE kind = ?)`)
+      .run(kind, kind);
+    const settle = this.db.prepare(
+      'DELETE FROM data_places WHERE kind = ? AND item_id = ? AND handed = 1 AND (at <= ? OR at <= ?)',
+    );
+    for (const copy of copies) settle.run(kind, copy.id, copy.updatedAt, at - PLACE_GRACE_MS);
+  }
+
+  /** Where the browser's copy says an item is (his place from the app left out): what the browser checks a move by. */
+  browserPlace(kind: BrainDataKind, id: string): string[] {
+    const row = this.db.prepare('SELECT workspaces FROM data_items WHERE kind = ? AND id = ?').get(kind, id) as
+      { workspaces: string } | undefined;
+    return row ? (JSON.parse(row.workspaces) as string[]) : [];
+  }
+
   /** Every item of a kind, the newest first (the window's lists). */
   list(kind: BrainDataKind, limit = BRAIN_DATA_KIND_MAX * 2): DataItem[] {
     return (
       this.db
-        .prepare('SELECT * FROM data_items WHERE kind = ? ORDER BY updated_at DESC, id LIMIT ?')
+        .prepare(`${SELECT_ITEMS} WHERE d.kind = ? ORDER BY d.updated_at DESC, d.id LIMIT ?`)
         .all(kind, limit) as unknown as Row[]
     ).map(toItem);
   }
@@ -595,6 +684,21 @@ interface Row {
   facts: string;
   aliases: string;
   updated_at: number;
+  workspaces: string;
+  // Where he put it from the app, if he did
+  placed: string | null;
+}
+
+// An item with his place on top of the import's (data_places)
+const SELECT_ITEMS = `SELECT d.*, p.workspaces AS placed FROM data_items d
+  LEFT JOIN data_places p ON p.kind = d.kind AND p.item_id = d.id`;
+
+/** Whether an item is in the workspace a list shows (left out: all; null: General, in none). */
+export function inWorkspace(item: { workspaceIds?: readonly string[] }, workspace: string | null | undefined): boolean {
+  if (workspace === undefined) return true;
+  const ids = item.workspaceIds ?? [];
+  if (workspace === null) return ids.length === 0;
+  return ids.includes(workspace);
 }
 
 function toItem(row: Row): DataItem {
@@ -607,6 +711,7 @@ function toItem(row: Row): DataItem {
     facts: JSON.parse(row.facts) as Record<string, string>,
     aliases: JSON.parse(row.aliases) as string[],
     updatedAt: Number(row.updated_at),
+    workspaceIds: JSON.parse(row.placed ?? row.workspaces ?? '[]') as string[],
   };
 }
 
