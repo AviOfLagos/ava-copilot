@@ -26,6 +26,7 @@ import type { Ending, RunEndings } from '../retry/endings';
 import type { UsageScope } from '../usage/meter';
 import { asksForThisTab, groupTabs, TabBinding, tabsToBind } from './binding';
 import { tabPanels, type TabPanels } from './tabPanels';
+import { stayAwake } from '../power/stayAwake';
 import { siteHintFor } from '../tabs/reuse';
 import { createBrowserContext, createExecutor, resolveModels } from './factory';
 import { buildRunContext, splitForSummary, SUMMARY_INSTRUCTIONS, transcriptOf } from './memory';
@@ -1257,6 +1258,8 @@ export class ThreadManager {
   }
 
   private updateKeepAlive(): void {
+    // The computer stays awake while a task runs (#434)
+    stayAwake.set(this.running.size);
     if (this.running.size > 0 && this.keepAliveTimer === null) {
       this.keepAliveTimer = setInterval(() => void chrome.runtime.getPlatformInfo(), KEEP_ALIVE_MS);
     } else if (this.running.size === 0 && this.keepAliveTimer !== null) {

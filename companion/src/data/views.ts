@@ -55,10 +55,12 @@ const WAITING_TITLES: Record<WaitingInteraction['kind'], string> = {
   question: 'Ava has a question',
   handover: 'Ava needs you in the browser',
 };
+// A question whose turn ended unanswered (#434): a row of its own, so the window raises one reminder for it
+export const PARKED_SUFFIX = ':still';
 export function waitingView(item: WaitingInteraction): DesktopInboxItem {
   return {
-    id: `${WAITING_PREFIX}${item.id}`,
-    title: WAITING_TITLES[item.kind],
+    id: `${WAITING_PREFIX}${item.id}${item.parked ? PARKED_SUFFIX : ''}`,
+    title: item.parked ? 'Ava is still waiting for your answer' : WAITING_TITLES[item.kind],
     body: `${item.title}\n\nAnswer it in the chat.`,
     kind: 'request',
     from: 'Ava',

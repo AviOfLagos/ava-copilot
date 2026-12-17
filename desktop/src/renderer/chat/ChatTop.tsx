@@ -5,6 +5,7 @@ import type { ModelStatusReply } from '@protocol';
 import { modelChoices, presetFor } from '../model-presets';
 import type { Chats } from './useChats';
 import { GENERAL, shownWorkspace } from './chat-workspace';
+import { WatchControl } from './WatchControl';
 import type { WorkspaceName } from './chat-workspace';
 
 /**
@@ -175,6 +176,7 @@ export function ChatTop({
           onClick={() => void chats.setAuto(!auto)}>
           <Icon icon={Zap} size={15} />
         </button>
+        <WatchControl chatId={chatId} hasMessages={hasMessages} />
         {onToggleContext ? (
           <button
             type="button"
