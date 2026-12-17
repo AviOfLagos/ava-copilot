@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import { isSafeNotePath } from '@protocol';
 import { fail } from '../errors';
+import { inOwnRepository } from '../security/paths';
 
 /**
  * Keeps every file operation inside the vault the user chose. A vault root is an existing directory with an
@@ -29,6 +30,8 @@ export function refusedVaultRoot(real: string, realHome: string, systemRoots: st
   if (isInside(join(realHome, 'Library'), real)) return 'A folder in ~/Library cannot be a vault.';
   if (systemRoots.some(root => isInside(root, real))) return 'A system folder cannot be a vault.';
   if (real.split(sep).some(part => part.startsWith('.'))) return 'A hidden folder cannot be a vault.';
+  // Ava writes notes in a vault: never in a checkout of her own code (security/paths.ts)
+  if (inOwnRepository(real)) return 'Ava’s own code cannot be a vault.';
   return null;
 }
 

@@ -24,7 +24,7 @@ import { assistantTools } from './tools';
 import { compactChat, needsCompact } from '../chats/compact';
 import type { HistoryRow } from '../chats/compact';
 import { addText, LiveTurns, setPhase, setRetry, stepsOf, textOf, toolEnded, toolStarted } from '../chats/live';
-import { classifyFailure, innerCallError, NO_KEY, NO_MODEL } from './failure';
+import { classifyFailure, innerCallError, NO_KEY, NO_MODEL, noToolSupport } from './failure';
 import { retryPlan, TRIES_MAX, waitFor } from './retry';
 import type { RetryWhy } from './retry';
 import type { NewRun } from '../runs/store';
@@ -212,6 +212,13 @@ export class Assistant {
   private readonly now: () => number;
   private readonly timeZone: string;
   readonly memory: MemoryBook;
+  // Models that said they cannot take tools (provider and name): their turns are asked without tools from then on
+  private readonly toolless = new Set<string>();
+
+  /** Whether this model is known to take no tools; they answer in plain words, with a line saying so. */
+  takesNoTools(model: unknown): boolean {
+    return this.toolless.has(modelKey(model));
+  }
 
   constructor(private readonly deps: AssistantDeps) {
     this.now = deps.now ?? Date.now;
@@ -271,6 +278,8 @@ export class Assistant {
    */
   async setModel(model: AssistantModel, key: string | null): Promise<void> {
     const parsed = assistantModelSchema.parse(model);
+    // A model set again (perhaps updated, or another server) is asked with tools again
+    this.toolless.clear();
     const url = new URL(parsed.baseUrl);
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocal(parsed.baseUrl))) {
       fail('invalid', 'Use https:// for a model that is not on this Mac.');
@@ -772,33 +781,39 @@ export class Assistant {
     const memory = agent ? '' : this.memory.prompt();
     state.knowsHim = Boolean(memory);
     let result: Awaited<ReturnType<typeof generateText>>;
-    try {
-      result = await generateText({
+    // A model that cannot take tools is asked once more without them (it still answers in plain words)
+    const ask = async (withTools: boolean) =>
+      generateText({
         model,
-        system: agent
-          ? agentSystemPrompt({ name: agent.name, now, capabilities })
-          : systemPrompt({ now, capabilities, memory }),
+        system: [
+          agent
+            ? agentSystemPrompt({ name: agent.name, now, capabilities })
+            : systemPrompt({ now, capabilities, memory }),
+          ...(withTools ? [] : [NO_TOOLS_NOTE]),
+        ].join('\n'),
         messages,
-        tools: assistantTools({
-          store: this.deps.store,
-          memory: this.memory,
-          data: this.deps.data,
-          // An agent run sends nothing from here (no WhatsApp to others); its browser steps ask in the panel
-          approvals: agent ? undefined : this.deps.approvals,
-          people: agent ? undefined : this.deps.people,
-          groups: agent ? undefined : this.deps.groups,
-          capabilities: this.deps.capabilities,
-          connectors: this.deps.connectors,
-          fetch: this.deps.fetch,
-          now: this.now,
-          timeZone: this.timeZone,
-          turn: state,
-          permissions: this.deps.permissions,
-          unattended: Boolean(agent),
-          // His own turns may give Ava a task to do; a run never makes more of them
-          jobs: agent ? undefined : this.deps.jobs,
-          reports: agent ? undefined : this.deps.reports,
-        }),
+        tools: withTools
+          ? assistantTools({
+              store: this.deps.store,
+              memory: this.memory,
+              data: this.deps.data,
+              // An agent run sends nothing from here (no WhatsApp to others); its browser steps ask in the panel
+              approvals: agent ? undefined : this.deps.approvals,
+              people: agent ? undefined : this.deps.people,
+              groups: agent ? undefined : this.deps.groups,
+              capabilities: this.deps.capabilities,
+              connectors: this.deps.connectors,
+              fetch: this.deps.fetch,
+              now: this.now,
+              timeZone: this.timeZone,
+              turn: state,
+              permissions: this.deps.permissions,
+              unattended: Boolean(agent),
+              // His own turns may give Ava a task to do; a run never makes more of them
+              jobs: agent ? undefined : this.deps.jobs,
+              reports: agent ? undefined : this.deps.reports,
+            })
+          : undefined,
         stopWhen: stepCountIs(agent ? Math.min(agent.steps, AGENT_STEPS_MAX) : TURN_STEPS),
         ...(agent?.onStep
           ? {
@@ -808,6 +823,16 @@ export class Assistant {
           : {}),
         abortSignal: signal,
       });
+    try {
+      const withTools = !this.takesNoTools(model);
+      try {
+        result = await ask(withTools);
+      } catch (error) {
+        // An agent's run needs its tools to do its job: it fails visibly rather than "succeed" by only talking
+        if (agent || !withTools || !noToolSupport(error) || state.sent.length || signal.aborted) throw error;
+        this.toolless.add(modelKey(model));
+        result = await ask(false);
+      }
     } catch (error) {
       if (agent) throw error;
       // What it already sent is kept, so a later "did you send it?" is answered from the record, not sent again
@@ -943,6 +968,8 @@ export class Assistant {
     ].join('\n');
     let finalText = '';
     let failure: unknown = null;
+    // A model that cannot take tools answers without them (asked again below once it says so)
+    let withTools = !this.takesNoTools(model);
     // A busy, limiting or unreachable provider is tried again here, with the wait shown live (#212)
     for (let tries = 1; ; tries++) {
       failure = null;
@@ -951,39 +978,41 @@ export class Assistant {
       try {
         const result = streamText({
           model,
-          system,
+          system: withTools ? system : `${system}\n${NO_TOOLS_NOTE}`,
           messages,
-          tools: assistantTools({
-            store: this.deps.store,
-            memory: this.memory,
-            data: this.deps.data,
-            approvals: this.deps.approvals,
-            people: this.deps.people,
-            groups: this.deps.groups,
-            capabilities: this.deps.capabilities,
-            connectors: this.deps.connectors,
-            fetch: this.deps.fetch,
-            now: this.now,
-            timeZone: this.timeZone,
-            turn: state,
-            permissions: this.deps.permissions,
-            questions: this.deps.questions,
-            // A turn that reads a helper's report starts no more helpers: reports cannot feed themselves
-            helpers: from ? undefined : this.deps.helpers,
-            // A helper's report is outside content: it files nothing
-            reports: from ? undefined : this.deps.reports,
-            chatModel: {
-              target: () => {
-                const meta = chats.meta(conversation);
-                return {
-                  id: conversation,
-                  title: meta.title || 'New chat',
-                  model: meta.model ?? this.model().model?.model ?? 'the model in Settings',
-                };
-              },
-              set: next => chats.setModel(conversation, next),
-            },
-          }),
+          tools: withTools
+            ? assistantTools({
+                store: this.deps.store,
+                memory: this.memory,
+                data: this.deps.data,
+                approvals: this.deps.approvals,
+                people: this.deps.people,
+                groups: this.deps.groups,
+                capabilities: this.deps.capabilities,
+                connectors: this.deps.connectors,
+                fetch: this.deps.fetch,
+                now: this.now,
+                timeZone: this.timeZone,
+                turn: state,
+                permissions: this.deps.permissions,
+                questions: this.deps.questions,
+                // A turn that reads a helper's report starts no more helpers: reports cannot feed themselves
+                helpers: from ? undefined : this.deps.helpers,
+                // A helper's report is outside content: it files nothing
+                reports: from ? undefined : this.deps.reports,
+                chatModel: {
+                  target: () => {
+                    const meta = chats.meta(conversation);
+                    return {
+                      id: conversation,
+                      title: meta.title || 'New chat',
+                      model: meta.model ?? this.model().model?.model ?? 'the model in Settings',
+                    };
+                  },
+                  set: next => chats.setModel(conversation, next),
+                },
+              })
+            : undefined,
           stopWhen: stepCountIs(TURN_STEPS),
           abortSignal: signal,
           // Tried again below, where the window can see the wait
@@ -1038,6 +1067,14 @@ export class Assistant {
       }
       // Only when nothing was said or done yet in this try: a step that ran is never run twice
       if (!failure || signal.aborted || live.parts.length !== partsBefore || state.sent.length !== sentBefore) break;
+      // The model cannot take tools: asked again at once without them, and remembered for its next turns
+      if (withTools && noToolSupport(failure)) {
+        withTools = false;
+        this.toolless.add(modelKey(model));
+        // Not a try of its own: a busy provider after this still gets every retry
+        tries -= 1;
+        continue;
+      }
       const plan = retryPlan(failure, tries, this.now());
       if (!plan || this.now() + plan.waitMs > deadline - 5_000) break;
       setRetry(live, { attempt: tries + 1, of: TRIES_MAX, until: this.now() + plan.waitMs, why: plan.why });
@@ -1098,6 +1135,17 @@ export function withFiles(text: string, attachments: Attachment[], current: bool
     { type: 'text', text: words },
     ...pictures.map(file => ({ type: 'image' as const, image: file.content, mediaType: file.mime })),
   ];
+}
+
+// Told to a model asked without tools, so it does not pretend to have done what it cannot
+export const NO_TOOLS_NOTE =
+  'This model cannot use tools, so in this chat you can only talk: you cannot look things up, open pages, send, or remember. Answer from what you know. If he asks for something that needs a tool, say so in one line and suggest choosing a model that uses tools in Settings › Model.';
+
+/** A model as remembered for "takes no tools": its provider and name. */
+export function modelKey(model: unknown): string {
+  if (typeof model === 'string') return model;
+  const named = model as { provider?: unknown; modelId?: unknown } | null;
+  return `${String(named?.provider ?? '')}:${String(named?.modelId ?? '')}`;
 }
 
 /** A failed turn in plain words for the window, never a provider's raw message (it may echo a key or an account). */

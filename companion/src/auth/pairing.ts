@@ -59,11 +59,16 @@ async function writePrivate(path: string, value: unknown): Promise<void> {
   await rename(temporary, path);
 }
 
+/** How long his "Pair a browser again" lets a browser pair without a code. */
+export const AUTO_PAIR_WINDOW_MS = 5 * 60_000;
+
 export class PairingStore {
   private readonly codePath: string;
   private readonly authPath: string;
   // Changes run one at a time, so two tries at once cannot both spend the same code
   private queue: Promise<unknown> = Promise.resolve();
+  // Until when a browser may pair without a code while another is paired (his click in Settings); 0: closed
+  private autoPairUntil = 0;
 
   constructor(
     dataDir: string,
@@ -122,6 +127,16 @@ export class PairingStore {
    */
   autoPair(client: string): Promise<{ token: string; companionId: string }> {
     return this.serial(async () => {
+      // The Origin is only a header: any program on this Mac (or a sandbox that reaches it) can send it. So a browser
+      // already paired is never replaced without a code, unless he opened a window for it in Ava's Settings
+      const existing = await readJson<AuthFile>(this.authPath).catch(() => null);
+      if (existing?.tokenHash && this.now() >= this.autoPairUntil) {
+        throw new AppError(
+          'forbidden',
+          'A browser is already paired with Ava Brain. To pair this one, open Ava › Settings › Permissions & safety and click “Pair a browser again”.',
+        );
+      }
+      this.autoPairUntil = 0;
       await rm(this.codePath, { force: true });
       return this.issueToken(client);
     });
@@ -138,6 +153,12 @@ export class PairingStore {
       companionId,
     } satisfies AuthFile);
     return { token, companionId };
+  }
+
+  /** His click in Ava's Settings: for a few minutes a browser may pair without a code, replacing the one paired. */
+  allowAutoPair(ms = AUTO_PAIR_WINDOW_MS): number {
+    this.autoPairUntil = this.now() + ms;
+    return this.autoPairUntil;
   }
 
   /** Whether a bearer token is the paired one. Fails closed: no file, a bad file or no token is false. */

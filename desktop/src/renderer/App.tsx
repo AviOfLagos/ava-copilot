@@ -20,6 +20,7 @@ import { nextTextScale } from '../shared/text-size';
 import type { TextSizeChange } from '../shared/text-size';
 import { applyAppearance, cachedAppearance } from './appearance';
 import { BrowserEndedCard, BrowserLive } from './BrowserLive';
+import { DangerBanner } from './views/settings-permissions/DangerBanner';
 import { changeLook as shareLook, onLook } from './views/settings-look/look';
 import {
   addSent,
@@ -1097,6 +1098,7 @@ export function App() {
           <Player voice={voice} />
         </header>
         <RestartBanner />
+        <DangerBanner />
 
         {tab === 'settings' ? (
           <div className="settings-overlay">

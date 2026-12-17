@@ -4,7 +4,15 @@ import { answered, questionOutcome, replyOf, startPicks } from '../chat/Question
 import { ASK_AGAIN, closesIn, outcomeText } from '../chat/AskCard';
 import { chatRows, newRequests } from '../chat';
 import type { ChatLine } from '../chat';
-import { calendarState, outcomeLabel, placeLabel, reasonsLine, ruleUse } from '../views/settings-permissions/text';
+import {
+  calendarState,
+  outcomeLabel,
+  placeLabel,
+  reasonsLine,
+  ruleEnds,
+  ruleTarget,
+  ruleUse,
+} from '../views/settings-permissions/text';
 
 describe('Permissions in the window', () => {
   const request = (over: Partial<InteractionView> = {}): InteractionView => ({
@@ -61,13 +69,27 @@ describe('Permissions in the window', () => {
     expect(outcomeText(request({ status: 'answered', answer: { via: 'window', choice: 'job', at } }))).toBe(
       'You allowed it until Ava finished that answer.',
     );
-    const rule = { tool: 'read_web_page', label: 'Read a web page', scope: 'example.com', createdAt: 0, uses: 0 };
+    const rule = {
+      tool: 'read_web_page',
+      label: 'Read a web page',
+      scope: 'example.com',
+      createdAt: 0,
+      uses: 0,
+      expiresAt: null as number | null,
+    };
     expect(ruleUse({ ...rule, lastUsedAt: null })).toBe('Not used yet');
     expect(ruleUse({ ...rule, uses: 1, lastUsedAt: 86_400_000 * 9.5 }, 86_400_000 * 10)).toBe(
       'Used 1 time, last today',
     );
     expect(ruleUse({ ...rule, uses: 4, lastUsedAt: 0 }, 86_400_000 * 3)).toBe('Used 4 times, last 3 days ago');
     expect(reasonsLine({ job: 2 })).toBe('2 went ahead: allowed for that job');
+    // A rule ends on its own (#169), and a rule for every use reads so
+    expect(ruleEnds({ ...rule, lastUsedAt: null, expiresAt: 86_400_000 * 30 }, 0)).toBe('Ends in 30 days');
+    expect(ruleEnds({ ...rule, lastUsedAt: null, expiresAt: 1000 }, 0)).toBe('Ends today');
+    expect(ruleTarget({ ...rule, lastUsedAt: null, scope: '*' })).toBe('Every time');
+    expect(reasonsLine({ protected: 1, unconfirmed: 2 })).toBe(
+      '1 blocked: a protected file or folder · 2 blocked: a setting change you did not confirm',
+    );
   });
 
   it('counts down only in the last two minutes of an open request', () => {

@@ -74,6 +74,11 @@ export function classifyGh(args: string[]): GhCheck {
       : null;
   if (!kind) return { ok: false, reason: `"gh ${group} ${action}" is not allowed from Ava Brain.` };
   for (const arg of args.slice(2)) {
+    // A short flag with its value attached (-F/path) or several bundled (-cw) can hide a forbidden one: each short
+    // flag must stand on its own, its value in the next argument
+    if (/^-[^-\s\d]./.test(arg)) {
+      return { ok: false, reason: `Give each short flag on its own, its value after it (not "${arg.slice(0, 3)}…").` };
+    }
     const flag = arg.split('=')[0];
     if (FORBIDDEN_FLAGS.has(flag)) return { ok: false, reason: `The flag ${flag} is not allowed from Ava Brain.` };
     if (hasControlCharacters(arg)) return { ok: false, reason: 'An argument has control characters.' };

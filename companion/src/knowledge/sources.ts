@@ -1,14 +1,16 @@
 import { createHash } from 'node:crypto';
-import { watch } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { PROTECTED_PLACE_NOTE } from '@protocol';
 import type { BrainDataItem, KnowledgeSourceView } from '@protocol';
 import { fail } from '../errors';
 import { SYSTEM_ROOTS, isInside } from '../obsidian/paths';
 import type { ProcessRunner } from '../sandbox/process';
+import { inOwnRepository, protectedWhy } from '../security/paths';
 import { htmlToText, readCapped } from '../workflows/executors';
 import type { DataStore } from '../data/store';
 import { FILE_BYTES_MAX, isReadable, readFileWords, splitText, words } from './read';
@@ -58,6 +60,8 @@ export interface SourcesDeps {
   fetch: typeof fetch;
   now: () => number;
   home?: string;
+  // Ava Brain's own folder, never read as knowledge (security/paths.ts)
+  dataDir?: string;
   // Tests narrow these (their folders live under /private) and turn watching off
   systemRoots?: string[];
   watch?: boolean;
@@ -132,8 +136,8 @@ export class KnowledgeSources {
   }
 
   /** His new source: checked, listed as reading, read in the background. The same place twice is the one source. */
-  async add(kind: Kind, input: string): Promise<KnowledgeSourceView> {
-    const target = kind === 'link' ? checkedLink(input) : await this.checkedPlace(kind, input);
+  async add(kind: Kind, input: string, allowProtected = false): Promise<KnowledgeSourceView> {
+    const target = kind === 'link' ? checkedLink(input) : await this.checkedPlace(kind, input, allowProtected);
     const same = this.deps.db.prepare('SELECT * FROM knowledge_sources WHERE target = ?').get(target) as
       SourceRow | undefined;
     if (same) {
@@ -371,7 +375,7 @@ export class KnowledgeSources {
     this.timers.delete(id);
   }
 
-  private async checkedPlace(kind: 'file' | 'folder', input: string): Promise<string> {
+  private async checkedPlace(kind: 'file' | 'folder', input: string, allowProtected = false): Promise<string> {
     const typed = input.trim();
     if (!typed || typed.includes('\0')) fail('invalid', 'Choose a file or folder on this Mac.');
     const expanded = typed === '~' ? this.home : typed.startsWith('~/') ? join(this.home, typed.slice(2)) : typed;
@@ -389,6 +393,12 @@ export class KnowledgeSources {
     const realHome = await realpath(resolve(this.home)).catch(() => resolve(this.home));
     const refused = refusedPlace(real, realHome, kind, this.deps.systemRoots ?? SYSTEM_ROOTS);
     if (refused) fail('invalid', refused);
+    // Ava's own code and Ava Brain's folder are read only on his "Add anyway" for this place (security/paths.ts)
+    const why = this.deps.dataDir ? protectedWhy(real, { home: realHome, dataDir: this.deps.dataDir }) : null;
+    if (why && !allowProtected) {
+      this.deps.warn?.(`A knowledge source was refused: ${why}`);
+      fail('forbidden', `This is ${why}, so Ava does not read it. ${PROTECTED_PLACE_NOTE}`);
+    }
     return real;
   }
 
@@ -488,6 +498,11 @@ function checkedLink(input: string): string {
   return url.href;
 }
 
+/** Whether a folder is the top of a checkout of Ava's own repository (its `.git` names her remote). */
+function isOwnCheckout(dir: string): boolean {
+  return existsSync(join(dir, '.git')) && inOwnRepository(dir);
+}
+
 /** The readable files under a folder, not following links, skipping hidden and package folders. */
 async function walk(root: string): Promise<{ files: string[]; cut: boolean }> {
   const files: string[] = [];
@@ -500,6 +515,8 @@ async function walk(root: string): Promise<{ files: string[]; cut: boolean }> {
       if (entry.name.startsWith('.') || SKIPPED_FOLDERS.has(entry.name)) continue;
       const path = join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
+      // A checkout of Ava's own code inside his folder is not read unless he added that folder itself
+      if (entry.isDirectory() && path !== root && isOwnCheckout(path)) continue;
       if (entry.isDirectory()) await visit(path, depth + 1);
       else if (entry.isFile() && isReadable(path)) {
         if (files.length >= FOLDER_FILES_MAX) {
