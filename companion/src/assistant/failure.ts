@@ -144,3 +144,20 @@ export function classifyFailure(error: unknown): Failure {
   if (err.isRetryable === true) return make('busy');
   return make('unknown');
 }
+
+// How providers say a model cannot take tools: Ollama ("… does not support tools"), OpenAI-compatible servers
+// ("tool calling is not supported", "tools are not supported"), LM Studio and llama.cpp
+const NO_TOOLS =
+  /does not support tools|(?:tool|function)[ _-]?(?:calling|use|call)s? (?:is |are )?not supported|tools? (?:is |are )?not supported|no tool support|does not support (?:tool|function)/i;
+
+/**
+ * Whether the provider refused the turn only because the model cannot take tools (gemma3 and other small local
+ * models). The turn is then asked again without tools: a plain "hi" must still be answered.
+ */
+export function noToolSupport(error: unknown): boolean {
+  const err = innerCallError(error);
+  const status = typeof err.statusCode === 'number' ? err.statusCode : undefined;
+  if (status !== undefined && (status < 400 || status >= 500)) return false;
+  const body = typeof err.responseBody === 'string' ? err.responseBody.slice(0, BODY_READ_MAX) : '';
+  return NO_TOOLS.test(`${err.message ?? ''} ${body}`);
+}

@@ -105,13 +105,23 @@ const NOT_CHAT =
   /(embed|tts|image|imagen|veo|audio|live|realtime|transcribe|whisper|dall-e|moderation|computer-use|aqa)/i;
 
 /** The dropdown's models: the top ones first, then the provider's own list and the browser's, each once. */
+// Local model families that cannot take tools (Ollama refuses them with "does not support tools"): they still
+// answer in plain words, but cannot look up, open pages, send or remember. Ava Brain asks them without tools.
+const NO_TOOLS =
+  /^(?:[\w.-]+\/)?(?:gemma\d*n?|llama2|codellama|tinyllama|phi[23](?:\.\d)?|orca-mini|vicuna|starcoder2?)(?:[:\-_.]|$)/i;
+
+/** Whether a model is one known to take no tools (shown as "talks only" in the pickers). */
+export function takesNoTools(id: string): boolean {
+  return NO_TOOLS.test(id);
+}
+
 export function modelChoices(preset: ModelPreset, ...more: string[][]): ModelChoice[] {
   const seen = new Set(preset.models.map(item => item.id));
   const extra: ModelChoice[] = [];
   for (const id of more.flat()) {
     if (!id || seen.has(id) || retiringNote(id) || NOT_CHAT.test(id)) continue;
     seen.add(id);
-    extra.push({ id, label: id });
+    extra.push({ id, label: takesNoTools(id) ? `${id} · talks only, no tools` : id });
   }
   extra.sort((a, b) => a.id.localeCompare(b.id));
   return [...preset.models, ...extra];
