@@ -79,6 +79,7 @@ import { Icon } from './icons';
 import { modelChoices, presetFor } from './model-presets';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
 import { chosenWorkspace, isNavToggle, keepWorkspace } from './shell/nav';
+import { hubTabs, placeOf, settingsPaneFor } from './shell/places';
 import { WorkspaceRail } from './shell/WorkspaceRail';
 import { useRailWorkspaces } from './shell/useRailWorkspaces';
 import { OPEN_VIEW_EVENT, listViews } from './views/registry';
@@ -328,7 +329,11 @@ export function App() {
   // Where Back goes: the pages he came from
   const [history, setHistory] = useState<string[]>([]);
   const tabRef = useRef<View>('home');
-  const setTab = useCallback((view: View) => {
+  const setTab = useCallback((asked: View) => {
+    // A page that moved into Settings (shell/places.ts) opens there, so every old link and notification still lands
+    const pane = settingsPaneFor(asked);
+    if (pane) setSettingsPane(pane);
+    const view = pane ? 'settings' : asked;
     // Read before the update runs: React may run it later, when the ref already holds the new page
     const from = tabRef.current;
     // Settings sits over a page and is never a step of Back: leaving it counts from the page under it
@@ -532,13 +537,13 @@ export function App() {
   }, []);
   useEffect(() => {
     readKeys();
-    const timer = setInterval(readKeys, tab === 'keys' ? KEYS_SHOWN_MS : KEYS_HIDDEN_MS);
+    const timer = setInterval(readKeys, tab === 'settings' && settingsPane === 'keys' ? KEYS_SHOWN_MS : KEYS_HIDDEN_MS);
     document.addEventListener('visibilitychange', readKeys);
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', readKeys);
     };
-  }, [tab, readKeys]);
+  }, [tab, settingsPane, readKeys]);
   const waiting = keys?.asks.length ?? 0;
 
   // The Agents screen (#38)
@@ -551,9 +556,12 @@ export function App() {
   }, []);
   useEffect(() => {
     readAgents();
-    const timer = setInterval(readAgents, tab === 'agents' ? AGENTS_SHOWN_MS : AGENTS_HIDDEN_MS);
+    const timer = setInterval(
+      readAgents,
+      tab === 'settings' && settingsPane === 'agents' ? AGENTS_SHOWN_MS : AGENTS_HIDDEN_MS,
+    );
     return () => clearInterval(timer);
-  }, [tab, readAgents]);
+  }, [tab, settingsPane, readAgents]);
   const agentsWaiting = waitingFirst(agents?.snapshot?.agents ?? []).length;
 
   // Ava's model (D7a): read when Settings is shown, and when Ava Brain says whether it is ready
@@ -950,6 +958,27 @@ export function App() {
     if (words) void send(words);
   };
 
+  // A page that lives in Settings now (shell/places.ts), drawn in its pane with the props it had as a page
+  const inSettings = (id: string) => {
+    if (id === 'keys') return <Keys view={keys} now={now} onChanged={readKeys} />;
+    if (id === 'agents')
+      return (
+        <Agents view={agents} now={now} onChanged={readAgents} onDescribe={words => ask(describeRequest(words))} />
+      );
+    const item = listViews().find(view => view.id === id);
+    return item ? (
+      <item.Component
+        active
+        go={setTab}
+        ask={ask}
+        startChat={startChat}
+        openChat={WINDOW_CHAT ? undefined : openChat}
+        model={homeModel}
+        workspace={workspaces.current?.id ?? null}
+      />
+    ) : null;
+  };
+
   return (
     <div className="app" data-narrow={narrow || undefined}>
       {narrow ? null : (
@@ -1004,16 +1033,13 @@ export function App() {
               Back
             </button>
           ) : null}
-          <h1>{viewTitle(face)}</h1>
+          {/* A tab of Knowledge is titled Knowledge: the page names itself under the tabs */}
+          <h1>{viewTitle(placeOf(face))}</h1>
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
         </header>
         <RestartBanner />
 
-        {face === 'keys' ? <Keys view={keys} now={now} onChanged={readKeys} /> : null}
-        {face === 'agents' ? (
-          <Agents view={agents} now={now} onChanged={readAgents} onDescribe={words => ask(describeRequest(words))} />
-        ) : null}
         {tab === 'settings' ? (
           <div className="settings-overlay">
             <button
@@ -1033,9 +1059,24 @@ export function App() {
                 model={model}
                 onModelChanged={readModel}
                 onClose={closeSettings}
+                renderView={inSettings}
               />
             </div>
           </div>
+        ) : null}
+        {hubTabs(face) ? (
+          <nav className="wsv-tabs hub-tabs" aria-label={viewTitle(face)}>
+            {hubTabs(face)!.map(item => (
+              <button
+                key={item.id}
+                type="button"
+                className="ghost"
+                aria-current={item.id === face ? 'page' : undefined}
+                onClick={() => setTab(item.id)}>
+                {item.label}
+              </button>
+            ))}
+          </nav>
         ) : null}
         {/* Feature views stay mounted once opened, so they keep their place; only the shown one reads often */}
         {listViews()
