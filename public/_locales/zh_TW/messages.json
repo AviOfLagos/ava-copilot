@@ -13613,5 +13613,61 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "這個產品剛在別處被修改過。請重新打開並再做一次修改。"
+  },
+  "gate_account_signIn": {
+    "message": "$SITE$ 上沒有人登入。請以 $ACCOUNT$ 登入，然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "account": {
+        "content": "$2",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_other": {
+    "message": "$SITE$ 目前登入的是 $SHOWN$，但這個工作區使用 $ACCOUNT$。請切換到 $ACCOUNT$（或以它登入），然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "@someone"
+      },
+      "account": {
+        "content": "$3",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_unknown": {
+    "message": "我無法判斷 $SITE$ 上登入的是哪個帳號。請確認是 $ACCOUNT$，然後按「繼續」。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "account": {
+        "content": "$2",
+        "example": "Nexprove"
+      }
+    }
+  },
+  "gate_account_continued": {
+    "message": "使用者在被要求於 $SITE$ 使用 $ACCOUNT$ 後按了「繼續」。行動前請再看一次頁面：這一步會再檢查一次。",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "@nexprove"
+      },
+      "site": {
+        "content": "$2",
+        "example": "X"
+      }
+    }
   }
 }

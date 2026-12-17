@@ -13613,5 +13613,61 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
+  },
+  "gate_account_signIn": {
+    "message": "Ninguém está conectado em $SITE$. Entre como $ACCOUNT$ e pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "account": {
+        "content": "$2",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_other": {
+    "message": "$SITE$ está conectado como $SHOWN$, mas este espaço de trabalho age como $ACCOUNT$. Mude para $ACCOUNT$ (ou entre com ela) e pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "@alguem"
+      },
+      "account": {
+        "content": "$3",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_unknown": {
+    "message": "Não consigo saber qual conta está conectada em $SITE$. Confira se é $ACCOUNT$ e pressione Continuar.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "account": {
+        "content": "$2",
+        "example": "Nexprove"
+      }
+    }
+  },
+  "gate_account_continued": {
+    "message": "O usuário pressionou Continuar depois do pedido para usar $ACCOUNT$ em $SITE$. Olhe a página de novo antes de agir: a etapa é verificada outra vez.",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "@nexprove"
+      },
+      "site": {
+        "content": "$2",
+        "example": "X"
+      }
+    }
   }
 }

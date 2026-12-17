@@ -7,6 +7,7 @@ import {
   pageScope,
   permissionRulesStore,
   threadStore,
+  workspaceStore,
 } from '@extension/storage';
 import type { CommitKind, ConfirmField, ConfirmRequest, NeedsUserKind, RuleCandidate } from '@extension/storage';
 import { ActionResult } from '../agent/types';
@@ -17,6 +18,20 @@ import type { DOMElementNode } from '../browser/dom/views';
 import { createLogger } from '../log';
 import { beginOnce, checkOnce, stepFor } from '../once';
 import type { OnceInput } from '../once';
+import {
+  accountName,
+  accountSiteOf,
+  accountVerdict,
+  confirmKey,
+  markConfirmed,
+  normalizeAccount,
+  noteCommittedAs,
+  otherAccountCommitted,
+  readAccountRaw,
+  SITE_NAMES,
+  wasConfirmed,
+} from './account';
+import type { AccountRaw } from './account';
 import { alwaysAsks } from './origins';
 import { autoModeAllows } from './autoMode';
 import { classifyClick, classifyKeys, classifyLabel, classifyNeedsUser, EMPTY_TARGET } from './classify';
@@ -263,6 +278,62 @@ async function handToUser(
 }
 
 /**
+ * The account check before acting (#43, ./account.ts): on a site the workspace has an account for, the page must
+ * show that account signed in. Another account, or none, stops the step with a card that says whom to sign in as;
+ * after Continue the agent looks again and the check runs again. An account the page does not show is the user's to
+ * confirm, once per task, site and account. `key` names the account the step acts as, for posting to several.
+ */
+async function checkAccount(
+  context: AgentContext,
+  page: Page,
+): Promise<{ outcome: ReviewOutcome | null; key: string | null }> {
+  const site = accountSiteOf(page.url());
+  if (!site) return { outcome: null, key: null };
+  const thread = await threadStore.get(context.taskId).catch(() => undefined);
+  const workspace = await workspaceStore.get(thread?.workspaceId).catch(() => undefined);
+  const expected = workspace?.accounts[site]?.trim();
+  if (!expected) return { outcome: null, key: null };
+  const key = `${site}:${normalizeAccount(expected)}`;
+  let raw: AccountRaw | null = null;
+  try {
+    raw = await page.evaluateInPage(readAccountRaw, site);
+  } catch (error) {
+    logger.warning('Could not read the signed-in account', error);
+  }
+  const verdict = accountVerdict(site, expected, raw);
+  const confirmed = confirmKey(context.taskId, site, expected);
+  if (verdict.state === 'ok' || (verdict.state === 'unknown' && wasConfirmed(confirmed))) {
+    return { outcome: null, key };
+  }
+  const name = accountName(site, expected);
+  const where = SITE_NAMES[site];
+  const message =
+    verdict.state === 'signed_out'
+      ? t('gate_account_signIn', [where, name])
+      : verdict.state === 'other'
+        ? t('gate_account_other', [where, clip(accountName(site, verdict.shown), 60), name])
+        : t('gate_account_unknown', [where, name]);
+  await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, message);
+  const request = await buildRequest(context, page, 'needs_user', 'login', message, where, {
+    fields: [],
+    context: message,
+  });
+  const answer = await ask(context, request);
+  if (answer !== 'approved') {
+    await context.stop();
+    return { outcome: blocked(t('gate_userStopped')), key };
+  }
+  if (verdict.state === 'unknown') markConfirmed(confirmed);
+  return {
+    outcome: {
+      proceed: false,
+      result: new ActionResult({ extractedContent: t('gate_account_continued', [name, where]), includeInMemory: true }),
+    },
+    key,
+  };
+}
+
+/**
  * Reviews an action right before it runs. Anything that sends, posts, submits, deletes, publishes,
  * buys or changes permissions waits here for the user's click. Two independent signals raise the
  * gate: what the page says about the control (trusted), and what the model declared (a hint).
@@ -321,6 +392,12 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
     return { proceed: true, commit: null };
   }
 
+  // The account check before acting (#43): another account, or none, stops the step here
+  const account = await checkAccount(context, page);
+  if (account.outcome) return account.outcome;
+  // Posting to several accounts: after one went out, each other account waits for the user's click
+  const otherAccount = account.key !== null && (await otherAccountCommitted(context.taskId, account.key));
+
   const content = await readContent(page, gated);
 
   // Do once: a step this task already did, or one that was cut off, is not run again by itself
@@ -344,9 +421,9 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
   // what it read must not be able to unlock an approval. The card shows as usual.
   const mayKeep = await ruleMayAnswer(context, kind);
   const mayKeepNamed = gated.rule ? await ruleMayAnswer(context, gated.rule.kind) : false;
-  const needsCard = settings.confirm[kind] || unattended || !!repeat;
-  // Auto mode: the user told this task not to ask. A repeat of a step still asks.
-  const auto = needsCard && !repeat && !blindKeys && (await autoModeAllows(context.taskId, kind));
+  const needsCard = settings.confirm[kind] || unattended || !!repeat || otherAccount;
+  // Auto mode: the user told this task not to ask. A repeat of a step, or another account's turn, still asks.
+  const auto = needsCard && !repeat && !otherAccount && !blindKeys && (await autoModeAllows(context.taskId, kind));
   if (auto) {
     let host = '';
     try {
@@ -367,7 +444,7 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
   const scope = named ? named.scope : guessed ? '' : pageScope(page.url());
   const ruleKind = named ? named.kind : kind;
   const rule =
-    !auto && (named ? mayKeepNamed : mayKeep) && needsCard && !repeat && scope
+    !auto && (named ? mayKeepNamed : mayKeep) && needsCard && !repeat && !otherAccount && scope
       ? await permissionRulesStore.find(ruleKind, scope).catch(() => null)
       : null;
   if (rule) {
@@ -415,6 +492,7 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
   }
   // A submit or a send is about to run: a page lost right after it is not reopened blindly
   context.markForm?.();
+  if (account.key) await noteCommittedAs(context.taskId, account.key);
   return {
     proceed: true,
     commit: { kind, urlBefore: page.url(), snippets, visibleBefore, onceKey: claim?.record.key ?? null },
