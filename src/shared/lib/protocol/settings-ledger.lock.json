@@ -98,6 +98,7 @@
       "running.json",
       "settings-ledger.json",
       "startup.json",
+      "stay-awake.json",
       "updates.json",
       "watcher-build.json",
       "watcher.json"

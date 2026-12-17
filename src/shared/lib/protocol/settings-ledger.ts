@@ -207,6 +207,7 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   // ── Ava app: JSON files in Application Support/Ava ──────────────────────────────────────────────────────────────
   ...k('desktop.files', 'setting', 'desktop/src/main', [
     'appearance.json',
+    'stay-awake.json',
     'startup.json',
     'updates.json',
     'brain-host.json',
