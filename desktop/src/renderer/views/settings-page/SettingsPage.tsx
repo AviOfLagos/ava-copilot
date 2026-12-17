@@ -1,5 +1,6 @@
 import type { AppearanceSettingsConfig } from '@appearance';
 import type { ModelStatusReply } from '@protocol';
+import type { ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../icons';
@@ -8,7 +9,7 @@ import { Ready } from '../../Ready';
 import { Settings } from '../../Settings';
 import { Startup } from '../../Startup';
 import { Updates } from '../../Updates';
-import { listSettingsSections } from '../registry';
+import { listSettingsSections, listViews } from '../registry';
 import type { SettingsSection } from '../registry';
 import { Section } from '../ui';
 import { LookRows } from './LookRows';
@@ -25,13 +26,27 @@ export interface SettingsPageProps {
   onModelChanged: () => void;
   // Settings opens over the app (direction B, #423): the close button and Escape go back to the page under it
   onClose?: () => void;
+  // Draws a page that lives in Settings now (shell/places.ts); without it those panes are left out
+  renderView?: (id: string) => ReactNode;
 }
 
 /** Settings (#348, #423): a search box and a grouped side index, and the chosen part beside it. */
-export function SettingsPage({ pane, onPane, look, onLook, brain, model, onModelChanged, onClose }: SettingsPageProps) {
+export function SettingsPage({
+  pane,
+  onPane,
+  look,
+  onLook,
+  brain,
+  model,
+  onModelChanged,
+  onClose,
+  renderView,
+}: SettingsPageProps) {
   const sections = listSettingsSections();
-  const panes = settingsPanes(sections);
+  // The window draws Keys and Agents itself, and every registered page
+  const panes = settingsPanes(sections, renderView ? ['keys', 'agents', ...listViews().map(view => view.id)] : []);
   const shown = panes.some(item => item.id === pane) ? pane : 'general';
+  const shownPane = panes.find(item => item.id === shown);
   const section = sections.find(item => item.id === shown);
   const [query, setQuery] = useState('');
   const found = searchPanes(panes, query);
@@ -147,6 +162,15 @@ export function SettingsPage({ pane, onPane, look, onLook, brain, model, onModel
         ) : shown === 'mac' ? (
           <div className="card settings-card">
             <Ready brain={brain} first={false} onSettings={() => onPane('model')} />
+          </div>
+        ) : shownPane?.page && renderView ? (
+          <div className="settings-page-view">
+            {shownPane.status ? (
+              <p className="note settings-labs-note" role="note">
+                {shownPane.status}
+              </p>
+            ) : null}
+            {renderView(shown)}
           </div>
         ) : shown === 'advanced' ? (
           <Advanced sections={sections.filter(item => item.advanced)} />

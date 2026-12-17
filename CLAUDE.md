@@ -83,6 +83,9 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   Brain started (`origin: 'brain'`). Giving the page back after a take-over adds `GIVEN_BACK` so the agent looks again.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
+- Where each desktop page lives (`desktop/src/renderer/shell/places.ts`): the tree holds only Home, Chat, Inbox, Tasks and
+  Knowledge (People, Memory and Meetings are Knowledge's tabs); setup pages and previews are Settings panes, previews under
+  Labs with a one-line status. A moved page keeps its id and `setTab` sends it to its pane, so old links still land.
 - Appearance (theme, text size, density): one record in `src/storage/lib/settings/appearanceSettings.ts`, applied to a page by
   `useAppearance` (`src/side-panel/layout/theme.ts`) as root `zoom` plus `--density`/`--ui-zoom`. New pages call `useTheme()`; add
   fields to the record, not panel-only CSS. It is meant to carry over to the desktop app (`docs/appearance.md`).

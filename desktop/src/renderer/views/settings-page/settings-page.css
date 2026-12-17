@@ -173,3 +173,21 @@
   z-index: 1;
   -webkit-app-region: drag;
 }
+
+/* A page that moved into Settings (shell/places.ts): the pane frames it, so it drops its own outer room */
+.settings-pane > .settings-page-view {
+  max-width: 880px;
+}
+.settings-page-view .page,
+.settings-page-view > .keys,
+.settings-page-view > .agents {
+  flex: none;
+  overflow: visible;
+  padding: 0;
+  max-width: none;
+}
+/* Labs: how far along the feature is, above it */
+.settings-labs-note {
+  max-width: none;
+  margin: 0 0 16px;
+}
