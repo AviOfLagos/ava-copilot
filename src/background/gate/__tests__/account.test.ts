@@ -117,8 +117,9 @@ describe('the account each site shows (#43)', () => {
   });
 
   it('a page with a label too long to read never passes, even when another label matches', () => {
-    const page = { ...raw('https://www.youtube.com/', ['@sampleco']), dropped: true };
-    expect(accountVerdict('youtube', '@sampleco', page)).toEqual({ state: 'unknown' });
+    const page = { ...raw('https://www.youtube.com/', ['@sampleco']), dropped: '400:1a2b3c4d' };
+    expect(accountVerdict('youtube', '@sampleco', page)).toEqual({ state: 'unknown', unreadable: '400:1a2b3c4d' });
+    expect(accountVerdict('youtube', '@sampleco', { ...page, dropped: '' })).toEqual({ state: 'ok' });
   });
 
   it('X reads the handle, not an @ in the display name', () => {

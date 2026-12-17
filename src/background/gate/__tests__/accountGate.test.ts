@@ -150,6 +150,23 @@ describe('account check before acting (#43)', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('a check given on a page with an unreadable label holds only while that label shows', async () => {
+    const { context, requests } = fakeContext(await taskIn('brand'));
+    let dropped = '400:aaaa';
+    const page = fakePage('https://x.com/compose/post', () => ({
+      url: 'https://x.com/',
+      labels: ['Sample Co @sampleco'],
+      signedOut: false,
+      dropped,
+    }));
+    expect((await reviewAction(context, page, post)).proceed).toBe(false);
+    expect(requests[0].context).toBe('gate_account_unknown');
+    expect((await reviewAction(context, page, post)).proceed).toBe(true);
+    dropped = '400:bbbb';
+    expect((await reviewAction(context, page, post)).proceed).toBe(false);
+    expect(requests).toHaveLength(2);
+  });
+
   it('checks nothing in a workspace with no account for the site, or on another site', async () => {
     const { context, requests } = fakeContext(await taskIn('none'));
     const page = fakePage('https://x.com/compose/post', () => ({ url: 'https://x.com/', labels: [], signedOut: true }));

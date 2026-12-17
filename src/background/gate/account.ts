@@ -48,8 +48,9 @@ export interface AccountRaw {
   labels: string[];
   // The page shows a sign-in form or link instead of an account
   signedOut: boolean;
-  // A label was too long to read whole, so what the page shows is not fully known
-  dropped?: boolean;
+  // Fingerprints of labels too long to read whole: what the page shows is not fully known, and a confirmation given
+  // for this page holds only while these same labels show
+  dropped?: string;
 }
 
 /**
@@ -57,14 +58,20 @@ export interface AccountRaw {
  * texts each site shows its signed-in account in; ./account.ts reads them.
  */
 export function readAccountRaw(site: string): AccountRaw {
-  let dropped = false;
+  const long: string[] = [];
+  // FNV-1a, written out here because this runs in the page
+  const fingerprint = (text: string): string => {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    return `${text.length}:${(hash >>> 0).toString(16)}`;
+  };
   const texts = (selector: string, attribute?: string): string[] =>
     Array.from(document.querySelectorAll(selector))
       .slice(0, 5)
       .map(element => (attribute ? element.getAttribute(attribute) : element.textContent) ?? '')
       .map(text => text.replace(/\s+/g, ' ').trim())
       .map(text => {
-        if (text.length > 300) dropped = true;
+        if (text.length > 300) long.push(fingerprint(text));
         return text;
       })
       // A label too long to be an account name is dropped, never cut: a cut one could lose the name it ends with and
@@ -99,7 +106,7 @@ export function readAccountRaw(site: string): AccountRaw {
     labels = texts('[data-qa="team-menu-trigger"], .p-ia4_home_header_menu__team_name');
     signedOut = location.pathname.startsWith('/signin');
   }
-  return { url: location.href, labels, signedOut, dropped };
+  return { url: location.href, labels, signedOut, dropped: long.join(',') };
 }
 
 const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
@@ -160,7 +167,8 @@ export type AccountVerdict =
   // Someone else is
   | { state: 'other'; shown: string }
   // The page did not say who is signed in, or showed a name that may be the same account written another way
-  | { state: 'unknown'; shown?: string };
+  // (unreadable: fingerprints of labels too long to read, so a confirmation is tied to them)
+  | { state: 'unknown'; shown?: string; unreadable?: string };
 
 /** Whether the step may go on under the account the page shows. */
 export function accountVerdict(
@@ -177,7 +185,8 @@ export function accountVerdict(
   // A sign-in form on the page wins over anything it seemed to show
   if (raw.signedOut) return { state: 'signed_out' };
   // A dropped label may have shown another account: never pass on what is left
-  if (!shown.length || raw.dropped) return { state: 'unknown' };
+  if (raw.dropped) return { state: 'unknown', unreadable: raw.dropped };
+  if (!shown.length) return { state: 'unknown' };
   // Every identity the page shows must be the workspace's: a second one (a name with an @ in it, another avatar) is
   // the wrong account, never a pass. The one pair allowed is LinkedIn's person and the company page whose admin
   // pages they are on (only the page's admins reach those).

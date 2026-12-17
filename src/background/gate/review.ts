@@ -306,7 +306,7 @@ async function checkAccount(
     site,
     expected,
     page.url(),
-    verdict.state === 'unknown' ? (verdict.shown ?? '') : '',
+    verdict.state === 'unknown' ? [verdict.shown ?? '', verdict.unreadable ?? ''].join('#') : '',
   );
   // A page that showed no account (or could not be read) is the user's to check, once for that page
   if (verdict.state === 'ok' || (verdict.state === 'unknown' && wasConfirmed(confirmed))) {
