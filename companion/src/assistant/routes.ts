@@ -46,7 +46,7 @@ export function assistantRoutes(deps: {
   const status = async (fresh = false) => ({
     ok: true,
     ...deps.assistant.model(),
-    ready: deps.assistant.ready(),
+    ready: deps.assistant.chatReady(),
     capabilities: deps.capabilities.list().map(item => ({ id: item.id, label: item.label, ...item.status() })),
     claudeCode: await deps.assistant.claudeCodeStatus(fresh),
   });

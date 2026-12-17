@@ -1,11 +1,12 @@
 import { chmodSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DESKTOP_CLAUDE_CODE_ROUTES, DESKTOP_ROUTES, modelStatusReplySchema } from '@protocol';
 import { Assistant, CLAUDE_CODE_NOTE } from '../assistant/loop';
 import { Capabilities } from '../assistant/capabilities/capability';
 import { AvaStore } from '../assistant/store';
+import { ChatsStore } from '../chats/store';
 import { AppError } from '../errors';
 import { ClaudeCodeCli, ClaudeCodeError, readEvent } from '../models/claude-code';
 import { claudeCodeModel, promptText } from '../models/claude-code-model';
@@ -73,6 +74,9 @@ const LIMITED: Scenario = {
   exit: 1,
 };
 
+// Each case starts a small Node script or two; a busy machine needs longer than the default
+vi.setConfig({ testTimeout: 60_000 });
+
 let dirs: { remove: () => void }[] = [];
 afterEach(() => {
   for (const dir of dirs) dir.remove();
@@ -121,6 +125,20 @@ const baseAnswer = (words: string) => ({
   usage,
   warnings: [],
 });
+// The same answer as a stream, as a window chat reads it
+const baseStream = (words: string) => async () => ({
+  stream: new ReadableStream({
+    start(controller) {
+      controller.enqueue({ type: 'stream-start', warnings: [] });
+      controller.enqueue({ type: 'text-start', id: 'b' });
+      controller.enqueue({ type: 'text-delta', id: 'b', delta: words });
+      controller.enqueue({ type: 'text-end', id: 'b' });
+      controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage });
+      controller.close();
+    },
+  }),
+});
+const CHAT = 'dc_abcdefgh01';
 
 describe('the claude CLI', () => {
   it('is run with every tool, MCP server and setting off, and the prompt kept off the command line', () => {
@@ -180,6 +198,20 @@ describe('the claude CLI', () => {
     expect(error).toBeInstanceOf(ClaudeCodeError);
     expect(error.kind).toBe('tools-on');
     expect(readEvent({ ...INIT, mcp_servers: [{ name: 'x' }] })).toEqual({ kind: 'init', toolless: false });
+    // Fails closed: a missing list, a skill, or a plugin that is not the CLI's own
+    expect(readEvent({ type: 'system', subtype: 'init' })).toEqual({ kind: 'init', toolless: false });
+    expect(readEvent({ ...INIT, skills: ['deploy'] })).toEqual({ kind: 'init', toolless: false });
+    expect(readEvent({ ...INIT, plugins: [{ name: 'x', path: '/Users/x/plugin' }] })).toEqual({
+      kind: 'init',
+      toolless: false,
+    });
+    expect(readEvent({ ...INIT, plugins: [{ name: 'agents-md', path: 'builtin' }] })).toEqual({
+      kind: 'init',
+      toolless: true,
+    });
+    // Words before the CLI said its tools are off are never passed on
+    const early = await collect(fakeCli({ lines: [delta('Hi'), RESULT('Hi')] }).cli).catch(e => e);
+    expect(early.kind).toBe('tools-on');
   });
 
   it('tells a usage limit, with its reset, from a sign-out and other failures', async () => {
@@ -227,6 +259,7 @@ describe('Ava with his Claude Code plan', () => {
     const store = new AvaStore(':memory:');
     const assistant = new Assistant({
       store,
+      chats: new ChatsStore(store.database),
       keys: memoryKeys(),
       capabilities: new Capabilities(),
       fetch,
@@ -238,18 +271,45 @@ describe('Ava with his Claude Code plan', () => {
 
   it('answers his chats in words only once he turns it on, without Ava’s tools', async () => {
     const { assistant, calls } = make({ auth: SIGNED_IN, lines: [INIT, delta('Hi Avi.'), RESULT('Hi Avi.')] });
-    expect(assistant.ready()).toBe(false);
+    expect(assistant.chatReady()).toBe(false);
     assistant.setClaudeCode('opus');
-    expect(assistant.ready()).toBe(true);
-    expect(assistant.modelKind()).toBe('cloud');
-    expect(await assistant.answer('c1', 'Hello')).toBe('Hi Avi.');
+    expect(assistant.chatReady()).toBe(true);
+    // Agents, jobs and WhatsApp still need a model that can use Ava's tools
+    expect(assistant.ready()).toBe(false);
+    expect(await assistant.answer(CHAT, 'Hello')).toBe('Hi Avi.');
     const [run] = calls();
     expect(run.args.slice(0, 3)).toEqual(['-p', '--model', 'opus']);
     expect(run.system).toContain(CLAUDE_CODE_NOTE);
     expect(await assistant.claudeCodeStatus()).toMatchObject({ on: true, model: 'opus', fallback: null });
 
     assistant.setClaudeCode(null);
-    expect(assistant.ready()).toBe(false);
+    expect(assistant.chatReady()).toBe(false);
+  });
+
+  it('is not used while the CLI is signed in with an API key, not his plan', async () => {
+    const base = new MockLanguageModelV4({ doStream: baseStream('From the other model.') });
+    const { assistant, calls } = make(
+      { auth: { loggedIn: true, authMethod: 'api_key' }, lines: [INIT, RESULT('x')] },
+      base,
+    );
+    await assistant.setModel(BASE, 'sk-test');
+    assistant.setClaudeCode('sonnet');
+    expect(await assistant.answer(CHAT, 'Hello')).toBe('From the other model.');
+    expect(calls()).toEqual([]);
+  });
+
+  it('keeps Settings’ model, with Ava’s tools, for WhatsApp and her own one-line answers', async () => {
+    const base = new MockLanguageModelV4({
+      doGenerate: [baseAnswer('From Settings’ model.'), baseAnswer('A quick answer.')],
+    });
+    const { assistant, calls } = make({ auth: SIGNED_IN, lines: [INIT, RESULT('x')] }, base);
+    await assistant.setModel(BASE, 'sk-test');
+    assistant.setClaudeCode('sonnet');
+    expect(await assistant.answer('wa:12345', 'Hello')).toBe('From Settings’ model.');
+    expect(base.doGenerateCalls[0].tools?.length).toBeGreaterThan(0);
+    expect(await assistant.quickAnswer('Be brief.', 'Hi')).toBe('A quick answer.');
+    expect(assistant.modelKind()).toBe('cloud');
+    expect(calls()).toEqual([]);
   });
 
   it('never runs an agent on it: those need a model that can use Ava’s tools', async () => {
@@ -263,25 +323,26 @@ describe('Ava with his Claude Code plan', () => {
   });
 
   it('at its usage limit, answers with his other model, says so, and keeps going there until it resets', async () => {
+    let turn = 0;
     const base = new MockLanguageModelV4({
-      doGenerate: [baseAnswer('From the other model.'), baseAnswer('Again from it.')],
+      doStream: async () => baseStream(turn++ === 0 ? 'From the other model.' : 'Again from it.')(),
     });
     const { assistant, calls } = make(LIMITED, base);
     await assistant.setModel(BASE, 'sk-test');
     assistant.setClaudeCode('sonnet');
-    const first = await assistant.answer('c1', 'Hello');
+    const first = await assistant.answer(CHAT, 'Hello');
     expect(first).toContain('Your Claude Code plan reached its usage limit, so gpt-test answered this.');
     expect(first).toContain('From the other model.');
     expect((await assistant.claudeCodeStatus()).limitUntil).toBe(RESETS * 1000);
     // The next turn goes to the other model directly: the CLI is not run again
-    expect(await assistant.answer('c1', 'And again')).toBe('Again from it.');
+    expect(await assistant.answer(CHAT, 'And again')).toBe('Again from it.');
     expect(calls()).toHaveLength(1);
   });
 
   it('at its usage limit with no other model, says plainly what to do', async () => {
     const { assistant } = make(LIMITED);
     assistant.setClaudeCode('sonnet');
-    const error = await assistant.answer('c1', 'Hello').catch(e => e);
+    const error = await assistant.answer(CHAT, 'Hello').catch(e => e);
     expect(AppError.isInstance(error)).toBe(true);
     expect(error.message).toMatch(/usage limit.*Settings › Models/);
   });

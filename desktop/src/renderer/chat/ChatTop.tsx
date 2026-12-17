@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
 import { modelChoices, presetFor } from '../model-presets';
-import { claudeCodeChoices, defaultModelLabel } from '../views/models/claude-code-text';
+import { claudeCodeChoices, claudeCodeLabel, defaultModelLabel } from '../views/models/claude-code-text';
 import type { Chats } from './useChats';
 import { GENERAL, shownWorkspace } from './chat-workspace';
 import type { WorkspaceName } from './chat-workspace';
@@ -90,7 +90,8 @@ export function ChatTop({
     ...claudeCodeChoices(plan).filter(choice => !plan?.on || choice.id !== `claude-code:${plan.model}`),
   ];
   const own = chats.meta?.model ?? null;
-  if (own && !choices.some(choice => choice.id === own)) choices.push({ id: own, label: own });
+  // A choice no longer offered keeps its name (his plan's two by their label)
+  if (own && !choices.some(choice => choice.id === own)) choices.push({ id: own, label: claudeCodeLabel(own) ?? own });
   return (
     <div className="chat-top">
       <button
@@ -156,15 +157,15 @@ export function ChatTop({
             </select>
           </label>
         ) : null}
-        {shown ? (
+        {shown || own ? (
           <label
             className="chat-model"
-            title={`Model for this chat: ${choices.find(choice => choice.id === own)?.label ?? `${shown}, from Settings`}`}>
+            title={`Model for this chat: ${choices.find(choice => choice.id === own)?.label ?? `${shown ?? 'Settings’ model'}, from Settings`}`}>
             <select
               aria-label="Model for this chat"
               value={own ?? ''}
               onChange={event => void chats.setModel(event.target.value || null)}>
-              <option value="">{shown}</option>
+              <option value="">{shown ?? 'Settings’ model'}</option>
               {choices.map(choice => (
                 <option key={choice.id} value={choice.id}>
                   {choice.label}

@@ -46,7 +46,8 @@ function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
  */
 export function chatsRoutes(deps: {
   chats: ChatsStore;
-  assistant: Pick<Assistant, 'ready' | 'approve' | 'answer' | 'stop' | 'busyWith' | 'compact' | 'live' | 'pendingAsks'>;
+  assistant: Partial<Pick<Assistant, 'chatReady'>> &
+    Pick<Assistant, 'ready' | 'approve' | 'answer' | 'stop' | 'busyWith' | 'compact' | 'live' | 'pendingAsks'>;
   channel: DesktopChannel;
   // Where a chat the browser answers is kept, so it is in the list like the others
   store?: Pick<AvaStore, 'add'>;
@@ -145,7 +146,7 @@ export function chatsRoutes(deps: {
           channel.reply(request.chatId, 'answer', approval);
           return json({ ok: true, browserOpen: channel.browserOpen() });
         }
-        if (!assistant.ready()) {
+        if (!(assistant.chatReady ? assistant.chatReady(request.chatId) : assistant.ready())) {
           if (request.attachments.length) {
             fail('unavailable', 'Attachments need Ava’s own model on this Mac. Choose one in Settings › Model.');
           }

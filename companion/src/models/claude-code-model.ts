@@ -150,7 +150,10 @@ export function claudeCodeModel(options: ClaudeCodeModelOptions): ModelV4 {
     async doStream(call) {
       refuseTools(call);
       const { system, prompt } = promptText(call.prompt);
-      const events = options.cli.run({ model: options.model, system, prompt, signal: call.abortSignal });
+      // His Stop (the call's signal) or the stream being cancelled ends the CLI at once
+      const own = new AbortController();
+      const signal = call.abortSignal ? AbortSignal.any([call.abortSignal, own.signal]) : own.signal;
+      const events = options.cli.run({ model: options.model, system, prompt, signal });
       // The first event is read before the stream is handed back, so a limit or a sign-out fails the call itself
       // (and the limit can go to the other model) instead of an empty answer
       let first: IteratorResult<Awaited<ReturnType<typeof events.next>>['value']>;
@@ -191,31 +194,41 @@ export function claudeCodeModel(options: ClaudeCodeModelOptions): ModelV4 {
       return {
         stream: new ReadableStream<StreamPart>({
           async start(controller) {
-            controller.enqueue({ type: 'stream-start', warnings: [] });
-            controller.enqueue({ type: 'text-start', id });
+            // Nothing more goes on a stream that was cancelled
+            const put = (part: StreamPart) => {
+              if (own.signal.aborted) return;
+              try {
+                controller.enqueue(part);
+              } catch {
+                // closed meanwhile
+              }
+            };
+            put({ type: 'stream-start', warnings: [] });
+            put({ type: 'text-start', id });
             let usage: ClaudeCodeUsage | null = null;
             try {
               let next = first;
               while (!next.done) {
                 const event = next.value;
-                if (event.type === 'text') controller.enqueue({ type: 'text-delta', id, delta: event.text });
+                if (event.type === 'text') put({ type: 'text-delta', id, delta: event.text });
                 else usage = event.usage;
                 next = await events.next();
               }
-              controller.enqueue({ type: 'text-end', id });
-              controller.enqueue({
-                type: 'finish',
-                finishReason: { unified: 'stop', raw: 'end_turn' },
-                usage: usageOf(usage),
-              });
-              controller.close();
+              put({ type: 'text-end', id });
+              put({ type: 'finish', finishReason: { unified: 'stop', raw: 'end_turn' }, usage: usageOf(usage) });
             } catch (error) {
-              controller.enqueue({ type: 'error', error: asAppError(error) });
-              controller.close();
+              put({ type: 'error', error: asAppError(error) });
+            }
+            if (!own.signal.aborted) {
+              try {
+                controller.close();
+              } catch {
+                // closed meanwhile
+              }
             }
           },
-          async cancel() {
-            await events.return(undefined);
+          cancel() {
+            own.abort();
           },
         }),
       };

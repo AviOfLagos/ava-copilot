@@ -68,6 +68,12 @@ export function claudeCodeChoices(status: ClaudeCodeStatus | undefined): { id: s
   }));
 }
 
+/** A chat's own model's name when it is his plan (`claude-code:opus`), else null. */
+export function claudeCodeLabel(id: string): string | null {
+  const model = id.startsWith(CLAUDE_CODE_CHAT_PREFIX) ? id.slice(CLAUDE_CODE_CHAT_PREFIX.length) : '';
+  return model === 'sonnet' || model === 'opus' ? `${CLAUDE_CODE_NAME} · ${MODEL_WORDS[model]}` : null;
+}
+
 /** What a chat that chose nothing answers with, as its menu's first entry says. */
 export function defaultModelLabel(setModel: string | null, status: ClaudeCodeStatus | undefined): string | null {
   if (status?.on) return `${CLAUDE_CODE_NAME} · ${MODEL_WORDS[status.model]}`;

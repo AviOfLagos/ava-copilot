@@ -5,6 +5,7 @@ import { DESKTOP_CLAUDE_CODE_ROUTES } from '@protocol';
 import {
   claudeCodeChoices,
   claudeCodeFix,
+  claudeCodeLabel,
   claudeCodeLimitLine,
   claudeCodeLine,
   defaultModelLabel,
@@ -54,6 +55,8 @@ describe('Your Claude Code plan in Settings › Models', () => {
     ]);
     expect(claudeCodeChoices(status()).map(choice => choice.id)).toEqual(['claude-code:sonnet', 'claude-code:opus']);
     expect(defaultModelLabel('gpt-test', status())).toBe('gpt-test');
+    expect(claudeCodeLabel('claude-code:opus')).toBe('Claude (your Claude Code plan) · Opus');
+    expect(claudeCodeLabel('gpt-test')).toBeNull();
     expect(defaultModelLabel('gpt-test', status({ on: true, model: 'opus' }))).toBe(
       'Claude (your Claude Code plan) · Opus',
     );

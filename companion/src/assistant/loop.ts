@@ -232,6 +232,8 @@ export class Assistant {
 
   // Until when his Claude Code plan is at its usage limit (ms; 0: not)
   private claudeLimitUntil = 0;
+  // The plan's model a chat's turn went to, for the run log (cleared when a turn goes elsewhere)
+  private readonly lastClaude = new Map<string, string>();
 
   /** Whether Ava's chats answer with his Claude Code plan, and which of its models. */
   claudeCodeChoice(): { on: boolean; model: ClaudeCodeModelName } {
@@ -243,6 +245,21 @@ export class Assistant {
     } catch {
       return { on: false, model: 'sonnet' };
     }
+  }
+
+  /**
+   * Whether a window chat can be answered here: by Settings' model, or by his Claude Code plan when it is on (or the
+   * chat chose it) and not known to be missing or signed out. `ready()` stays about a model that can use Ava's tools,
+   * which agents, jobs, WhatsApp and memory learning need (docs/claude-code-model.md).
+   */
+  chatReady(chatId?: string): boolean {
+    if (this.ready()) return true;
+    const cli = this.deps.claudeCode;
+    if (!cli) return false;
+    const own = chatId ? this.chatModel(chatId) : null;
+    if (!this.claudeCodeChoice().on && !own?.startsWith(CLAUDE_CODE_CHAT_PREFIX)) return false;
+    const seen = cli.lastStatus();
+    return !seen || seen.state === 'ready';
   }
 
   /** His click: use his Claude Code plan for Ava's chats (a model), or stop (null). Settings' model stays as it is. */
@@ -316,7 +333,6 @@ export class Assistant {
 
   /** Ready when a model is set; a local model (Ollama, LM Studio) needs no key. */
   ready(): boolean {
-    if (this.claudeCodeChoice().on) return true;
     const { model, keySet } = this.model();
     return Boolean(model) && (keySet || isLocal(model!.baseUrl));
   }
@@ -380,19 +396,26 @@ export class Assistant {
    */
   private async languageModel(conversation?: string, options: { tools?: boolean } = {}): Promise<LanguageModel> {
     const own = conversation ? this.chatModel(conversation) : null;
+    // Only a window chat: WhatsApp, memory learning and the twin keep Settings' model and its tools
+    const windowChat = Boolean(conversation && this.deps.chats && CHAT_ID.test(conversation));
     const ownClaude = own?.startsWith(CLAUDE_CODE_CHAT_PREFIX)
       ? (claudeCodeModelSchema.safeParse(own.slice(CLAUDE_CODE_CHAT_PREFIX.length)).data ?? null)
       : null;
     const choice = this.claudeCodeChoice();
     const cli = this.deps.claudeCode;
-    const wanted = ownClaude ?? (choice.on && !own ? choice.model : null);
+    const wanted = windowChat ? (ownClaude ?? (choice.on && !own ? choice.model : null)) : null;
     const { model: set } = this.model();
     if (options.tools && !set && (wanted || choice.on))
       fail(
         'invalid',
         'This needs a model that can use Ava’s tools. Your Claude Code plan answers chat only: set another model in Settings › Models.',
       );
-    if (wanted && cli && !options.tools) {
+    // Only while the CLI is signed in to his plan: signed in with an API key, answers would be billed there instead
+    const usable =
+      wanted && cli && !options.tools ? (cli.lastStatus() ?? (await cli.status())).state === 'ready' : false;
+    if (wanted && !usable && !options.tools && !set)
+      fail('unavailable', 'Claude Code is not signed in to your plan on this Mac. See Settings › Models.');
+    if (wanted && cli && usable) {
       if (this.claudeLimitUntil > this.now()) {
         if (set) return this.settingsModel(null);
         const when = new Date(this.claudeLimitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -401,6 +424,7 @@ export class Assistant {
           `${LIMIT_MESSAGE} It resets around ${when}. Set another model in Settings › Models to keep going.`,
         );
       }
+      if (conversation) this.lastClaude.set(conversation, wanted);
       return claudeCodeModel({
         cli,
         model: wanted,
@@ -411,6 +435,7 @@ export class Assistant {
         fallback: async () => (set ? { model: await this.settingsModel(null), name: set.model } : null),
       });
     }
+    if (conversation) this.lastClaude.delete(conversation);
     return this.settingsModel(ownClaude ? null : own);
   }
 
@@ -463,8 +488,6 @@ export class Assistant {
    * another name cannot be told apart from here (docs/twin/README.md, "What a model may see").
    */
   modelKind(): 'none' | 'local' | 'cloud' {
-    // His Claude Code plan answers from Anthropic's servers
-    if (this.claudeCodeChoice().on) return 'cloud';
     const { model, keySet } = this.model();
     if (!model) return 'none';
     if (isLocal(model.baseUrl)) return NAMED_CLOUD.test(model.model) ? 'cloud' : 'local';
@@ -803,7 +826,12 @@ export class Assistant {
     if (!this.deps.runLog) return;
     try {
       const { model: set } = this.model();
-      if (!set) return;
+      // A window chat his Claude Code plan answered is logged as that
+      const own = chat ? this.chatModel(chat) : null;
+      const plan =
+        this.lastClaude.get(conversation) ??
+        (own?.startsWith(CLAUDE_CODE_CHAT_PREFIX) ? own.slice(CLAUDE_CODE_CHAT_PREFIX.length) : null);
+      if (!set && !plan) return;
       let failure = failed ? classifyFailure(error) : null;
       if (failure?.kind === 'stopped' && !byHim) failure = { kind: 'timeout', temporary: true };
       const stopped = meter.stopped || failure?.kind === 'stopped';
@@ -818,8 +846,8 @@ export class Assistant {
             : conversation.startsWith('wa:')
               ? 'whatsapp'
               : 'chat',
-        provider: set.provider,
-        model: (chat ? this.chatModel(chat) : null) ?? set.model,
+        provider: plan ? CLAUDE_CODE_PROVIDER : set!.provider,
+        model: plan ?? own ?? set!.model,
         tokensIn: meter.tokensIn,
         tokensOut: meter.tokensOut,
         ms: this.now() - started,

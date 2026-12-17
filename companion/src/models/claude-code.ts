@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { CLAUDE_CODE_INSTALL_LINE, CLAUDE_CODE_SIGN_IN_LINE } from '@protocol';
 import type { ClaudeCodeModelName, ClaudeCodeState } from '@protocol';
 
@@ -37,6 +37,10 @@ const STATUS_TTL_MS = 60_000;
 const CHECK_MS = 15_000;
 // One answer's output is read up to this much; a runaway stream is cut off
 const OUTPUT_MAX = 8 * 1024 * 1024;
+// One run's longest time when the caller gave none (a turn gives its own, shorter)
+const RUN_MS = 15 * 60_000;
+// After SIGTERM, how long a run has before it is killed
+const KILL_AFTER_MS = 5_000;
 
 // Read only to tell a limit or a sign-out from another failure; never shown or kept (they may name an account)
 const LIMIT_RX = /usage limit|limit reached|hit your (usage )?limit|out of (extra )?usage|rate[ _-]?limit/i;
@@ -111,7 +115,8 @@ export class ClaudeCodeCli {
     };
     if (this.options.bin) return executable(this.options.bin) ? this.options.bin : null;
     const home = this.env.HOME || homedir();
-    const dirs = [...(this.env.PATH ?? '').split(delimiter).filter(Boolean), ...KNOWN_DIRS(home)];
+    // Absolute folders only: a relative entry (".") would be read against Ava Brain's own folder
+    const dirs = [...(this.env.PATH ?? '').split(delimiter).filter(isAbsolute), ...KNOWN_DIRS(home)];
     for (const dir of dirs) {
       const path = join(dir, 'claude');
       if (executable(path)) return path;
@@ -175,9 +180,17 @@ export class ClaudeCodeCli {
     return env;
   }
 
+  private cleared = false;
+
   private workDir(): string {
     const dir = this.options.workDir ?? join(tmpdir(), 'ava-claude-code');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    // Prompt files a crash left behind (they hold Ava's system prompt) go before the first run
+    if (!this.cleared) {
+      rmSync(join(dir, '.prompts'), { recursive: true, force: true });
+      this.cleared = true;
+    }
     return dir;
   }
 
@@ -242,8 +255,10 @@ export class ClaudeCodeCli {
   /** One answer, streamed. Throws ClaudeCodeError; a limit says when it resets when the CLI said. */
   async *run(run: ClaudeCodeRun): AsyncGenerator<ClaudeCodeEvent> {
     if (!CLAUDE_CODE_MODELS.includes(run.model)) throw new ClaudeCodeError('failed', 'Unknown Claude Code model.');
+    if (run.signal?.aborted) throw new ClaudeCodeError('stopped', 'Stopped.');
     const bin = this.find();
     if (!bin) throw new ClaudeCodeError('missing', 'Claude Code is not installed on this Mac.');
+    const signal = AbortSignal.any([run.signal ?? new AbortController().signal, AbortSignal.timeout(RUN_MS)]);
     const work = this.workDir();
     const prompts = join(work, '.prompts');
     mkdirSync(prompts, { recursive: true, mode: 0o700 });
@@ -254,8 +269,14 @@ export class ClaudeCodeCli {
       env: this.childEnv(bin),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    const stop = () => child.kill('SIGTERM');
-    run.signal?.addEventListener('abort', stop, { once: true });
+    const stop = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.kill('SIGTERM');
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, KILL_AFTER_MS).unref();
+    };
+    signal.addEventListener('abort', stop, { once: true });
     const exited = new Promise<number | null>(resolve => child.on('close', code => resolve(code)));
     let spawnError: Error | null = null;
     child.on('error', error => {
@@ -271,6 +292,8 @@ export class ClaudeCodeCli {
       if (stderr.length < 16_000) stderr += chunk;
     });
 
+    // Nothing is passed on until the CLI said, in its first event, that it has no tool, MCP server or skill
+    let checked = false;
     let streamed = false;
     let limitAt: number | null = null;
     let limited = false;
@@ -298,6 +321,11 @@ export class ClaudeCodeCli {
             continue;
           }
           const seen = readEvent(event);
+          if (!checked && seen.kind !== 'init' && seen.kind !== 'other') {
+            stop();
+            throw new ClaudeCodeError('tools-on', 'Claude Code did not say its tools are off, so Ava stopped it.');
+          }
+          if (seen.kind === 'init') checked = seen.toolless;
           if (seen.kind === 'init' && !seen.toolless) {
             stop();
             throw new ClaudeCodeError(
@@ -321,6 +349,7 @@ export class ClaudeCodeCli {
       }
       const code = await exited;
       if (run.signal?.aborted) throw new ClaudeCodeError('stopped', 'Stopped.');
+      if (signal.aborted) throw new ClaudeCodeError('failed', 'Claude Code took too long to answer.');
       if (spawnError) throw new ClaudeCodeError('missing', 'Claude Code could not be started on this Mac.');
       const said = `${result?.isError ? result.text : ''} ${stderr}`;
       if (limited && (!result || result.isError)) throw new ClaudeCodeError('limit', LIMIT_MESSAGE, limitAt);
@@ -337,7 +366,7 @@ export class ClaudeCodeCli {
       yield { type: 'done', usage: result.usage };
     } finally {
       rmSync(systemFile, { force: true });
-      run.signal?.removeEventListener('abort', stop);
+      signal.removeEventListener('abort', stop);
       if (child.exitCode === null && child.signalCode === null) stop();
     }
   }
@@ -358,10 +387,23 @@ export function readEvent(event: Record<string, unknown>): Seen {
   switch (event.type) {
     case 'system': {
       if (event.subtype !== 'init') return { kind: 'other' };
-      const tools = event.tools;
-      const mcp = event.mcp_servers;
-      const empty = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);
-      return { kind: 'init', toolless: empty(tools) && empty(mcp) };
+      // Fails closed: the tools and MCP lists must be there and empty, no skill or slash command, and only the
+      // CLI's own built-in plugins (an installed plugin can bring hooks)
+      const none = (value: unknown) => Array.isArray(value) && value.length === 0;
+      const noneOrAbsent = (value: unknown) => value === undefined || none(value);
+      const plugins = event.plugins;
+      const builtinOnly =
+        plugins === undefined ||
+        (Array.isArray(plugins) && plugins.every(item => (item as { path?: unknown } | null)?.path === 'builtin'));
+      return {
+        kind: 'init',
+        toolless:
+          none(event.tools) &&
+          none(event.mcp_servers) &&
+          noneOrAbsent(event.skills) &&
+          noneOrAbsent(event.slash_commands) &&
+          builtinOnly,
+      };
     }
     case 'stream_event': {
       const inner = event.event as { type?: string; delta?: { type?: string; text?: unknown } } | undefined;

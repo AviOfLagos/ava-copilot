@@ -33,6 +33,8 @@ export function desktopRoutes(deps: {
   // Ava's own loop (D7a): when it is ready the window's words are answered here, browser open or not
   assistant?: {
     ready(): boolean;
+    // A window chat can be answered here (Settings' model, or his Claude Code plan)
+    chatReady?(chatId?: string): boolean;
     approve(conversation: string, text: string): string | null;
     answer(conversation: string, text: string): Promise<string>;
   };
@@ -61,7 +63,7 @@ export function desktopRoutes(deps: {
           whatsapp: deps.whatsapp.status().state,
           queued: channel.queued,
           lastSeq: channel.lastSeq,
-          assistant: deps.assistant ? { ready: deps.assistant.ready() } : undefined,
+          assistant: deps.assistant ? { ready: deps.assistant.chatReady?.() ?? deps.assistant.ready() } : undefined,
         });
       },
     },
@@ -80,7 +82,7 @@ export function desktopRoutes(deps: {
           channel.reply(request.chatId, 'answer', approval);
           return json({ ok: true, id: `dm_here_${randomUUID()}`, browserOpen: channel.browserOpen() });
         }
-        if (deps.assistant?.ready()) {
+        if (deps.assistant && (deps.assistant.chatReady?.(request.chatId) ?? deps.assistant.ready())) {
           answerHere(request.chatId, request.text);
           return json({ ok: true, id: `dm_here_${randomUUID()}`, browserOpen: channel.browserOpen() });
         }

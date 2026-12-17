@@ -14,6 +14,8 @@ Ava can answer Avi's chats with his own Claude Code plan (Pro or Max), on his ow
 
 All of Claude Code's own tools are off: `--tools ""`, a `--disallowedTools` list as a second guard, `--strict-mcp-config` with an empty MCP config, `--setting-sources ""` (no hooks or settings from his files), `--disable-slash-commands`, and no `CLAUDE.md` or auto memory. The run happens in an empty folder. If the CLI's `init` event reports any tool or MCP server anyway, Ava stops the run before it answers (`tools-on`).
 
+It answers window chats only. WhatsApp turns, memory learning, the twin's drafts, agents, jobs and helpers keep Settings' model and its tools. `ready()` still means "a model that can use Ava's tools"; `chatReady()` also counts the plan, and only the window's send routes use it.
+
 Ava's own tools are not given to it either. The loop treats it as a model that takes no tools (`takesNoTools`), and the model refuses any call that brings tools. So in these chats Ava answers in words only, like the no-tools path from #442. Agents and helpers need tools, so they never run on it: they use Settings' model, or fail with a plain message if none is set.
 
 **Why not expose Ava Brain as an MCP server to the CLI in v1.** Every tool call would have to pass Ava's permission layer from inside another agent's loop. That means approval codes, Auto mode, taint after outside content, `reviewAction`, and the #440 rules that Ava never edits her own code or loosens permissions. Claude Code has its own permission prompts and session state, so this needs a careful bridge (`--permission-prompt-tool`, per-turn taint, and stopping its own retries). That is too big to do safely in one step. Chat only is safe now, and the bridge can come later.
