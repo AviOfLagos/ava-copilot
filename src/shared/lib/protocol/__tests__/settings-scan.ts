@@ -21,7 +21,7 @@ export interface Unresolved {
 }
 
 const CODE = /\.(ts|tsx|mts)$/;
-const SKIP_DIR = new Set(['node_modules', '__tests__', 'dist', 'out', '.wxt', 'e2e', 'agent']);
+const SKIP_DIR = new Set(['node_modules', '__tests__', 'dist', 'out', '.wxt', 'e2e']);
 
 function files(root: string, dir: string): string[] {
   const out: string[] = [];

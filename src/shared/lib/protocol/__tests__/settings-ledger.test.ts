@@ -248,7 +248,7 @@ describe('migrateSettings', () => {
     };
     const store = memory('extension.local', { 'general-settings': { limit: 9, unknownLater: 'kept' } });
     await migrateSettings(store.adapter, { migrations: [reshape], version: 2 });
-    expect(store.data.get('general-settings')).toEqual({ maxSteps: 9, unknownLater: 'kept', limit: 9 });
+    expect(store.data.get('general-settings')).toEqual({ maxSteps: 9, unknownLater: 'kept' });
   });
 
   it('only stamps the version when nothing is pending', async () => {

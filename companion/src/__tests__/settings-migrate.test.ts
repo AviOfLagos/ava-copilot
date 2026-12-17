@@ -106,3 +106,17 @@ describe('Ava Brain settings migrations', () => {
     expect(marker).toBeUndefined();
   });
 });
+
+describe('setAsideUnreadable', () => {
+  it('moves only a file that is not JSON, never one that could not be read just now', async () => {
+    const { setAsideUnreadable } = await import('../data/set-aside');
+    const { dataDir } = brain();
+    const file = join(dataDir, 'whatsapp-groups.json');
+    writeFileSync(file, '{"groups":[]}');
+    setAsideUnreadable(file, Object.assign(new Error('busy'), { code: 'EBUSY' }), () => 1);
+    setAsideUnreadable(file, new TypeError('shape'), () => 1);
+    expect(readFileSync(file, 'utf8')).toBe('{"groups":[]}');
+    setAsideUnreadable(file, new SyntaxError('bad'), () => 2);
+    expect(readdirSync(dataDir)).toContain('whatsapp-groups.json.unreadable-2');
+  });
+});

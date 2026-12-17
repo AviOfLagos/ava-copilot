@@ -60,6 +60,10 @@ Each run:
    - `ava.settings-ledger` in the window
    - `settings-ledger:<store>` rows in Ava Brain
 
+Only `createStorage` reads wait for the extension's run. A key read straight from `chrome.storage.local` (a few
+background modules do) must have its reader `await runSettingsMigrations(chrome.storage.local)` first before any
+migration may move it. A migration whose old key is absent is marked done and does not run again.
+
 If any step fails, every touched key is put back and the marker does not move, so the next start tries again. A key
 that is there but cannot be read stops the run before anything is written.
 

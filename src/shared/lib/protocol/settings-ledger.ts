@@ -452,7 +452,8 @@ export async function migrateSettings(
       const moved = migration.transform ? migration.transform(structuredClone(source)) : structuredClone(source);
       if (moved === undefined) throw new Error('the transform returned nothing');
       if (migration.from === migration.to) {
-        await adapter.write(migration.to, fillMissing(moved, source));
+        // The transform's result as it is: it was told to keep every field it does not know
+        await adapter.write(migration.to, moved);
         report.ran.push(migration.id);
         continue;
       }

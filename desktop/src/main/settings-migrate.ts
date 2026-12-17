@@ -27,10 +27,12 @@ export function desktopFilesAdapter(folder: string, now: () => number = Date.now
     remove: key => rm(path(key), { force: true }),
     readMarker: async () => {
       const read = await readDurable(path(LEDGER_FILE), now);
+      if (read.state === 'unavailable') throw new Error(`${LEDGER_FILE} could not be read`);
       return (read.value as Record<string, SettingsMarker> | undefined)?.['desktop.files'];
     },
     writeMarker: async marker => {
       const read = await readDurable(path(LEDGER_FILE), now);
+      if (read.state === 'unavailable') throw new Error(`${LEDGER_FILE} could not be read`);
       const all = read.value && typeof read.value === 'object' ? read.value : {};
       await writeDurable(path(LEDGER_FILE), { ...all, 'desktop.files': marker });
     },

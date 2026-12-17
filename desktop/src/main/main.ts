@@ -746,8 +746,10 @@ app.setName('Ava');
 // One Ava: a second copy (a double click, or opened again by its watcher) hands over to the first and leaves
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.exit(0);
+// Set once whenReady has run the settings migrations and registered IPC: a window made before then would have no handlers
+let booted = false;
 app.on('second-instance', () => {
-  if (!app.isReady()) return;
+  if (!booted) return;
   if (window) window.show();
   else createWindow();
 });
@@ -764,7 +766,7 @@ app.on('open-url', (event, url) => {
   event.preventDefault();
   // Opened by a link before it was ready: the window takes the item once it has loaded
   linkTarget = parseTarget(url);
-  if (!app.isReady()) return;
+  if (!booted) return;
   if (window) {
     window.show();
     window.focus();
@@ -847,6 +849,7 @@ app.whenReady().then(async () => {
       : undefined,
   });
   registerIpc();
+  booted = true;
   startHost();
   createWindow();
   keepRunning();
