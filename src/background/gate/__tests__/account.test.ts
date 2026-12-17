@@ -120,6 +120,9 @@ describe('the account each site shows (#43)', () => {
     const page = { ...raw('https://www.youtube.com/', ['@sampleco']), dropped: '400:1a2b3c4d' };
     expect(accountVerdict('youtube', '@sampleco', page)).toEqual({ state: 'unknown', unreadable: '400:1a2b3c4d' });
     expect(accountVerdict('youtube', '@sampleco', { ...page, dropped: '' })).toEqual({ state: 'ok' });
+    // ...and never turns a refusal into a question
+    const other = { ...raw('https://x.com/home', ['Other Co @otherco']), dropped: '400:1a2b3c4d' };
+    expect(accountVerdict('x', '@sampleco', other)).toEqual({ state: 'other', shown: 'otherco' });
   });
 
   it('X reads the handle, not an @ in the display name', () => {
