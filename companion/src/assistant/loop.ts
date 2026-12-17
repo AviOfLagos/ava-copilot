@@ -152,6 +152,17 @@ const HELPER_ENDED: Record<string, string> = {
   expired: 'It stopped: a request waited a day for Avi’s OK.',
 };
 
+/**
+ * His answer to a question card whose turn ended (#434): kept as his message, but the card's question and choices
+ * were the model's words. Only what he typed himself counts as written by him (`own`), and it is outside content when
+ * the card was asked after the chat read some.
+ */
+export interface LateAnswer {
+  kind: 'late';
+  own: string;
+  tainted: boolean;
+}
+
 /** Whose words a chat's turn reads when they are a helper's: kept and shown as the helper's. */
 export interface HelperNote {
   kind: 'helper';
@@ -408,8 +419,8 @@ export class Assistant {
     text: string,
     signal?: AbortSignal,
     attachments: Attachment[] = [],
-    // Not his words: a helper's report, read by the chat in a turn of its own
-    from?: HelperNote,
+    // Not his words: a helper's report, read by the chat in a turn of its own; or his late answer to a card
+    from?: HelperNote | LateAnswer,
   ): Promise<string> {
     // His Stop reaches this turn whether it runs now or waits in line
     const stop = new AbortController();
@@ -653,7 +664,7 @@ export class Assistant {
     agent?: AgentTurn,
     attachments: Attachment[] = [],
     stopped?: AbortSignal,
-    from?: HelperNote,
+    from?: HelperNote | LateAnswer,
   ): Promise<string> {
     const signal = caller ? AbortSignal.any([caller, AbortSignal.timeout(TURN_MS)]) : AbortSignal.timeout(TURN_MS);
     const deadline = this.now() + TURN_MS;
@@ -882,15 +893,22 @@ export class Assistant {
     attachments: Attachment[],
     stopped?: AbortSignal,
     meter?: RunMeter,
-    // The turn reads a helper's report, not his message
-    from?: HelperNote,
+    // The turn reads a helper's report, not his message; or his late answer to a card (#434)
+    note?: HelperNote | LateAnswer,
   ): Promise<string> {
+    const from = note?.kind === 'helper' ? note : undefined;
+    const late = note?.kind === 'late' ? note : undefined;
     const asked = this.now();
     // What is kept as the turn's first message: his words, or the helper's marked as the helper's
     const keepAsked = () => {
       if (from) chats.addFromHelper(conversation, from, text, asked);
       else {
-        this.deps.store.add(conversation, { role: 'user', text, at: asked, tainted: attachments.length > 0 });
+        this.deps.store.add(conversation, {
+          role: 'user',
+          text,
+          at: asked,
+          tainted: attachments.length > 0 || Boolean(late?.tainted),
+        });
         chats.annotateLast(conversation, 'user', { attachments });
       }
     };
@@ -921,18 +939,23 @@ export class Assistant {
     const summary = chats.summary(conversation);
     // A helper's report is outside content, whatever else the chat holds
     const tainted =
-      Boolean(from) || Boolean(summary?.tainted) || rows.some(row => row.tainted) || attachments.length > 0;
+      Boolean(from) ||
+      Boolean(late?.tainted) ||
+      Boolean(summary?.tainted) ||
+      rows.some(row => row.tainted) ||
+      attachments.length > 0;
     const state: TurnState = {
       conversation,
       // A helper's words are never his: no address in them is "written by him"
-      userText: from ? '' : text,
+      userText: from ? '' : late ? late.own : text,
       // A file he attached may come from anywhere: what it says is held to the outside-content rules
       tainted,
       // A report from a helper that read the web is the web's words: nothing acts on them in this turn
       // A helper is outside content from its first word, and may have read anything it was given: nothing acts on
       // its report in this turn, and only addresses he wrote are opened
       readWeb: Boolean(from),
-      readPrivate: Boolean(from) || Boolean(summary?.tainted) || rows.some(row => row.tainted),
+      readPrivate:
+        Boolean(from) || Boolean(late?.tainted) || Boolean(summary?.tainted) || rows.some(row => row.tainted),
       knowsHim: false,
       signal,
       deadline,

@@ -363,11 +363,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   // One content-free line per model run, always on and kept on this Mac (#179)
   const runLog = new RunLog(avaStore.database);
   // His answer to a question card whose turn ended (#434) starts the chat's next turn, as his words
-  let startChatTurn: ((chatId: string, text: string) => void) | null = null;
+  let startChatTurn:
+    ((chatId: string, text: string, late: { kind: 'late'; own: string; tainted: boolean }) => void) | null = null;
   const questions = new Questions({
     store: interactions,
     now,
-    resume: (chatId, text) => startChatTurn?.(chatId, text),
+    resume: (chatId, text, late) => startChatTurn?.(chatId, text, { kind: 'late', ...late }),
   });
   // Ava's reports about herself to her repo (docs/self-reports.md), with her own token, never his
   const issues = gitHubIssues({
@@ -481,13 +482,14 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       helperViews,
       onDelete: chatId => {
         browserFrames.deleteChat(chatId);
-        // Its watch goes with it (#434)
+        // Its parked questions and its watch go with it (#434)
+        questions.dropChat(chatId);
         const watch = jobStore.watching(chatId);
         if (watch) jobRunner?.command(watch.id, 'delete');
       },
       activity,
       onTurnStarter: start => {
-        startChatTurn = start;
+        startChatTurn = (chatId, text, late) => start(chatId, text, late);
       },
       now,
     }),
@@ -532,8 +534,12 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
         chatsStore.addFromHelper(job.watch.chatId, from, text, now());
         return;
       }
-      void assistant.answer(job.watch.chatId, text, undefined, [], from).catch(() => {
-        chatsStore.addFromHelper(job.watch!.chatId, from, text, now());
+      const chatId = job.watch.chatId;
+      void assistant.answer(chatId, text, undefined, [], from).catch(() => {
+        // The chat was deleted meanwhile (its watch went with it), or the report is already kept
+        if (!jobStore.get(job.id)) return;
+        if (chatsStore.messages(chatId).some(message => message.from?.id === job.id && message.text === text)) return;
+        chatsStore.addFromHelper(chatId, from, text, now());
       });
     },
     plainError: plainTurnError,

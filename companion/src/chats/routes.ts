@@ -25,7 +25,7 @@ import type { z } from 'zod';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
-import type { Assistant } from '../assistant/loop';
+import type { Assistant, LateAnswer } from '../assistant/loop';
 import { STOPPED_NOTE, plainTurnError, turnErrorFix } from '../assistant/loop';
 import type { DesktopChannel } from '../desktop/channel';
 import type { AvaStore } from '../assistant/store';
@@ -64,7 +64,7 @@ export function chatsRoutes(deps: {
   activity?: Pick<Activity, 'turnEnded'>;
   // Given the way his words start a turn here, for words that come from elsewhere: his late answer to a parked
   // question card (#434), or a watch's finding
-  onTurnStarter?: (start: (chatId: string, text: string) => void) => void;
+  onTurnStarter?: (start: (chatId: string, text: string, late?: LateAnswer) => void) => void;
   now?: () => number;
 }): Route[] {
   const { chats, assistant, channel, store } = deps;
@@ -72,7 +72,14 @@ export function chatsRoutes(deps: {
   // Chats with a message gone to the browser, and how many answers are still to come
   const withBrowser = new Map<string, number>();
   // One turn of Ava's own model on his words, its answer on the window's reply list and its record kept
-  const startTurn = (chatId: string, text: string, attachments: Attachment[] = [], voice = false) => {
+  const startTurn = (
+    chatId: string,
+    text: string,
+    attachments: Attachment[] = [],
+    voice = false,
+    // His late answer to a card (#434): only his own typed words count as written by him
+    late?: LateAnswer,
+  ) => {
     // Ava's own model answers now: an answer the browser still owes is not waited for
     withBrowser.delete(chatId);
     channel.reply(chatId, 'working', '');
@@ -101,7 +108,7 @@ export function chatsRoutes(deps: {
       }
     };
     assistant
-      .answer(chatId, text, undefined, attachments)
+      .answer(chatId, text, undefined, attachments, late)
       .then(answer => {
         ended(answer, false);
         channel.reply(chatId, 'answer', answer.slice(0, DESKTOP_TEXT_MAX));
@@ -111,13 +118,13 @@ export function chatsRoutes(deps: {
         channel.reply(chatId, 'error', plainTurnError(error), turnErrorFix(error));
       });
   };
-  deps.onTurnStarter?.((chatId, text) => {
+  deps.onTurnStarter?.((chatId, text, late) => {
     // No model now (it was cleared meanwhile): his words are still kept in the chat
     if (!assistant.ready()) {
-      store?.add(chatId, { role: 'user', text, at: now(), tainted: false });
+      store?.add(chatId, { role: 'user', text, at: now(), tainted: Boolean(late?.tainted) });
       return;
     }
-    startTurn(chatId, text);
+    startTurn(chatId, text, [], false, late);
   });
   channel.onReply((reply, fromBrowser) => {
     // Only the browser's own answers: a model turn, an approval or a compact keeps (or says) its own

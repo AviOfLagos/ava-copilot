@@ -192,7 +192,8 @@ export class Questions {
       store: Pick<InteractionsStore, 'openedQuestion' | 'settledQuestion'> &
         Partial<Pick<InteractionsStore, 'parkedQuestion' | 'parkedQuestions'>>;
       // His answer to a parked card, as his words to its chat (#434). Without it a card that runs out expires
-      resume?: (conversation: string, text: string) => void;
+      // `own`: only what he typed himself (the card's words are the model's); `tainted`: asked after outside content
+      resume?: (conversation: string, text: string, late: { own: string; tainted: boolean }) => void;
       now?: () => number;
       id?: () => string;
     },
@@ -209,6 +210,15 @@ export class Questions {
           Boolean(kept.question.fromOutside),
           kept.expiresAt,
         );
+  }
+
+  /** A deleted chat's parked cards go with it: no late answer can start a turn there. */
+  dropChat(conversation: string): void {
+    for (const [id, item] of this.parked) {
+      if (item.conversation !== conversation) continue;
+      if (item.timer) clearTimeout(item.timer);
+      this.parked.delete(id);
+    }
   }
 
   /** Parked cards (tests, and the count of what waits). */
@@ -373,6 +383,7 @@ export class Questions {
       return false;
     }
     let text: string;
+    let own = '';
     if (reply.skip) {
       this.settle(id, { status: 'skipped' });
       text = lateAnswerText({ status: 'skipped' });
@@ -388,10 +399,11 @@ export class Questions {
         })),
       });
       text = lateAnswerText({ status: 'answered', answers });
+      own = answers.flatMap(answer => (answer.other ? [answer.other] : [])).join('\n');
     }
     this.parked.delete(id);
     if (item.timer) clearTimeout(item.timer);
-    this.deps.resume(conversation, text);
+    this.deps.resume(conversation, text, { own, tainted: item.noOther });
     return true;
   }
 }

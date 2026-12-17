@@ -23,12 +23,19 @@ export function WatchControl({ chatId, hasMessages }: { chatId: string; hasMessa
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
+  // The chat shown now: a reply for a chat he has left is dropped, so its watch is never shown (or stopped) here
+  const shown = useRef(chatId);
+  shown.current = chatId;
   const read = useCallback(
     () =>
       callView(DESKTOP_JOB_ROUTES.watching, { chatId }, desktopJobWatchingReplySchema)
-        .then(reply => setJob(reply.job))
+        .then(reply => {
+          if (shown.current === chatId) setJob(reply.job);
+        })
         // An older Ava Brain has no watches: the eye stays dark
-        .catch(() => setJob(null)),
+        .catch(() => {
+          if (shown.current === chatId) setJob(null);
+        }),
     [chatId],
   );
   useEffect(() => {
@@ -93,7 +100,7 @@ export function WatchControl({ chatId, hasMessages }: { chatId: string; hasMessa
         aria-expanded={open}
         aria-label={on ? 'Ava is watching' : 'Keep watching'}
         title={job ? watchLine(job, Date.now()) : 'Keep watching: Ava checks again until something happens'}
-        onClick={() => setOpen(shown => !shown)}>
+        onClick={() => setOpen(was => !was)}>
         <Icon icon={Eye} size={15} />
       </button>
       {open ? (

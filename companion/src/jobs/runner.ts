@@ -436,40 +436,80 @@ export class JobRunner {
     const now = this.now();
     store.endRun(runId, { status: 'failed', error: why, result: answer ?? null, failure, at: now });
     const attempts = job.attempts + 1;
+    if (job.watch) {
+      this.watchFailed(job, job.watch, why, mayPass && attempts <= JOB_BACKOFF_MS.length ? attempts : null);
+      return;
+    }
     if (mayPass && attempts <= JOB_BACKOFF_MS.length) {
       const nextAt = now + JOB_BACKOFF_MS[attempts - 1];
       const when = new Date(nextAt).toLocaleTimeString('en-GB', { timeZone: this.timeZone, timeStyle: 'short' });
       store.update(job.id, { status: 'queued', nextAt, attempts, note: `${why} Trying again at ${when}.` }, now);
       return;
     }
-    // A repeating job keeps its schedule: this run failed, the next one may not. A watch checks again at its time
-    const watchNext = job.watch ? now + job.watch.everyMinutes * 60_000 : null;
-    const next =
-      watchNext !== null
-        ? watchNext <= job.watch!.until
-          ? watchNext
-          : null
-        : job.schedule && job.schedule.kind !== 'once'
-          ? nextRun(job.schedule, now, this.timeZone)
-          : null;
+    // A repeating job keeps its schedule: this run failed, the next one may not
+    const next = job.schedule && job.schedule.kind !== 'once' ? nextRun(job.schedule, now, this.timeZone) : null;
     const failed = store.update(
       job.id,
-      // A failed check costs too: it counts toward the watch's cap
-      job.watch && next !== null
-        ? {
-            status: 'queued',
-            nextAt: next,
-            attempts: 0,
-            note: `The last check failed: ${why}`,
-            watch: { ...job.watch, checks: job.watch.checks + 1 },
-          }
-        : next !== null
-          ? { status: 'queued', nextAt: next, attempts: 0, note: `The last run failed: ${why}` }
-          : { status: 'failed', nextAt: null, attempts, note: why },
+      next !== null
+        ? { status: 'queued', nextAt: next, attempts: 0, note: `The last run failed: ${why}` }
+        : { status: 'failed', nextAt: null, attempts, note: why },
       now,
     );
     if (failed) this.deps.tell?.(failed, 'failed', `Ava could not do "${job.title}": ${why}`);
-    if (failed && job.watch && next === null)
-      this.report(failed, `The watch stopped: its last check failed (${why}): ${job.watch.lookFor}`);
+  }
+
+  /**
+   * A watch's check failed (#434). Every run costs, so each one counts toward the cap, a try again never comes later
+   * than its next check, and nothing runs past the time he gave.
+   */
+  private watchFailed(job: Job, watch: JobWatch, why: string, retryAttempt: number | null): void {
+    const { store } = this.deps;
+    const now = this.now();
+    const counted = { ...watch, checks: watch.checks + 1 };
+    const regular = now + watch.everyMinutes * 60_000;
+    const nextAt = retryAttempt !== null ? Math.min(now + JOB_BACKOFF_MS[retryAttempt - 1], regular) : regular;
+    if (nextAt > watch.until) {
+      const ended = store.update(
+        job.id,
+        { status: 'failed', nextAt: null, attempts: 0, note: why, watch: counted },
+        now,
+      );
+      if (ended) {
+        this.deps.tell?.(ended, 'failed', `Ava could not do "${job.title}": ${why}`);
+        this.report(ended, `The watch stopped: its last check failed (${why}): ${watch.lookFor}`);
+      }
+      return;
+    }
+    if (counted.checks >= WATCH_CHECKS_MAX) {
+      const paused = store.update(
+        job.id,
+        {
+          status: 'queued',
+          paused: true,
+          nextAt,
+          attempts: 0,
+          note: `Paused after ${WATCH_CHECKS_MAX} checks, so the cost does not run on. Resume to keep watching.`,
+          watch: counted,
+        },
+        now,
+      );
+      if (paused)
+        this.report(
+          paused,
+          `The watch paused after ${WATCH_CHECKS_MAX} checks (the last one failed: ${why}), so the cost does not run on. He can press Resume in Tasks to keep watching: ${watch.lookFor}`,
+        );
+      return;
+    }
+    store.update(
+      job.id,
+      {
+        status: 'queued',
+        nextAt,
+        attempts: retryAttempt ?? 0,
+        note: `The last check failed: ${why}`,
+        watch: counted,
+      },
+      now,
+    );
   }
 }

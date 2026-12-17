@@ -453,3 +453,41 @@ describe('Keep watching a chat (#434)', () => {
     expect(again.store.watching(CHAT)?.id).toBe(second.id);
   });
 });
+
+describe('A watch whose checks fail (#434)', () => {
+  const CHAT = 'dc_abcdefgh12';
+
+  it('counts every failed run toward the cap, and never tries again past its limit', async () => {
+    const test = setup(async () => {
+      throw new Error('The model did not answer.');
+    });
+    const job = test.runner.watch({ chatId: CHAT, lookFor: 'a reply', everyMinutes: 5, forHours: 168 });
+    await test.runner.settled();
+    // A try again, no later than the next check, and counted
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', nextAt: test.at() + JOB_BACKOFF_MS[0] });
+    expect(test.store.get(job.id)?.watch?.checks).toBe(1);
+    test.store.update(
+      job.id,
+      { watch: { ...test.store.get(job.id)!.watch!, checks: WATCH_CHECKS_MAX - 1 } },
+      test.at(),
+    );
+    test.tick(JOB_BACKOFF_MS[0]);
+    test.runner.command(job.id, 'run');
+    await test.runner.settled();
+    expect(test.store.get(job.id)).toMatchObject({ status: 'queued', paused: true });
+    expect(test.reported.at(-1)).toMatch(/paused after/);
+
+    const short = setup(async () => {
+      throw new Error('The model did not answer.');
+    });
+    const hour = short.runner.watch({ chatId: CHAT, lookFor: 'a reply', everyMinutes: 60, forHours: 1 });
+    await short.runner.settled();
+    // The next check would fall after the hour: it ends, and says so in the chat
+    expect(short.store.get(hour.id)).toMatchObject({ status: 'queued' });
+    short.tick(59.5 * 60_000);
+    short.runner.command(hour.id, 'run');
+    await short.runner.settled();
+    expect(short.store.get(hour.id)).toMatchObject({ status: 'failed', nextAt: null });
+    expect(short.reported.at(-1)).toMatch(/watch stopped/);
+  });
+});

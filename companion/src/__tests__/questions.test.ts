@@ -218,21 +218,25 @@ describe('A question he answers late (#434)', () => {
     const store = new AvaStore(':memory:');
     const interactions = new InteractionsStore(store.database);
     const resumed: [string, string][] = [];
+    const lates: { own: string; tainted: boolean }[] = [];
     let next = 0;
     const make = (kept: InteractionsStore) =>
       new Questions({
         store: kept,
         id: () => `int_bbbbbbbb0${++next}`,
-        resume: (chat, text) => resumed.push([chat, text]),
+        resume: (chat, text, late) => {
+          resumed.push([chat, text]);
+          lates.push(late);
+        },
       });
     const questions = make(interactions);
     questions.seen(CHAT);
     const turn = { signal: new AbortController().signal, deadline: Date.now() + 12 * 60_000, tainted: false };
-    return { store, interactions, questions, resumed, turn, make };
+    return { store, interactions, questions, resumed, lates, turn, make };
   }
 
   it('parks instead of ending the task, and his answer half an hour later carries the chat on', async () => {
-    const { interactions, questions, resumed, turn } = parking();
+    const { interactions, questions, resumed, lates, turn } = parking();
     const asking = questions.ask(CHAT, { questions: [one()] }, turn);
     await vi.advanceTimersByTimeAsync(QUESTION_MS);
     expect(await asking).toMatchObject({ status: 'parked', note: expect.stringMatching(/waiting for his answer/) });
@@ -243,6 +247,8 @@ describe('A question he answers late (#434)', () => {
     expect(questions.answer(CHAT, 'int_bbbbbbbb01', { skip: false, answers: [{ picked: [1] }] })).toBe(true);
     expect(resumed).toEqual([[CHAT, 'My answer to your question:\nWhich day suits you? Friday']]);
     expect(interactions.forChat(CHAT)[0]).toMatchObject({ status: 'answered' });
+    // The card's question and choices are the model's words: none of them count as written by him
+    expect(lates).toEqual([{ own: '', tainted: false }]);
     // Once
     expect(questions.answer(CHAT, 'int_bbbbbbbb01', { skip: true })).toBe(false);
     expect(resumed).toHaveLength(1);
@@ -298,5 +304,65 @@ describe('A question he answers late (#434)', () => {
     await vi.advanceTimersByTimeAsync(QUESTION_MS);
     expect(await asking).toEqual({ status: 'expired' });
     expect(interactions.forChat(CHAT)[0]).toMatchObject({ status: 'expired' });
+  });
+});
+
+describe("A late answer keeps the chat's taint (#434)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('counts only his own typed words as his, and stays outside content after outside content', async () => {
+    vi.useFakeTimers();
+    const store = new AvaStore(':memory:');
+    const interactions = new InteractionsStore(store.database);
+    const lates: { own: string; tainted: boolean }[] = [];
+    const questions = new Questions({
+      store: interactions,
+      id: () => 'int_cccccccc01',
+      resume: (_c, _t, late) => lates.push(late),
+    });
+    questions.seen(CHAT);
+    const turn = { signal: new AbortController().signal, deadline: Date.now() + 12 * 60_000, tainted: false };
+    const asking = questions.ask(CHAT, { questions: [one()] }, turn);
+    await vi.advanceTimersByTimeAsync(QUESTION_MS);
+    await asking;
+    expect(
+      questions.answer(CHAT, 'int_cccccccc01', { skip: false, answers: [{ picked: [], other: 'next Monday' }] }),
+    ).toBe(true);
+    expect(lates).toEqual([{ own: 'next Monday', tainted: false }]);
+
+    const second = new Questions({
+      store: interactions,
+      id: () => 'int_cccccccc02',
+      resume: (_c, _t, late) => lates.push(late),
+    });
+    second.seen(CHAT);
+    const tainted = { ...turn, deadline: Date.now() + 12 * 60_000, tainted: true };
+    const later = second.ask(CHAT, { questions: [one()] }, tainted);
+    await vi.advanceTimersByTimeAsync(QUESTION_MS);
+    await later;
+    expect(second.answer(CHAT, 'int_cccccccc02', { skip: false, answers: [{ picked: [0] }] })).toBe(true);
+    expect(lates.at(-1)).toEqual({ own: '', tainted: true });
+  });
+
+  it("a deleted chat's parked card can no longer start a turn", async () => {
+    vi.useFakeTimers();
+    const store = new AvaStore(':memory:');
+    const lates: unknown[] = [];
+    const questions = new Questions({
+      store: new InteractionsStore(store.database),
+      id: () => 'int_cccccccc03',
+      resume: (_c, _t, late) => lates.push(late),
+    });
+    questions.seen(CHAT);
+    const asking = questions.ask(
+      CHAT,
+      { questions: [one()] },
+      { signal: new AbortController().signal, deadline: Date.now() + 12 * 60_000 },
+    );
+    await vi.advanceTimersByTimeAsync(QUESTION_MS);
+    await asking;
+    questions.dropChat(CHAT);
+    expect(questions.answer(CHAT, 'int_cccccccc03', { skip: true })).toBe(false);
+    expect(lates).toEqual([]);
   });
 });

@@ -445,6 +445,7 @@ function registerIpc(): void {
     if (typeof on !== 'boolean') return stayAwakeView();
     log('stay awake set', { on });
     await updateDurable(stayAwakePath(), STAY_AWAKE_DEFAULTS, { on });
+    awakeOn = on;
     await checkAwake();
     return stayAwakeView();
   });
@@ -970,28 +971,42 @@ async function brainWorking(): Promise<number | null> {
   }
 }
 
-let checkingAwake = false;
-async function checkAwake(): Promise<void> {
-  if (checkingAwake) return;
-  checkingAwake = true;
-  try {
-    awakeOn = (await loadDurable(stayAwakePath(), STAY_AWAKE_DEFAULTS)).on;
-    const working = awakeOn ? await brainWorking() : 0;
-    const onBattery = powerMonitor.isOnBatteryPower();
-    const next = awakeState({ on: awakeOn, working, onBattery, battery: onBattery ? await batteryNow() : null });
-    const was = awake.hold;
-    awake = next;
-    if (next.hold && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
-    if (!next.hold && blocker !== null) {
-      if (powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
-      blocker = null;
-    }
-    if (was !== next.hold) {
-      log(next.hold ? 'keeping the Mac awake' : 'letting the Mac sleep', { why: next.why, working: next.working });
-      if (trayState) refreshTray(trayState);
-    }
-  } finally {
-    checkingAwake = false;
+// One check at a time; a check asked for while one runs (his switch) runs again right after it, with what he set
+let checkingAwake: Promise<void> | null = null;
+let awakeAgain = false;
+function checkAwake(): Promise<void> {
+  if (checkingAwake) {
+    awakeAgain = true;
+    return checkingAwake;
+  }
+  checkingAwake = (async () => {
+    do {
+      awakeAgain = false;
+      await checkAwakeOnce();
+    } while (awakeAgain);
+  })()
+    .catch(error => log('stay awake check failed', { error: String(error) }))
+    .finally(() => {
+      checkingAwake = null;
+    });
+  return checkingAwake;
+}
+
+async function checkAwakeOnce(): Promise<void> {
+  awakeOn = (await loadDurable(stayAwakePath(), STAY_AWAKE_DEFAULTS)).on;
+  const working = awakeOn ? await brainWorking() : 0;
+  const onBattery = powerMonitor.isOnBatteryPower();
+  const next = awakeState({ on: awakeOn, working, onBattery, battery: onBattery ? await batteryNow() : null });
+  const was = awake.hold;
+  awake = next;
+  if (next.hold && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension');
+  if (!next.hold && blocker !== null) {
+    if (powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker);
+    blocker = null;
+  }
+  if (was !== next.hold) {
+    log(next.hold ? 'keeping the Mac awake' : 'letting the Mac sleep', { why: next.why, working: next.working });
+    if (trayState) refreshTray(trayState);
   }
 }
 

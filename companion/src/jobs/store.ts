@@ -197,12 +197,12 @@ export class JobStore {
 
   /** The watch on a chat still going (#434): queued or running, paused or not. */
   watching(chatId: string): Job | null {
-    const rows = this.db
+    const row = this.db
       .prepare(
-        `${SELECT_JOBS} WHERE j.watch IS NOT NULL AND j.status IN ('queued', 'running') ORDER BY j.created_at DESC LIMIT 20`,
+        `${SELECT_JOBS} WHERE j.watch IS NOT NULL AND json_extract(j.watch, '$.chatId') = ? AND j.status IN ('queued', 'running') ORDER BY j.created_at DESC LIMIT 1`,
       )
-      .all() as unknown as JobRow[];
-    return rows.map(row => this.view(row)).find(job => job.watch?.chatId === chatId) ?? null;
+      .get(chatId) as JobRow | undefined;
+    return row ? this.view(row) : null;
   }
 
   /** Queued jobs whose time has come, oldest due first; paused ones wait. */
