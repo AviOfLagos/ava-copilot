@@ -13614,6 +13614,62 @@
   "workspace_product_changedElsewhere": {
     "message": "This product was changed somewhere else a moment ago. Open it again and redo the change."
   },
+  "gate_account_signIn": {
+    "message": "No one is signed in on $SITE$. Sign in as $ACCOUNT$, then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "account": {
+        "content": "$2",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_other": {
+    "message": "$SITE$ is signed in as $SHOWN$, but this workspace acts as $ACCOUNT$. Switch to $ACCOUNT$ (or sign in as it), then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "X"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "@someone"
+      },
+      "account": {
+        "content": "$3",
+        "example": "@nexprove"
+      }
+    }
+  },
+  "gate_account_unknown": {
+    "message": "I can't tell which account is signed in on $SITE$. Check it is $ACCOUNT$, then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "account": {
+        "content": "$2",
+        "example": "Nexprove"
+      }
+    }
+  },
+  "gate_account_continued": {
+    "message": "The user pressed Continue after being asked to use $ACCOUNT$ on $SITE$. Look at the page again before acting: the step is checked again.",
+    "placeholders": {
+      "account": {
+        "content": "$1",
+        "example": "@nexprove"
+      },
+      "site": {
+        "content": "$2",
+        "example": "X"
+      }
+    }
+  },
   "settings_briefAnswers": {
     "message": "Brief answers"
   },
@@ -13644,5 +13700,22 @@
   },
   "vault_brain_neverSynced": {
     "message": "Not synced yet"
+  },
+  "gate_account_unsure": {
+    "message": "$SITE$ shows $SHOWN$, and this workspace acts as $ACCOUNT$. If that is not the same account, switch to $ACCOUNT$. Then press Continue.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "LinkedIn"
+      },
+      "shown": {
+        "content": "$2",
+        "example": "Sam Example"
+      },
+      "account": {
+        "content": "$3",
+        "example": "Sample Co"
+      }
+    }
   }
 }

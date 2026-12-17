@@ -39,6 +39,7 @@ floor when a change makes it better.
 | `skills` | `skillSectionFor` with the built-in skills, for `input` on the tab `url` | `expect.skills`: the skills used, in order |
 | `voice` | The on-device voice conversation (economy mode) fed `heard`: `{ say, level: near\|far, pause }`, `{ quiet }`, `{ wait_ms }` | `expect.turns`: the turns Ava answers, as she was asked them |
 | `draft` | A recorded draft (`replay.title`, `replay.text`) for `action` under the built-in `personality`, through the check `propose` runs before the Inbox (`growth-team/persona.ts`) | `expect.refused`, `why_matches`, and `prompt_matches` on the personality's prompt section |
+| `account` | The gate's account check (`src/background/gate/account.ts`) on the page `url` showing `page.labels` (or `signed_out`), for the workspace's `workspace_account` | `expect.state`: `ok`, or `signed_out` / `other` / `unknown`, which stop the step before it runs |
 | (none) | A Suture case: replayed as a planner case | The failing answer is not given again; the answer is not empty |
 
 A recorded reply cannot show that a better prompt makes a better answer: a case about what the model says
