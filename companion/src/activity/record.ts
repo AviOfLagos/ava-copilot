@@ -146,6 +146,39 @@ export class Activity {
     return { id: this.data.addOwn('inbox', title, text, facts, at).id, added: true };
   }
 
+  /**
+   * A connection that worked has stopped (#12): one open Inbox item per connection, which opens Connections. Filed
+   * again it is brought to the top with the newest words.
+   */
+  connectionDropped(connection: string, name: string, line: string, at: number): string {
+    const title = `${name} stopped working`;
+    const text = `${line} Open Connections to fix it.`.slice(0, NOTES_MAX);
+    const facts: Record<string, string> = {
+      kind: 'need',
+      from: 'Ava',
+      status: 'unread',
+      priority: 'normal',
+      date: localDate(at),
+      place: 'connections',
+      connection,
+    };
+    const open = this.data
+      .list('inbox')
+      .find(item => item.source === 'ava' && item.facts.connection === connection && item.facts.status !== 'done');
+    if (open) {
+      this.data.updateOwn('inbox', open.id, { text, facts: { ...open.facts, ...facts } }, at);
+      return open.id;
+    }
+    return this.data.addOwn('inbox', title, text, facts, at).id;
+  }
+
+  /** The connection works again (or he turned it off): its Inbox item is done. */
+  connectionBack(itemId: string, at: number): void {
+    const open = this.data.list('inbox').find(item => item.id === itemId && item.source === 'ava');
+    if (!open || open.facts.status === 'done') return;
+    this.data.updateOwn('inbox', open.id, { facts: { ...open.facts, status: 'done' } }, at);
+  }
+
   /** A turn of his chat ended: its task, and a need when she said she cannot. */
   turnEnded(turn: TurnEnded): { task: string | null; need: string | null } {
     const work = turn.tools.some(step => !NOT_WORK.has(step.name));

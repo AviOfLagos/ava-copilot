@@ -103,6 +103,10 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   key to the ledger and to `settings-ledger.lock.json` (it only grows). Migrations run at startup before anything reads
   settings, back up first and roll back on failure; a default never replaces a saved value, and an unreadable file is
   set aside, never written over. `settings-ledger.test.ts` and its fixtures of older builds enforce this.
+- Connection health (#12, `docs/settings.md` "Connections across an update"): `companion/src/connections/health.ts` judges
+  each connection (plain code) and files one Inbox item when one that worked stops (`Activity.connectionDropped`, `place:
+  'connections'`). A new connection gets a judge there and a seed in `companion/src/__tests__/upgrade/connections.ts`,
+  which CI runs in the previous build, so that file may only use what the build before it has.
 - Wave 2 (`docs/wave2-plan.md`; rules for changing code in `.claude/skills/avi-conventions/SKILL.md`): features plug in
   through `src/background/registry` and `src/side-panel/registry.ts` from their own `register.ts`, imported in
   `src/background/registers.ts` and `src/side-panel/registers.ts`. Long work is a job (`src/background/jobs/runner.ts`).

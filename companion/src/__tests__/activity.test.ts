@@ -313,6 +313,45 @@ describe('activity words', () => {
     expect(items.some(item => item.kind === 'inbox')).toBe(false);
   });
 
+  it('files one Inbox item for a connection that stopped, which opens Connections, and closes it once it works', () => {
+    const items: {
+      id: string;
+      kind: string;
+      title: string;
+      text: string;
+      source: string;
+      facts: Record<string, string>;
+      updatedAt: number;
+    }[] = [];
+    const data = {
+      list: (kind: string) => items.filter(item => item.kind === kind),
+      addOwn: (kind: string, title: string, text: string, facts: Record<string, string>, at: number) => {
+        const item = { id: `ava-${items.length}`, kind, title, text, source: 'ava', facts, updatedAt: at };
+        items.push(item);
+        return item;
+      },
+      updateOwn: (_kind: string, id: string, change: { text?: string; facts?: Record<string, string> }, at: number) => {
+        const item = items.find(entry => entry.id === id)!;
+        Object.assign(item, { ...change, updatedAt: at });
+        return item;
+      },
+    } as unknown as DataStore;
+    const activity = new Activity(data);
+    const id = activity.connectionDropped('docker', 'Docker', 'Docker is not running.', 1);
+    // Filed again while open: the same item, not a second one
+    expect(activity.connectionDropped('docker', 'Docker', 'Still not running.', 2)).toBe(id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      title: 'Docker stopped working',
+      text: 'Still not running. Open Connections to fix it.',
+      facts: { kind: 'need', place: 'connections', connection: 'docker', status: 'unread' },
+    });
+    activity.connectionBack(id, 3);
+    expect(items[0].facts.status).toBe('done');
+    // It drops again later: a new item
+    expect(activity.connectionDropped('docker', 'Docker', 'Down again.', 4)).not.toBe(id);
+  });
+
   it('shows a request waiting in a chat as an Inbox row that opens that chat', () => {
     expect(
       waitingView({

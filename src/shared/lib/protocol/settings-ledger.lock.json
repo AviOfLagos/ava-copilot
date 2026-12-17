@@ -121,6 +121,7 @@
     "brain.settings": [
       "agents-synced-at",
       "claude-code",
+      "connection-health",
       "memory-learn",
       "memory-learn-proposed",
       "model",

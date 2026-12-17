@@ -26,7 +26,7 @@ const setReply = z.object({ ok: z.literal(true) });
  * connectors left for him. Read and done change here and reach the browser's Inbox on its next tick; an approval is
  * answered in the browser, where the gate is.
  */
-export function InboxView({ active, openChat }: ViewProps) {
+export function InboxView({ active, openChat, go }: ViewProps) {
   const { loaded, reload } = useView(DESKTOP_WORK_ROUTES.inboxList, desktopInboxViewReplySchema, {
     active,
     everyMs: 5000,
@@ -105,6 +105,7 @@ export function InboxView({ active, openChat }: ViewProps) {
                 }}
                 onSet={status => void set(open.id, status)}
                 onOpenChat={openChat && open.chatId ? () => openChat(open.chatId!) : undefined}
+                onOpenPlace={open.place ? () => go(open.place!) : undefined}
               />
             );
           }
@@ -198,6 +199,9 @@ export function InboxView({ active, openChat }: ViewProps) {
   );
 }
 
+// The button for an item whose fix is a page of the app (#12)
+const placeLabel = (place: string | undefined) => (place === 'connections' ? 'Open Connections' : 'Open');
+
 // Ava's request waiting in a chat (#434): it closes when he answers it there
 const answeredInChat = (item: DesktopInboxItem) => item.kind === 'request';
 
@@ -215,6 +219,7 @@ function InboxDetail({
   onBack,
   onSet,
   onOpenChat,
+  onOpenPlace,
 }: {
   item: DesktopInboxItem;
   now: number;
@@ -225,6 +230,8 @@ function InboxDetail({
   onSet: (status: 'unread' | 'done') => void;
   // Where it came up (#434)
   onOpenChat?: () => void;
+  // The page that fixes it, e.g. Connections for a connection that stopped working (#12)
+  onOpenPlace?: () => void;
 }) {
   const action = useRef<HTMLButtonElement | null>(null);
   const answer = useRef<HTMLDivElement | null>(null);
@@ -266,8 +273,17 @@ function InboxDetail({
         </div>
       ) : (
         <div className="actions">
+          {onOpenPlace ? (
+            <button type="button" className="primary" ref={action} onClick={onOpenPlace}>
+              {placeLabel(item.place)}
+            </button>
+          ) : null}
           {item.status !== 'done' ? (
-            <button type="button" className="primary" ref={action} onClick={() => onSet('done')}>
+            <button
+              type="button"
+              className={onOpenPlace ? 'ghost' : 'primary'}
+              ref={onOpenPlace ? undefined : action}
+              onClick={() => onSet('done')}>
               Mark done
             </button>
           ) : null}
