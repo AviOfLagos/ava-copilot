@@ -2,12 +2,23 @@ import { randomBytes } from 'node:crypto';
 import { auth, UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { BRAIN_CONNECTORS_MAX, MIRROR_TOOLS_MAX } from '@protocol';
+import {
+  BRAIN_CONNECTOR_CALLS_MAX,
+  BRAIN_CONNECTORS_MAX,
+  BRAIN_ENV_NAME,
+  BRAIN_HEADER_NAME,
+  MIRROR_TOOLS_MAX,
+} from '@protocol';
 import type {
   AvaConnector,
   BrainConnector,
+  BrainConnectorCall,
+  BrainConnectorCommand,
+  BrainConnectorTool,
   BrainConnectorChange,
   MirrorTool,
   ToolCallReply,
@@ -19,8 +30,13 @@ import { systemResolver } from '../workflows/publicFetch';
 import type { Resolver } from '../workflows/publicFetch';
 import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
-import { fingerprintOf, pickAnnotations, toContent } from '../mcp/manager';
+import { fingerprintOf, pickAnnotations, sdkConnect, toContent } from '../mcp/manager';
+import type { McpSandboxOptions } from '../mcp/sandbox';
 import type { ToolLike } from '../mcp/manager';
+import { qualify, uniqueSlug } from './names';
+import { hideSecrets, secretValues } from './redact';
+import { riskOf } from './risk';
+import type { Risk } from './risk';
 import type { ConnectorSecret, ConnectorSecrets } from './secrets';
 import type { BrainConnectorsStore, ConnectorRow } from './store';
 
@@ -47,7 +63,16 @@ export interface ConnectorClient {
 
 export type ConnectorConnect = (
   url: URL,
-  options: { authProvider?: OAuthClientProvider; token?: string; fetch?: FetchLike },
+  options: {
+    authProvider?: OAuthClientProvider;
+    token?: string;
+    // A key in a header of his choosing ("header" auth)
+    headers?: Record<string, string>;
+    // A program on this Mac (stdio) instead of the address
+    stdio?: { command: string; args: string[]; env: Record<string, string> };
+    fetch?: FetchLike;
+    timeoutMs?: number;
+  },
 ) => Promise<ConnectorClient>;
 
 export type ConnectorAuth = (
@@ -55,33 +80,75 @@ export type ConnectorAuth = (
   options: { serverUrl: string | URL; authorizationCode?: string; fetchFn?: FetchLike },
 ) => Promise<'AUTHORIZED' | 'REDIRECT'>;
 
-/** The SDK's Streamable HTTP client for one connector. */
-export const sdkConnectorConnect: ConnectorConnect = async (url, { authProvider, token, fetch }) => {
-  const transport = new StreamableHTTPClientTransport(url, {
-    authProvider,
-    fetch,
-    requestInit: token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
-  });
-  const client = new Client({ name: 'ava-brain', version: '1' }, { capabilities: {} });
-  await client.connect(transport, { timeout: START_TIMEOUT_MS });
+/** An SDK client as the hub uses it, with every request held to the time limit. */
+function wrapClient(client: Client, timeoutMs: number): ConnectorClient {
   return {
     async listTools() {
       const tools: ToolLike[] = [];
       let cursor: string | undefined;
       do {
-        const page = await client.listTools(cursor ? { cursor } : undefined, { timeout: CALL_TIMEOUT_MS });
+        const page = await client.listTools(cursor ? { cursor } : undefined, { timeout: timeoutMs });
         tools.push(...(page.tools as ToolLike[]));
         cursor = page.nextCursor;
       } while (cursor && tools.length < MIRROR_TOOLS_MAX);
       return tools;
     },
     async callTool(name, args, signal) {
-      const result = await client.callTool({ name, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS, signal });
+      const result = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs, signal });
       return { isError: Boolean(result.isError), content: toContent(result.content) };
     },
     close: () => client.close(),
   };
-};
+}
+
+/** A server that does not speak Streamable HTTP answers its first POST with 404 or 405: it may speak the older SSE. */
+function olderServer(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return error instanceof StreamableHTTPError && (code === 404 || code === 405);
+}
+
+/**
+ * The SDK's client for one connector: Streamable HTTP, then the older SSE for a server that only speaks that; or a
+ * program on this Mac over stdio, inside the same file fence as mcp.json's servers (mcp/sandbox.ts).
+ */
+export function sdkConnectorConnectWith(fence?: McpSandboxOptions): ConnectorConnect {
+  return async (url, { authProvider, token, headers, stdio, fetch, timeoutMs = CALL_TIMEOUT_MS }) => {
+    if (stdio) {
+      // Never a program outside the fence
+      if (!fence) throw new AppError('unavailable', 'Ava Brain cannot fence programs here, so it runs none.');
+      const connection = await sdkConnect(
+        'connector',
+        {
+          command: stdio.command,
+          args: stdio.args,
+          env: stdio.env,
+          readOnlyTools: [],
+          disabled: false,
+          sandbox: true,
+        },
+        fence,
+      );
+      return connection;
+    }
+    const requestInit: RequestInit = {
+      headers: { ...(headers ?? {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    };
+    const open = async (transport: Transport) => {
+      const client = new Client({ name: 'ava-brain', version: '1' }, { capabilities: {} });
+      await client.connect(transport, { timeout: START_TIMEOUT_MS });
+      return wrapClient(client, timeoutMs);
+    };
+    try {
+      return await open(new StreamableHTTPClientTransport(url, { authProvider, fetch, requestInit }));
+    } catch (error) {
+      if (!olderServer(error)) throw error;
+      return open(new SSEClientTransport(url, { authProvider, fetch, requestInit }));
+    }
+  };
+}
+
+/** The SDK's client with the default fence (tests and older callers). */
+export const sdkConnectorConnect: ConnectorConnect = (url, options) => sdkConnectorConnectWith()(url, options);
 
 export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
@@ -138,6 +205,9 @@ interface LiveTool {
   title: string | null;
   description: string;
   readOnly: boolean;
+  // What the service said about it, for risk.ts (only ever adds an ask)
+  rawAnnotations: Record<string, unknown> | null;
+  meta: Record<string, unknown> | null;
   hash: string;
   inputSchema: Record<string, unknown>;
   annotations: ToolDescriptor['annotations'];
@@ -156,6 +226,10 @@ export interface OfferedTool {
   id: string;
   name: string;
   tool: string;
+  // The name the model uses: `<slug>__<tool>`
+  qualified: string;
+  // The tool's inputs, as names (a trailing * when required)
+  params: string[];
   description: string;
   policy: 'read' | 'approve';
   hash: string;
@@ -170,6 +244,8 @@ export interface ConnectorsForAva {
     args: Record<string, unknown>,
     options: { signal: AbortSignal; hash: string; approved: boolean },
   ): Promise<{ isError: boolean; text: string }>;
+  // A call he said no to, for the connector's call log
+  noteDenied?(id: string, tool: string): void;
 }
 
 export interface HubDeps {
@@ -186,6 +262,10 @@ export interface HubDeps {
   fetchFor?: (own: URL) => FetchLike;
   now?: () => number;
   newId?: () => string;
+  // The file fence a program on this Mac (stdio) runs in; without one no program runs
+  fence?: McpSandboxOptions;
+  // How long one request may take (tests shorten it)
+  timeoutMs?: number;
   // Things that fail quietly (#177): tools past the cap, which Ava never sees by name
   // A connector back under the cap, or removed, clears its line
   diagnostics?: {
@@ -198,6 +278,10 @@ export class ConnectorHub implements ConnectorsForAva {
   private readonly live = new Map<string, Live>();
   private readonly pending = new Map<string, { id: string; at: number }>();
   private readonly locks = new Map<string, Promise<unknown>>();
+  // Each connector's latest calls, newest first: kept in memory only, never inputs or answers
+  private readonly calls = new Map<string, BrainConnectorCall[]>();
+  // Each connector's secret values, to hide wherever a server echoes them
+  private readonly hidden = new Map<string, string[]>();
   private generation = 0;
 
   constructor(private readonly deps: HubDeps) {}
@@ -227,19 +311,39 @@ export class ConnectorHub implements ConnectorsForAva {
     return found ? found.policy : null;
   }
 
+  private riskOf(row: ConnectorRow, tool: LiveTool): Risk {
+    return riskOf(
+      { name: tool.name, title: tool.title, annotations: tool.rawAnnotations, meta: tool.meta },
+      row.confirm.includes(tool.name),
+    );
+  }
+
+  /** His choice as it applies: a tool that must ask is never run without asking, whatever was saved. */
+  private policyFor(row: ConnectorRow, tool: LiveTool): MirrorTool['policy'] {
+    const choice = row.choices[tool.name];
+    if (!choice || choice.hash !== tool.hash) return 'off';
+    return choice.policy === 'read' && this.riskOf(row, tool).destructive ? 'approve' : choice.policy;
+  }
+
   private view(row: ConnectorRow): BrainConnector {
     const entry = this.live.get(row.id);
-    const tools: MirrorTool[] = (entry?.tools ?? []).map(tool => {
+    const tools: BrainConnectorTool[] = (entry?.tools ?? []).map(tool => {
       const choice = row.choices[tool.name];
       const same = choice?.hash === tool.hash;
+      const risk = this.riskOf(row, tool);
       return {
         tool: tool.name,
         title: tool.title,
         description: tool.description.slice(0, 400),
         hash: tool.hash,
         state: !choice ? 'new' : same ? 'ok' : 'changed',
-        policy: choice && same ? choice.policy : 'off',
+        policy: this.policyFor(row, tool),
         readOnly: tool.readOnly,
+        qualified: qualify(row.slug, tool.name),
+        destructive: risk.destructive,
+        why: risk.why,
+        confirm: row.confirm.includes(tool.name),
+        schema: schemaText(tool.inputSchema),
       };
     });
     // Tools he chose for that the server no longer offers (only once it answered)
@@ -254,6 +358,11 @@ export class ConnectorHub implements ConnectorsForAva {
           state: 'missing',
           policy: choice.policy,
           readOnly: false,
+          qualified: qualify(row.slug, name),
+          destructive: true,
+          why: [],
+          confirm: row.confirm.includes(name),
+          schema: '',
         });
       }
     }
@@ -261,13 +370,18 @@ export class ConnectorHub implements ConnectorsForAva {
       id: row.id,
       name: row.name,
       url: row.url,
-      host: new URL(row.url).host,
+      host: row.transport === 'stdio' ? 'this Mac' : new URL(row.url).host,
       authKind: row.authKind,
       enabled: row.enabled,
       status: row.enabled ? (entry?.status ?? 'connecting') : 'disabled',
       lastError: row.enabled ? (entry?.error ?? null) : null,
       secretSaved: Boolean(row.secret),
       tools: tools.slice(0, MIRROR_TOOLS_MAX),
+      slug: row.slug,
+      transport: row.transport,
+      command: row.command,
+      headerName: row.headerName,
+      calls: this.calls.get(row.id) ?? [],
     };
   }
 
@@ -281,25 +395,102 @@ export class ConnectorHub implements ConnectorsForAva {
   async change(change: BrainConnectorChange): Promise<void> {
     switch (change.kind) {
       case 'add': {
-        const problem = connectorUrlProblem(change.url);
-        if (problem) fail('invalid', problem);
         const rows = this.deps.store.list();
         if (rows.length >= BRAIN_CONNECTORS_MAX)
           fail('invalid', `Ava keeps at most ${BRAIN_CONNECTORS_MAX} connectors.`);
-        const url = new URL(change.url);
-        if (rows.some(row => sameServer(new URL(row.url), url))) fail('invalid', 'Ava has this server already.');
+        const stdio = change.transport === 'stdio';
+        let url = '';
+        let command: BrainConnectorCommand | null = null;
+        if (stdio) {
+          if (!change.command) fail('invalid', 'Give the program to run.');
+          command = checkedCommand(change.command);
+          if (change.authKind === 'oauth' || change.authKind === 'header') {
+            fail('invalid', 'A program on this Mac takes its key in a variable: choose "A token I paste".');
+          }
+        } else {
+          if (!change.url) fail('invalid', 'Give the server’s address.');
+          const problem = connectorUrlProblem(change.url);
+          if (problem) fail('invalid', problem);
+          const parsed = new URL(change.url);
+          if (rows.some(row => row.transport === 'http' && sameServer(new URL(row.url), parsed))) {
+            fail('invalid', 'Ava has this server already.');
+          }
+          url = parsed.href;
+        }
+        const headerName = checkedHeaderName(change.authKind, stdio, change.headerName);
         const id = this.deps.newId?.() ?? `c${randomBytes(8).toString('hex')}`;
         this.deps.store.add({
           id,
           name: change.name,
-          url: url.href,
+          url,
           authKind: change.authKind,
           enabled: true,
           choices: {},
           secret: null,
           createdAt: this.now(),
+          slug: uniqueSlug(
+            change.name,
+            rows.map(row => row.slug),
+          ),
+          transport: stdio ? 'stdio' : 'http',
+          command,
+          headerName,
+          confirm: [],
         });
         void this.connect(id);
+        return;
+      }
+      case 'edit': {
+        const row = this.need(change.id);
+        const fields: Parameters<BrainConnectorsStore['edit']>[1] = {};
+        if (change.name !== undefined) fields.name = change.name;
+        let moved = false;
+        if (change.url !== undefined) {
+          if (row.transport !== 'http') fail('invalid', 'This connector runs a program, not an address.');
+          const problem = connectorUrlProblem(change.url);
+          if (problem) fail('invalid', problem);
+          const parsed = new URL(change.url);
+          const others = this.deps.store.list().filter(other => other.id !== row.id && other.transport === 'http');
+          if (others.some(other => sameServer(new URL(other.url), parsed)))
+            fail('invalid', 'Ava has this server already.');
+          moved = !sameServer(new URL(row.url), parsed);
+          fields.url = parsed.href;
+        }
+        if (change.command !== undefined) {
+          if (row.transport !== 'stdio') fail('invalid', 'This connector is an address, not a program.');
+          fields.command = checkedCommand(change.command);
+          moved = JSON.stringify(fields.command) !== JSON.stringify(row.command);
+        }
+        if (change.headerName !== undefined) {
+          fields.headerName = checkedHeaderName(row.authKind, row.transport === 'stdio', change.headerName);
+          // His key goes somewhere else now: he pastes it again
+          if (fields.headerName !== row.headerName) moved = true;
+        }
+        this.deps.store.edit(row.id, fields);
+        if (moved) {
+          // A key and choices given for one server never go to another
+          this.forgetSignIns(row.id);
+          await this.updateSecret(row.id, secret => {
+            delete secret.token;
+            delete secret.oauth;
+          });
+          this.deps.store.setSecret(row.id, null);
+          this.deps.store.setChoices(row.id, {});
+          this.calls.delete(row.id);
+        }
+        await this.connect(row.id);
+        return;
+      }
+      case 'tool-confirm': {
+        const row = this.need(change.id);
+        const confirm = row.confirm.filter(name => name !== change.tool);
+        if (change.confirm) confirm.push(change.tool);
+        this.deps.store.setConfirm(row.id, confirm.slice(-500));
+        // A tool he wants asked about stops running without asking at once, and stays so
+        const choice = row.choices[change.tool];
+        if (change.confirm && choice?.policy === 'read') {
+          this.deps.store.setChoices(row.id, { ...row.choices, [change.tool]: { ...choice, policy: 'approve' } });
+        }
         return;
       }
       case 'enabled':
@@ -321,6 +512,9 @@ export class ConnectorHub implements ConnectorsForAva {
         const tool = this.live.get(change.id)?.tools.find(item => item.name === change.tool);
         if (!tool) fail('not_found', 'The server does not offer that tool now.');
         if (tool.hash !== change.hash) fail('invalid', 'That tool changed while you looked: look at it again.');
+        if (change.policy === 'read' && this.riskOf(row, tool).destructive) {
+          fail('invalid', 'This tool may send, change or delete things, so Ava always asks you before it runs.');
+        }
         this.deps.store.setChoices(change.id, {
           ...row.choices,
           [change.tool]: { hash: change.hash, policy: change.policy },
@@ -329,7 +523,8 @@ export class ConnectorHub implements ConnectorsForAva {
       }
       case 'token': {
         const row = this.need(change.id);
-        if (row.authKind !== 'token') fail('invalid', 'This connector does not use a token.');
+        if (row.authKind !== 'token' && row.authKind !== 'header')
+          fail('invalid', 'This connector does not use a token.');
         await this.updateSecret(change.id, secret => {
           secret.token = change.token;
         });
@@ -395,13 +590,29 @@ export class ConnectorHub implements ConnectorsForAva {
     let client: ConnectorClient | null = null;
     try {
       const secret = await this.deps.secrets.open(row.secret);
-      if (row.authKind === 'token' && !secret.token) return void set('needs_auth', 'Paste its token.');
+      this.hidden.set(id, secretValues(secret));
+      if ((row.authKind === 'token' || row.authKind === 'header') && !secret.token) {
+        return void set('needs_auth', 'Paste its token.');
+      }
       if (row.authKind === 'oauth' && !secret.oauth?.tokens) return void set('needs_auth', 'Sign in with the service.');
-      const url = new URL(row.url);
-      client = await (this.deps.connect ?? sdkConnectorConnect)(url, {
-        token: row.authKind === 'token' ? secret.token : undefined,
-        authProvider: row.authKind === 'oauth' ? this.provider(row, false) : undefined,
-        fetch: this.fetchFor(url),
+      const stdio = row.transport === 'stdio';
+      if (stdio && !row.command) return void set('error', 'This connector has no program to run.');
+      const url = stdio ? new URL('stdio://this-mac/') : new URL(row.url);
+      const keyName = row.headerName ?? (stdio ? 'MCP_TOKEN' : null);
+      client = await (this.deps.connect ?? sdkConnectorConnectWith(this.deps.fence))(url, {
+        token: row.authKind === 'token' && !stdio ? secret.token : undefined,
+        headers: row.authKind === 'header' && keyName && secret.token ? { [keyName]: secret.token } : undefined,
+        stdio:
+          stdio && row.command
+            ? {
+                command: row.command.command,
+                args: row.command.args,
+                env: row.authKind === 'token' && secret.token && keyName ? { [keyName]: secret.token } : {},
+              }
+            : undefined,
+        authProvider: row.authKind === 'oauth' && !stdio ? this.provider(row, false) : undefined,
+        fetch: stdio ? undefined : this.fetchFor(url),
+        timeoutMs: this.timeoutMs,
       });
       const listed = await client.listTools();
       if (listed.length >= MIRROR_TOOLS_MAX) {
@@ -416,6 +627,8 @@ export class ConnectorHub implements ConnectorsForAva {
         title: pickAnnotations(tool.annotations ?? {})?.title ?? null,
         description: (tool.description ?? '').slice(0, 4000),
         readOnly: pickAnnotations(tool.annotations ?? {})?.readOnlyHint === true,
+        rawAnnotations: plainRecord(tool.annotations),
+        meta: plainRecord(tool._meta),
         hash: fingerprintOf(tool),
         inputSchema: tool.inputSchema ?? { type: 'object' },
         annotations: tool.annotations ? pickAnnotations(tool.annotations) : undefined,
@@ -440,10 +653,14 @@ export class ConnectorHub implements ConnectorsForAva {
               : 'Sign in with the service again.',
         );
       } else {
-        set('error', toAppError(error).message.slice(0, 300));
+        set('error', hideSecrets(toAppError(error).message, this.hidden.get(id) ?? []).slice(0, 300));
       }
       this.deps.log.warn('connector did not connect', { connector: id });
     }
+  }
+
+  private get timeoutMs(): number {
+    return this.deps.timeoutMs ?? CALL_TIMEOUT_MS;
   }
 
   private fetchFor(own: URL): FetchLike {
@@ -623,15 +840,17 @@ export class ConnectorHub implements ConnectorsForAva {
       const entry = this.live.get(row.id);
       if (!row.enabled || entry?.status !== 'connected') return [];
       return entry.tools.flatMap(tool => {
-        const choice = row.choices[tool.name];
-        if (!choice || choice.hash !== tool.hash || choice.policy === 'off') return [];
+        const policy = this.policyFor(row, tool);
+        if (policy === 'off') return [];
         return [
           {
             id: row.id,
             name: row.name,
             tool: tool.name,
+            qualified: qualify(row.slug, tool.name),
+            params: paramsOf(tool.inputSchema),
             description: tool.description.slice(0, 300),
-            policy: choice.policy,
+            policy,
             hash: tool.hash,
           },
         ];
@@ -695,41 +914,74 @@ export class ConnectorHub implements ConnectorsForAva {
     return this.call(id, tool, args, { signal: options.signal, hash: item.hash, approved: options.approved });
   }
 
+  /** One line in a connector's call log: what ran and how it ended, never its inputs or answer. */
+  private note(id: string, tool: string, outcome: BrainConnectorCall['outcome'], started: number, error?: string) {
+    const list = this.calls.get(id) ?? [];
+    list.unshift({
+      at: started,
+      tool: tool.slice(0, 128),
+      outcome,
+      ms: Math.max(0, this.now() - started),
+      error: error ? hideSecrets(error, this.hidden.get(id) ?? []).slice(0, 300) : null,
+    });
+    this.calls.set(id, list.slice(0, BRAIN_CONNECTOR_CALLS_MAX));
+  }
+
+  noteDenied(id: string, tool: string): void {
+    if (this.deps.store.get(id)) this.note(id, tool, 'denied', this.now(), 'You said no.');
+  }
+
   async call(
     id: string,
     tool: string,
     args: Record<string, unknown>,
     options: { signal: AbortSignal; hash: string; approved: boolean },
   ): Promise<{ isError: boolean; text: string }> {
+    const started = this.now();
+    const refuse = (kind: Parameters<typeof fail>[0], message: string): never => {
+      if (this.deps.store.get(id)) this.note(id, tool, 'refused', started, message);
+      fail(kind, message);
+    };
     const row = this.need(id);
-    if (!row.enabled) fail('forbidden', `${row.name} is turned off in Ava.`);
+    if (!row.enabled) refuse('forbidden', `${row.name} is turned off in Ava.`);
     let entry = this.live.get(id);
     if (!entry?.client) {
       await this.connect(id);
       entry = this.live.get(id);
     }
     if (!entry?.client || entry.status !== 'connected') {
-      fail('unavailable', `${row.name} is not connected${entry?.error ? `: ${entry.error}` : '.'}`);
+      refuse('unavailable', `${row.name} is not connected${entry?.error ? `: ${entry.error}` : '.'}`);
     }
-    const live = entry.tools.find(item => item.name === tool);
-    if (!live) fail('not_found', `${row.name} has no tool "${tool}" now.`);
-    const choice = row.choices[tool];
-    if (!choice || choice.hash !== live.hash || choice.policy === 'off') {
-      fail('forbidden', `He has not allowed "${tool}" in Ava.`);
-    }
-    if (options.hash !== live.hash) fail('forbidden', `"${tool}" changed since he was asked; nothing was done.`);
-    if (choice.policy === 'approve' && !options.approved) fail('forbidden', `"${tool}" asks him first.`);
+    const live = entry!.tools.find(item => item.name === tool);
+    if (!live) return refuse('not_found', `${row.name} has no tool "${tool}" now.`);
+    const policy = this.policyFor(row, live);
+    if (policy === 'off') refuse('forbidden', `He has not allowed "${tool}" in Ava.`);
+    if (options.hash !== live.hash) refuse('forbidden', `"${tool}" changed since he was asked; nothing was done.`);
+    if (policy === 'approve' && !options.approved) refuse('forbidden', `"${tool}" asks him first.`);
+    const hide = (text: string) => hideSecrets(text, this.hidden.get(id) ?? []);
+    // A hard stop on top of the SDK's own limit: a server that never answers cannot hold the turn
+    const limit = AbortSignal.timeout(this.timeoutMs + 2_000);
+    const signal = AbortSignal.any([options.signal, limit]);
     try {
-      const result = await entry.client.callTool(tool, args, options.signal);
-      return { isError: Boolean(result.isError), text: answerText(result.content) };
+      const result = await entry!.client!.callTool(tool, args, signal);
+      const text = hide(answerText(result.content));
+      this.note(id, tool, result.isError ? 'error' : 'ok', started, result.isError ? text.slice(0, 200) : undefined);
+      return { isError: Boolean(result.isError), text };
     } catch (error) {
       const appError = toAppError(error);
       // A call cut off may have done its work: never retried by itself (-32001 is the SDK's request timeout)
-      const timedOut = (error as { code?: unknown } | null)?.code === -32001;
-      if (timedOut || appError.kind === 'timeout' || appError.kind === 'network') {
-        throw new AppError('unknown_outcome', `"${tool}" did not answer in time; it may or may not have run.`);
+      const timedOut =
+        (error as { code?: unknown } | null)?.code === -32001 ||
+        appError.kind === 'timeout' ||
+        (limit.aborted && !options.signal.aborted);
+      if (timedOut || appError.kind === 'network') {
+        const message = `"${tool}" did not answer in time; it may or may not have run.`;
+        this.note(id, tool, 'timeout', started, message);
+        throw new AppError('unknown_outcome', message);
       }
-      throw appError;
+      const message = hide(appError.message).slice(0, 500);
+      this.note(id, tool, 'error', started, message);
+      throw new AppError(appError.kind, message);
     }
   }
 }
@@ -744,4 +996,87 @@ function refusedSignIn(error: unknown): boolean {
 
 function sameServer(a: URL, b: URL): boolean {
   return a.origin === b.origin && a.pathname.replace(/\/$/, '') === b.pathname.replace(/\/$/, '');
+}
+
+/** A JSON object as a plain record, or null. */
+function plainRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** The input schema as the window shows it: indented JSON, cut to size. */
+function schemaText(schema: Record<string, unknown>): string {
+  let text: string;
+  try {
+    text = JSON.stringify(schema, null, 2);
+  } catch {
+    return '';
+  }
+  return text.length > 5_900 ? `${text.slice(0, 5_900)}\n…` : text;
+}
+
+/** A tool's inputs as names for the model's list, required ones marked: `to*`, `subject*`, `cc`. */
+export function paramsOf(schema: Record<string, unknown>): string[] {
+  const properties = plainRecord(schema.properties) ?? {};
+  const required = new Set(
+    Array.isArray(schema.required) ? schema.required.filter(item => typeof item === 'string') : [],
+  );
+  return Object.keys(properties)
+    .filter(name => /^[A-Za-z0-9_.-]{1,64}$/.test(name))
+    .slice(0, 20)
+    .map(name => (required.has(name) ? `${name}*` : name));
+}
+
+// Names a program's key may not take: they change what the program loads or where it looks
+const RESERVED_ENV =
+  /^(PATH|HOME|USER|SHELL|TMPDIR|PWD|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5LIB|PERL5OPT|RUBYOPT|RUBYLIB|BASH_ENV|ENV|ZDOTDIR|DYLD_.*|LD_.*)$/;
+// Headers the transport owns, or that would change who or what a request is
+const RESERVED_HEADERS = new Set([
+  'host',
+  'content-length',
+  'content-type',
+  'accept',
+  'connection',
+  'transfer-encoding',
+  'te',
+  'upgrade',
+  'cookie',
+  'mcp-session-id',
+  'mcp-protocol-version',
+  'last-event-id',
+  'origin',
+  'referer',
+  'proxy-authorization',
+]);
+
+/** Where the key goes: a header for "header" auth, a variable for a program with a token, else none. */
+function checkedHeaderName(
+  authKind: ConnectorRow['authKind'],
+  stdio: boolean,
+  name: string | undefined,
+): string | null {
+  const value = name?.trim() || null;
+  if (stdio) {
+    if (authKind !== 'token') return null;
+    const env = value ?? 'MCP_TOKEN';
+    if (!BRAIN_ENV_NAME.test(env) || RESERVED_ENV.test(env))
+      fail('invalid', `${env} cannot hold the key: choose another name.`);
+    return env;
+  }
+  if (authKind !== 'header') return null;
+  if (!value) fail('invalid', 'Give the header the key goes in, e.g. X-API-Key.');
+  if (!BRAIN_HEADER_NAME.test(value) || RESERVED_HEADERS.has(value.toLowerCase())) {
+    fail('invalid', `${value} cannot carry the key: choose another header.`);
+  }
+  return value;
+}
+
+/** A program he gave: a name on the PATH (npx, uvx, node) or a full path, with plain arguments. */
+function checkedCommand(given: { command: string; args?: string[] }): BrainConnectorCommand {
+  const command = { command: given.command, args: given.args ?? [] };
+  const program = command.command.trim();
+  if (!/^(\/[^\0]+|[A-Za-z0-9][A-Za-z0-9._+-]*)$/.test(program)) {
+    fail('invalid', 'Give the program as a name like npx, or as a full path.');
+  }
+  if (command.args.some(arg => arg.includes('\0'))) fail('invalid', 'An argument is not valid.');
+  return { command: program, args: command.args };
 }

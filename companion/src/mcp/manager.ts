@@ -71,6 +71,7 @@ export interface ToolLike {
   description?: string;
   inputSchema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 
 /** What the manager needs of an MCP client; the SDK's Client in use, a fake in tests. */

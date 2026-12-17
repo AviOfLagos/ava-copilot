@@ -3849,8 +3849,51 @@ export const DESKTOP_BRAIN_CONNECTORS_ROUTES = {
 // Where a service sends him back after signing in, on Ava Brain's own port
 export const BRAIN_CONNECTOR_CALLBACK_PATH = '/v1/connectors/callback';
 export const BRAIN_CONNECTORS_MAX = 30;
-export const brainConnectorAuthSchema = z.enum(['none', 'token', 'oauth']);
+export const brainConnectorAuthSchema = z.enum(['none', 'token', 'header', 'oauth']);
 export type BrainConnectorAuth = z.infer<typeof brainConnectorAuthSchema>;
+// How Ava Brain reaches a server: a web address (Streamable HTTP, or the older SSE) or a program on this Mac (stdio)
+export const brainConnectorTransportSchema = z.enum(['http', 'stdio']);
+export type BrainConnectorTransport = z.infer<typeof brainConnectorTransportSchema>;
+// A header name for "header" auth, or the variable a program on this Mac reads its key from
+export const BRAIN_HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
+export const BRAIN_ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
+// A program on this Mac and its arguments
+export const brainConnectorCommandSchema = z.object({
+  command: z.string().trim().min(1).max(500),
+  args: z.array(z.string().max(2000)).max(50).default([]),
+});
+export type BrainConnectorCommand = z.infer<typeof brainConnectorCommandSchema>;
+// One call through a connector, as the window shows it: never its inputs or its answer
+export const brainConnectorCallSchema = z.object({
+  at: z.number(),
+  tool: z.string().max(128),
+  outcome: z.enum(['ok', 'error', 'timeout', 'refused', 'denied']),
+  ms: z.number().nonnegative(),
+  error: z.string().max(300).nullable(),
+});
+export type BrainConnectorCall = z.infer<typeof brainConnectorCallSchema>;
+export const BRAIN_CONNECTOR_CALLS_MAX = 50;
+export const brainConnectorToolSchema = mirrorToolSchema.extend({
+  // The name Ava's model uses: `<connector>__<tool>`
+  qualified: z.string().max(200).default(''),
+  // Always asks him first, whatever he chose (risk.ts), and why
+  destructive: z.boolean().default(false),
+  why: z.array(z.string().max(120)).max(6).default([]),
+  // His own "Always ask" on this tool
+  confirm: z.boolean().default(false),
+  // The tool's input schema as the service gave it, as text, cut to size
+  schema: z.string().max(6000).default(''),
+});
+export type BrainConnectorTool = z.infer<typeof brainConnectorToolSchema>;
+// Servers he may add with one click: the address only, never a key
+export const BRAIN_CONNECTOR_SUGGESTIONS = [
+  {
+    name: 'NexMail',
+    url: 'https://app.nexmail.nexprove.com/api/mcp',
+    authKind: 'oauth' as const,
+    hint: 'Sign in with NexMail in your browser. Or choose "A token I paste" with a key from NexMail › Settings › Credentials.',
+  },
+] as const;
 export const brainConnectorSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().max(80),
@@ -3863,7 +3906,16 @@ export const brainConnectorSchema = z.object({
   lastError: z.string().max(300).nullable(),
   // A token or a sign-in is kept (never the thing itself)
   secretSaved: z.boolean(),
-  tools: z.array(mirrorToolSchema).max(MIRROR_TOOLS_MAX),
+  tools: z.array(brainConnectorToolSchema).max(MIRROR_TOOLS_MAX),
+  // Its tools' prefix for Ava's model (`nexmail` in `nexmail__send_email`)
+  slug: z.string().max(32).default(''),
+  transport: brainConnectorTransportSchema.default('http'),
+  // A program on this Mac (stdio), as it runs
+  command: brainConnectorCommandSchema.nullable().default(null),
+  // The header ("header" auth) or variable (a program with a token) the key goes in
+  headerName: z.string().max(64).nullable().default(null),
+  // Its latest calls, newest first
+  calls: z.array(brainConnectorCallSchema).max(BRAIN_CONNECTOR_CALLS_MAX).default([]),
 });
 export type BrainConnector = z.infer<typeof brainConnectorSchema>;
 const brainConnectorIdSchema = z.string().min(1).max(64);
@@ -3872,8 +3924,28 @@ export const brainConnectorChangeSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('add'),
     name: z.string().trim().min(1).max(80),
-    url: z.url().max(2048),
+    // A web address, or none for a program on this Mac
+    url: z.url().max(2048).optional(),
     authKind: brainConnectorAuthSchema,
+    transport: brainConnectorTransportSchema.default('http'),
+    command: brainConnectorCommandSchema.optional(),
+    headerName: z.string().trim().max(64).optional(),
+  }),
+  // Widening when it points it somewhere else (a new address or program forgets its key and choices)
+  z.object({
+    kind: z.literal('edit'),
+    id: brainConnectorIdSchema,
+    name: z.string().trim().min(1).max(80).optional(),
+    url: z.url().max(2048).optional(),
+    command: brainConnectorCommandSchema.optional(),
+    headerName: z.string().trim().max(64).optional(),
+  }),
+  // His "Always ask" on one tool; taking it off widens
+  z.object({
+    kind: z.literal('tool-confirm'),
+    id: brainConnectorIdSchema,
+    tool: z.string().min(1).max(128),
+    confirm: z.boolean(),
   }),
   z.object({ kind: z.literal('enabled'), id: brainConnectorIdSchema, enabled: z.boolean() }),
   z.object({ kind: z.literal('remove'), id: brainConnectorIdSchema }),
@@ -3892,7 +3964,7 @@ export const brainConnectorChangeSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('sign-out'), id: brainConnectorIdSchema }),
   z.object({ kind: z.literal('reconnect'), id: brainConnectorIdSchema }),
 ]);
-export type BrainConnectorChange = z.infer<typeof brainConnectorChangeSchema>;
+export type BrainConnectorChange = z.input<typeof brainConnectorChangeSchema>;
 
 /** Whether a change to Ava's own connectors widens what Ava may reach (`before`: the tool's policy now). */
 export function brainConnectorWidens(
@@ -3900,6 +3972,8 @@ export function brainConnectorWidens(
   before: MirrorTool['policy'] | null = null,
 ): boolean {
   if (change.kind === 'add') return true;
+  if (change.kind === 'edit') return change.url !== undefined || change.command !== undefined;
+  if (change.kind === 'tool-confirm') return !change.confirm;
   if (change.kind === 'enabled') return change.enabled;
   if (change.kind === 'tool-policy') {
     const rank = { off: 0, approve: 1, read: 2 } as const;
