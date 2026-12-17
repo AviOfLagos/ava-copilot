@@ -245,7 +245,8 @@ export function confirmKey(
   } catch {
     // An address that does not parse is kept whole
   }
-  return `${taskId}|${site}|${normalizeAccount(account)}|${page}|${shown}`;
+  // A JSON list, so no part (page text included) can run into the next; the name is clipped, so it stays small
+  return JSON.stringify([taskId, site, normalizeAccount(account), page, shown.slice(0, 200)]);
 }
 
 export function wasConfirmed(key: string): boolean {
