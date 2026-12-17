@@ -155,9 +155,9 @@ export function knowledgeRoutes(deps: {
       json({ ok: true, sources: deps.sources?.list() ?? [] }),
     ),
     route(DESKTOP_KNOWLEDGE_ROUTES.addSource, 'desktop.knowledgeAdd', async ({ body }) => {
-      const { kind, target } = parse(knowledgeAddSourceRequestSchema, body);
+      const { kind, target, allowProtected } = parse(knowledgeAddSourceRequestSchema, body);
       if (!deps.sources) fail('unavailable', 'Adding to your knowledge is not ready yet.');
-      await deps.sources.add(kind, target);
+      await deps.sources.add(kind, target, allowProtected === true);
       return json({ ok: true, sources: deps.sources.list() });
     }),
     route(DESKTOP_KNOWLEDGE_ROUTES.removeSource, 'desktop.knowledgeRemove', async ({ body }) => {

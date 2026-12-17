@@ -4,7 +4,7 @@ import type { Approvals } from '../assistant/approvals';
 import { shortJson } from '../chats/live';
 import { costCard, denyAnswer, mayAlways, mayJob, SCOPED, scopeOf, toolCard, withNote } from './card';
 import type { CostTarget } from './card';
-import { toolInfo } from './store';
+import { ANY_SCOPE, toolInfo } from './store';
 import type { PermissionReason } from '@protocol';
 import type { Outcome, PermissionsStore } from './store';
 
@@ -139,7 +139,10 @@ export function gateTools(
         }
         const asks =
           Boolean(cost) || // A helper borrows no mode of his that skips an ask
-          (policy === 'ask' && info.kind !== 'send' && !(mode === 'auto' && info.kind === 'change' && !deps.helper));
+          (policy === 'ask' &&
+            info.kind !== 'send' &&
+            // Auto-accept is not for a turn that read outside content: its words may not skip an ask
+            !(mode === 'auto' && info.kind === 'change' && !deps.helper && !turn.tainted));
         let outcome: Outcome = 'ran';
         // His words with a yes ("Add note"), given to Ava with the step's result
         let allowNote = '';
@@ -167,7 +170,15 @@ export function gateTools(
           // No rule, no answer for the job and no mode goes ahead for it
           reason = 'cost';
         }
-        if (!cost && asks && scope && permissions.allows(name, scope)) {
+        const ruleScope = scope ?? (SCOPED.has(name) ? null : ANY_SCOPE);
+        // A rule for every use of a tool does not carry a turn that read outside content: its words may not ride it
+        if (
+          !cost &&
+          asks &&
+          ruleScope &&
+          !(ruleScope === ANY_SCOPE && turn.tainted) &&
+          permissions.allows(name, ruleScope)
+        ) {
           // His "Always allow" for this site
           reason = 'rule';
           onRule = true;
@@ -238,9 +249,10 @@ export function gateTools(
                       // The turn may have read outside content while he decided: then his click allows this once only
                       if (turn.tainted) return;
                       always = true;
-                      // A site's rule where the call has one; else the tool's own rule, as Settings sets it
-                      if (scope) permissions.addRule(name, scope);
-                      else permissions.setPolicy(name, 'always');
+                      // A rule for exactly this tool and part (a site), or every use of the tool, that ends on its own and
+                      // is listed in Settings › Permissions & safety. A card never changes the tool's own rule there:
+                      // that is his click in Settings only (#169)
+                      permissions.addRule(name, scope ?? ANY_SCOPE);
                     },
                   }
                 : { ...job, denied, noted, card },
@@ -281,8 +293,8 @@ export function gateTools(
           log(done?.sent === true || done?.ok === true ? 'ran' : 'not-done');
         } else log(outcome);
         // Counted only when the page was really read (the tool refuses some calls itself)
-        if (onRule && scope && (result as { ok?: boolean; error?: unknown } | undefined)?.error === undefined)
-          permissions.used(name, scope);
+        if (onRule && ruleScope && (result as { ok?: boolean; error?: unknown } | undefined)?.error === undefined)
+          permissions.used(name, ruleScope);
         return result;
       },
     } as typeof original;

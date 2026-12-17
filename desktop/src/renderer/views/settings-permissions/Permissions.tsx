@@ -4,6 +4,7 @@ import {
   DESKTOP_CALENDAR_ROUTES,
   DESKTOP_PERMISSIONS_ROUTES,
   permissionsLogReplySchema,
+  permissionsPairAgainReplySchema,
   permissionsReadReplySchema,
 } from '@protocol';
 import type { CalendarAccess, PermissionLogEntry, PermissionTool, PermissionsView } from '@protocol';
@@ -21,7 +22,12 @@ import {
   outcomeLabel,
   outcomeTone,
   placeLabel,
+  AUTO_CONFIRM,
+  PAIR_AGAIN_HINT,
+  pairAgainOpen,
   reasonsLine,
+  ruleEnds,
+  ruleTarget,
   ruleUse,
 } from './text';
 
@@ -36,6 +42,7 @@ export function PermissionsSettings() {
   const [view, setView] = useState<PermissionsView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmAuto, setConfirmAuto] = useState(false);
   useEffect(() => {
     if (loaded.state === 'ok') setView(loaded.data);
   }, [loaded]);
@@ -44,6 +51,8 @@ export function PermissionsSettings() {
     setProblem(null);
     try {
       setView(await callView(path, { requestId: requestId(), ...body }, permissionsReadReplySchema));
+      // The banner on every screen reads the mode again at once
+      window.dispatchEvent(new Event('ava-permissions-changed'));
     } catch (error) {
       setProblem(message(error));
       reload();
@@ -70,7 +79,11 @@ export function PermissionsSettings() {
                       name="perm-mode"
                       value={mode.id}
                       checked={data.mode === mode.id}
-                      onChange={() => void change(DESKTOP_PERMISSIONS_ROUTES.mode, { mode: mode.id })}
+                      onChange={() =>
+                        mode.id === 'auto'
+                          ? setConfirmAuto(true)
+                          : void change(DESKTOP_PERMISSIONS_ROUTES.mode, { mode: mode.id })
+                      }
                     />
                     <span>
                       <strong>{mode.label}</strong>
@@ -79,6 +92,22 @@ export function PermissionsSettings() {
                   </label>
                 ))}
               </div>
+              {confirmAuto && data.mode !== 'auto' ? (
+                <div className="note note-hold perm-confirm" role="alertdialog" aria-label="Turn on Auto-accept?">
+                  <p>{AUTO_CONFIRM}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmAuto(false);
+                      void change(DESKTOP_PERMISSIONS_ROUTES.mode, { mode: 'auto', confirmed: true });
+                    }}>
+                    Turn on Auto-accept
+                  </button>{' '}
+                  <button type="button" className="ghost" onClick={() => setConfirmAuto(false)}>
+                    Cancel
+                  </button>
+                </div>
+              ) : null}
             </Section>
             <Tools
               tools={data.tools}
@@ -86,21 +115,21 @@ export function PermissionsSettings() {
             />
             {data.rules.length ? (
               <Section
-                title="Sites you always allow"
-                hint="From “Always allow on …” on a card. The tool itself still asks for anywhere else.">
+                title="What you always allow"
+                hint="From “Always allow” on a card. Each ends on its own; the tool still asks for anything else.">
                 <ul className="perm-rules">
                   {data.rules.map(rule => (
                     <li key={`${rule.tool}|${rule.scope}`}>
                       <span>
-                        <strong>{rule.scope}</strong>
+                        <strong>{ruleTarget(rule)}</strong>
                         <small className="muted">
-                          {rule.label} · {ruleUse(rule)}
+                          {rule.label} · {ruleUse(rule)} · {ruleEnds(rule)}
                         </small>
                       </span>
                       <button
                         type="button"
                         className="ghost"
-                        aria-label={`Stop allowing ${rule.scope}`}
+                        aria-label={`Stop allowing ${rule.label}: ${ruleTarget(rule)}`}
                         onClick={() =>
                           void change(DESKTOP_PERMISSIONS_ROUTES.ruleRemove, { tool: rule.tool, scope: rule.scope })
                         }>
@@ -137,9 +166,42 @@ export function PermissionsSettings() {
           </>
         )}
       </Status>
+      <PairAgain />
       <ActivityLog />
       <ThisMac />
     </div>
+  );
+}
+
+/**
+ * A browser already paired is never replaced without a code (any program on this Mac can claim to be Ava Copilot).
+ * His click here lets one browser pair on its own for a few minutes.
+ */
+function PairAgain() {
+  const [until, setUntil] = useState<number | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <Section title="Your browser" hint={PAIR_AGAIN_HINT}>
+      {problem ? <div className="note note-error">{problem}</div> : null}
+      {until && until > Date.now() ? (
+        <p className="muted">{pairAgainOpen(until)}</p>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setProblem(null);
+            void callView(
+              DESKTOP_PERMISSIONS_ROUTES.pairAgain,
+              { requestId: requestId() },
+              permissionsPairAgainReplySchema,
+            )
+              .then(reply => setUntil(reply.until))
+              .catch(error => setProblem(message(error)));
+          }}>
+          Pair a browser again
+        </button>
+      )}
+    </Section>
   );
 }
 

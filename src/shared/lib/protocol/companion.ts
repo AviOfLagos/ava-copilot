@@ -3092,7 +3092,11 @@ export const knowledgeSourcesReplySchema = z.object({
 export const knowledgeAddSourceRequestSchema = z.object({
   kind: z.enum(['file', 'folder', 'link']),
   target: z.string().trim().min(1).max(2000),
+  // His click on "Add anyway" for a protected place (Ava's own code, a repository's history): this one request only
+  allowProtected: z.boolean().optional(),
 });
+/** The words a refusal of a protected place ends with: the window then offers "Add anyway" for that one place. */
+export const PROTECTED_PLACE_NOTE = 'Only you can allow it, for this one request.';
 export const knowledgeSourceRequestSchema = z.object({ id: z.string().min(1).max(120) });
 export const desktopKnowledgeListRequestSchema = z.object({
   query: z.string().max(200).default(''),

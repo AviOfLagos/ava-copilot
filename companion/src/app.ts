@@ -450,7 +450,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       chatTitle: chatId => chatsStore.meta(chatId).title,
     }),
   );
-  server.add(...permissionsRoutes({ permissions: permissionsStore, assistant }));
+  server.add(...permissionsRoutes({ permissions: permissionsStore, assistant, pairing }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
   const agentRunner = new AgentRunner({
@@ -548,6 +548,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     fetch: (deps.fetch as typeof fetch | undefined) ?? publicOnlyFetch(),
     now,
     home: deps.home,
+    dataDir: config.dataDir,
     systemRoots: deps.obsidianSystemRoots,
     warn: message => log.warn(message),
   });

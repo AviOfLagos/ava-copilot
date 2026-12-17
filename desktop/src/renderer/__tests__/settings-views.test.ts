@@ -36,7 +36,7 @@ describe('settings sections', () => {
       'Voice',
       'Personalities and agents',
       'Meetings',
-      'Permissions',
+      'Permissions & safety',
       'Privacy and safety',
       'Advanced',
     ]);

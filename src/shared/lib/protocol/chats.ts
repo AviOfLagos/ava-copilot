@@ -411,6 +411,8 @@ export const DESKTOP_PERMISSIONS_ROUTES = {
   clearLog: '/desktop/v1/permissions/clear-log',
   decide: '/desktop/v1/permissions/decide',
   ruleRemove: '/desktop/v1/permissions/rule-remove',
+  // His click: for a few minutes a browser may pair without a code, replacing the one paired
+  pairAgain: '/desktop/v1/permissions/pair-again',
 } as const;
 
 export const PERMISSION_MODES = ['ask', 'auto', 'read-only'] as const;
@@ -418,7 +420,12 @@ export const TOOL_POLICIES = ['ask', 'always', 'off'] as const;
 export const permissionModeSchema = z.enum(PERMISSION_MODES);
 export const toolPolicyChoiceSchema = z.enum(TOOL_POLICIES);
 
-export const permissionsModeRequestSchema = z.object({ requestId, mode: permissionModeSchema });
+export const permissionsModeRequestSchema = z.object({
+  requestId,
+  mode: permissionModeSchema,
+  // His yes on the window's "are you sure" for a mode that skips asks (Auto-accept); Ava Brain refuses it without
+  confirmed: z.boolean().optional(),
+});
 export const permissionsToolRequestSchema = z.object({
   requestId,
   tool: z.string().regex(/^[a-z_]{2,40}$/),
@@ -456,6 +463,8 @@ export const permissionRuleSchema = z.object({
   createdAt: z.number(),
   lastUsedAt: z.number().nullable(),
   uses: z.number().int(),
+  // When it ends and Ava asks again (#169); an older Ava Brain sends none
+  expiresAt: z.number().nullable().default(null),
 });
 export type PermissionRule = z.infer<typeof permissionRuleSchema>;
 export const permissionsRuleRemoveRequestSchema = z.object({
@@ -463,6 +472,7 @@ export const permissionsRuleRemoveRequestSchema = z.object({
   tool: z.string().regex(/^[a-z_]{2,40}$/),
   scope: z.string().min(1).max(260),
 });
+export const permissionsPairAgainReplySchema = z.object({ ok: z.literal(true), until: z.number() });
 export const permissionsReadReplySchema = z.object({
   ok: z.literal(true),
   mode: permissionModeSchema,
@@ -498,6 +508,10 @@ export const PERMISSION_REASONS = [
   'unattended',
   'off',
   'read-only',
+  // A file or folder Ava may not touch (security/paths.ts)
+  'protected',
+  // A setting change that skips asks, without his yes on the confirm
+  'unconfirmed',
 ] as const;
 export type PermissionReason = (typeof PERMISSION_REASONS)[number];
 export const permissionLogEntrySchema = z.object({

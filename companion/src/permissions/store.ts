@@ -143,9 +143,16 @@ export interface LogEntry {
 
 export const LOG_MAX = 2000;
 const MODE_KEY = 'permission-mode';
+/** Modes that let steps go ahead without asking: set only with his yes on a confirm, and shown in a banner. */
+export const DANGEROUS_MODES: ReadonlySet<PermissionMode> = new Set(['auto']);
 
 /** Tools that ask every time, whatever is set: what they do can cost more (docs/agent-ui/spec.md §3.6). */
 export const ASKS_EACH_TIME = new Set(['switch_model']);
+/** How long a card's "Always allow" lasts before Ava asks again (#169). Settings lists each with its end. */
+export const RULE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** What an "Always allow" covers when the tool has no smaller part: every use of the tool, until the rule ends. */
+export const ANY_SCOPE = '*';
+
 const neverAlways = (tool: string) => toolInfo(tool).kind === 'send' || ASKS_EACH_TIME.has(tool);
 
 export class PermissionsStore {
@@ -177,6 +184,16 @@ export class PermissionsStore {
         PRIMARY KEY (tool, scope)
       );
     `);
+    // A rule from a card ends on its own (#169): a database from before has no end, so its rules get one from now
+    const ruleColumns = db.prepare('PRAGMA table_info(tool_rules)').all() as { name: string }[];
+    if (!ruleColumns.some(column => column.name === 'expires_at')) {
+      try {
+        db.exec('ALTER TABLE tool_rules ADD COLUMN expires_at INTEGER');
+      } catch (error) {
+        if (!/duplicate column/i.test(String(error))) throw error;
+      }
+      db.prepare('UPDATE tool_rules SET expires_at = ? WHERE expires_at IS NULL').run(this.now() + RULE_TTL_MS);
+    }
     // Why each call went as it did (#176); a log from before has none
     const columns = db.prepare('PRAGMA table_info(permission_log)').all() as { name: string }[];
     if (!columns.some(column => column.name === 'reason')) {
@@ -234,15 +251,25 @@ export class PermissionsStore {
    * rule stays "Ask first"; a call inside the scope goes ahead.
    */
   addRule(tool: string, scope: string): void {
-    if (toolInfo(tool).kind === 'send') return;
+    // Never for what reaches a person or costs more, whoever calls
+    if (neverAlways(tool)) return;
+    const at = this.now();
+    // A second Always for the same thing starts its time again
     this.db
-      .prepare('INSERT INTO tool_rules (tool, scope, created_at) VALUES (?, ?, ?) ON CONFLICT(tool, scope) DO NOTHING')
-      .run(tool, scope, this.now());
+      .prepare(
+        'INSERT INTO tool_rules (tool, scope, created_at, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(tool, scope) DO UPDATE SET expires_at = excluded.expires_at',
+      )
+      .run(tool, scope, at, at + RULE_TTL_MS);
   }
 
-  /** Whether a scoped rule of his covers the call. */
+  /** Whether a rule of his covers the call: for exactly this part of the tool, and not yet ended. */
   allows(tool: string, scope: string): boolean {
-    return Boolean(this.db.prepare('SELECT 1 FROM tool_rules WHERE tool = ? AND scope = ?').get(tool, scope));
+    if (neverAlways(tool)) return false;
+    return Boolean(
+      this.db
+        .prepare('SELECT 1 FROM tool_rules WHERE tool = ? AND scope = ? AND (expires_at IS NULL OR expires_at > ?)')
+        .get(tool, scope, this.now()),
+    );
   }
 
   /** A call went ahead on a scoped rule and ran: counted, so Settings shows which rules are in use. */
@@ -263,15 +290,21 @@ export class PermissionsStore {
     createdAt: number;
     lastUsedAt: number | null;
     uses: number;
+    expiresAt: number | null;
   }[] {
+    // Ended rules are dropped when the list is read: Settings shows only what still allows something
+    this.db.prepare('DELETE FROM tool_rules WHERE expires_at IS NOT NULL AND expires_at <= ?').run(this.now());
     const rows = this.db
-      .prepare('SELECT tool, scope, created_at, last_used_at, uses FROM tool_rules ORDER BY created_at DESC')
+      .prepare(
+        'SELECT tool, scope, created_at, last_used_at, uses, expires_at FROM tool_rules ORDER BY created_at DESC',
+      )
       .all() as unknown as {
       tool: string;
       scope: string;
       created_at: number;
       last_used_at: number | null;
       uses: number;
+      expires_at: number | null;
     }[];
     return rows.map(row => ({
       tool: row.tool,
@@ -280,6 +313,7 @@ export class PermissionsStore {
       createdAt: row.created_at,
       lastUsedAt: row.last_used_at,
       uses: row.uses,
+      expiresAt: row.expires_at,
     }));
   }
 
