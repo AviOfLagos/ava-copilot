@@ -321,7 +321,8 @@ export class ClaudeCodeCli {
             continue;
           }
           const seen = readEvent(event);
-          if (!checked && seen.kind !== 'init' && seen.kind !== 'other') {
+          // Words before it said so are refused; a limit or a failed result carries none and is told as itself
+          if (!checked && (seen.kind === 'text' || seen.kind === 'whole')) {
             stop();
             throw new ClaudeCodeError('tools-on', 'Claude Code did not say its tools are off, so Ava stopped it.');
           }
