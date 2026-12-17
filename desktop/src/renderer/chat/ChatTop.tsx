@@ -1,5 +1,5 @@
-import { Keyboard, PanelRight, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { Ellipsis, MessagesSquare, PanelRight, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
 import { modelChoices, presetFor } from '../model-presets';
@@ -8,8 +8,9 @@ import { GENERAL, shownWorkspace } from './chat-workspace';
 import type { WorkspaceName } from './chat-workspace';
 
 /**
- * Above the chat (docs/desktop-chat-parity.md): its name (click to rename), the model this chat uses (Settings'
- * model, or another of the same provider), "Compact now", the chats list's switch and the keyboard shortcuts.
+ * Above the chat (docs/desktop-chat-parity.md), in one row: the chats list's switch and the chat's name (click to
+ * rename) on the left; the model this chat uses (Settings' model, or another of the same provider), Auto and the
+ * context pane's switch as icons on the right, and "Compact" and the keyboard shortcuts under one More menu.
  */
 
 export const SHORTCUTS: [string, string][] = [
@@ -39,6 +40,7 @@ export function ChatTop({
   contextOpen = false,
   onToggleContext,
   workspaces = [],
+  hasContext = false,
 }: {
   chatId: string;
   chats: Chats;
@@ -52,10 +54,30 @@ export function ChatTop({
   onToggleContext?: () => void;
   // His workspaces (#418): the chat is filed in one, or in General, and he can move it
   workspaces?: WorkspaceName[];
+  // The context pane has something to show; until then its switch rests
+  hasContext?: boolean;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
   const [keysOpen, setKeysOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLSpanElement>(null);
+  // The More menu closes on Escape or a click anywhere else
+  useEffect(() => {
+    if (!moreOpen) return;
+    const away = (event: MouseEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('mousedown', away);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [moreOpen]);
   const title = chats.meta?.title ?? 'New chat';
   const auto = chats.meta?.auto ?? false;
   const set = model?.model ?? null;
@@ -66,11 +88,12 @@ export function ChatTop({
     <div className="chat-top">
       <button
         type="button"
-        className="ghost small"
+        className="ghost icon chat-top-icon"
         aria-pressed={listOpen}
-        title="Show or hide your chats (⌘⇧S)"
+        aria-label={listOpen ? 'Hide your chats' : 'Show your chats'}
+        title={`${listOpen ? 'Hide' : 'Show'} your chats (⌘⇧S)`}
         onClick={onToggleList}>
-        {listOpen ? 'Hide chats' : 'Chats'}
+        <Icon icon={MessagesSquare} size={15} />
       </button>
       {renaming ? (
         <form
@@ -127,13 +150,12 @@ export function ChatTop({
           </label>
         ) : null}
         {set ? (
-          <label className="chat-model">
-            <span className="muted">Model</span>
+          <label className="chat-model" title={`Model for this chat: ${own ?? `${set.model}, from Settings`}`}>
             <select
               aria-label="Model for this chat"
               value={own ?? ''}
               onChange={event => void chats.setModel(event.target.value || null)}>
-              <option value="">{`${set.model} (from Settings)`}</option>
+              <option value="">{set.model}</option>
               {choices
                 .filter(choice => choice.id !== set.model)
                 .map(choice => (
@@ -146,43 +168,72 @@ export function ChatTop({
         ) : null}
         <button
           type="button"
-          className={`ghost small auto-switch${auto ? ' auto-on' : ''}`}
+          className={`ghost icon chat-top-icon auto-switch${auto ? ' auto-on' : ''}`}
           aria-pressed={auto}
+          aria-label={auto ? 'Auto is on' : 'Auto'}
           title={auto ? `Auto is on: Ava goes ahead without asking. ${AUTO_STILL_ASKS}` : AUTO_TIP}
           onClick={() => void chats.setAuto(!auto)}>
-          <Icon icon={Zap} size={14} />
-          {auto ? 'Auto on' : 'Auto'}
-        </button>
-        {hasMessages ? (
-          <button
-            type="button"
-            className="ghost small"
-            disabled={busy || chats.compacting}
-            title="Summarise older messages so Ava reads less (she still shows them all)"
-            onClick={() => void chats.compact()}>
-            {chats.compacting ? 'Compacting…' : 'Compact'}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="ghost small"
-          aria-expanded={keysOpen}
-          aria-label="Keyboard shortcuts"
-          title="Keyboard shortcuts"
-          onClick={() => setKeysOpen(open => !open)}>
-          <Icon icon={Keyboard} size={15} />
+          <Icon icon={Zap} size={15} />
         </button>
         {onToggleContext ? (
           <button
             type="button"
-            className="ghost small"
+            className="ghost icon chat-top-icon"
             aria-pressed={contextOpen}
-            aria-label="Context pane"
-            title={contextOpen ? 'Hide context' : 'Show context: what Ava used, people and tasks'}
+            aria-label={contextOpen ? 'Hide context' : 'Show context'}
+            disabled={!hasContext}
+            title={
+              !hasContext
+                ? 'Context shows here once Ava uses something: what she read, people and tasks'
+                : contextOpen
+                  ? 'Hide context'
+                  : 'Show context: what Ava used, people and tasks'
+            }
             onClick={onToggleContext}>
             <Icon icon={PanelRight} size={15} />
+            {hasContext && !contextOpen ? <span className="chat-top-dot" aria-hidden /> : null}
           </button>
         ) : null}
+        <span className="chat-more" ref={moreRef}>
+          <button
+            type="button"
+            className="ghost icon chat-top-icon"
+            aria-expanded={moreOpen}
+            aria-haspopup="menu"
+            aria-label="More"
+            title="More"
+            onClick={() => setMoreOpen(open => !open)}>
+            <Icon icon={Ellipsis} size={15} />
+          </button>
+          {moreOpen ? (
+            <div className="card chat-more-menu" role="menu" tabIndex={-1} onMouseLeave={() => setMoreOpen(false)}>
+              {hasMessages ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ghost"
+                  disabled={busy || chats.compacting}
+                  title="Summarise older messages so Ava reads less (she still shows them all)"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void chats.compact();
+                  }}>
+                  {chats.compacting ? 'Compacting…' : 'Compact this chat'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                className="ghost"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setKeysOpen(true);
+                }}>
+                Keyboard shortcuts
+              </button>
+            </div>
+          ) : null}
+        </span>
       </span>
       {keysOpen ? (
         <div className="card chat-keys" role="dialog" aria-label="Keyboard shortcuts">
