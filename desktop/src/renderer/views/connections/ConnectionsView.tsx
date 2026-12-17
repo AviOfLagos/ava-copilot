@@ -25,6 +25,7 @@ import {
   whatsappLine,
 } from './connections-text';
 import { BrainConnectors } from './BrainConnectors';
+import { ConnectionHealthList } from './ConnectionHealth';
 import { WhatsAppMore } from '../whatsapp/WhatsAppMore';
 import './connections.css';
 
@@ -87,6 +88,7 @@ export function ConnectionsView({ active }: ViewProps) {
   return (
     <Page>
       <h1 className="conn-title">Connections</h1>
+      <ConnectionHealthList active={active} />
       <BrainConnectors active={active} />
       <Status loaded={loaded}>
         {reply => (

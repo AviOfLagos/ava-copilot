@@ -36,7 +36,7 @@ import { SandboxManager } from './sandbox/manager';
 import { hostToolEnv, runProcess } from './sandbox/process';
 import { AppError, fail } from './errors';
 import { BRAIN_CONNECTOR_CALLBACK_PATH, BRAIN_DATA_KINDS } from '@protocol';
-import type { MacApp } from '@protocol';
+import type { ConnectionFix, MacApp } from '@protocol';
 import type { ProcessRunner } from './sandbox/process';
 import { EveEngine } from './sessions/eve';
 import type { SessionEngine } from './sessions/eve';
@@ -105,7 +105,7 @@ import { DataStore } from './data/store';
 import { dataRoutes } from './data/routes';
 import { ModelsStore } from './models/store';
 import { ModelWatch } from './models/health';
-import { modelsRoutes } from './models/routes';
+import { checkModel, modelsRoutes } from './models/routes';
 import { workViewRoutes } from './data/views';
 import { knowledgeRoutes } from './knowledge/routes';
 import { ChatLearner, LEARN_TICK_MS } from './memory/learn';
@@ -117,6 +117,7 @@ import { SettingsStore } from './settings/store';
 import { runBrainSettingsMigrations } from './settings/migrate';
 import { settingsRoutes } from './settings/routes';
 import { connectionsRoutes } from './connections/routes';
+import { CALENDAR_PRIVACY_PANE, ConnectionHealthWatch } from './connections/health';
 import { whatsappViewRoutes } from './whatsapp-view/routes';
 import { ConnectionsStore } from './connections/store';
 import { workspacesRoutes } from './workspaces/routes';
@@ -702,14 +703,60 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   );
   server.add(...settingsRoutes({ store: settingsStore, now }));
   // Connections in the app (docs/desktop-port.md §3): the extension's connectors and choices, and what runs here
+  const connectionsStore = new ConnectionsStore(avaStore.database);
+  // Whether each connection still works, and an Inbox item when one stops (#12)
+  const connectionHealth = new ConnectionHealthWatch({
+    sources: {
+      mirror: () => connectionsStore.mirror()?.mirror ?? null,
+      vaults: () => vaults.list(),
+      calendar: () => calendar.status(),
+      model: () => assistant.model().model,
+      checkModel: async model =>
+        checkModel(model, await assistant.modelKey(), (deps.fetch as typeof fetch | undefined) ?? globalThis.fetch),
+      docker: () => sandbox.docker(),
+      whatsapp: () => whatsapp.status(),
+    },
+    inbox: {
+      dropped: (id, name, line, at) => activity.connectionDropped(id, name, line, at),
+      back: (itemId, at) => activity.connectionBack(itemId, at),
+    },
+    settings: avaStore,
+    log: log.child({ part: 'connection-health' }),
+    now,
+  });
+  const fixConnection = async (fix: ConnectionFix): Promise<void> => {
+    switch (fix) {
+      case 'allow_calendar': {
+        // macOS asks only once: after that, its Calendars pane is where he allows it again
+        if ((await calendar.status()).access === 'not_determined') await calendar.request();
+        else await run('/usr/bin/open', [CALENDAR_PRIVACY_PANE], { env: hostToolEnv(), timeoutMs: 15_000 });
+        return;
+      }
+      case 'open_ollama':
+        return openApp('ollama');
+      case 'open_lmstudio':
+        return openApp('lmstudio');
+      case 'start_docker':
+        await sandbox.startDocker();
+        return;
+      case 'restart_whatsapp': {
+        // Only a line he linked that dropped: restarting one never linked would start linking, his second click
+        if (whatsapp.status().state !== 'disconnected') fail('invalid', 'Restart WhatsApp under WhatsApp below.');
+        await whatsapp.restart();
+        return;
+      }
+    }
+  };
   server.add(
     ...connectionsRoutes({
-      store: new ConnectionsStore(avaStore.database),
+      store: connectionsStore,
       vaults,
       calendar,
       whatsapp,
       brain: { version: config.version, startedAt },
       now,
+      health: connectionHealth,
+      fix: fixConnection,
     }),
   );
   // WhatsApp settings in the app (docs/desktop-parity.md): number, test, folders, guests, groups
@@ -804,6 +851,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       if (deps.home !== undefined || !process.env.VITEST) twinService.start();
       if (!process.env.VITEST) {
         modelWatch.start();
+        connectionHealth.start();
         learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
         learnTimer.unref?.();
       }
@@ -830,6 +878,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       twinService.stop();
       if (learnTimer) clearInterval(learnTimer);
       modelWatch.stop();
+      connectionHealth.stop();
       await whatsapp.stop();
       await meet.shutdown().catch(error => log.warn('Ava did not leave cleanly', { error: (error as Error).message }));
       await engine?.stop();

@@ -153,10 +153,54 @@ jobs:
         working-directory: twin
         run: pnpm eval
 
+  upgrade:
+    # Connections survive an update (#12): the previous build (this PR's base, or the commit before a merge) sets up
+    # every connection with stand-ins, then this build opens the same data and each one must still be set up and OK.
+    # The stages are companion/src/__tests__/connections-upgrade.test.ts; the seed is copied into the older checkout.
+    name: Connections survive an update
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - name: Check out the previous build
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then previous=$(git rev-parse "origin/$BASE_REF"); else previous=$(git rev-parse HEAD~1); fi
+          echo "Previous build: $previous"
+          git worktree add --detach "$RUNNER_TEMP/previous" "$previous"
+          echo "AVA_UPGRADE_ROOT=$RUNNER_TEMP/upgrade" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/upgrade"
+      - name: Install (previous build)
+        working-directory: ${{ runner.temp }}/previous
+        run: pnpm install --frozen-lockfile && cd companion && pnpm install --frozen-lockfile
+      - name: The previous build sets up every connection
+        working-directory: ${{ runner.temp }}/previous/companion
+        env:
+          AVA_UPGRADE_STAGE: seed
+        run: |
+          mkdir -p src/__tests__/upgrade
+          cp "$GITHUB_WORKSPACE/companion/src/__tests__/connections-upgrade.test.ts" src/__tests__/
+          cp "$GITHUB_WORKSPACE/companion/src/__tests__/upgrade/connections.ts" src/__tests__/upgrade/
+          pnpm vitest run connections-upgrade
+      - name: Install (this build)
+        run: pnpm install --frozen-lockfile && cd companion && pnpm install --frozen-lockfile
+      - name: This build keeps every connection, and each one works
+        working-directory: companion
+        env:
+          AVA_UPGRADE_STAGE: check
+        run: pnpm vitest run connections-upgrade
+
   alert:
     name: Alert when feat/restyle is red
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/feat/restyle'
-    needs: [extension, site, desktop, brain, twin]
+    needs: [extension, site, desktop, brain, twin, upgrade]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

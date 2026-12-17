@@ -3,9 +3,12 @@ import {
   connectionsPushRequestSchema,
   DESKTOP_CONNECTIONS_ROUTES,
   desktopConnectionsChangeRequestSchema,
+  desktopConnectionFixRequestSchema,
+  desktopConnectionsHealthRequestSchema,
   desktopWhatsAppRequestSchema,
   widensAccess,
 } from '@protocol';
+import type { ConnectionFix } from '@protocol';
 import type { ConnectionsChange, ConnectionsMirror } from '@protocol';
 import type { z } from 'zod';
 import { fail } from '../errors';
@@ -15,6 +18,7 @@ import type { MacCalendarReader } from '../calendar/macos';
 import type { ObsidianVaults } from '../obsidian/vault';
 import type { WhatsAppService } from '../whatsapp/service';
 import type { ConnectionsStore } from './store';
+import type { ConnectionHealthWatch } from './health';
 
 function parse<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
   const parsed = schema.safeParse(body);
@@ -108,6 +112,9 @@ export function connectionsRoutes(deps: {
   whatsapp: Pick<WhatsAppService, 'status' | 'link' | 'unlink' | 'restart'>;
   brain: { version: string; startedAt: number };
   now: () => number;
+  // Connection health (#12): each one's state, and the one fix Ava Brain does on his click
+  health?: Pick<ConnectionHealthWatch, 'check' | 'latest'>;
+  fix?: (fix: ConnectionFix) => Promise<void>;
 }): Route[] {
   const calendarStatus = async () => {
     const read = await deps.calendar.status();
@@ -188,6 +195,36 @@ export function connectionsRoutes(deps: {
         // macOS shows its own Calendars prompt once: what he allows there is the access
         await deps.calendar.request();
         return json({ ok: true, calendar: await calendarStatus() });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_CONNECTIONS_ROUTES.health,
+      name: 'desktop.connections.health',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const request = parse(desktopConnectionsHealthRequestSchema, body ?? {});
+        if (!deps.health) fail('unavailable', 'This Ava Brain does not check its connections yet.');
+        const kept = deps.health.latest();
+        if (kept && !request.fresh) return json({ ok: true, checkedAt: kept.at, items: kept.items });
+        const items = await deps.health.check();
+        return json({ ok: true, checkedAt: deps.health.latest()?.at ?? deps.now(), items });
+      },
+    },
+    {
+      method: 'POST',
+      path: DESKTOP_CONNECTIONS_ROUTES.fix,
+      name: 'desktop.connections.fix',
+      auth: 'desktop',
+      rate: 'run',
+      async handler({ body }) {
+        const request = parse(desktopConnectionFixRequestSchema, body);
+        if (!deps.health || !deps.fix) fail('unavailable', 'This Ava Brain does not check its connections yet.');
+        // Each fix only restores what he set up before: a calendar prompt, an app, Docker, the WhatsApp line he linked
+        await deps.fix(request.fix);
+        const items = await deps.health.check();
+        return json({ ok: true, checkedAt: deps.health.latest()?.at ?? deps.now(), items });
       },
     },
     {

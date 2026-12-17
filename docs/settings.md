@@ -101,3 +101,26 @@ When a release changes settings, add a fixture of the store as the previous rele
 macOS keeps Ava's permissions itself: microphone, Calendar, other apps' data, background items. It ties them to the
 app's code signature. A build signed ad hoc is a new app to macOS each time, so these come back as questions after
 every update. Run `pnpm signing:setup` in `desktop/` once and every later build keeps them (`docs/desktop-app.md`).
+
+## Connections across an update (#12)
+
+What each connection keeps, and what could break it when Ava updates:
+
+| Connection | Kept in | What broke it | Now |
+|---|---|---|---|
+| Calendar | macOS (TCC), tied to the app's signature | Ad hoc builds: macOS saw a new app each time and took access back | Builds are signed with "Ava Local Signing", so access holds; a loss reads "Allow Calendar again" |
+| Obsidian | Ava Brain's `obsidian.json`; the browser's folder handle | The browser folder asks for permission again after a reload; with Ava Brain paired, the browser's vault sat under the Brain picker | Ava Brain's vault survives; a browser that names a vault Ava Brain lost is "needs attention" |
+| Ollama / LM Studio | Ava Brain's model setting | Not running, or checked before the extension's local-server rules were in | Waits for the rules; health says "Ollama is not running" with Open Ollama |
+| Docker | Nothing of Ava's (Colima or Docker Desktop) | Colima does not start at login | Health says it is down, with Start Docker |
+| WhatsApp | `whatsapp/baileys` login files in Ava Brain's data folder | WhatsApp signing Ava out (then the code to scan comes back) | Relinks from saved login on start; a sign-out reads "Scan the code" |
+| Browser connectors | The extension's vault | Sign-ins that expire (not an update) | Health lists the ones to sign in again |
+| Keys (connector, backup) | Keychain items written by `/usr/bin/security` | Never the app signature: their access list names `security`, not Ava | Kept |
+
+Ava Brain checks every connection every two minutes (`companion/src/connections/health.ts`) and keeps only when
+each one last worked (`connection-health` in ava.db). One that worked and then fails two checks in a row files one
+Inbox item, "<name> stopped working", which opens Connections; it is closed when the connection works again. Settings
+› Connections lists each one, OK or needs attention, with its one fix.
+
+CI proves it: the job "Connections survive an update" runs the previous build to set up every connection with
+stand-ins (`companion/src/__tests__/upgrade/connections.ts`), then this build opens the same data and each one must
+still be set up and OK, with nothing filed.

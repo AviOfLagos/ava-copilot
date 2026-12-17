@@ -45,6 +45,7 @@ export function inboxView(item: DataItem, pending: boolean): DesktopInboxItem {
     updatedAt: item.updatedAt,
     pending,
     ...(fact(item, 'chatId') ? { chatId: fact(item, 'chatId')! } : {}),
+    ...(fact(item, 'place') ? { place: fact(item, 'place')!.slice(0, 40) } : {}),
   };
 }
 

@@ -246,7 +246,7 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   ]),
   ...k('brain.settings', 'setting', 'companion/src/permissions/store.ts', ['permission-mode']),
   ...k('brain.settings', 'setting', 'companion/src/memory/learn.ts', ['memory-learn', 'memory-learn-proposed']),
-  ...k('brain.settings', 'cache', 'companion/src', ['model-health', 'agents-synced-at']),
+  ...k('brain.settings', 'cache', 'companion/src', ['model-health', 'agents-synced-at', 'connection-health']),
 
   // ── Ava Brain: the shared records (SETTINGS_RECORDS in companion.ts) ────────────────────────────────────────────
   ...k('brain.records', 'setting', 'companion/src/settings/store.ts', [

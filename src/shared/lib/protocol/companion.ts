@@ -3029,6 +3029,8 @@ export const desktopInboxItemSchema = z.object({
   pending: z.boolean(),
   // A request of Ava's that is answered in this chat (#434)
   chatId: z.string().optional(),
+  // A page of the app that fixes it, e.g. 'connections' for a connection that stopped working (#12)
+  place: z.string().max(40).optional(),
 });
 export type DesktopInboxItem = z.infer<typeof desktopInboxItemSchema>;
 export const desktopInboxViewReplySchema = z.object({
@@ -3567,7 +3569,45 @@ export const DESKTOP_CONNECTIONS_ROUTES = {
   // Asks macOS for Calendar access (its one-time prompt), and WhatsApp's link, unlink and restart
   calendar: '/desktop/v1/connections/calendar',
   whatsapp: '/desktop/v1/connections/whatsapp',
+  // Each connection OK or not, in plain words with its one fix (#12), and that fix done on his click
+  health: '/desktop/v1/connections/health',
+  fix: '/desktop/v1/connections/fix',
 } as const;
+
+// ── Connection health (#12) ──
+// One line per connection Ava Brain can see: working, needs his attention (with one fix), or not set up. A connection
+// that stops working files one Inbox item, closed again when it works.
+export const CONNECTION_IDS = ['browser', 'obsidian', 'calendar', 'ollama', 'docker', 'whatsapp'] as const;
+export type ConnectionId = (typeof CONNECTION_IDS)[number];
+// The fixes Ava Brain can do on his click; anything else is a line telling him what to do
+export const CONNECTION_FIXES = [
+  'allow_calendar',
+  'open_ollama',
+  'open_lmstudio',
+  'start_docker',
+  'restart_whatsapp',
+] as const;
+export type ConnectionFix = (typeof CONNECTION_FIXES)[number];
+export const connectionHealthSchema = z.object({
+  id: z.enum(CONNECTION_IDS),
+  name: z.string().max(60),
+  state: z.enum(['ok', 'attention', 'off']),
+  // What is the matter and what to do, in plain words
+  line: z.string().max(300),
+  fix: z.enum(CONNECTION_FIXES).nullable(),
+  fixLabel: z.string().max(60).nullable(),
+  // When it was last seen working (ms), or null
+  okAt: z.number().nullable(),
+});
+export type ConnectionHealth = z.infer<typeof connectionHealthSchema>;
+export const desktopConnectionsHealthReplySchema = z.object({
+  ok: z.literal(true),
+  checkedAt: z.number().nullable(),
+  items: z.array(connectionHealthSchema).max(CONNECTION_IDS.length),
+});
+export type DesktopConnectionsHealthReply = z.infer<typeof desktopConnectionsHealthReplySchema>;
+export const desktopConnectionsHealthRequestSchema = z.object({ fresh: z.boolean().default(false) });
+export const desktopConnectionFixRequestSchema = z.object({ fix: z.enum(CONNECTION_FIXES) });
 
 // ── Desktop: WhatsApp settings in the app (docs/desktop-parity.md) ──
 // The extension's Settings › Connections › WhatsApp, for the window: his number, a code to text Ava, a test message,
