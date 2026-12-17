@@ -96,6 +96,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A row that opens what it names (#418): reads as the row, not as a button */
+.wsv-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wsv-open:hover .wsv-title,
+.wsv-open:focus-visible .wsv-title {
+  text-decoration: underline;
+}
 .wsv-kind {
   flex: none;
   font: 10.5px var(--font-mono);

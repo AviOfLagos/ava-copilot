@@ -4,6 +4,8 @@ import { Icon } from '../icons';
 import type { ModelStatusReply } from '@protocol';
 import { modelChoices, presetFor } from '../model-presets';
 import type { Chats } from './useChats';
+import { GENERAL, shownWorkspace } from './chat-workspace';
+import type { WorkspaceName } from './chat-workspace';
 
 /**
  * Above the chat (docs/desktop-chat-parity.md): its name (click to rename), the model this chat uses (Settings'
@@ -36,6 +38,7 @@ export function ChatTop({
   busy,
   contextOpen = false,
   onToggleContext,
+  workspaces = [],
 }: {
   chatId: string;
   chats: Chats;
@@ -47,6 +50,8 @@ export function ChatTop({
   // The context pane (#419); absent in a narrow window, where there is no room for it
   contextOpen?: boolean;
   onToggleContext?: () => void;
+  // His workspaces (#418): the chat is filed in one, or in General, and he can move it
+  workspaces?: WorkspaceName[];
 }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState('');
@@ -104,6 +109,23 @@ export function ChatTop({
         </button>
       )}
       <span className="chat-top-tools">
+        {workspaces.length ? (
+          <label className="chat-model chat-ws">
+            <select
+              aria-label="Workspace of this chat"
+              title={hasMessages ? 'Move this chat to another workspace' : 'Where this new chat is filed'}
+              value={shownWorkspace(chats.meta ? chats.meta.workspaceId : chats.newIn, workspaces)}
+              disabled={!chats.meta && hasMessages}
+              onChange={event => void chats.setWorkspace(chatId, event.target.value || null)}>
+              <option value="">{GENERAL}</option>
+              {workspaces.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         {set ? (
           <label className="chat-model">
             <span className="muted">Model</span>

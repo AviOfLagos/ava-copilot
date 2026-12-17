@@ -1,4 +1,4 @@
-import { CalendarDays, Inbox, ListChecks, MessageSquare } from 'lucide-react';
+import { CalendarDays, Inbox, ListChecks } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { DesktopWorkspacesReply, MirrorOffer, MirrorPlaceItem, WorkspacesChange } from '@protocol';
 import { Icon } from '../../icons';
@@ -8,6 +8,7 @@ import { useWorkspaces, WaitingChip } from '../workspaces/data';
 import { KIND_WORDS, setByWords, waiting } from '../workspaces/workspaces-text';
 import { itemsOf, offersFor, shownWorkspace, statsOf } from './place-text';
 import { WorkspaceTabs } from './WorkspaceTabs';
+import { ChatsPanel, useWorkspaceChats } from './WorkspaceChats';
 import './workspace.css';
 
 type Change = (next: WorkspacesChange, confirm?: string, done?: string) => Promise<boolean>;
@@ -17,8 +18,12 @@ type Change = (next: WorkspacesChange, confirm?: string, done?: string) => Promi
  * belongs here from General. "Move here" is his own click (`item-move`); "Not this one" answers Ava's offer. Read from
  * the picture the browser sends Ava Brain; the browser makes every change.
  */
-export function WorkspaceView({ active, go, workspace: chosen = null }: ViewProps) {
+export function WorkspaceView({ active, go, openChat, workspace: chosen = null }: ViewProps) {
   const { loaded, change, notes } = useWorkspaces(active);
+  // The workspace shown is the one chosen in the rail (or the default): its Ava Brain chats are read for it
+  const shownId =
+    loaded.state === 'ok' && loaded.data.mirror ? (shownWorkspace(loaded.data.mirror, chosen)?.id ?? null) : null;
+  const brain = useWorkspaceChats(active && shownId !== null, shownId);
   return (
     <Page wide>
       <Status loaded={loaded}>
@@ -54,7 +59,7 @@ export function WorkspaceView({ active, go, workspace: chosen = null }: ViewProp
               <WorkspaceTabs current="workspace" go={go} />
               {notes(reply)}
               <div className="wsv-stats">
-                {statsOf(workspace).map(stat => (
+                {statsOf(workspace, brain.chats?.length ?? 0).map(stat => (
                   <div key={stat.label} className="wsv-stat">
                     <b>{stat.value}</b>
                     <small>{stat.label}</small>
@@ -62,9 +67,25 @@ export function WorkspaceView({ active, go, workspace: chosen = null }: ViewProp
                 ))}
               </div>
               <div className="wsv-cols">
-                <Panel title="Tasks" icon={ListChecks} items={itemsOf(workspace, 'task')} />
-                <Panel title="Meetings" icon={CalendarDays} items={itemsOf(workspace, 'meeting')} />
-                <Panel title="Chats" icon={MessageSquare} items={itemsOf(workspace, 'thread')} />
+                <Panel
+                  title="Tasks"
+                  icon={ListChecks}
+                  items={itemsOf(workspace, 'task')}
+                  onOpen={() => go('ws-tasks')}
+                />
+                <Panel
+                  title="Meetings"
+                  icon={CalendarDays}
+                  items={itemsOf(workspace, 'meeting')}
+                  onOpen={() => go('ws-meetings')}
+                />
+                <ChatsPanel
+                  chats={brain.chats}
+                  failed={brain.failed}
+                  browser={itemsOf(workspace, 'thread')}
+                  openChat={openChat ?? (() => go('chat'))}
+                  emptyLine="None here yet. A chat started while this workspace is chosen is filed here."
+                />
               </div>
               {offers.length ? (
                 <section className="wsv-panel wsv-from" aria-label="From General">
@@ -86,7 +107,18 @@ export function WorkspaceView({ active, go, workspace: chosen = null }: ViewProp
   );
 }
 
-function Panel({ title, icon, items }: { title: string; icon: LucideIcon; items: MirrorPlaceItem[] }) {
+function Panel({
+  title,
+  icon,
+  items,
+  onOpen,
+}: {
+  title: string;
+  icon: LucideIcon;
+  items: MirrorPlaceItem[];
+  // Opens the workspace's own page for these (its Tasks, its Meetings)
+  onOpen: () => void;
+}) {
   return (
     <section className="wsv-panel" aria-label={title}>
       <h2>
@@ -98,7 +130,9 @@ function Panel({ title, icon, items }: { title: string; icon: LucideIcon; items:
         <ul>
           {items.map(item => (
             <li key={`${item.kind}:${item.id}`}>
-              <span className="wsv-title">{item.title || '(untitled)'}</span>
+              <button type="button" className="wsv-open" onClick={onOpen}>
+                <span className="wsv-title">{item.title || '(untitled)'}</span>
+              </button>
               <small className="muted">{setByWords(item.setBy)}</small>
             </li>
           ))}
