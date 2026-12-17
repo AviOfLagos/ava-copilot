@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { BrainView } from '../shared/ipc';
 import { Icon } from './icons';
 import { listViews } from './views/registry';
+import { badgeText } from './chat/layout';
 import { inTree, placeOf, treeOrder } from './shell/places';
 
 /**
@@ -143,7 +144,7 @@ function RailRow({
       <span className="rail-label">{item.title}</span>
       {count ? (
         <span className="badge" aria-label={`${count} waiting for you`}>
-          {count}
+          {badgeText(count)}
         </span>
       ) : null}
     </button>

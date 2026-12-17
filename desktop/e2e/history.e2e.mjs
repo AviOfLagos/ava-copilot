@@ -51,7 +51,8 @@ after(async () => {
 /** The window, with a stand-in Ava Brain that keeps messages as the real one does (sessionStorage). */
 async function openWindow({ today = null, inbox = [] } = {}) {
   const page = await browser.newPage();
-  await page.setViewport({ width: 1280, height: 900 });
+  // Roomy (chat/layout.ts): the chat list sits beside the thread
+  await page.setViewport({ width: 1500, height: 900 });
   await page.evaluateOnNewDocument(
     (chatId, todayDone, inboxItems) => {
       if (!sessionStorage.getItem('brain')) {

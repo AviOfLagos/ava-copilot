@@ -49,7 +49,9 @@ import { canAdd, readAttachment, sizeLabel } from './chat/attachments';
 import { ChatList } from './chat/ChatList';
 import { AUTO_STILL_ASKS, ChatTop } from './chat/ChatTop';
 import { ContextPane } from './chat/ContextPane';
-import { chatContext, contextPaneOpen, keepContextPane } from './chat/context';
+import { chatContext, contextEmpty, contextPaneOpen, keepContextPane } from './chat/context';
+import { chatSides, isRoomy } from './chat/layout';
+import type { ChatDrawer } from './chat/layout';
 import { backToBox, enqueue, merge, removeQueued } from './chat/queue';
 import type { Queued, Queues } from './chat/queue';
 
@@ -482,7 +484,33 @@ export function App() {
   const [listOpen, setListOpen] = useState(() => localStorage.getItem(CHATS_LIST_KEY) !== 'closed');
   // The open chat's ended browser tasks, each with its last picture
   const [browserEnded, setBrowserEnded] = useState<DesktopBrowserEnded[]>([]);
+  // Below ROOMY the chats list and the context pane are drawers over the thread (chat/layout.ts)
+  const roomyNow = () =>
+    isRoomy(window.innerWidth, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('zoom')) || 1);
+  const [roomy, setRoomy] = useState(roomyNow);
+  const [chatDrawer, setChatDrawer] = useState<ChatDrawer>(null);
+  // Read again when the window is resized and when his Text size changes the page's zoom
+  useEffect(() => {
+    const change = () => {
+      const next = roomyNow();
+      setRoomy(current => {
+        if (current !== next) setChatDrawer(null);
+        return next;
+      });
+    };
+    // After the frame, so a new Text size is already applied to the page
+    const frame = requestAnimationFrame(change);
+    window.addEventListener('resize', change);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', change);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings]);
+  const roomyRef = useRef(roomy);
+  roomyRef.current = roomy;
   const toggleList = useCallback(() => {
+    if (!roomyRef.current) return setChatDrawer(open => (open === 'list' ? null : 'list'));
     setListOpen(open => {
       localStorage.setItem(CHATS_LIST_KEY, open ? 'closed' : 'open');
       return !open;
@@ -491,6 +519,7 @@ export function App() {
   // The context pane on the right of the chat (#419): open unless he closed it
   const [contextOpen, setContextOpen] = useState(contextPaneOpen);
   const toggleContext = useCallback(() => {
+    if (!roomyRef.current) return setChatDrawer(open => (open === 'context' ? null : 'context'));
     setContextOpen(open => {
       keepContextPane(!open);
       return !open;
@@ -499,11 +528,29 @@ export function App() {
   // Read again only when the kept tool steps or the requests change, not on every streamed word
   const toolLines = useMemo(() => chat.lines.filter(line => line.role === 'ava' && line.tools?.length), [chat.lines]);
   const toolKey = toolLines.map(line => `${line.id}:${line.role === 'ava' ? (line.tools?.length ?? 0) : 0}`).join(',');
+  // Read even while the pane is closed: its switch says whether there is anything to show
   const context = useMemo(
-    () => (contextOpen ? chatContext(toolLines, chats.requests ?? []) : null),
+    () => chatContext(toolLines, chats.requests ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [toolKey, chats.requests, contextOpen],
+    [toolKey, chats.requests],
   );
+  const sides = chatSides({ roomy, listOpen, contextOpen, hasContext: !contextEmpty(context), drawer: chatDrawer });
+  // An emptied context does not leave its drawer waiting to pop open again
+  const hasContext = !contextEmpty(context);
+  useEffect(() => {
+    if (!hasContext) setChatDrawer(open => (open === 'context' ? null : open));
+  }, [hasContext]);
+  // Opening a chat from the drawer, or leaving the chat page, closes the drawer
+  useEffect(() => setChatDrawer(null), [chat.chatId, tab]);
+  useEffect(() => {
+    if (!chatDrawer) return;
+    const close = (event: KeyboardEvent) => {
+      // Escape still reaches the chat's own handler: it is how he stops Ava, and a drawer never takes that away
+      if (event.key === 'Escape') setChatDrawer(null);
+    };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [chatDrawer]);
   const searchRef = useRef<HTMLInputElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   // The kept message ↑ brought back into the box: sending it edits that message
@@ -879,7 +926,7 @@ export function App() {
         requestAnimationFrame(() => composerRef.current?.focus());
       } else if (mod && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        if (!listOpen) toggleList();
+        if (!(roomy ? listOpen : chatDrawer === 'list')) toggleList();
         requestAnimationFrame(() => searchRef.current?.focus());
       } else if (mod && event.shiftKey && event.key.toLowerCase() === 's') {
         event.preventDefault();
@@ -890,7 +937,7 @@ export function App() {
     };
     window.addEventListener('keydown', keys);
     return () => window.removeEventListener('keydown', keys);
-  }, [tab, firstRun, newChat, stopTurn, working, listOpen, toggleList]);
+  }, [tab, firstRun, newChat, stopTurn, working, listOpen, toggleList, roomy, chatDrawer]);
   // The chat's model picker, and Home's chip, offer the provider set in Settings
   useEffect(() => {
     if ((tab === 'chat' || tab === 'home') && brain?.state === 'on') readModel();
@@ -1032,14 +1079,17 @@ export function App() {
       {drawer ? <div className="scrim" aria-hidden onClick={() => setDrawer(false)} /> : null}
       <section className="pane">
         <header className="pane-top">
-          <button
-            type="button"
-            className="icon rail-toggle"
-            aria-label={narrow ? 'Show the menu' : collapsed ? 'Unfold the sidebar' : 'Fold the sidebar'}
-            aria-expanded={narrow ? drawer : !collapsed}
-            onClick={toggleRail}>
-            <Icon icon={PanelLeft} />
-          </button>
+          {/* The open tree has its own fold button: this one shows only when the tree is folded or a drawer */}
+          {narrow || collapsed ? (
+            <button
+              type="button"
+              className="icon rail-toggle"
+              aria-label={narrow ? 'Show the menu' : 'Unfold the sidebar'}
+              aria-expanded={narrow ? drawer : false}
+              onClick={toggleRail}>
+              <Icon icon={PanelLeft} />
+            </button>
+          ) : null}
           {history.length ? (
             <button
               type="button"
@@ -1129,21 +1179,31 @@ export function App() {
           </div>
         ) : null}
         <div className="chat-wrap" hidden={face !== 'chat' || firstRun}>
-          {listOpen ? (
-            <ChatList chats={chats} currentId={chat.chatId} searchRef={searchRef} workspace={workspaces.current} />
+          {sides.listPane || sides.listDrawer ? (
+            <ChatList
+              chats={chats}
+              currentId={chat.chatId}
+              searchRef={searchRef}
+              workspace={workspaces.current}
+              drawer={sides.listDrawer}
+            />
+          ) : null}
+          {sides.listDrawer || sides.contextDrawer ? (
+            <div className="chat-scrim" aria-hidden onClick={() => setChatDrawer(null)} />
           ) : null}
           <div className="chat-col">
             <ChatTop
               chatId={chat.chatId}
               chats={chats}
               model={model}
-              listOpen={listOpen}
+              listOpen={sides.listPane || sides.listDrawer}
               onToggleList={toggleList}
               hasMessages={chat.lines.some(line => line.mid !== undefined)}
               busy={chat.working}
-              contextOpen={contextOpen && !narrow}
+              contextOpen={sides.contextPane || sides.contextDrawer}
               onToggleContext={narrow ? undefined : toggleContext}
               workspaces={workspaces.items}
+              hasContext={!contextEmpty(context)}
             />
             {chats.problem ? (
               <div className="note note-error chat-problem" role="alert">
@@ -1471,7 +1531,9 @@ export function App() {
               ) : null}
             </footer>
           </div>
-          {context && !narrow ? <ContextPane context={context} onClose={toggleContext} /> : null}
+          {(sides.contextPane || sides.contextDrawer) && !narrow ? (
+            <ContextPane context={context} drawer={sides.contextDrawer} />
+          ) : null}
         </div>
       </section>
     </div>
