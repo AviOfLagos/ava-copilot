@@ -536,9 +536,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       }
       const chatId = job.watch.chatId;
       void assistant.answer(chatId, text, undefined, [], from).catch(() => {
-        // The chat was deleted meanwhile (its watch went with it), or the report is already kept
-        if (!jobStore.get(job.id)) return;
-        if (chatsStore.messages(chatId).some(message => message.from?.id === job.id && message.text === text)) return;
+        // The chat was deleted meanwhile (a watch starts only on a chat with messages), or the report is already kept
+        const kept = chatsStore.messages(chatId);
+        if (!kept.length || kept.some(message => message.from?.id === job.id && message.text === text)) return;
         chatsStore.addFromHelper(chatId, from, text, now());
       });
     },
