@@ -161,12 +161,15 @@ export function ChatList({
   currentId,
   searchRef,
   workspace = null,
+  drawer = false,
 }: {
   chats: Chats;
   currentId: string;
   searchRef: React.RefObject<HTMLInputElement>;
   // The workspace chosen in the rail (#418); null when there are none, and the list is every chat
   workspace?: WorkspaceName | null;
+  // Over the thread in a smaller window (chat/layout.ts)
+  drawer?: boolean;
 }) {
   const choices = scopeChoices(workspace);
   const [typed, setTyped] = useState(chats.query);
@@ -178,7 +181,7 @@ export function ChatList({
     return () => clearTimeout(timer.current);
   }, [typed, setQuery]);
   return (
-    <nav className="chat-list" aria-label="Chats">
+    <nav className={`chat-list${drawer ? ' chat-drawer chat-drawer-left' : ''}`} aria-label="Chats">
       <div className="chat-list-top">
         <input
           ref={searchRef}

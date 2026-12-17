@@ -1,4 +1,4 @@
-import { BookOpen, Hand, ListChecks, PanelRight, User, X } from 'lucide-react';
+import { BookOpen, Hand, ListChecks, PanelRight, User } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Icon } from '../icons';
 import type { ChatContext, ContextItem } from './context';
@@ -39,15 +39,13 @@ function Section({
   );
 }
 
-export function ContextPane({ context, onClose }: { context: ChatContext; onClose: () => void }) {
+// Closed from the switch above the chat (ChatTop), the one control for it; as a drawer, also by Escape or a click beside
+export function ContextPane({ context, drawer = false }: { context: ChatContext; drawer?: boolean }) {
   return (
-    <aside className="ctx-pane" aria-label="Context">
+    <aside className={`ctx-pane${drawer ? ' chat-drawer chat-drawer-right' : ''}`} aria-label="Context">
       <div className="ctx-head">
         <Icon icon={PanelRight} size={14} />
         <span>Context</span>
-        <button type="button" className="ghost icon" aria-label="Hide context" title="Hide context" onClick={onClose}>
-          <Icon icon={X} size={14} />
-        </button>
       </div>
       <div className="ctx-body">
         <Section title="Waits for you" icon={Hand} items={context.waiting} tone="hold" />

@@ -1055,3 +1055,93 @@ button.chat-open {
   border-radius: 4px;
   padding: 0 5px;
 }
+
+/* The calmer chat (chat/layout.ts): one header row of icons, labels that never wrap, and drawers below ROOMY */
+.chat-wrap {
+  position: relative;
+}
+.chat-top {
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: calc(var(--s) * 0.75) calc(var(--s) * 2);
+  gap: calc(var(--s) * 1.25);
+}
+.chat-top button,
+.composer button {
+  white-space: nowrap;
+}
+.chat-top-tools {
+  flex: none;
+  gap: calc(var(--s) * 0.25);
+}
+.chat-top button.chat-top-icon {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted-foreground);
+}
+.chat-top button.chat-top-icon[aria-pressed='true'] {
+  color: var(--color-foreground);
+}
+.chat-top button.chat-top-icon:disabled {
+  opacity: 0.4;
+}
+/* Something new in the context while the pane is closed */
+.chat-top-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgb(var(--primary-rgb));
+}
+.chat-model select {
+  max-width: 180px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-more {
+  position: relative;
+}
+.chat-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 6;
+  min-width: 200px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+}
+.chat-more-menu button.ghost {
+  text-align: left;
+}
+.chat-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 8;
+  /* Solid, so the thread under it does not show through */
+  background: linear-gradient(var(--surface-raised), var(--surface-raised)), var(--ground);
+  box-shadow: var(--shadow-float);
+}
+.chat-drawer-left {
+  left: 0;
+  width: min(300px, 85%);
+}
+.chat-drawer-right {
+  right: 0;
+  width: min(320px, 85%);
+}
+.chat-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  background: rgb(0 0 0 / 0.3);
+}
