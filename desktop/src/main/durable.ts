@@ -6,7 +6,8 @@ import { dirname } from 'node:path';
  * them through every update:
  *   - a new build's defaults only fill what he never set: a saved value always wins, and keys this build does not
  *     know are kept for the build that does (mergeDefaults, updateDurable)
- *   - a file that cannot be read is set aside, never written over (readDurable)
+ *   - a file that is not JSON is set aside, never written over (readDurable); one that cannot be read at all is left
+ *     alone and a change to it fails (updateDurable)
  */
 
 type Plain = Record<string, unknown>;
@@ -25,7 +26,7 @@ export function mergeDefaults<T extends Plain>(saved: unknown, defaults: T): T {
   return merged as T;
 }
 
-export type DurableRead = { value: unknown; state: 'read' | 'missing' | 'set-aside' };
+export type DurableRead = { value: unknown; state: 'read' | 'missing' | 'set-aside' | 'unavailable' };
 
 /**
  * The parsed file, or `missing`. A file that is there but not JSON is renamed to `<file>.unreadable-<time>` so the
@@ -35,8 +36,10 @@ export async function readDurable(file: string, now: () => number = Date.now): P
   let text: string;
   try {
     text = await readFile(file, 'utf8');
-  } catch {
-    return { value: undefined, state: 'missing' };
+  } catch (error) {
+    // Only a file that is not there is missing; one that cannot be read now (permissions, a disk error) is still his
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { value: undefined, state: 'missing' };
+    return { value: undefined, state: 'unavailable' };
   }
   try {
     return { value: JSON.parse(text) as unknown, state: 'read' };
@@ -57,7 +60,10 @@ export async function writeDurable(file: string, value: unknown): Promise<void> 
 
 /** Reads the record, merges this build's defaults, applies his change and writes it back with every other key kept. */
 export async function updateDurable<T extends Plain>(file: string, defaults: T, change: Partial<T>): Promise<T> {
-  const next = { ...mergeDefaults((await readDurable(file)).value, defaults), ...change } as T;
+  const read = await readDurable(file);
+  // Writing now would replace a file that is there but could not be read with defaults and this one change
+  if (read.state === 'unavailable') throw new Error(`${file} could not be read, so it was not changed`);
+  const next = { ...mergeDefaults(read.value, defaults), ...change } as T;
   await writeDurable(file, next);
   return next;
 }

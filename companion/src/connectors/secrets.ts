@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { KeyStore } from '../workflows/keys';
+import { fail } from '../errors';
 
 /**
  * A connector's token or sign-in (docs/desktop-app.md §7.12), kept in ava.db encrypted with AES-256-GCM under one
@@ -32,6 +33,8 @@ export class ConnectorSecrets {
       // get() throws when the Keychain cannot be read: only a key that is really not there is made anew
       const known = await this.deps.keys.get(SECRETS_KEY_REF);
       if (known && /^[A-Za-z0-9_-]{43}$/.test(known)) return Buffer.from(known, 'base64url');
+      // A key that is there but not one of ours is never replaced: every sign-in sealed with it would be lost
+      if (known) fail('unavailable', 'The Keychain holds a connector key Ava cannot use. Nothing was changed.');
       const fresh = randomBytes(32);
       await this.deps.keys.set(SECRETS_KEY_REF, fresh.toString('base64url'), this.deps.persist);
       return fresh;

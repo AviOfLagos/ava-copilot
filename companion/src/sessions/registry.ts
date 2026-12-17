@@ -6,6 +6,7 @@ import type { AgentProfile, ModelConfig } from '@protocol';
 import type { KeyStore } from '../workflows/keys';
 import { rightsOf } from './guard';
 import type { SessionRights } from './guard';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * The agent profiles sessions run as, and their models. A profile (instructions, tools, sandbox limits)
@@ -42,8 +43,9 @@ export class ProfileRegistry {
           this.sessions.set(session, { profileId: entry, rights: profile ? rightsOf(profile) : null });
         } else if (entry && typeof entry.profileId === 'string') this.sessions.set(session, entry);
       }
-    } catch {
-      // First start
+    } catch (error) {
+      // First start; or a file that could not be read, set aside so the next save does not replace it
+      setAsideUnreadable(this.path, error);
     }
   }
 

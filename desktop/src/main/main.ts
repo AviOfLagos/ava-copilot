@@ -30,6 +30,7 @@ import type { OpenTarget } from '../shared/targets';
 import { zoomFactor } from '../shared/text-size';
 import type { TextSizeChange } from '../shared/text-size';
 import { AppearanceStore } from './appearance-store';
+import { runDesktopSettingsMigrations } from './settings-migrate';
 import { BrainClient, BrainError, brainLocation, isViewPath, VIEW_BODY_MAX } from './brain';
 import { BrainHost, hostLine } from './host';
 import { avaFolders, makeFolders, READY_FILE, seenReady } from './ready';
@@ -745,8 +746,10 @@ app.setName('Ava');
 // One Ava: a second copy (a double click, or opened again by its watcher) hands over to the first and leaves
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.exit(0);
+// Set once whenReady has run the settings migrations and registered IPC: a window made before then would have no handlers
+let booted = false;
 app.on('second-instance', () => {
-  if (!app.isReady()) return;
+  if (!booted) return;
   if (window) window.show();
   else createWindow();
 });
@@ -763,15 +766,17 @@ app.on('open-url', (event, url) => {
   event.preventDefault();
   // Opened by a link before it was ready: the window takes the item once it has loaded
   linkTarget = parseTarget(url);
-  if (!app.isReady()) return;
+  if (!booted) return;
   if (window) {
     window.show();
     window.focus();
   } else createWindow();
   deliverTarget();
 });
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!primary) return;
+  // This build's settings ledger, before anything reads his files (docs/settings.md)
+  await runDesktopSettingsMigrations(app.getPath('userData'));
   appearance = new AppearanceStore(join(app.getPath('userData'), 'appearance.json'));
   setAppMenu();
   // An update quits to restart: the watcher gives the new Ava time to open
@@ -844,6 +849,7 @@ app.whenReady().then(() => {
       : undefined,
   });
   registerIpc();
+  booted = true;
   startHost();
   createWindow();
   keepRunning();

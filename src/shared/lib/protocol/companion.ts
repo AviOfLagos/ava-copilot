@@ -4830,3 +4830,6 @@ export const desktopTodayReplySchema = z.object({
     .default([]),
 });
 export type DesktopTodayReply = z.infer<typeof desktopTodayReplySchema>;
+
+// Every setting's store, owner and version, and the migrations between versions (docs/settings.md)
+export * from './settings-ledger';

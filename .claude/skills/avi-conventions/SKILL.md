@@ -46,6 +46,9 @@ binding version of the rules; the plan has the reasons.
 - Long work is a persisted state machine (`RunRecord` / `RunStep` / `JobRecord`) with leases; `registerRecovery`
   resumes or marks it `interrupted` after the background restarts. No in-memory promise outlives a worker stop; any
   wait over 20 s is a job.
+- Settings are listed in `src/shared/lib/protocol/settings-ledger.ts` (docs/settings.md). A new key goes in the ledger
+  and its lock; a renamed or moved key is a migration there, a dropped one a retirement. Never change a key in code
+  alone, and never let a default or a failed read write over a saved value.
 
 ## Errors and retry
 

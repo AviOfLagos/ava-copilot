@@ -114,6 +114,7 @@ import { KnowledgeSources } from './knowledge/sources';
 import { meetingRoutes } from './meetings/routes';
 import { MeetingStore } from './meetings/store';
 import { SettingsStore } from './settings/store';
+import { runBrainSettingsMigrations } from './settings/migrate';
 import { settingsRoutes } from './settings/routes';
 import { connectionsRoutes } from './connections/routes';
 import { whatsappViewRoutes } from './whatsapp-view/routes';
@@ -363,6 +364,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   const dataStore = new DataStore(avaStore.database);
   // What Ava remembers about him: one memory with the extension's (docs/desktop-knowledge-memory.md)
   const settingsStore = new SettingsStore(avaStore.database);
+  // This build's settings ledger, before any route or store reads a setting (docs/settings.md)
+  await runBrainSettingsMigrations({ db: avaStore.database, dataDir: config.dataDir, log, now });
   const workspacesStore = new WorkspacesStore(avaStore.database);
   const workspaceList = () =>
     (workspacesStore.mirror()?.mirror.workspaces ?? []).map(workspace => ({ id: workspace.id, name: workspace.name }));

@@ -1,11 +1,20 @@
 import type { BaseStorage, StorageConfig, ValueOrUpdate } from './types';
 import { SessionAccessLevelEnum, StorageEnum } from './enums';
+import { runSettingsMigrations } from './settings-migrate';
 
 /**
  * Chrome reference error while running `processTailwindFeatures` in tailwindcss.
  *  To avoid this, we need to check if the globalThis.chrome is available and add fallback logic.
  */
 const chrome = globalThis.chrome;
+
+/**
+ * In the background worker, every read of chrome.storage.local here waits for the settings migrations of this build
+ * (settings-migrate.ts, docs/settings.md), so nothing reads a setting before it is where this build looks for it.
+ */
+const inWorker = typeof document === 'undefined' && 'registration' in globalThis && 'clients' in globalThis;
+const settingsReady: Promise<unknown> =
+  inWorker && chrome?.storage?.local ? runSettingsMigrations(chrome.storage.local) : Promise.resolve();
 
 /**
  * Sets or updates an arbitrary cache with a new value or the result of an update function.
@@ -88,6 +97,7 @@ export function createStorage<D = string>(key: string, fallback: D, config?: Sto
   // Register life cycle methods
   const get = async (): Promise<D> => {
     checkStoragePermission(storageEnum);
+    if (storageEnum === StorageEnum.Local) await settingsReady;
     const value = await chrome?.storage[storageEnum].get([key]);
 
     if (!value) {

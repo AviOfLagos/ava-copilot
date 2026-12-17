@@ -19,8 +19,13 @@ export class AppearanceStore {
   /** Writes one after another, so two quick clicks never read the same old record. */
   update(changes: Partial<AppearanceSettingsConfig>): Promise<AppearanceSettingsConfig> {
     const next = this.writes.then(async () => {
-      const record = normalizeAppearance({ ...(await this.get()), ...changes });
-      await writeDurable(this.path, record);
+      const read = await readDurable(this.path);
+      if (read.state === 'unavailable')
+        throw new Error('The look settings could not be read, so they were not changed.');
+      const record = normalizeAppearance({ ...normalizeAppearance(read.value), ...changes });
+      // Fields a later build added stay in the file for that build (docs/settings.md)
+      const saved = read.value && typeof read.value === 'object' && !Array.isArray(read.value) ? read.value : {};
+      await writeDurable(this.path, { ...saved, ...record });
       return record;
     });
     this.writes = next.catch(() => undefined);

@@ -5,6 +5,7 @@ import type { EngineStore } from '@engine/engine';
 import type { RunRecord, RunStep, WorkflowRecord } from '@extension/storage';
 import type { ModelConfig, OutboxItem, SandboxPolicy } from '@protocol';
 import { privateDir } from '../config';
+import { setAsideUnreadable } from '../data/set-aside';
 
 /**
  * The Mac's copy of the routines it runs, their runs and steps, and the outbox of things for the extension
@@ -62,7 +63,8 @@ export class FileWorkflowStore implements EngineStore {
     const read = async <T>(path: string, fallback: T): Promise<T> => {
       try {
         return JSON.parse(await readFile(path, 'utf8')) as T;
-      } catch {
+      } catch (error) {
+        setAsideUnreadable(path, error);
         return fallback;
       }
     };
