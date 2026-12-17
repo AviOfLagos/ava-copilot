@@ -41,7 +41,8 @@ export const skillsStore = (db: DatabaseSync) =>
     db,
     'skills',
     { mirror: skillsMirrorSchema, change: skillsChangeSchema },
-    change => `${change.kind}:${change.id}`,
+    // Two new skills are two changes; anything else replaces his earlier change of the same kind to the same skill
+    change => (change.kind === 'add' ? `add:${change.candidate.sha256}` : `${change.kind}:${change.id}`),
   );
 
 /** Checks his workflow change against the browser's last picture; throws a plain sentence when it cannot be made. */
@@ -58,6 +59,10 @@ export function checkWorkflowChange(change: WorkflowsChange, mirror: WorkflowsMi
 
 /** Checks his skill change; an edit is only of a skill he wrote, made on the copy he saw, and with his second click. */
 export function checkSkillChange(change: SkillsChange, mirror: SkillsMirror | null, confirmed: boolean): void {
+  if (change.kind === 'add') {
+    if (!confirmed) fail('forbidden', 'What you add becomes guidance Ava follows: confirm it with a second click.');
+    return;
+  }
   const skill = mirror?.skills.find(item => item.id === change.id);
   if (!skill) fail('not_found', 'The browser has no such skill. Open your browser so the list is current.');
   if (change.kind === 'enabled') {
@@ -71,6 +76,18 @@ export function checkSkillChange(change: SkillsChange, mirror: SkillsMirror | nu
   }
   if (skill.source === 'builtin')
     fail('forbidden', 'A built-in skill is not edited here. Turn it off, or write your own.');
+  if (change.kind === 'merge') {
+    if (skill.truncated) fail('forbidden', 'This skill is too long to update here: add the new one as its own skill.');
+    if (change.base !== skill.updatedAt) fail('invalid', 'This skill changed in the browser a moment ago. Look again.');
+    if (!confirmed) fail('forbidden', 'What you save becomes guidance Ava follows: confirm it with a second click.');
+    return;
+  }
+  if (change.kind === 'restore') {
+    if (!skill.versions.some(version => version.at === change.at)) fail('not_found', 'That version is no longer here.');
+    if (change.base !== skill.updatedAt) fail('invalid', 'This skill changed in the browser a moment ago. Look again.');
+    if (!confirmed) fail('forbidden', 'Going back changes the guidance Ava follows: confirm it with a second click.');
+    return;
+  }
   if (skill.external) fail('forbidden', 'Someone else wrote this skill: edit it in the browser, where its review is.');
   if (skill.truncated) fail('forbidden', 'This skill is too long to edit here: edit it in the browser’s Skills.');
   if (change.base !== skill.updatedAt) fail('invalid', 'This skill changed in the browser a moment ago. Look again.');
@@ -151,7 +168,7 @@ export function workflowsViewRoutes(deps: {
       name: 'desktop.skills.change',
       auth: 'desktop',
       rate: 'desktop',
-      maxBodyBytes: 200_000,
+      maxBodyBytes: 600_000,
       async handler({ body }) {
         const { change, confirmed } = parse(desktopSkillsChangeRequestSchema, body);
         checkSkillChange(change, deps.skills.mirror()?.mirror ?? null, confirmed);

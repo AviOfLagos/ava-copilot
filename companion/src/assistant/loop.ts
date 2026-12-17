@@ -14,6 +14,7 @@ import { HELPER_STEPS } from '../helpers/manager';
 import type { HelperRun } from '../helpers/manager';
 import type { Helper } from '../helpers/store';
 import type { HelpersForAva, ReportsForAva } from './tools';
+import type { SkillsForAva } from '../skills/tools';
 import type { Questions } from '../interactions/questions';
 import type { Capabilities } from './capabilities/capability';
 import type { DataStore } from '../data/store';
@@ -87,6 +88,8 @@ export interface AssistantDeps {
   runLog?: { add(run: NewRun): void };
   // Her reports to her own repo (docs/self-reports.md); his own turns only
   reports?: ReportsForAva;
+  // Finding and adding skills (docs/skills.md); his own turns only
+  skills?: SkillsForAva;
 }
 
 /** What a run measured as it went (#179): tokens, steps and retries, never its words. */
@@ -813,6 +816,7 @@ export class Assistant {
               // His own turns may give Ava a task to do; a run never makes more of them
               jobs: agent ? undefined : this.deps.jobs,
               reports: agent ? undefined : this.deps.reports,
+              skills: agent ? undefined : this.deps.skills,
             })
           : undefined,
         stopWhen: stepCountIs(agent ? Math.min(agent.steps, AGENT_STEPS_MAX) : TURN_STEPS),
@@ -1001,6 +1005,8 @@ export class Assistant {
                 helpers: from ? undefined : this.deps.helpers,
                 // A helper's report is outside content: it files nothing
                 reports: from ? undefined : this.deps.reports,
+                // A helper's report is outside content: it adds no skill
+                skills: from ? undefined : this.deps.skills,
                 chatModel: {
                   target: () => {
                     const meta = chats.meta(conversation);

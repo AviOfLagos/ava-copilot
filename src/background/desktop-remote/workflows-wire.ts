@@ -1,8 +1,8 @@
-import { db, parseSkill, skillId, skillStore, stripInvisible } from '@extension/storage';
+import { db, parseSkill, skillHash, skillId, skillStore, stripInvisible } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { RUN_REQUEST_FRESH_MS } from '@src/shared/lib/protocol/companion';
-import type { ParsedSkill, SkillRecord } from '@extension/storage';
+import type { ParsedSkill, SkillCandidate, SkillRecord } from '@extension/storage';
 import type { SkillsChange, SkillsMirror, WorkflowsChange, WorkflowsMirror } from '@src/shared/lib/protocol/companion';
 import { companionClient } from '../companion/client';
 import { workflowService } from '../workflows/instance';
@@ -70,6 +70,34 @@ const sameSkill = (skill: SkillRecord, parsed: ParsedSkill) =>
  * a skill he wrote himself, made on the copy he saw, and with no characters a reader cannot see.
  */
 export async function applySkillChange(change: SkillsChange): Promise<void> {
+  if (change.kind === 'add') {
+    const candidate = await checkedCandidate(change.candidate);
+    // Made already (a tick that stopped before it said so)
+    if ((await skillStore.all()).some(item => item.trust === 'external' && item.sha256 === candidate.sha256)) return;
+    await skillStore.install(candidate, { approved: true });
+    return;
+  }
+  if (change.kind === 'merge') {
+    const candidate = await checkedCandidate(change.candidate);
+    const current = await skillStore.get(change.id);
+    if (!current || current.source === 'builtin') throw new Error('That skill is no longer in the browser.');
+    if (current.updatedAt !== change.base) {
+      // Made already: the last version is the one this update replaced
+      if (current.versions?.[0]?.why === 'merge' && current.versions[0].at === current.updatedAt) return;
+      throw new Error(`"${current.name}" changed in the browser before your update arrived. Look again and redo it.`);
+    }
+    await skillStore.merge(change.id, candidate, { base: change.base, external: true, sha256: change.sha256 });
+    return;
+  }
+  if (change.kind === 'restore') {
+    const current = await skillStore.get(change.id);
+    if (!current || current.source === 'builtin') throw new Error('That skill is no longer in the browser.');
+    if (current.updatedAt !== change.base) {
+      throw new Error(`"${current.name}" changed in the browser before your click arrived. Look again.`);
+    }
+    await skillStore.restore(change.id, change.at);
+    return;
+  }
   if (change.kind === 'enabled') {
     const skill = (await skillStore.all()).find(item => item.id === change.id);
     if (!skill) throw new Error('This skill is no longer in the browser.');
@@ -105,6 +133,21 @@ export async function applySkillChange(change: SkillsChange): Promise<void> {
   if (!current.enabled) await skillStore.setEnabled(saved.id, false);
   // A renamed skill replaces the old one, as in the browser's Skills settings
   if (saved.id !== current.id) await skillStore.remove(current.id);
+}
+
+/**
+ * A skill the app sends, checked as the browser's own install checks it: what it says hashes to the hash he approved,
+ * it parses as a skill, and its text carries nothing a reader cannot see that the review did not show.
+ */
+async function checkedCandidate(wire: Extract<SkillsChange, { kind: 'add' }>['candidate']): Promise<SkillCandidate> {
+  const candidate: SkillCandidate = { ...wire, origin: { url: wire.origin.url, kind: wire.origin.kind } };
+  if ((await skillHash(candidate)) !== candidate.sha256) {
+    throw new Error('This skill is not the one you read in the app. Add it again.');
+  }
+  // It must be a skill as an installed file is: a name and some words
+  if (!skillId(candidate.name) || !candidate.body.trim())
+    throw new Error('That is not a skill: it has no name or text.');
+  return candidate;
 }
 
 export const workflowsViewSync = new MirrorSync<WorkflowsMirror, WorkflowsChange>({

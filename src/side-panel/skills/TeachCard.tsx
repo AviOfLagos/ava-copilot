@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { t } from '@extension/i18n';
-import { parseSkill, skillId, skillStore } from '@extension/storage';
+import { findSimilarSkill, mergeSkill, parseSkill, skillId, skillStore } from '@extension/storage';
 import type { ParsedSkill } from '@extension/storage';
 import { buttonClasses } from '../components/ui/button';
 import SkillReviewCard from './SkillReviewCard';
@@ -22,6 +22,9 @@ export default function TeachCard({ onDraft, onDone }: TeachCardProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  // One skill per job (docs/skills.md): his skill that already does something similar, and what this one adds to it
+  const [similar, setSimilar] = useState<{ id: string; base: number; changed: boolean; added: string[] } | null>(null);
+  const [asNew, setAsNew] = useState(false);
 
   // The draft as the card reads it; an edit that does not parse keeps the last good reading and says why
   const parsed = useMemo((): { skill: ParsedSkill | null; problem: string | null } => {
@@ -32,6 +35,30 @@ export default function TeachCard({ onDraft, onDone }: TeachCardProps) {
       return { skill: null, problem: reason instanceof Error ? reason.message : String(reason) };
     }
   }, [draft]);
+
+  useEffect(() => {
+    const skill = parsed.skill;
+    if (!skill) return;
+    let live = true;
+    void skillStore.all().then(all => {
+      if (!live) return;
+      const match = findSimilarSkill(skill, all);
+      const existing = match ? all.find(item => item.id === match.id) : undefined;
+      if (!existing) return setSimilar(null);
+      try {
+        const { skill: merged, changed } = mergeSkill(existing, skill);
+        const before = new Set(existing.body.split('\n'));
+        const added = merged.body.split('\n').filter(line => line.trim() && !before.has(line));
+        setSimilar({ id: existing.id, base: existing.updatedAt, changed, added });
+      } catch {
+        // Too long to merge: it is saved as its own skill
+        setSimilar(null);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [parsed.skill]);
 
   const box = 'glass rounded-2xl p-3 text-[13px]';
   const quiet = buttonClasses('glass', 'sm');
@@ -53,6 +80,13 @@ export default function TeachCard({ onDraft, onDone }: TeachCardProps) {
     if (draft === null) return;
     setError(null);
     try {
+      if (similar && !asNew && parsed.skill) {
+        // Ava's new tips go into the skill she already has for this job; the old version is kept
+        const skill = await skillStore.merge(similar.id, parsed.skill, { base: similar.base, external: false });
+        setSaved(skill.id);
+        onDone(true);
+        return;
+      }
       const skill = await skillStore.save(draft, 'taught');
       setSaved(skill.id);
       onDone(true);
@@ -71,8 +105,45 @@ export default function TeachCard({ onDraft, onDone }: TeachCardProps) {
 
   if (draft !== null) {
     const skill = parsed.skill;
+    // A new skill of its own is offered only under another name: one with the same name is always updated
+    const mayBeNew = Boolean(similar && skill && skillId(skill.name) !== similar.id);
     return (
       <div className="mt-2">
+        {similar && (
+          <section aria-label={t('skills_teach_similar_title')} className={`${box} mb-2`}>
+            <p>
+              {similar.changed
+                ? t('skills_teach_similar', [similar.id])
+                : t('skills_teach_similar_nothingNew', [similar.id])}
+            </p>
+            {similar.changed && !asNew && similar.added.length > 0 && (
+              <pre className="text-muted-foreground mt-1.5 max-h-40 overflow-auto font-mono text-[11px] whitespace-pre-wrap">
+                {similar.added
+                  .slice(0, 40)
+                  .map(line => `+ ${line}`)
+                  .join('\n')}
+              </pre>
+            )}
+            {mayBeNew && (
+              <span className="mt-1.5 flex gap-1">
+                <button
+                  type="button"
+                  className={asNew ? quiet : primary}
+                  aria-pressed={!asNew}
+                  onClick={() => setAsNew(false)}>
+                  {t('skills_teach_similar_update', [similar.id])}
+                </button>
+                <button
+                  type="button"
+                  className={asNew ? primary : quiet}
+                  aria-pressed={asNew}
+                  onClick={() => setAsNew(true)}>
+                  {t('skills_teach_similar_asNew')}
+                </button>
+              </span>
+            )}
+          </section>
+        )}
         <SkillReviewCard
           skill={{
             id: skill ? skillId(skill.name) : '…',

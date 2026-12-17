@@ -13613,5 +13613,38 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "這個產品剛在別處被修改過。請重新打開並再做一次修改。"
+  },
+  "skills_teach_similar_title": {
+    "message": "相似的技能"
+  },
+  "skills_teach_similar": {
+    "message": "你已經有 /$ID$ 做這件事。Ava 會把這些新提示加進去，而不是為同一件事保留兩個技能。舊版本會保留在「技能」中。",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_nothingNew": {
+    "message": "/$ID$ 已經包含這些內容。",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_update": {
+    "message": "更新 /$ID$",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_asNew": {
+    "message": "另存為新技能"
   }
 }

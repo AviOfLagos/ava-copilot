@@ -173,6 +173,12 @@ export function buildSkillsMirror(
         from: external ? clipOrNull(skill.origin?.url, 300) : null,
         references: skill.references?.length ?? 0,
         truncated: over || skillClipped(skill),
+        versions: (skill.versions ?? []).slice(0, 10).map(version => ({
+          at: version.at,
+          why: version.why,
+          name: clip(version.name, 100),
+          description: clip(version.description, 500),
+        })),
       };
     }),
     updatedAt: now,

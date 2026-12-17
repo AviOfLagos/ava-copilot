@@ -27,6 +27,8 @@ import { Activity } from '../activity/record';
 import { groupTools, groupWorkspace } from './group-tools';
 import type { GroupsOnWhatsApp } from './group-tools';
 import type { ReportInput, ReportResult } from '../reports/reports';
+import { skillTools } from '../skills/tools';
+import type { SkillsForAva } from '../skills/tools';
 
 /**
  * Ava's page-less tools in Ava Brain (docs/desktop-app.md §7.4), and one tool per capability. None of them sends,
@@ -283,6 +285,8 @@ export function assistantTools(deps: {
   helper?: { envelope: readonly string[]; tellParent: (text: string) => boolean | void };
   // Reports to her repo: only in his own turns (an agent's run or a helper files nothing)
   reports?: ReportsForAva;
+  // Finding and adding skills (docs/skills.md): only in his own turns, and only with his click on a card
+  skills?: SkillsForAva;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -483,6 +487,8 @@ export function assistantTools(deps: {
   }
   if (deps.reports && !deps.unattended && !deps.helper)
     tools.report_to_team = reportTool(deps.reports, turn, deps.approvals);
+  if (deps.skills && deps.approvals && !deps.unattended && !deps.helper)
+    Object.assign(tools, skillTools(deps.skills, turn, deps.approvals));
   if (deps.unattended) delete tools.forget;
   if (deps.approvals && deps.groups && !deps.unattended && !deps.helper) {
     Object.assign(tools, groupTools(deps.groups, deps.approvals, turn));

@@ -39,6 +39,12 @@ export const AVA_TOOLS: ToolInfo[] = [
   { name: 'list_tasks', label: 'Read your tasks', kind: 'read', description: 'Your task list in Ava.' },
   { name: 'read_inbox', label: 'Read your Inbox', kind: 'read', description: 'Messages, results and alerts.' },
   { name: 'read_web_page', label: 'Read a web page', kind: 'read', description: 'Opens a public page and reads it.' },
+  {
+    name: 'find_skills',
+    label: 'Find skills online',
+    kind: 'read',
+    description: 'Searches trusted skill collections and GitHub. Adds nothing.',
+  },
   { name: 'find_contact', label: 'Look up a WhatsApp contact', kind: 'read', description: 'Your WhatsApp phonebook.' },
   { name: 'remember', label: 'Keep a note', kind: 'change', description: 'Notes something about you for later.' },
   { name: 'forget', label: 'Remove a note', kind: 'change', description: 'Removes one of her notes.' },
@@ -110,6 +116,12 @@ export const AVA_TOOLS: ToolInfo[] = [
     label: 'Use your browser',
     kind: 'act',
     description: 'Hands a task to Chrome. Anything that sends there waits for your click in its panel.',
+  },
+  {
+    name: 'install_skill',
+    label: 'Add a skill',
+    kind: 'act',
+    description: 'Adds a skill to your browser. Always asks you first, with its whole text.',
   },
   {
     name: 'use_connector',

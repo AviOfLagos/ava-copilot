@@ -13613,5 +13613,38 @@
   },
   "workspace_product_changedElsewhere": {
     "message": "Este produto foi alterado em outro lugar há pouco. Abra-o de novo e refaça a alteração."
+  },
+  "skills_teach_similar_title": {
+    "message": "Skill parecida"
+  },
+  "skills_teach_similar": {
+    "message": "Você já tem /$ID$ para isso. A Ava vai adicionar estas dicas novas a ela, em vez de manter duas skills para a mesma tarefa. A versão antiga fica guardada em Skills.",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_nothingNew": {
+    "message": "/$ID$ já diz tudo isso.",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_update": {
+    "message": "Atualizar /$ID$",
+    "placeholders": {
+      "id": {
+        "content": "$1",
+        "example": "gmail"
+      }
+    }
+  },
+  "skills_teach_similar_asNew": {
+    "message": "Salvar como skill nova"
   }
 }

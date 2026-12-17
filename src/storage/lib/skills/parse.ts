@@ -16,8 +16,8 @@
 
 export type SkillSource = 'builtin' | 'imported' | 'taught' | 'written';
 
-// Where an installed skill came from: a link (raw file, GitHub, gist) or a file the user dropped
-export type SkillOriginKind = 'url' | 'github' | 'gist' | 'file' | 'zip';
+// Where an installed skill came from: a link (raw file, GitHub, gist), a file the user dropped, or text he pasted
+export type SkillOriginKind = 'url' | 'github' | 'gist' | 'file' | 'zip' | 'paste';
 
 export interface SkillOrigin {
   // The link it was fetched from, or the file's name; "Check for update" fetches this again
@@ -54,6 +54,27 @@ export interface SkillRecord {
   trust?: 'external';
   origin?: SkillOrigin;
   // SHA-256 of the content (see skillHash), and of the content the user last turned on
+  sha256?: string;
+  approvedSha256?: string | null;
+  references?: SkillReference[];
+  dropped?: DroppedSkillFile[];
+  // What it said before each update, newest first, so an update can be undone (see similar.ts MAX_SKILL_VERSIONS)
+  versions?: SkillVersion[];
+}
+
+/** A skill as it was before a change replaced it: everything it said, and whether he had turned that on. */
+export interface SkillVersion {
+  // When this version was replaced
+  at: number;
+  // What replaced it: his edit, a newer copy from its link, what another skill added, or going back to a version
+  why: 'edit' | 'update' | 'merge' | 'restore';
+  name: string;
+  description: string;
+  urls: string[];
+  keywords: string[];
+  body: string;
+  trust?: 'external';
+  origin?: SkillOrigin;
   sha256?: string;
   approvedSha256?: string | null;
   references?: SkillReference[];
