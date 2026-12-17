@@ -248,12 +248,13 @@ export class ChatsStore {
   }
 
   /**
-   * A chat he starts is filed where he started it: only while it has no message yet, so a later send from another
-   * workspace never moves it.
+   * A chat he starts is filed where he started it: only a chat Ava Brain has never kept (no message, no record), so
+   * neither a later send from another workspace nor an edit of a chat's first message ever moves it.
    */
   fileNew(chatId: string, workspaceId: string | null): boolean {
     const any = this.db.prepare('SELECT 1 FROM messages WHERE conversation = ? LIMIT 1').get(chatId);
-    if (any) return false;
+    const kept = this.db.prepare('SELECT 1 FROM chats WHERE id = ?').get(chatId);
+    if (any || kept) return false;
     this.setWorkspace(chatId, workspaceId);
     return true;
   }

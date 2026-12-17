@@ -154,6 +154,8 @@ export function useChats(args: {
   workspaceRef.current = workspace;
   // Where the chat started by startNew is filed; undefined: the workspace on screen when its first words go
   const filing = useRef<string | null | undefined>(undefined);
+  // Chats he opened from the list: kept ones, which a send never files again (only a new chat is filed)
+  const opened = useRef(new Set<string>());
   const [meta, setMeta] = useState<ChatMeta | null>(null);
   const [live, setLive] = useState<ChatLive | null>(null);
   // Asks waiting for his click in the open chat, as last read; null before the first read
@@ -210,9 +212,10 @@ export function useChats(args: {
         summary: reply.chat.summary,
         auto: reply.chat.auto,
         // A chat with no message is not kept yet: it shows where its first words will file it
-        workspaceId: reply.chat.messages.length
-          ? reply.chat.workspaceId
-          : filingFor(filing.current, workspaceRef.current),
+        workspaceId:
+          reply.chat.messages.length || opened.current.has(chatId)
+            ? reply.chat.workspaceId
+            : filingFor(filing.current, workspaceRef.current),
       });
       setChat(current => (current.chatId === chatId ? fromStored(current, reply.chat) : current));
       setLoadedId(chatId);
@@ -329,6 +332,7 @@ export function useChats(args: {
       }
       if ((await window.ava.chatWindow(chatId, 'focus').catch(() => ({ ok: false }))).ok) return;
       filing.current = undefined;
+      opened.current.add(chatId);
       setLoadedId(null);
       setLive(null);
       setAsks(null);
@@ -367,23 +371,25 @@ export function useChats(args: {
   );
 
   const send = useCallback(async (text: string, attachments: ChatAttachment[]) => {
+    const chatId = chatRef.current.chatId;
     const target = filingFor(filing.current, workspaceRef.current);
-    const first = !chatRef.current.lines.some(line => line.mid !== undefined);
+    const first = !opened.current.has(chatId) && !chatRef.current.lines.some(line => line.mid !== undefined);
     try {
       await callView(
         DESKTOP_CHATS_ROUTES.send,
         {
           requestId: requestId(),
-          chatId: chatRef.current.chatId,
+          chatId,
           text,
           attachments,
-          // Filed only while the chat has no message yet: a chat he already started never moves
-          workspaceId: target,
+          // Only a new chat is filed (Ava Brain also files only a chat it never kept): an opened one never moves
+          ...(first ? { workspaceId: target } : {}),
         },
         chatsSendReplySchema,
       );
       // Its first words filed it: the header shows where, before Ava Brain is read again
-      if (first) setMeta(current => (current ? { ...current, workspaceId: target } : current));
+      if (first && chatRef.current.chatId === chatId)
+        setMeta(current => (current ? { ...current, workspaceId: target } : current));
       return { ok: true };
     } catch (error) {
       return { ok: false, message: message(error) };

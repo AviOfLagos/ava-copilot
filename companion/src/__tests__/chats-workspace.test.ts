@@ -76,6 +76,24 @@ describe('Chats in workspaces (#418)', () => {
     expect(chats.meta(A).workspaceId).toBe('ws_one');
   });
 
+  it('keeps a chat where it is when its first message is edited and sent again', async () => {
+    const { chats, call } = setup();
+    await call(DESKTOP_CHATS_ROUTES.send, {
+      requestId: 'req-ws-0007',
+      chatId: A,
+      text: 'First',
+      workspaceId: 'ws_one',
+    });
+    chats.rewind(A, chats.messages(A)[0].id);
+    await call(DESKTOP_CHATS_ROUTES.send, {
+      requestId: 'req-ws-0008',
+      chatId: A,
+      text: 'Edited',
+      workspaceId: 'ws_two',
+    });
+    expect(chats.meta(A).workspaceId).toBe('ws_one');
+  });
+
   it('moves a chat on his click, back to General too, and a branch keeps its workspace', async () => {
     const { chats, call, store } = setup();
     store.add(A, { role: 'user', text: 'Hello', at: 1, tainted: false });
