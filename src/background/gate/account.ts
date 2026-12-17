@@ -230,7 +230,14 @@ export async function noteCommittedAs(taskId: string, key: string): Promise<void
 const confirmedUnknown = new Set<string>();
 
 /** Scoped to the page: a later page that cannot be read either is asked about again. */
-export function confirmKey(taskId: string, site: AccountSite, account: string, url: string): string {
+export function confirmKey(
+  taskId: string,
+  site: AccountSite,
+  account: string,
+  url: string,
+  // The name the page showed, if any: another name on the same page is asked about again
+  shown = '',
+): string {
   let page = url;
   try {
     const parsed = new URL(url);
@@ -238,7 +245,7 @@ export function confirmKey(taskId: string, site: AccountSite, account: string, u
   } catch {
     // An address that does not parse is kept whole
   }
-  return `${taskId}|${site}|${normalizeAccount(account)}|${page}`;
+  return `${taskId}|${site}|${normalizeAccount(account)}|${page}|${shown}`;
 }
 
 export function wasConfirmed(key: string): boolean {

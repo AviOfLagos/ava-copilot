@@ -301,7 +301,13 @@ async function checkAccount(
     logger.warning('Could not read the signed-in account', error);
   }
   const verdict = accountVerdict(site, expected, raw);
-  const confirmed = confirmKey(context.taskId, site, expected, page.url());
+  const confirmed = confirmKey(
+    context.taskId,
+    site,
+    expected,
+    page.url(),
+    verdict.state === 'unknown' ? (verdict.shown ?? '') : '',
+  );
   // A page that showed no account (or could not be read) is the user's to check, once for that page
   if (verdict.state === 'ok' || (verdict.state === 'unknown' && wasConfirmed(confirmed))) {
     return { outcome: null, key };
