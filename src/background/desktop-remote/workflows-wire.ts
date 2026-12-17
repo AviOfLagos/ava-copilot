@@ -1,4 +1,13 @@
-import { db, parseSkill, skillHash, skillId, skillStore, stripInvisible } from '@extension/storage';
+import {
+  awaitingReview,
+  db,
+  mergeContentHash,
+  parseSkill,
+  skillHash,
+  skillId,
+  skillStore,
+  stripInvisible,
+} from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { RUN_REQUEST_FRESH_MS } from '@src/shared/lib/protocol/companion';
@@ -72,8 +81,16 @@ const sameSkill = (skill: SkillRecord, parsed: ParsedSkill) =>
 export async function applySkillChange(change: SkillsChange): Promise<void> {
   if (change.kind === 'add') {
     const candidate = await checkedCandidate(change.candidate);
-    // Made already (a tick that stopped before it said so)
-    if ((await skillStore.all()).some(item => item.trust === 'external' && item.sha256 === candidate.sha256)) return;
+    const same = (await skillStore.all()).find(item => item.trust === 'external' && item.sha256 === candidate.sha256);
+    if (same) {
+      // The same words, installed in the browser and waiting for review: he has now read them in the app
+      if (awaitingReview(same)) {
+        await skillStore.approve(same.id, candidate.sha256);
+        return;
+      }
+      // Made already (a tick that stopped before it said so)
+      return;
+    }
     await skillStore.install(candidate, { approved: true });
     return;
   }
@@ -82,17 +99,24 @@ export async function applySkillChange(change: SkillsChange): Promise<void> {
     const current = await skillStore.get(change.id);
     if (!current || current.source === 'builtin') throw new Error('That skill is no longer in the browser.');
     if (current.updatedAt !== change.base) {
-      // Made already: the last version is the one this update replaced
-      if (current.versions?.[0]?.why === 'merge' && current.versions[0].at === current.updatedAt) return;
+      // Made already: the skill says exactly what this update made
+      if (current.versions?.[0]?.why === 'merge' && (await mergeContentHash(current)) === change.sha256) return;
       throw new Error(`"${current.name}" changed in the browser before your update arrived. Look again and redo it.`);
     }
-    await skillStore.merge(change.id, candidate, { base: change.base, external: true, sha256: change.sha256 });
+    // The diff he approved covers the skill's text only, so the new skill's extra files are not merged in
+    await skillStore.merge(
+      change.id,
+      { ...candidate, references: [] },
+      { base: change.base, external: true, sha256: change.sha256 },
+    );
     return;
   }
   if (change.kind === 'restore') {
     const current = await skillStore.get(change.id);
     if (!current || current.source === 'builtin') throw new Error('That skill is no longer in the browser.');
     if (current.updatedAt !== change.base) {
+      // Made already (a tick that stopped before it said so)
+      if (current.versions?.[0]?.why === 'restore' && current.versions[0].at === current.updatedAt) return;
       throw new Error(`"${current.name}" changed in the browser before your click arrived. Look again.`);
     }
     await skillStore.restore(change.id, change.at);

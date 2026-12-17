@@ -8,7 +8,7 @@ import { denyAnswer, PAYLOAD_MAX, visible, words, withNote } from '../permission
 import { toAppError } from '../errors';
 import type { SkillFinder } from './find';
 import type { SkillPreview, SkillsService } from './service';
-import { meaningWords } from '../../../src/storage/lib/skills/similar';
+import { skillFullText } from '../../../src/storage/lib/skills/external';
 import type { SkillRedFlag } from '../../../src/storage/lib/skills/external';
 
 /**
@@ -59,8 +59,9 @@ const REASON_WORDS = {
 
 /** Where a skill applies, in a line. */
 export function appliesLine(skill: { urls: string[]; keywords: string[] }): string {
-  if (skill.urls.length) return skill.urls.slice(0, 8).join(', ');
-  if (skill.keywords.length) return `Any site, when a task says: ${skill.keywords.slice(0, 8).join(', ')}`;
+  // Every site, never "and more": he approves where it loads
+  if (skill.urls.length) return skill.urls.join(', ');
+  if (skill.keywords.length) return `Any site, when a task says: ${skill.keywords.join(', ')}`;
   return 'Only when you call it by name';
 }
 
@@ -79,7 +80,7 @@ export function skillCard(preview: SkillPreview, update: boolean): AskCardView {
   const left = candidate.dropped.length;
   const facts = [
     { label: 'What it does', value: words(candidate.description, 200) || '(it does not say)' },
-    { label: 'Applies to', value: words(appliesLine(candidate), 200) },
+    { label: 'Applies to', value: words(appliesLine(candidate), 12_000) },
     {
       label: 'Can touch',
       value: 'Only guidance for your browser. It runs no code and cannot change permissions or Ava.',
@@ -117,16 +118,25 @@ export function skillCard(preview: SkillPreview, update: boolean): AskCardView {
     effect: 'Ava follows it in your browser when a page or task matches. You can turn it off or remove it in Skills.',
     final: false,
     where: words(candidate.origin.url, 200),
-    ...cut(visible(candidate.body)),
+    // Its whole text, with every extra file it brings
+    ...cut(visible(skillFullText(candidate))),
     why: 'A skill is guidance Ava follows, so you read it first.',
     facts,
   };
 }
 
-/** Whether every word that carries meaning in `query` is one he wrote. */
-const allHis = (query: string, userText: string) => {
-  const his = new Set(meaningWords(userText));
-  return meaningWords(query).every(word => his.has(word));
+/**
+ * Whether every word of `query` is one he wrote: each token (letters or digits, any length, case aside) must be in
+ * his message, so nothing he did not say (a name, a number, an address) can ride a search out to GitHub.
+ */
+export const allHis = (query: string, userText: string) => {
+  const tokens = (text: string) =>
+    text
+      .toLowerCase()
+      .normalize('NFKC')
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
+  const his = new Set(tokens(userText));
+  return tokens(query).every(word => his.has(word));
 };
 
 const offeredIn = (skills: SkillsForAva, conversation: string) => {
@@ -139,6 +149,19 @@ const offeredIn = (skills: SkillsForAva, conversation: string) => {
   return set;
 };
 
+/** A link in one form: parsed, with no trailing slash. */
+const sameLink = (url: string) => {
+  try {
+    return new URL(url).href.replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+};
+
+/** The whole links he wrote (never a part of one). */
+const linksIn = (text: string) =>
+  (text.match(/https?:\/\/[^\s"'<>()]+/gi) ?? []).map(link => sameLink(link.replace(/[.,;:!?]+$/, '')));
+
 export function skillTools(skills: SkillsForAva, turn: SkillTurn, approvals: Pick<Approvals, 'ask'>): ToolSet {
   return {
     find_skills: tool({
@@ -148,8 +171,8 @@ export function skillTools(skills: SkillsForAva, turn: SkillTurn, approvals: Pic
         query: z.string().trim().min(3).max(120).describe('a few words: what the skill should do'),
       }),
       execute: async ({ query }) => {
-        // The words go to GitHub: after private things, or outside words when his memory is in the prompt, only his own
-        const mayCarry = turn.readPrivate || (turn.knowsHim && turn.tainted);
+        // The words go to GitHub: after private things or outside words, only his own (whatever is in the prompt)
+        const mayCarry = turn.readPrivate || turn.tainted || turn.readWeb;
         if (mayCarry && !allHis(query, turn.userText)) {
           return {
             ok: false,
@@ -190,7 +213,7 @@ export function skillTools(skills: SkillsForAva, turn: SkillTurn, approvals: Pic
         as_new: z.boolean().default(false).describe('true only when he asked for a separate skill'),
       }),
       execute: async ({ url, name, as_new }) => {
-        const his = turn.userText.includes(url.replace(/\/$/, ''));
+        const his = linksIn(turn.userText).includes(sameLink(url));
         if (!his && !skills.offered.get(turn.conversation)?.has(url)) {
           return {
             added: false,
@@ -222,6 +245,15 @@ export function skillTools(skills: SkillsForAva, turn: SkillTurn, approvals: Pic
           };
         }
         const update = Boolean(similar && !as_new);
+        const card = skillCard(preview, update);
+        // He approves only what he can read whole
+        if (card.payloadCut) {
+          return {
+            added: false,
+            answer:
+              'Not added: this skill is too long to show whole on a card. Tell him to add it with the + in Skills, where he can read all of it.',
+          };
+        }
         let why = '';
         let said = '';
         let allowed: boolean;
@@ -233,7 +265,7 @@ export function skillTools(skills: SkillsForAva, turn: SkillTurn, approvals: Pic
               : `Add the skill "${preview.candidate.name}" from ${preview.candidate.origin.url}`,
             turn.signal,
             turn.deadline,
-            { card: skillCard(preview, update), denied: note => void (why = note), noted: note => void (said = note) },
+            { card, denied: note => void (why = note), noted: note => void (said = note) },
           );
         } catch (error) {
           if (error instanceof AskFailed) return { added: false, answer: `Could not ask him: ${error.message}` };

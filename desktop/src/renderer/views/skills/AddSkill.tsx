@@ -49,6 +49,16 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
   const [asNew, setAsNew] = useState(false);
   const [asking, setAsking] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  // Only the newest check's answer is shown
+  const latest = useRef(0);
+  // What he typed or chose changed: the skill shown is no longer the one he would add
+  const forget = () => {
+    latest.current += 1;
+    setPreview(null);
+    setItems(null);
+    setAsking(false);
+    setBusy(false);
+  };
   const folderInput = useRef<HTMLInputElement>(null);
 
   const check = async (request?: DesktopSkillPreviewRequest) => {
@@ -58,16 +68,18 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
     setAsking(false);
     setAsNew(false);
     setBusy(true);
+    const mine = ++latest.current;
     try {
       const body =
         request ?? (from === 'files' ? await filesRequest(files) : inputRequest(from, from === 'url' ? url : text));
       const reply = await callView(DESKTOP_SKILLS_ROUTES.preview, body, desktopSkillPreviewReplySchema);
+      if (mine !== latest.current) return;
       if (reply.type === 'collection') setItems(reply.items);
       else setPreview(reply);
     } catch (error) {
-      setProblem((error as Error).message);
+      if (mine === latest.current) setProblem((error as Error).message);
     } finally {
-      setBusy(false);
+      if (mine === latest.current) setBusy(false);
     }
   };
 
@@ -106,6 +118,7 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
             onClick={() => {
               setFrom(choice);
               setProblem(null);
+              forget();
             }}>
             {FROM_WORDS[choice]}
           </button>
@@ -119,7 +132,10 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
           placeholder={'---\nname: my-skill\ndescription: When it helps\n---\n\nTips…'}
           value={text}
           spellCheck={false}
-          onChange={event => setText(event.target.value)}
+          onChange={event => {
+            setText(event.target.value);
+            forget();
+          }}
         />
       ) : from === 'url' ? (
         <input
@@ -128,7 +144,10 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
           aria-label="Link to the skill"
           placeholder="https://github.com/…/SKILL.md"
           value={url}
-          onChange={event => setUrl(event.target.value)}
+          onChange={event => {
+            setUrl(event.target.value);
+            forget();
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter') void check();
           }}
@@ -143,6 +162,7 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
             accept=".md,.markdown,.txt,.zip"
             onChange={event => {
               setFiles(picked(event.target.files));
+              forget();
               event.target.value = '';
             }}
           />
@@ -154,6 +174,7 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
             {...({ webkitdirectory: '' } as Record<string, string>)}
             onChange={event => {
               setFiles(picked(event.target.files));
+              forget();
               event.target.value = '';
             }}
           />
@@ -250,7 +271,9 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
             </div>
           ) : null}
           {update ? (
-            <Section title="What changes" hint="Green lines are added to your skill. Nothing of it is removed.">
+            <Section
+              title="What changes"
+              hint={`Green lines are added to your skill. Nothing of it is removed.${preview.candidate.references.length ? ' Its extra files are not added in an update.' : ''}`}>
               <div className="skill-body skill-diff" aria-label="The update’s changes">
                 {update.diff.map((line, index) => (
                   <div key={index} className={`diff-${line.op}`}>
@@ -264,6 +287,13 @@ export function AddSkill({ notes, change, onBack }: { notes: ReactNode; change: 
             <Section title="What it says">
               {/* Shown as text, never as markup: someone else's words */}
               <div className="skill-body">{revealHidden(preview.candidate.body)}</div>
+              {/* Every extra file it brings, whole: he adds all of it */}
+              {preview.candidate.references.map(reference => (
+                <div key={reference.path}>
+                  <p className="muted">{reference.path}</p>
+                  <div className="skill-body">{revealHidden(reference.body)}</div>
+                </div>
+              ))}
             </Section>
           )}
           {asking ? (

@@ -124,12 +124,13 @@ export function skillSimilarity(a: Comparable, b: Comparable): { score: number; 
  */
 export function findSimilarSkill(
   incoming: Comparable,
-  skills: Array<Comparable & Pick<SkillRecord, 'id' | 'source'>>,
+  skills: Array<Comparable & Pick<SkillRecord, 'id' | 'source'> & { awaitingReview?: boolean }>,
   except = '',
 ): SimilarSkill | null {
   let best: SimilarSkill | null = null;
   for (const skill of skills) {
-    if (skill.source === 'builtin' || skill.id === except) continue;
+    // A built-in one is never updated, nor one someone else wrote that he has not read yet
+    if (skill.source === 'builtin' || skill.id === except || skill.awaitingReview) continue;
     const { score, reasons } = skillSimilarity(incoming, skill);
     if (score >= SIMILAR_AT && (!best || score > best.score)) best = { id: skill.id, name: skill.name, score, reasons };
   }

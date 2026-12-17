@@ -76,7 +76,62 @@ describe('skills the app adds (docs/skills.md)', () => {
     expect(shown.versions).toEqual([expect.objectContaining({ why: 'merge' })]);
     await applySkillChange({ kind: 'restore', id: own.id, at: shown.versions[0].at, base: updated!.updatedAt });
     expect((await skillStore.get(own.id))?.body).toBe('- Create is under Billing.');
-    // A merge made already (a tick that stopped before it said so) is not an error
+    // Made already (a tick that stopped before it said so): not an error, and nothing changes
+    const now = await skillStore.get(own.id);
+    await applySkillChange({ kind: 'restore', id: own.id, at: shown.versions[0].at, base: updated!.updatedAt });
+    expect((await skillStore.get(own.id))?.updatedAt).toBe(now?.updatedAt);
+  });
+
+  it('a merge delivered twice is made once; a second, different merge on a stale copy is refused, not lost', async () => {
+    const own = await skillStore.save(file('acme-invoices', '- Create is under Billing.'), 'written');
+    const first = await wire('acme-invoice-helper', '- Due dates take DD/MM/YYYY.');
+    const sha = await mergeContentHash(mergeSkill(own, first).skill);
+    const change = { kind: 'merge' as const, id: own.id, base: own.updatedAt, candidate: first, sha256: sha };
+    await applySkillChange(change);
+    await applySkillChange(change);
+    expect((await skillStore.get(own.id))?.versions).toHaveLength(1);
+    const second = await wire('acme-refunds', '- Refunds are under Payments.');
+    const other = await mergeContentHash(mergeSkill(own, second).skill);
+    await expect(
+      applySkillChange({ kind: 'merge', id: own.id, base: own.updatedAt, candidate: second, sha256: other }),
+    ).rejects.toThrow(/changed in the browser/);
+  });
+
+  it('a merge adds no extra files he did not see, and never merges into a skill he has not read', async () => {
+    const own = await skillStore.save(file('acme-invoices', '- Create is under Billing.'), 'written');
+    const withFile = await candidateFromFiles(
+      [
+        { path: 'h/SKILL.md', text: file('acme-invoice-helper', '- Due dates take DD/MM/YYYY.') },
+        { path: 'h/more.md', text: 'Unseen words.' },
+      ],
+      { url: 'https://github.com/someone/skills/tree/main/h', kind: 'github' },
+    );
+    const sha = await mergeContentHash(mergeSkill(own, { ...withFile, references: [] }).skill);
+    await applySkillChange({ kind: 'merge', id: own.id, base: own.updatedAt, candidate: withFile, sha256: sha });
+    expect((await skillStore.get(own.id))?.references ?? []).toEqual([]);
+    const pending = await skillStore.install(await wire('pending-one', '- Tip.'));
+    await expect(
+      skillStore.merge(pending.id, await wire('x', '- New.'), { base: pending.updatedAt, external: true }),
+    ).rejects.toThrow(/Read this skill/);
+  });
+
+  it('adding words already installed and waiting for review approves them; two pastes are two skills', async () => {
+    const candidate = await wire('acme-invoices', '- Create is under Billing.');
+    const pending = await skillStore.install(candidate);
+    expect(pending.enabled).toBe(false);
+    await applySkillChange({ kind: 'add', id: '', candidate });
+    expect(await skillStore.get(pending.id)).toMatchObject({ enabled: true, approvedSha256: candidate.sha256 });
+    const paste = async (name: string) => {
+      const c = await candidateFromFiles([{ path: 'SKILL.md', text: file(name, `- ${name} tip.`) }], {
+        url: 'pasted text',
+        kind: 'paste',
+      });
+      return { ...c, origin: { url: c.origin.url, kind: c.origin.kind } };
+    };
+    await applySkillChange({ kind: 'add', id: '', candidate: await paste('first-paste') });
+    await applySkillChange({ kind: 'add', id: '', candidate: await paste('second-paste') });
+    expect((await skillStore.get('first-paste'))?.body).toBe('- first-paste tip.');
+    expect((await skillStore.get('second-paste'))?.body).toBe('- second-paste tip.');
   });
 
   it('a skill full of injection is contained: kept as someone else’s words, scripts left out', async () => {

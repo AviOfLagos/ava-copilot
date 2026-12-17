@@ -42,7 +42,12 @@ export const skillsStore = (db: DatabaseSync) =>
     'skills',
     { mirror: skillsMirrorSchema, change: skillsChangeSchema },
     // Two new skills are two changes; anything else replaces his earlier change of the same kind to the same skill
-    change => (change.kind === 'add' ? `add:${change.candidate.sha256}` : `${change.kind}:${change.id}`),
+    change =>
+      change.kind === 'add'
+        ? `add:${change.candidate.sha256}`
+        : change.kind === 'merge'
+          ? `merge:${change.id}:${change.candidate.sha256}`
+          : `${change.kind}:${change.id}`,
   );
 
 /** Checks his workflow change against the browser's last picture; throws a plain sentence when it cannot be made. */

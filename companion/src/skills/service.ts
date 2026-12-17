@@ -27,8 +27,11 @@ export type SkillPreview = Extract<DesktopSkillPreviewReply, { type: 'skill' }>;
 export type SkillSimilar = NonNullable<SkillPreview['similar']>;
 type Item = { name: string; url: string };
 
-// A diff line longer than this is cut for the window
+// A diff line longer than this, or more lines than this, is not shown, so no update is offered
 const DIFF_LINE_MAX = 3990;
+const DIFF_LINES_MAX = 4000;
+// The most a skill link's answer may hold, read as it streams (a host cannot fill the Mac's memory)
+const RESPONSE_MAX_BYTES = 6_000_000;
 
 /** A fetch that follows a few redirects itself, each one checked by the public-only fetch it wraps. */
 export function followRedirects(base: typeof fetch, hops = 3): Fetcher {
@@ -37,10 +40,28 @@ export function followRedirects(base: typeof fetch, hops = 3): Fetcher {
     for (let hop = 0; ; hop++) {
       const response = await base(current, { ...init, redirect: 'manual' });
       const location = response.headers.get('location');
-      if (response.status < 300 || response.status >= 400 || !location || hop >= hops) return response;
+      if (response.status < 300 || response.status >= 400 || !location || hop >= hops) return capped(response);
       current = new URL(location, current).href;
     }
   };
+}
+
+/** The response with its body cut off by an error past RESPONSE_MAX_BYTES, counted as it streams. */
+function capped(response: Response): Response {
+  if (!response.body) return response;
+  let seen = 0;
+  const limit = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      seen += chunk.byteLength;
+      if (seen > RESPONSE_MAX_BYTES) controller.error(new Error('The link holds too much to be a skill.'));
+      else controller.enqueue(chunk);
+    },
+  });
+  return new Response(response.body.pipeThrough(limit), {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 
 /** A candidate as the wire carries it (the protocol checks sizes; a skill past them is refused here plainly). */
@@ -135,11 +156,18 @@ export class SkillsService {
       keywords: existing.keywords,
       body: existing.body,
     };
-    const { skill: merged, changed } = mergeSkill(own, { ...candidate, references: [] });
-    const diff = lineDiff(skillReviewText(own), skillReviewText({ ...merged, references: [] })).map(line => ({
-      op: line.op,
-      text: line.text.length > DIFF_LINE_MAX ? `${line.text.slice(0, DIFF_LINE_MAX)}…` : line.text,
-    }));
+    let merged: ReturnType<typeof mergeSkill>['skill'];
+    let changed: boolean;
+    try {
+      ({ skill: merged, changed } = mergeSkill(own, { ...candidate, references: [] }));
+    } catch {
+      // Together they would be too long: it can only be added as its own skill
+      return null;
+    }
+    const lines = lineDiff(skillReviewText(own), skillReviewText({ ...merged, references: [] }));
+    // He approves only what he can read whole: a diff too long to show is not offered as an update
+    if (lines.length > DIFF_LINES_MAX || lines.some(line => line.text.length > DIFF_LINE_MAX)) return null;
+    const diff = lines.map(line => ({ op: line.op, text: line.text }));
     return {
       id: existing.id,
       name: existing.name,
@@ -148,7 +176,7 @@ export class SkillsService {
       base: existing.updatedAt,
       changed,
       sha256: await mergeContentHash(merged),
-      diff: diff.slice(0, 4000),
+      diff,
     };
   }
 

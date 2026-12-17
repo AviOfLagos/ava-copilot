@@ -126,9 +126,15 @@ export const skillStore = {
     // Approved: he read exactly this content in the Ava app and clicked to add it, so it is on and counts as read
     const approved = options.approved === true;
     const current = await state();
-    const same = current.skills.find(
-      skill => skill.trust === 'external' && skill.origin?.url && skill.origin.url === candidate.origin.url,
-    );
+    // The same link installed again in the browser replaces its skill. Never for pasted text or his files (their
+    // "origin" is not unique), and never for a skill he approved in the app: that is a new skill, or a merge
+    const linked = ['url', 'github', 'gist'].includes(candidate.origin.kind);
+    const same =
+      linked && !approved
+        ? current.skills.find(
+            skill => skill.trust === 'external' && skill.origin?.url && skill.origin.url === candidate.origin.url,
+          )
+        : undefined;
     const taken = new Set([
       ...current.skills.filter(skill => skill !== same).map(skill => skill.id),
       ...builtinSkills().map(skill => skill.id),
@@ -261,6 +267,8 @@ export const skillStore = {
     const skill = current.skills.find(item => item.id === id);
     if (!skill) throw new Error('That skill is no longer here.');
     if (skill.updatedAt !== options.base) throw new Error('This skill changed a moment ago. Look again.');
+    // Merging into a skill he has not read would count its unread words as read
+    if (awaitingReview(skill)) throw new Error('Read this skill in Skills and turn it on before adding to it.');
     const { skill: merged, changed } = mergeSkill(skill, incoming);
     if (!changed) return skill;
     const external = skill.trust === 'external' || options.external;

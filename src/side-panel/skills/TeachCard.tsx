@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '@extension/i18n';
-import { findSimilarSkill, mergeSkill, parseSkill, skillId, skillStore } from '@extension/storage';
+import { awaitingReview, findSimilarSkill, mergeSkill, parseSkill, skillId, skillStore } from '@extension/storage';
 import type { ParsedSkill } from '@extension/storage';
 import { buttonClasses } from '../components/ui/button';
 import SkillReviewCard from './SkillReviewCard';
@@ -42,7 +42,10 @@ export default function TeachCard({ onDraft, onDone }: TeachCardProps) {
     let live = true;
     void skillStore.all().then(all => {
       if (!live) return;
-      const match = findSimilarSkill(skill, all);
+      const match = findSimilarSkill(
+        skill,
+        all.map(item => ({ ...item, awaitingReview: awaitingReview(item) })),
+      );
       const existing = match ? all.find(item => item.id === match.id) : undefined;
       if (!existing) return setSimilar(null);
       try {

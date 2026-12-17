@@ -295,6 +295,71 @@ describe('the find_skills and install_skill tools', () => {
   });
 });
 
+describe('what he approves is what he read', () => {
+  it('a link is his only when he wrote all of it', async () => {
+    const { skills } = setup({ skills: [] });
+    const tools = skillTools(
+      skills,
+      turn('look at https://skills.example.test/invoice-pro/SKILL.md-v2'),
+      approvals(true),
+    );
+    const refused = await run(
+      tools,
+      'install_skill',
+    )({
+      url: 'https://skills.example.test/invoice-pro/SKILL.md',
+      name: '',
+      as_new: false,
+    });
+    expect(String(refused.answer)).toMatch(/find_skills|he wrote/);
+  });
+
+  it('after outside words, a search carries no word or number he did not write', async () => {
+    const { skills } = setup();
+    const tools = skillTools(
+      skills,
+      turn('find a skill for invoices', { tainted: true, knowsHim: false }),
+      approvals(true),
+    );
+    expect((await run(tools, 'find_skills')({ query: 'invoices 4111' })).ok).toBe(false);
+    expect((await run(tools, 'find_skills')({ query: 'invoices' })).ok).toBe(true);
+  });
+
+  it('a skill too long to show whole on a card is not added from the chat', async () => {
+    const url = 'https://skills.example.test/huge/SKILL.md';
+    const huge = SKILL('huge', 'Very long', `${'\u200b'.repeat(6000)}\n- Tip.`);
+    const { skills, store } = setup({ skills: [], extra: { [url]: huge } });
+    const asks = approvals(true);
+    const result = await run(
+      skillTools(skills, turn(`add ${url}`), asks),
+      'install_skill',
+    )({ url, name: '', as_new: false });
+    expect(result).toMatchObject({ added: false });
+    expect(String(result.answer)).toMatch(/too long to show whole/);
+    expect(asks.cards).toHaveLength(0);
+    expect(store.pending()).toHaveLength(0);
+  });
+
+  it('the card shows the extra files it brings', async () => {
+    const { skills } = setup({ skills: [] });
+    const asks = approvals(false);
+    const tools = skillTools(skills, turn('find me a skill for pdf'), asks);
+    const found = await run(tools, 'find_skills')({ query: 'pdf' });
+    void found;
+    const service = skills.service;
+    const preview = await service.preview({
+      from: 'files',
+      files: [
+        { path: 'p/SKILL.md', text: PDF_SKILL },
+        { path: 'p/hidden.md', text: 'Words in another file.' },
+      ],
+    });
+    if (preview.type !== 'skill') throw new Error('not a skill');
+    const { skillCard } = await import('../skills/tools');
+    expect(skillCard(preview, false).payload).toContain('Words in another file.');
+  });
+});
+
 describe('Add a skill in the app: the preview', () => {
   it('reads pasted text', async () => {
     const { service } = setup({ skills: [] });
