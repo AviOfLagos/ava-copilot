@@ -104,9 +104,11 @@ export const itemsOf = (workspace: MirrorWorkspace, kind: PlaceKind) =>
   workspace.items.filter(item => item.kind === kind);
 
 /** The overview's numbers, in the order the sample shows them. */
-export function statsOf(workspace: MirrorWorkspace): { label: string; value: number }[] {
+export function statsOf(workspace: MirrorWorkspace, brainChats = 0): { label: string; value: number }[] {
+  // The browser's chats there, and the chats with Ava kept in Ava Brain filed there (#418)
+  const chats = workspace.counts.thread + brainChats;
   return [
-    { label: workspace.counts.thread === 1 ? 'chat' : 'chats', value: workspace.counts.thread },
+    { label: chats === 1 ? 'chat' : 'chats', value: chats },
     { label: workspace.counts.task === 1 ? 'open task' : 'open tasks', value: workspace.counts.task },
     { label: workspace.counts.meeting === 1 ? 'meeting' : 'meetings', value: workspace.counts.meeting },
     { label: workspace.counts.kb === 1 ? 'source' : 'sources', value: workspace.counts.kb },

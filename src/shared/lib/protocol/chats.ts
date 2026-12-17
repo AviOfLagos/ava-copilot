@@ -21,10 +21,14 @@ export const DESKTOP_CHATS_ROUTES = {
   model: '/desktop/v1/chats/model',
   branch: '/desktop/v1/chats/branch',
   auto: '/desktop/v1/chats/auto',
+  // Which workspace a chat is filed in (#418); none is General
+  workspace: '/desktop/v1/chats/workspace',
 } as const;
 
 const chatId = z.string().regex(/^dc_[a-z0-9]{8,40}$/);
 const requestId = z.string().min(8).max(100);
+// A workspace's id as the browser keeps it; null is General
+const chatWorkspaceId = z.string().min(1).max(80).nullable();
 
 export const CHAT_TEXT_MAX = 20_000;
 export const ATTACHMENTS_MAX = 4;
@@ -61,6 +65,8 @@ export const chatsSendRequestSchema = z
     chatId,
     text: z.string().trim().max(CHAT_TEXT_MAX),
     attachments: z.array(chatAttachmentSchema).max(ATTACHMENTS_MAX).default([]),
+    // Where a new chat is filed (the workspace on screen when he started it); ignored once the chat has messages
+    workspaceId: chatWorkspaceId.optional(),
   })
   .refine(request => request.text.length > 0 || request.attachments.length > 0, 'Say something or attach a file.')
   .refine(
@@ -68,7 +74,13 @@ export const chatsSendRequestSchema = z
     'The attachments are too big together. Attach fewer, or smaller ones.',
   );
 
-export const chatsListRequestSchema = z.object({ query: z.string().max(200).default('') });
+// `workspace` left out lists every chat; null lists General (chats in no workspace); an id, that workspace's
+export const chatsListRequestSchema = z.object({
+  query: z.string().max(200).default(''),
+  workspace: chatWorkspaceId.optional(),
+});
+// His move of a chat to another workspace, or back to General (null)
+export const chatsWorkspaceRequestSchema = z.object({ requestId, chatId, workspaceId: chatWorkspaceId });
 export const chatIdRequestSchema = z.object({ chatId });
 export const chatsLiveRequestSchema = z.object({
   chatId,
@@ -170,6 +182,8 @@ export const chatListItemSchema = z.object({
   sites: z.array(z.string()).default([]),
   // Its helpers at work or ended in the last day, for the rows under it; an older Ava Brain sends none
   helpers: z.array(helperViewSchema).optional(),
+  // The workspace it is filed in; null is General. An older Ava Brain sends none: General
+  workspaceId: z.string().nullable().default(null),
 });
 export type ChatListItem = z.infer<typeof chatListItemSchema>;
 export const chatsListReplySchema = z.object({ ok: z.literal(true), chats: z.array(chatListItemSchema) });
@@ -220,6 +234,8 @@ export const chatsGetReplySchema = z.object({
     model: z.string().nullable(),
     // Auto mode (#211); an older Ava Brain sends none
     auto: z.boolean().default(false),
+    // The workspace it is filed in; null is General
+    workspaceId: z.string().nullable().default(null),
     messages: z.array(chatMessageSchema),
     // Older messages the model reads as this summary (all still shown)
     summary: z.object({ upTo: z.number(), at: z.number() }).nullable(),
