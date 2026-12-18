@@ -126,6 +126,8 @@ export class BrainConnectorsStore {
       );
       db.prepare('UPDATE brain_connectors SET slug = ? WHERE id = ?').run(slug, row.id);
     }
+    // Two connectors can never share a prefix, whatever writes the table
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS brain_connectors_slug ON brain_connectors (slug)');
   }
 
   list(): ConnectorRow[] {

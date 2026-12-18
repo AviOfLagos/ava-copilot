@@ -704,7 +704,9 @@ function resolveOffered(connectors: ConnectorsForAva, connector: string | undefi
     const own = offered.find(entry => entry.id === connector && (entry.tool === asked || entry.qualified === asked));
     if (own) return own;
   }
-  return offered.find(entry => entry.qualified === asked) ?? null;
+  const found = offered.filter(entry => entry.qualified === asked);
+  // Never a guess between two
+  return found.length === 1 ? found[0] : null;
 }
 
 // Only his window chats can be opened from the Inbox

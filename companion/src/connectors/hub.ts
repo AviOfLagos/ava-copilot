@@ -622,17 +622,21 @@ export class ConnectorHub implements ConnectorsForAva {
           `Lists ${listed.length > MIRROR_TOOLS_MAX ? listed.length : `${MIRROR_TOOLS_MAX} or more`} tools; Ava sees the first ${MIRROR_TOOLS_MAX}`,
         );
       } else this.deps.diagnostics?.clear('tools_cut', row.name);
-      const tools = listed.slice(0, MIRROR_TOOLS_MAX).map(tool => ({
-        name: tool.name.slice(0, 128),
-        title: pickAnnotations(tool.annotations ?? {})?.title ?? null,
-        description: (tool.description ?? '').slice(0, 4000),
-        readOnly: pickAnnotations(tool.annotations ?? {})?.readOnlyHint === true,
-        rawAnnotations: plainRecord(tool.annotations),
-        meta: plainRecord(tool._meta),
-        hash: fingerprintOf(tool),
-        inputSchema: tool.inputSchema ?? { type: 'object' },
-        annotations: tool.annotations ? pickAnnotations(tool.annotations) : undefined,
-      }));
+      // A name is the service's word too: only plain names reach the model, the window or a log
+      const tools = listed
+        .filter(tool => TOOL_NAME.test(tool.name))
+        .slice(0, MIRROR_TOOLS_MAX)
+        .map(tool => ({
+          name: tool.name,
+          title: oneLine(pickAnnotations(tool.annotations ?? {})?.title ?? '') || null,
+          description: (tool.description ?? '').slice(0, 4000),
+          readOnly: pickAnnotations(tool.annotations ?? {})?.readOnlyHint === true,
+          rawAnnotations: plainRecord(tool.annotations),
+          meta: plainRecord(tool._meta),
+          hash: fingerprintOf(tool),
+          inputSchema: tool.inputSchema ?? { type: 'object' },
+          annotations: tool.annotations ? pickAnnotations(tool.annotations) : undefined,
+        }));
       // A newer connect, a removal or a switch-off came while this one waited
       if (!current()) {
         await client.close().catch(() => undefined);
@@ -997,6 +1001,14 @@ function refusedSignIn(error: unknown): boolean {
 function sameServer(a: URL, b: URL): boolean {
   return a.origin === b.origin && a.pathname.replace(/\/$/, '') === b.pathname.replace(/\/$/, '');
 }
+
+// A tool name Ava passes on: letters, digits, `_`, `-` and `.`, as MCP names are
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+const oneLine = (text: string) =>
+  text
+    .replace(/[\s"]+/g, ' ')
+    .trim()
+    .slice(0, 200);
 
 /** A JSON object as a plain record, or null. */
 function plainRecord(value: unknown): Record<string, unknown> | null {
