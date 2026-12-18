@@ -466,6 +466,37 @@ before, changed by the browser).
 - **Not in this step.** The extension taking connections from the app (§7.13), and the local `mcp.json` servers
   shown in the app.
 
+#### 7.12a The generic connector manager (December 2026)
+
+Any MCP server can be added the same way, hosted or on this Mac. Code: `companion/src/connectors` (`hub.ts`,
+`risk.ts`, `names.ts`, `redact.ts`), window: `desktop/src/renderer/views/connections/BrainConnectors.tsx`.
+
+- **Where it runs.** A web address speaks Streamable HTTP; a server that answers its first POST with 404/405 is
+  tried again over the older SSE. A program on this Mac (stdio) runs inside the same file fence as `mcp.json`'s
+  servers (`mcp/sandbox.ts`), never without one (no `sandbox-exec`, no program), with the safe environment only.
+- **Sign-in.** None, a token (sent as `Authorization: Bearer`), a key in a header he names (`X-API-Key`; headers the
+  transport owns are refused), or OAuth 2.1 with PKCE as above. A program gets its key in a variable (`MCP_TOKEN` by
+  default; `PATH`, `NODE_OPTIONS`, `DYLD_*` and the like are refused). Pointing a connector at a new address or program,
+  or moving its key to another header, forgets the key and his tool choices.
+- **Names.** Each connector gets a prefix from its name, kept for good (`nexmail`, then `nexmail_2`), and the model
+  calls `<prefix>__<tool>`, so two servers' `search` never collide.
+- **Always asks.** A tool may not be set to Always allow, and asks first whatever was saved, when: he ticked "Always
+  ask"; the service flags it `requires_confirmation`; its annotations say `destructiveHint` or do not say
+  `readOnlyHint`; or its name or title says send, reply, publish, delete, pay and the like. Every rule only adds an
+  ask; a tool's description is never read for this, and reaches the model quoted on one line as "the service's own
+  words". The ask is the window's approval card, without Always.
+- **Limits and errors.** Every request is held to 60 s, with a hard stop on top. A call cut off says it may or may not
+  have run (`unknown_outcome`) and is never retried by itself. The model gets `{ ok, error: { kind, retry }, answer }`.
+- **What he sees.** Status, each tool's inputs schema and why it asks, and the last 50 calls (when, tool, outcome, how
+  long; never inputs or answers, kept in memory only). Keys are replaced by `[hidden]` wherever a server echoes them,
+  in answers, errors and the log.
+- **Suggested.** NexMail (`https://app.nexmail.nexprove.com/api/mcp`, sign in with NexMail, or a `mgw_…` key from
+  NexMail › Settings › Credentials as a token). Nexprove Desk has no MCP endpoint yet.
+- **Versions.** The window and Ava Brain ship together in Ava.app. An older window cannot read a list that holds a
+  "header" connector and shows the list as not loaded until it is updated.
+- **Stored.** New `brain_connectors` columns (`slug`, `transport`, `command`, `header_name`, `confirm`) are only ever
+  added at startup; a row from an older Ava Brain reads the same and gets its prefix once.
+
 ### 7.13 The extension takes connections from the app
 
 The step after §7.12. When the extension is paired with Ava Brain (the app is installed), Ava's own connectors show up

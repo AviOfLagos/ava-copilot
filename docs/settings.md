@@ -79,6 +79,9 @@ Ava Brain also copies the whole `ava.db` to `before-update/` when a new build fi
 - A file that is there but cannot be read at all (permissions, a disk error) is never written. `updateDurable` throws
   instead of writing defaults over it.
 - Ava Brain never replaces a Keychain key it cannot use. Doing so would lose every connector sign-in sealed with it.
+- Ava's own connectors (`brain_connectors` in `ava.db`) gain columns only by `ALTER TABLE … ADD COLUMN` at startup
+  (`companion/src/connectors/store.ts`), never by rewriting rows: a connector added by an older build keeps its key
+  and choices.
 - Records written by a newer build keep the fields this build does not know: `appearance.json` and `fillMissing`.
 
 ## The checks

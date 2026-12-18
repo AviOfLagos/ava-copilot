@@ -344,6 +344,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       if (result.code !== 0) fail('unavailable', 'The sign-in page did not open in your browser.');
     },
     connect: deps.connectConnector,
+    // A program on this Mac (stdio) runs inside the same file fence as mcp.json's servers
+    fence: { dataDir: config.dataDir },
     now,
   });
   server.add(...brainConnectorsRoutes({ hub: connectorHub }));

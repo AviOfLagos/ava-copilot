@@ -31,7 +31,13 @@ function fakeServer(tools: { name: string; description: string }[]) {
   const connect: ConnectorConnect = async (_url, options) => {
     seen.push(options);
     const client: ConnectorClient = {
-      listTools: async () => tools.map(tool => ({ ...tool, inputSchema: { type: 'object' } })),
+      // `search` says it only reads; every other tool may change things, so it always asks him
+      listTools: async () =>
+        tools.map(tool => ({
+          ...tool,
+          inputSchema: { type: 'object' },
+          ...(tool.name === 'search' ? { annotations: { readOnlyHint: true } } : {}),
+        })),
       callTool: async (name, args) => {
         calls.push({ name, args, token: options.token });
         return { isError: false, content: [{ type: 'text', text: `ran ${name}` }] };
@@ -337,7 +343,16 @@ describe('use_connector in Ava’s chat', () => {
     const call = vi.fn<ConnectorsForAva['call']>(async () => ({ isError: false, text: 'done' }));
     const fake: ConnectorsForAva = {
       offered: () => [
-        { id: 'c1', name: 'Notes', tool: 'create', description: 'Makes a note', policy, hash: 'a'.repeat(64) },
+        {
+          id: 'c1',
+          name: 'Notes',
+          tool: 'create',
+          qualified: 'notes__create',
+          params: ['title'],
+          description: 'Makes a note',
+          policy,
+          hash: 'a'.repeat(64),
+        },
       ],
       call,
     };
@@ -457,7 +472,7 @@ describe('Ava’s connectors with the real MCP client', () => {
       const mcp = new McpServer({ name: 'notes', version: '1' });
       mcp.registerTool(
         'echo',
-        { description: 'Says it back', inputSchema: { words: z.string() } },
+        { description: 'Says it back', inputSchema: { words: z.string() }, annotations: { readOnlyHint: true } },
         async ({ words }) => ({
           content: [{ type: 'text', text: `you said ${words}` }],
         }),

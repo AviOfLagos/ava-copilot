@@ -49,3 +49,25 @@
 .section-body > .note {
   margin: 0 16px 12px;
 }
+.conn-schema pre {
+  max-height: 240px;
+  overflow: auto;
+  margin: 4px 0 8px;
+  padding: 8px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: rgb(127 127 127 / 0.08);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.conn-schema summary,
+.conn-log summary {
+  cursor: pointer;
+}
+.conn-log {
+  margin: 8px 0;
+}
+.conn-log ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
