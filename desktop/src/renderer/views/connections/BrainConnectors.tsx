@@ -29,7 +29,7 @@ import {
 import { connectorUrlProblem, POLICY_WORDS, toolHint } from './connections-text';
 
 type Note = { tone: 'ok' | 'error'; text: string } | null;
-type Asking = { change: BrainConnectorChange; words: string } | null;
+type Asking = { change: BrainConnectorChange; words: string; after?: () => void } | null;
 
 /**
  * Ava's own connectors (docs/desktop-app.md §7.12): run by Ava Brain on this Mac, so Ava uses them with Chrome
@@ -57,11 +57,21 @@ export function BrainConnectors({ active }: { active: boolean }) {
       reload();
     }
   };
-  const change = (connectors: BrainConnector[], next: BrainConnectorChange, done?: string) => {
+  // `after` runs once the change is saved, also when it waited for his second click
+  const change = async (
+    connectors: BrainConnector[],
+    next: BrainConnectorChange,
+    done?: string,
+    after?: () => void,
+  ) => {
     const words = brainConfirmWords(connectors, next);
-    if (!words) return send(next, false, done);
-    setAsking({ change: next, words });
-    return Promise.resolve(false);
+    if (!words) {
+      const saved = await send(next, false, done);
+      if (saved) after?.();
+      return saved;
+    }
+    setAsking({ change: next, words, after });
+    return false;
   };
 
   return (
@@ -77,9 +87,11 @@ export function BrainConnectors({ active }: { active: boolean }) {
               type="button"
               className="primary"
               onClick={() => {
-                const { change: next } = asking;
+                const { change: next, after } = asking;
                 setAsking(null);
-                void send(next, true, 'Saved.');
+                void send(next, true, 'Saved.').then(saved => {
+                  if (saved) after?.();
+                });
               }}>
               Confirm
             </button>
@@ -94,7 +106,12 @@ export function BrainConnectors({ active }: { active: boolean }) {
   );
 }
 
-type ChangeFn = (connectors: BrainConnector[], next: BrainConnectorChange, done?: string) => Promise<boolean>;
+type ChangeFn = (
+  connectors: BrainConnector[],
+  next: BrainConnectorChange,
+  done?: string,
+  after?: () => void,
+) => Promise<boolean>;
 type SendFn = (change: BrainConnectorChange, confirmed: boolean, done?: string) => Promise<boolean>;
 
 function List({ connectors, change, send }: { connectors: BrainConnector[]; change: ChangeFn; send: SendFn }) {
@@ -145,9 +162,8 @@ function List({ connectors, change, send }: { connectors: BrainConnector[]; chan
           authKind,
           ...(authKind === 'header' ? { headerName: headerName.trim() } : {}),
         };
-    // Adding always asks for his second click, shown above the list; the form closes
-    await change(connectors, next);
-    reset();
+    // Adding always asks for his second click, shown above the list; the form stays until it is saved
+    await change(connectors, next, undefined, reset);
   };
 
   return (
@@ -189,6 +205,7 @@ function List({ connectors, change, send }: { connectors: BrainConnector[]; chan
                 const next = event.target.value as BrainConnectorTransport;
                 setTransport(next);
                 setAuthKind(next === 'stdio' ? 'none' : 'oauth');
+                setHeaderName('');
               }}>
               <option value="http">A web address (hosted apps)</option>
               <option value="stdio">A program on this Mac</option>
@@ -231,7 +248,12 @@ function List({ connectors, change, send }: { connectors: BrainConnector[]; chan
           )}
           <label>
             Sign-in
-            <select value={authKind} onChange={event => setAuthKind(event.target.value as BrainConnectorAuth)}>
+            <select
+              value={authKind}
+              onChange={event => {
+                setAuthKind(event.target.value as BrainConnectorAuth);
+                setHeaderName('');
+              }}>
               {stdio
                 ? (['none', 'token'] as const).map(kind => (
                     <option key={kind} value={kind}>
@@ -312,6 +334,12 @@ function ConnectorDetail({
   const stdio = connector.transport === 'stdio';
   const problem = !stdio && url.trim() ? connectorUrlProblem(url) : null;
 
+  const openEdit = (on: boolean) => {
+    // Always from what Ava Brain has now, never what was typed and left
+    setName(connector.name);
+    setUrl(connector.url);
+    setEditing(on);
+  };
   const saveEdit = async (event: FormEvent) => {
     event.preventDefault();
     if (problem || !name.trim()) return;
@@ -321,8 +349,7 @@ function ConnectorDetail({
       ...(name.trim() !== connector.name ? { name: name.trim() } : {}),
       ...(!stdio && url.trim() !== connector.url ? { url: url.trim() } : {}),
     };
-    await change(connectors, next, 'Saved.');
-    setEditing(false);
+    await change(connectors, next, 'Saved.', () => setEditing(false));
   };
 
   return (
@@ -361,13 +388,16 @@ function ConnectorDetail({
             </label>
           )}
           <span className="muted conn-hint">
-            {problem ?? 'A new address forgets its key and tool choices: you set them again.'}
+            {problem ??
+              (stdio
+                ? 'To run another program, remove this one and add it again.'
+                : 'A new address forgets its key and tool choices: you set them again.')}
           </span>
           <span className="conn-actions">
             <button type="submit" className="primary" disabled={Boolean(problem) || !name.trim()}>
               Save
             </button>
-            <button type="button" className="ghost" onClick={() => setEditing(false)}>
+            <button type="button" className="ghost" onClick={() => openEdit(false)}>
               Cancel
             </button>
           </span>
@@ -375,7 +405,7 @@ function ConnectorDetail({
       ) : null}
       <span className="conn-actions">
         {editing ? null : (
-          <button type="button" className="ghost" onClick={() => setEditing(true)}>
+          <button type="button" className="ghost" onClick={() => openEdit(true)}>
             Edit
           </button>
         )}

@@ -27,7 +27,7 @@ export function uniqueSlug(name: string, taken: Iterable<string>): string {
   const base = slugOf(name);
   if (!used.has(base)) return base;
   for (let n = 2; ; n++) {
-    const candidate = `${base.slice(0, SLUG_MAX - String(n).length - 1)}_${n}`;
+    const candidate = `${base.slice(0, SLUG_MAX - String(n).length - 1).replace(/_+$/, '')}_${n}`;
     if (!used.has(candidate)) return candidate;
   }
 }

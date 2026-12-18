@@ -31,6 +31,7 @@ import type { Resolver } from '../workflows/publicFetch';
 import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
 import { fingerprintOf, pickAnnotations, sdkConnect, toContent } from '../mcp/manager';
+import { sandboxedCommand } from '../mcp/sandbox';
 import type { McpSandboxOptions } from '../mcp/sandbox';
 import type { ToolLike } from '../mcp/manager';
 import { qualify, uniqueSlug } from './names';
@@ -115,7 +116,9 @@ export function sdkConnectorConnectWith(fence?: McpSandboxOptions): ConnectorCon
   return async (url, { authProvider, token, headers, stdio, fetch, timeoutMs = CALL_TIMEOUT_MS }) => {
     if (stdio) {
       // Never a program outside the fence
-      if (!fence) throw new AppError('unavailable', 'Ava Brain cannot fence programs here, so it runs none.');
+      const fenced = fence ? sandboxedCommand(stdio.command, stdio.args, fence).sandboxed : false;
+      if (!fence || !fenced)
+        throw new AppError('unavailable', 'Ava Brain cannot fence programs here, so it runs none.');
       const connection = await sdkConnect(
         'connector',
         {
@@ -443,7 +446,11 @@ export class ConnectorHub implements ConnectorsForAva {
       case 'edit': {
         const row = this.need(change.id);
         const fields: Parameters<BrainConnectorsStore['edit']>[1] = {};
-        if (change.name !== undefined) fields.name = change.name;
+        if (change.name !== undefined) {
+          fields.name = change.name;
+          // Its "tools left out" line is under its name: the next connect files it again under the new one
+          if (change.name !== row.name) this.deps.diagnostics?.clear('tools_cut', row.name);
+        }
         let moved = false;
         if (change.url !== undefined) {
           if (row.transport !== 'http') fail('invalid', 'This connector runs a program, not an address.');
@@ -466,18 +473,18 @@ export class ConnectorHub implements ConnectorsForAva {
           // His key goes somewhere else now: he pastes it again
           if (fields.headerName !== row.headerName) moved = true;
         }
-        this.deps.store.edit(row.id, fields);
         if (moved) {
-          // A key and choices given for one server never go to another
+          // A key and choices given for one server never go to another. All in one step with the move, before any
+          // wait: no connect in between reads the new place with the old key. A secret write still queued for the old
+          // place finds the place changed and writes nothing (updateSecret).
           this.forgetSignIns(row.id);
-          await this.updateSecret(row.id, secret => {
-            delete secret.token;
-            delete secret.oauth;
-          });
           this.deps.store.setSecret(row.id, null);
           this.deps.store.setChoices(row.id, {});
           this.calls.delete(row.id);
+          this.hidden.delete(row.id);
         }
+        this.deps.store.edit(row.id, fields);
+        if (moved) await this.drop(row.id);
         await this.connect(row.id);
         return;
       }
@@ -504,6 +511,8 @@ export class ConnectorHub implements ConnectorsForAva {
         if (gone) this.deps.diagnostics?.clear('tools_cut', gone.name);
         this.forgetSignIns(change.id);
         this.deps.store.remove(change.id);
+        this.calls.delete(change.id);
+        this.hidden.delete(change.id);
         await this.drop(change.id);
         return;
       }
@@ -525,9 +534,13 @@ export class ConnectorHub implements ConnectorsForAva {
         const row = this.need(change.id);
         if (row.authKind !== 'token' && row.authKind !== 'header')
           fail('invalid', 'This connector does not use a token.');
-        await this.updateSecret(change.id, secret => {
-          secret.token = change.token;
-        });
+        await this.updateSecret(
+          change.id,
+          secret => {
+            secret.token = change.token;
+          },
+          placeOf(row),
+        );
         await this.connect(change.id);
         return;
       }
@@ -684,13 +697,23 @@ export class ConnectorHub implements ConnectorsForAva {
     for (const [state, item] of this.pending) if (item.id === id) this.pending.delete(state);
   }
 
-  private updateSecret(id: string, edit: (secret: ConnectorSecret) => void): Promise<void> {
+  /**
+   * Changes a connector's sealed secret through its lock. `place` is where the change was meant for (a sign-in's
+   * provider passes the place it was made for): when the connector has been pointed elsewhere since, nothing is written.
+   */
+  private updateSecret(id: string, edit: (secret: ConnectorSecret) => void, place?: string): Promise<void> {
     const run = async () => {
       const row = this.deps.store.get(id);
       if (!row) return;
+      const before = placeOf(row);
+      if (place !== undefined && place !== before) return;
       const secret = await this.deps.secrets.open(row.secret);
       edit(secret);
-      this.deps.store.setSecret(id, await this.deps.secrets.seal(secret));
+      const sealed = await this.deps.secrets.seal(secret);
+      // Moved while this waited: the old place's key never lands on the new one
+      const now = this.deps.store.get(id);
+      if (!now || placeOf(now) !== before) return;
+      this.deps.store.setSecret(id, sealed);
     };
     const next = (this.locks.get(id) ?? Promise.resolve()).then(run, run);
     this.locks.set(
@@ -712,11 +735,17 @@ export class ConnectorHub implements ConnectorsForAva {
   private provider(row: ConnectorRow, interactive: boolean): OAuthClientProvider & { opened(): URL | null } {
     let target: URL | null = null;
     const redirectUrl = this.deps.redirectUrl();
+    // The place this sign-in is for: a token saved after he points the connector elsewhere is dropped
+    const place = placeOf(row);
     const edit = (change: (oauth: NonNullable<ConnectorSecret['oauth']>) => void) =>
-      this.updateSecret(row.id, secret => {
-        secret.oauth ??= {};
-        change(secret.oauth);
-      });
+      this.updateSecret(
+        row.id,
+        secret => {
+          secret.oauth ??= {};
+          change(secret.oauth);
+        },
+        place,
+      );
     return {
       get redirectUrl() {
         return redirectUrl;
@@ -752,7 +781,12 @@ export class ConnectorHub implements ConnectorsForAva {
           : edit(oauth => {
               oauth.client = { redirect_uris: [redirectUrl], ...info };
             }),
-      tokens: async () => (await this.oauthOf(row.id)).tokens as OAuthTokens | undefined,
+      tokens: async () => {
+        const now = this.deps.store.get(row.id);
+        // Never the tokens to a place other than the one this provider was made for
+        if (!now || placeOf(now) !== place) return undefined;
+        return (await this.oauthOf(row.id)).tokens as OAuthTokens | undefined;
+      },
       saveTokens: tokens =>
         edit(oauth => {
           oauth.tokens = tokens;
@@ -1009,6 +1043,11 @@ const oneLine = (text: string) =>
     .replace(/[\s"]+/g, ' ')
     .trim()
     .slice(0, 200);
+
+/** Where a connector's key goes: its address or program, and the header or variable that carries the key. */
+function placeOf(row: ConnectorRow): string {
+  return JSON.stringify([row.transport, row.url, row.command, row.headerName]);
+}
 
 /** A JSON object as a plain record, or null. */
 function plainRecord(value: unknown): Record<string, unknown> | null {

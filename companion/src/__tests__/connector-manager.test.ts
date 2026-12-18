@@ -132,7 +132,11 @@ describe('risk: which tools always ask', () => {
     for (const name of ['send_email', 'sendEmail', 'delete-file', 'publishPost', 'reply_to_conversation']) {
       expect(riskOf({ name, annotations: readOnly }, false).destructive).toBe(true);
     }
-    expect(riskOf({ name: 'list_scheduled', annotations: readOnly }, false).destructive).toBe(false);
+    expect(riskOf({ name: 'list_labels', annotations: readOnly }, false).destructive).toBe(false);
+    // Written together, or another verb that changes things
+    for (const name of ['sendmail', 'bulkdelete', 'autopost', 'update_contact', 'createEvent', 'upload']) {
+      expect(riskOf({ name, annotations: readOnly }, false).destructive).toBe(true);
+    }
   });
 });
 
@@ -143,6 +147,7 @@ describe('names: one prefix per server', () => {
     expect(slugOf('123')).toBe('s123');
     expect(slugOf('__')).toBe('server');
     expect(uniqueSlug('Mail', ['mail', 'mail_2'])).toBe('mail_3');
+    expect(uniqueSlug('abcdefghijklmnopqrstu vwxyz', ['abcdefghijklmnopqrstu_vw'])).toBe('abcdefghijklmnopqrstu_2');
     expect(qualify('desk', 'create__task')).toBe('desk__create__task');
     expect(unqualify('desk__create__task')).toEqual({ slug: 'desk', tool: 'create__task' });
     expect(unqualify('nounderscore')).toBeNull();
@@ -441,6 +446,17 @@ describe('editing a connector', () => {
     expect(hub.list()[0]).toMatchObject({ host: 'other.example.com', secretSaved: false, status: 'needs_auth' });
     expect(hub.offered()).toEqual([]);
   });
+
+  it('never lands a key saved for the old place on the new one, even when the save was already on its way', async () => {
+    const server = fakeConnect([{ name: 'whoami', annotations: readOnly }]);
+    const { hub } = makeHub({ connect: server.connect });
+    await hub.change({ kind: 'add', name: 'Desk', url: 'https://desk.example.com/mcp', authKind: 'token' });
+    const saving = hub.change({ kind: 'token', id: 'c1', token: SECRET });
+    await hub.change({ kind: 'edit', id: 'c1', url: 'https://other.example.com/mcp' });
+    await saving;
+    await hub.connect('c1');
+    expect(hub.list()[0]).toMatchObject({ host: 'other.example.com', secretSaved: false, status: 'needs_auth' });
+  });
 });
 
 describe('real transports', () => {
@@ -551,57 +567,70 @@ describe('real transports', () => {
     }
   });
 
-  it('runs a program on this Mac over stdio, with its key in a variable and nothing of Ava Brain’s', async () => {
-    const fixture = join(import.meta.dirname, 'fixtures', 'echo-mcp.mjs');
-    process.env.AVI_BRAIN_TEST_SECRET = 'must-not-leak';
-    // The fixture lives in Ava's own package, which the default fence denies
-    const fence = { dataDir: mkdtempSync(join(tmpdir(), 'ava-fence-')), ownRoots: [] };
-    const { hub } = makeHub({ connect: sdkConnectorConnectWith(fence) });
-    try {
-      await expect(
-        hub.change({ kind: 'add', name: 'Bad', authKind: 'token', transport: 'stdio', command: { command: 'a b;c' } }),
-      ).rejects.toThrow(/name like npx/);
-      await expect(
-        hub.change({
+  // Only where the fence exists (macOS): anywhere else no program runs at all
+  it.skipIf(process.platform !== 'darwin')(
+    'runs a program on this Mac over stdio, with its key in a variable and nothing of Ava Brain’s',
+    async () => {
+      const fixture = join(import.meta.dirname, 'fixtures', 'echo-mcp.mjs');
+      process.env.AVI_BRAIN_TEST_SECRET = 'must-not-leak';
+      // The fixture lives in Ava's own package, which the default fence denies
+      const fence = { dataDir: mkdtempSync(join(tmpdir(), 'ava-fence-')), ownRoots: [] };
+      const { hub } = makeHub({ connect: sdkConnectorConnectWith(fence) });
+      try {
+        await expect(
+          hub.change({
+            kind: 'add',
+            name: 'Bad',
+            authKind: 'token',
+            transport: 'stdio',
+            command: { command: 'a b;c' },
+          }),
+        ).rejects.toThrow(/name like npx/);
+        await expect(
+          hub.change({
+            kind: 'add',
+            name: 'Bad',
+            authKind: 'token',
+            transport: 'stdio',
+            command: { command: 'node' },
+            headerName: 'NODE_OPTIONS',
+          }),
+        ).rejects.toThrow(/cannot hold the key/);
+        await hub.change({
           kind: 'add',
-          name: 'Bad',
+          name: 'Echo',
           authKind: 'token',
           transport: 'stdio',
-          command: { command: 'node' },
-          headerName: 'NODE_OPTIONS',
-        }),
-      ).rejects.toThrow(/cannot hold the key/);
-      await hub.change({
-        kind: 'add',
-        name: 'Echo',
-        authKind: 'token',
-        transport: 'stdio',
-        command: { command: process.execPath, args: [fixture] },
-      });
-      await hub.change({ kind: 'token', id: 'c1', token: SECRET });
-      const [view] = hub.list();
-      expect(view).toMatchObject({
-        status: 'connected',
-        host: 'this Mac',
-        transport: 'stdio',
-        headerName: 'MCP_TOKEN',
-      });
-      const env = view.tools.find(tool => tool.tool === 'env')!;
-      expect(env.destructive).toBe(true);
-      await allow(hub, 'c1', 'env', 'approve');
-      const reply = await hub.call('c1', 'env', {}, { signal: SIGNAL(), hash: env.hash, approved: true });
-      const names = reply.text.split(',');
-      expect(names).toContain('MCP_TOKEN');
-      expect(names).not.toContain('AVI_BRAIN_TEST_SECRET');
-      expect(JSON.stringify(hub.list())).not.toContain(SECRET);
-    } finally {
-      delete process.env.AVI_BRAIN_TEST_SECRET;
-      await hub.stop();
-    }
-  }, 30_000);
+          command: { command: process.execPath, args: [fixture] },
+        });
+        await hub.change({ kind: 'token', id: 'c1', token: SECRET });
+        const [view] = hub.list();
+        expect(view).toMatchObject({
+          status: 'connected',
+          host: 'this Mac',
+          transport: 'stdio',
+          headerName: 'MCP_TOKEN',
+        });
+        const env = view.tools.find(tool => tool.tool === 'env')!;
+        expect(env.destructive).toBe(true);
+        await allow(hub, 'c1', 'env', 'approve');
+        const reply = await hub.call('c1', 'env', {}, { signal: SIGNAL(), hash: env.hash, approved: true });
+        const names = reply.text.split(',');
+        expect(names).toContain('MCP_TOKEN');
+        expect(names).not.toContain('AVI_BRAIN_TEST_SECRET');
+        expect(JSON.stringify(hub.list())).not.toContain(SECRET);
+      } finally {
+        delete process.env.AVI_BRAIN_TEST_SECRET;
+        await hub.stop();
+      }
+    },
+    30_000,
+  );
 
   it('runs no program without a fence', async () => {
-    const { hub } = makeHub({ connect: sdkConnectorConnectWith() });
+    // No fence given, or (off macOS) none that can be built
+    const fence = process.platform === 'darwin' ? undefined : { dataDir: tmpdir() };
+    const { hub } = makeHub({ connect: sdkConnectorConnectWith(fence) });
     await hub.change({ kind: 'add', name: 'Echo', authKind: 'none', transport: 'stdio', command: { command: 'node' } });
     await hub.connect('c1');
     expect(hub.list()[0]).toMatchObject({ status: 'error' });

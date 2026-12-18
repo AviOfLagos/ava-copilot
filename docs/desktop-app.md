@@ -473,7 +473,7 @@ Any MCP server can be added the same way, hosted or on this Mac. Code: `companio
 
 - **Where it runs.** A web address speaks Streamable HTTP; a server that answers its first POST with 404/405 is
   tried again over the older SSE. A program on this Mac (stdio) runs inside the same file fence as `mcp.json`'s
-  servers (`mcp/sandbox.ts`), never without one, with the safe environment only.
+  servers (`mcp/sandbox.ts`), never without one (no `sandbox-exec`, no program), with the safe environment only.
 - **Sign-in.** None, a token (sent as `Authorization: Bearer`), a key in a header he names (`X-API-Key`; headers the
   transport owns are refused), or OAuth 2.1 with PKCE as above. A program gets its key in a variable (`MCP_TOKEN` by
   default; `PATH`, `NODE_OPTIONS`, `DYLD_*` and the like are refused). Pointing a connector at a new address or program,
@@ -492,6 +492,8 @@ Any MCP server can be added the same way, hosted or on this Mac. Code: `companio
   in answers, errors and the log.
 - **Suggested.** NexMail (`https://app.nexmail.nexprove.com/api/mcp`, sign in with NexMail, or a `mgw_…` key from
   NexMail › Settings › Credentials as a token). Nexprove Desk has no MCP endpoint yet.
+- **Versions.** The window and Ava Brain ship together in Ava.app. An older window cannot read a list that holds a
+  "header" connector and shows the list as not loaded until it is updated.
 - **Stored.** New `brain_connectors` columns (`slug`, `transport`, `command`, `header_name`, `confirm`) are only ever
   added at startup; a row from an older Ava Brain reads the same and gets its prefix once.
 

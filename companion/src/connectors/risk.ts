@@ -50,7 +50,29 @@ const RISKY_WORDS = new Set([
   'kick',
   'ban',
   'execute',
+  'update',
+  'create',
+  'write',
+  'edit',
+  'move',
+  'comment',
+  'upload',
+  'push',
+  'commit',
+  'approve',
+  'accept',
+  'set',
+  'add',
+  'insert',
+  'modify',
+  'rename',
+  'assign',
+  'mark',
 ]);
+// Also found inside a name written together (`sendmail`, `bulkdelete`): long enough to say little else
+const RISKY_INSIDE = [...RISKY_WORDS].filter(
+  word => word.length >= 5 || ['send', 'post', 'drop', 'wipe'].includes(word),
+);
 
 export interface RiskInput {
   name: string;
@@ -83,7 +105,9 @@ export function riskOf(tool: RiskInput, markedByHim: boolean): Risk {
   const annotations = tool.annotations ?? {};
   if (annotations.destructiveHint === true) why.push('The service says it may change or delete things.');
   else if (annotations.readOnlyHint !== true) why.push('The service does not say it only reads.');
-  const risky = [...wordsOf(tool.name), ...wordsOf(tool.title ?? '')].find(word => RISKY_WORDS.has(word));
+  const words = [...wordsOf(tool.name), ...wordsOf(tool.title ?? '')];
+  const together = words.join('');
+  const risky = words.find(word => RISKY_WORDS.has(word)) ?? RISKY_INSIDE.find(word => together.includes(word)) ?? null;
   if (risky) why.push(`Its name says it may ${risky}.`);
   return { destructive: why.length > 0, why };
 }
