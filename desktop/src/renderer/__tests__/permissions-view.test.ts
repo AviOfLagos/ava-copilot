@@ -12,9 +12,27 @@ import {
   ruleEnds,
   ruleTarget,
   ruleUse,
+  unsetBrowser,
 } from '../views/settings-permissions/text';
 
 describe('Permissions in the window', () => {
+  it('shows "Use your browser" as chats only until he sets Always, so picking Always is a change he can make', () => {
+    const tool = {
+      name: 'use_browser',
+      label: 'Use your browser',
+      kind: 'act' as const,
+      description: '',
+      policy: 'always' as const,
+      set: false,
+      at: null,
+      locked: false,
+    };
+    expect(unsetBrowser(tool)).toBe(true);
+    expect(unsetBrowser({ ...tool, set: true, at: 1 })).toBe(false);
+    expect(unsetBrowser({ ...tool, name: 'remember' })).toBe(false);
+    expect(unsetBrowser({ ...tool, policy: 'ask' })).toBe(false);
+  });
+
   const request = (over: Partial<InteractionView> = {}): InteractionView => ({
     id: 'int_aaaaaaaa01',
     kind: 'approval',

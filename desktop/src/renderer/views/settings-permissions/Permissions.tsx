@@ -29,6 +29,7 @@ import {
   ruleEnds,
   ruleTarget,
   ruleUse,
+  unsetBrowser,
 } from './text';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : 'Ava Brain did not answer.');
@@ -244,8 +245,14 @@ function Tools({
                 }>
                 <select
                   aria-label={`${tool.label}: rule`}
-                  value={tool.policy}
+                  value={unsetBrowser(tool) ? 'default' : tool.policy}
                   onChange={event => onPolicy(tool.name, event.target.value as PermissionTool['policy'])}>
+                  {/* Nothing set for the browser: his chats use it, jobs do not; his "Always" lets jobs too */}
+                  {unsetBrowser(tool) ? (
+                    <option value="default" disabled>
+                      Your chats only
+                    </option>
+                  ) : null}
                   {(tool.locked ? (['ask', 'off'] as const) : (['ask', 'always', 'off'] as const)).map(policy => (
                     <option key={policy} value={policy}>
                       {POLICY_LABELS[policy]}
