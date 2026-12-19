@@ -116,6 +116,15 @@ export function gateTools(
             answer: `Ava is in Read-only mode (Settings › Permissions): "${info.label}" was not done. Say what you would do instead.`,
           };
         }
+        // A run nobody watches (a job, an agent) does not take over his browser on its own: it works in his own tabs,
+        // where he sees it and hears it. Only his own "Always" for the tool in Settings › Permissions lets it
+        if (deps.unattended && name === 'use_browser' && permissions.setRule(name)?.policy !== 'always') {
+          log('could-not-ask', 'unattended');
+          return {
+            ok: false,
+            answer: `A task running on its own does not use his browser unless he sets "${info.label}" to Always in Settings › Permissions. Nothing was done in the browser: do what you can without it, and say what you would have done there.`,
+          };
+        }
         // A step the outside-content rules forbid is refused here, before any ask and without running the tool: no card
         // asks him to allow what will not happen, and the gate fails closed even if the tool's own check changes
         if (refusesAnyway(name, info.kind, turn)) {

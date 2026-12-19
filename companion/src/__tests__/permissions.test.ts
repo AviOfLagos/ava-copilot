@@ -190,6 +190,39 @@ describe('Permissions', () => {
     expect(permissions.recent()[0].outcome).toBe('could-not-ask');
   });
 
+  it('keeps a run nobody watches out of his browser unless he set it to Always', async () => {
+    const { permissions, turn } = setup();
+    let ranBrowser = 0;
+    const browser: ToolSet = {
+      use_browser: tool({
+        description: 'use_browser',
+        inputSchema: z.object({ task: z.string() }),
+        execute: async () => {
+          ranBrowser += 1;
+          return { ok: true };
+        },
+      }),
+    };
+    const options = { toolCallId: 'c3', messages: [] } as never;
+    const job = gateTools(browser, { permissions, turn, unattended: true });
+    const refused = (await job.use_browser.execute!({ task: 'Open GitHub' } as never, options)) as Record<
+      string,
+      unknown
+    >;
+    expect(refused.ok).toBe(false);
+    expect(String(refused.answer)).toMatch(/Settings › Permissions/);
+    expect(ranBrowser).toBe(0);
+    expect(permissions.recent()[0]).toMatchObject({ tool: 'use_browser', outcome: 'could-not-ask', reason: 'unattended' });
+    // His own chat still hands the browser a task, as before
+    const chat = gateTools(browser, { permissions, turn });
+    expect(((await chat.use_browser.execute!({ task: 'Open GitHub' } as never, options)) as { ok: boolean }).ok).toBe(true);
+    expect(ranBrowser).toBe(1);
+    // His Always lets a job use it
+    permissions.setPolicy('use_browser', 'always');
+    expect(((await job.use_browser.execute!({ task: 'Open GitHub' } as never, options)) as { ok: boolean }).ok).toBe(true);
+    expect(ranBrowser).toBe(2);
+  });
+
   it('never keeps a message’s words or a number in the log', async () => {
     expect(logSummary('send_whatsapp', { name: '+15550100123', text: 'secret words' })).toBe('to a contact');
     expect(logSummary('find_contact', { query: '+15550100' })).toBe('a contact');

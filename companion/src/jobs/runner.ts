@@ -9,8 +9,9 @@ import type { JobOrigin, JobStore } from './store';
 
 /**
  * Ava's jobs on Ava Brain's clock (docs/desktop-tasks-browser.md, part 2). Each run is one unattended turn of her
- * loop (`Assistant.runAgent`): it may read, use the browser and her own tools, and anything that sends waits for his
- * click (the browser's panel; her own sending tools are off in unattended turns). A failure that may pass (the model
+ * loop (`Assistant.runAgent`): it may read and use her own tools, and anything that sends waits for his click (the
+ * browser's panel; her own sending tools are off in unattended turns). It uses his browser only when he set "Use your
+ * browser" to Always: a run nobody started works in his own tabs, where he sees and hears it (permissions/gate.ts). A failure that may pass (the model
  * unreachable, the browser away, a timeout) is tried again after 1, 5 and 15 minutes, then the job fails with why.
  */
 

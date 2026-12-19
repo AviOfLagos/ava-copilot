@@ -29,6 +29,12 @@ describe('shouldAutoSpeak', () => {
     expect(shouldAutoSpeak({ ...BASE, readAloud: 'always', threadOrigin: undefined })).toBe(true);
   });
 
+  it('never reads aloud a chat nobody started, even with "always" (a job handing the browser a task)', () => {
+    for (const origin of ['brain', 'agent', 'workflow', 'brief'] as const) {
+      expect(shouldAutoSpeak({ ...BASE, readAloud: 'always', threadOrigin: origin })).toBe(false);
+    }
+  });
+
   it('never speaks while the Gemini Live conversation is going, even with "always"', () => {
     expect(shouldAutoSpeak({ ...BASE, readAloud: 'always', voiceRunning: true })).toBe(false);
   });
