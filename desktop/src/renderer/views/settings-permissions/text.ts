@@ -142,3 +142,7 @@ export function ruleUse(rule: PermissionRule, now = Date.now()): string {
   const when = days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
   return `Used ${rule.uses} time${rule.uses === 1 ? '' : 's'}, last ${when}`;
 }
+
+/** "Use your browser" with no rule of his: Ava's default lets his own chats use it, but not a job (permissions/gate.ts). */
+export const unsetBrowser = (tool: PermissionTool): boolean =>
+  tool.name === 'use_browser' && !tool.set && tool.policy === 'always';

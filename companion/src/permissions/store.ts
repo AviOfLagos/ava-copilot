@@ -115,7 +115,8 @@ export const AVA_TOOLS: ToolInfo[] = [
     name: 'use_browser',
     label: 'Use your browser',
     kind: 'act',
-    description: 'Hands a task to Chrome. Anything that sends there waits for your click in its panel.',
+    description:
+      'Hands a task to your browser. Anything that sends there waits for your click in its panel. Jobs use it only when this is set to Always.',
   },
   {
     name: 'install_skill',
