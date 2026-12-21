@@ -15,6 +15,9 @@ const common = {
   alias: {
     '@protocol': resolve(repo, 'src/shared/lib/protocol/companion.ts'),
     '@appearance': resolve(repo, 'src/storage/lib/settings/appearance.ts'),
+    // The shared files sit outside this package: they use this package's copy, as the window does (vite.config.ts),
+    // or the bundle carries zod twice
+    zod: resolve(here, 'node_modules/zod'),
   },
   nodePaths: [resolve(here, 'node_modules')],
   logLevel: 'warning',
