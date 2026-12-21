@@ -88,10 +88,11 @@ export function toolCallRequest(
 }
 
 /**
- * Whether a tool call of this kind may get a rule. The rule is a 'tool' rule for this one tool as it is now, so a
- * sending tool needs no recipient here; deleting, paying, granting access and anything unclassified never do.
+ * Whether a tool call of this kind may get a rule. The rule is a 'tool' rule for this one tool as it is now, and
+ * names no recipient, so a tool that sends is asked every time (#462); so are deleting, paying, granting access
+ * and anything unclassified.
  */
-const toolMayKeep = (kind: string): boolean => ['tool', 'send', 'publish', 'submit'].includes(kind);
+const toolMayKeep = (kind: string): boolean => ['tool', 'publish', 'submit'].includes(kind);
 
 /** The place a rule for this tool covers: the connector, the tool, and the tool as it is now. */
 function ruleScope(review: ToolCallReview): string {

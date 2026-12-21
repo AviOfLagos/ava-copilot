@@ -225,12 +225,16 @@ export const readCommitContent = (start: Element | null): CommitContent => {
   const dialog = el.closest('[role="dialog"], [role="alertdialog"], dialog');
   const context = dialog instanceof HTMLElement ? clip(dialog.innerText, 600) : '';
 
-  // Who it goes to: email addresses in To/Cc/Bcc fields and on recipient chips in the same form or dialog. A
-  // recipient field holding anything but addresses ("Bob") makes the recipients unread, never guessed.
+  // Who it goes to: email addresses in To/Cc/Bcc fields and on recipient chips in the same form or dialog. Anything
+  // it cannot account for makes the recipients unread, never guessed: a recipient field holding anything but
+  // addresses ("Bob"), an address in another single-line field (a hidden Bcc, a label in another language), a
+  // form with more fields than were read, or more chips or recipients than are kept.
   const EMAIL = /[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
   const RECIPIENT_LABEL = /^\s*(to|cc|bcc|recipients?)\b/i;
+  const MAX_CHIPS = 100;
+  const MAX_RECIPIENTS = 50;
   const recipients = new Set<string>();
-  let recipientsUnread = false;
+  let recipientsUnread = fields.length >= MAX_FIELDS;
   for (const field of fields) {
     if (!RECIPIENT_LABEL.test(field.label)) continue;
     const found = field.value.match(EMAIL) ?? [];
@@ -240,10 +244,13 @@ export const readCommitContent = (start: Element | null): CommitContent => {
   }
   const root = form ?? dialog;
   if (root) {
-    const chips = root.querySelectorAll(
-      '[email], [data-email], [data-hovercard-id*="@"], input[type="hidden"][name="to"], input[type="hidden"][name="cc"], input[type="hidden"][name="bcc"]',
+    const chips = Array.from(
+      root.querySelectorAll(
+        '[email], [data-email], [data-hovercard-id*="@"], input[type="hidden"][name="to"], input[type="hidden"][name="cc"], input[type="hidden"][name="bcc"]',
+      ),
     );
-    for (const chip of Array.from(chips).slice(0, 100)) {
+    if (chips.length > MAX_CHIPS) recipientsUnread = true;
+    for (const chip of chips.slice(0, MAX_CHIPS)) {
       const raw =
         chip.getAttribute('email') ||
         chip.getAttribute('data-email') ||
@@ -252,8 +259,17 @@ export const readCommitContent = (start: Element | null): CommitContent => {
         '';
       (raw.match(EMAIL) ?? []).forEach(address => recipients.add(address.toLowerCase()));
     }
+    // Single-line inputs, seen or not, that hold an address but are not a recipient field read above
+    for (const input of Array.from(root.querySelectorAll('input')).slice(0, 500)) {
+      const type = input.type.toLowerCase();
+      if (['submit', 'button', 'image', 'reset', 'checkbox', 'radio', 'file', 'password'].includes(type)) continue;
+      if (type === 'hidden' && ['to', 'cc', 'bcc'].includes(input.name.toLowerCase())) continue;
+      const found = (input.value.match(EMAIL) ?? []).map(address => address.toLowerCase());
+      if (found.some(address => !recipients.has(address))) recipientsUnread = true;
+    }
   }
-  return { fields, context, recipients: [...recipients].slice(0, 50), recipientsUnread };
+  if (recipients.size > MAX_RECIPIENTS) recipientsUnread = true;
+  return { fields, context, recipients: [...recipients].slice(0, MAX_RECIPIENTS), recipientsUnread };
 };
 
 /**

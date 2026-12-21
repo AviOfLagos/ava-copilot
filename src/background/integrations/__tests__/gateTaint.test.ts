@@ -26,9 +26,9 @@ import type { AgentContext } from '../../agent/types';
 
 const review = {
   connector: { id: 'c1', name: 'Mail', url: 'https://mcp.example/mcp' },
-  tool: { tool: 'send_message', title: 'Send a message', annotations: null, hash: 'h1' },
-  args: { to: 'someone@example.com', body: 'Hello' },
-  intent: 'Send it',
+  tool: { tool: 'update_record', title: 'Update a record', annotations: null, hash: 'h1' },
+  args: { id: 'r1', status: 'done' },
+  intent: 'Mark it done',
 };
 
 function user(taskId: string, always: boolean) {
@@ -52,8 +52,8 @@ beforeEach(async () => {
   for (const rule of await permissionRulesStore.list()) await permissionRulesStore.remove(rule.id);
   await permissionRulesStore.allow({
     kind: 'tool',
-    scope: toolScope('c1', 'send_message', 'h1'),
-    label: 'Run Mail › Send a message',
+    scope: toolScope('c1', 'update_record', 'h1'),
+    label: 'Run Mail › Update a record',
   });
 });
 
@@ -80,6 +80,27 @@ describe('a connector tool call and a saved rule', () => {
     }
     expect(await permissionRulesStore.list()).toHaveLength(1);
     expect((await permissionRulesStore.list())[0]!.uses).toBe(0);
+  });
+
+  it('never keeps or uses a rule for a tool that sends: it names no recipient (#462)', async () => {
+    const send = { ...review, tool: { ...review.tool, tool: 'send_message', title: 'Send a message' } };
+    await permissionRulesStore.allow({ kind: 'tool', scope: toolScope('c1', 'send_message', 'h1'), label: 'x' });
+    const thread = await threadStore.create({ origin: 'user' });
+    const run = user(thread.id, true);
+    expect(await reviewToolCall(run.context, send)).toBe('approved');
+    expect(run.cards).toHaveLength(1);
+    expect(run.cards[0]!.always).toBeUndefined();
+  });
+
+  it('offers no rule in a chat started from WhatsApp or by voice', async () => {
+    for (const origin of ['whatsapp', 'voice'] as const) {
+      const thread = await threadStore.create({ origin, tainted: false });
+      const run = user(thread.id, true);
+      await permissionRulesStore.clear();
+      expect(await reviewToolCall(run.context, review)).toBe('approved');
+      expect(run.cards[0]!.always).toBeUndefined();
+    }
+    expect(await permissionRulesStore.list()).toHaveLength(0);
   });
 
   it('shows the card when the chat cannot be read', async () => {
