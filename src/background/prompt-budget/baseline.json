@@ -1,57 +1,57 @@
 {
   "panel navigator": {
-    "chars": 84771,
+    "chars": 86438,
     "parts": {
-      "tool definitions": 53721,
+      "tool definitions": 53806,
       "rules": 10624,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13581,
+      "registered action rules": 14753,
       "identity": 144,
       "channel": 448,
-      "capability list": 3440
+      "capability list": 3850
     }
   },
   "panel navigator, in a workspace": {
-    "chars": 85490,
+    "chars": 87157,
     "parts": {
-      "tool definitions": 53721,
+      "tool definitions": 53806,
       "rules": 10624,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13581,
+      "registered action rules": 14753,
       "identity": 144,
       "channel": 448,
-      "capability list": 3440,
+      "capability list": 3850,
       "workspace": 719
     }
   },
   "whatsapp navigator": {
-    "chars": 85387,
+    "chars": 87025,
     "parts": {
-      "tool definitions": 53721,
+      "tool definitions": 53806,
       "rules": 10624,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13581,
+      "registered action rules": 14794,
       "identity": 144,
       "channel": 1064,
-      "capability list": 3440
+      "capability list": 3780
     }
   },
   "agent and routine chats": {
-    "chars": 84852,
+    "chars": 86192,
     "parts": {
-      "tool definitions": 53721,
+      "tool definitions": 53806,
       "rules": 10624,
       "gate, reader and knowledge rules": 2813,
-      "registered action rules": 13581,
+      "registered action rules": 14346,
       "identity": 144,
       "channel": 529,
-      "capability list": 3440
+      "capability list": 3930
     }
   },
   "panel planner": {
-    "chars": 13654,
+    "chars": 14064,
     "parts": {
-      "system prompt": 13654
+      "system prompt": 14064
     }
   },
   "voice": {

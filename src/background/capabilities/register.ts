@@ -6,6 +6,7 @@ import {
   agentModelStore,
   audioDeviceSettingsStore,
   speechToTextModelStore,
+  threadStore,
   ttsSettingsStore,
   voiceTtsEngine,
 } from '@extension/storage';
@@ -22,6 +23,8 @@ import { spokenYes } from '../identity/settings';
 import { describeAudioCheck } from './audio-check';
 import type { MicMeasurement, ToneResult } from './audio-check';
 import { compactCapabilities, findPlace, fullCapabilities, capabilityNames } from './catalog';
+import { channelViewNow, productFacts, viewForOrigin } from '../tools/abilities';
+import { modelAbilities, peopleAnswer } from '../tools/specs';
 import { currentTabLine, currentTarget, tabAllowed, tabTracker } from './instance';
 import { describeModelCheck, isRecommended, recommend } from './model-check';
 import type { Recommendation } from './model-check';
@@ -233,7 +236,7 @@ registerVoiceTool({
   },
   // Free (voice/guard.ts): it reads only the assistant's own abilities
   guardLabel: 'list what it can do',
-  handler: async () => fullCapabilities(currentCapabilities()),
+  handler: async () => peopleAnswer(channelViewNow('voice')),
 });
 
 registerVoiceTool({
@@ -399,17 +402,28 @@ function actionResult(context: AgentContext, text: string): ActionResult {
 }
 
 registerAgentAction({
-  // Read each time a prompt is built: the list and the user's tab are current, never fixed at startup
-  get prompt() {
+  // Read each time a prompt is built: the list and the user's tab are current, never fixed at startup, and only what
+  // this chat's channel can call is named
+  promptFor: ({ channel, facts }) => {
+    const view = channelViewNow(channel, facts);
+    const can = new Set(view.direct.map(spec => spec.id));
+    const checks = ['open_place', 'check_audio', 'check_model'].filter(name => can.has(name));
     const tab = currentTabLine();
-    return `- what_can_you_do / open_place / check_audio / check_model: you are the user's hub. Never say you cannot do something listed here; when asked what you can do, call what_can_you_do. open_place opens any place in the panel, or a Settings section on the full-page Settings. check_model only recommends; a switch is the user's choice (by voice, or in Models & usage).
-What you and the voice assistant can do (summary):
-${compactCapabilities(currentCapabilities())}${tab ? `\n${tab}` : ''}`;
+    return `- ${['what_can_you_do', ...checks].join(' / ')}: you are the user's hub. Never say you cannot do something listed here, and never say you can do something under "Not in this channel"; when asked what you can do, call what_can_you_do.${
+      can.has('open_place')
+        ? ' open_place opens any place in the panel, or a Settings section on the full-page Settings.'
+        : ''
+    }${can.has('check_model') ? " check_model only recommends; a switch is the user's choice (by voice, or in Models & usage)." : ''}
+What you can do in this chat (summary):
+${modelAbilities(view)}${tab ? `\n${tab}` : ''}`;
   },
   create: (context: AgentContext) =>
     new Action(async () => {
       context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, 'Listing what I can do');
-      return actionResult(context, fullCapabilities(currentCapabilities()));
+      // This chat's own channel: a WhatsApp chat is never told it can open the panel
+      const thread = await threadStore.get(context.taskId).catch(() => undefined);
+      const facts = await productFacts(thread?.workspaceId);
+      return actionResult(context, peopleAnswer(viewForOrigin(thread?.origin, facts)));
     }, whatCanYouDoSchema),
 });
 

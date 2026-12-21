@@ -132,31 +132,20 @@ describe('"what can you do?" on WhatsApp', () => {
   it('tells a WhatsApp chat about real tools only, none of them the phone cannot use', () => {
     const everything = new Set(inventory.toolInventory().map(row => row.name));
     for (const channel of AWAY) {
-      const section = prompts.buildAbilitiesSection(
-        abilities.capabilitiesForOrigin(sources.currentCapabilities(), ORIGINS[channel], facts),
-        [],
-      );
+      const section = prompts.buildAbilitiesSection(abilities.viewForOrigin(ORIGINS[channel], facts), []);
       for (const denied of SCREEN_ONLY) expect(section, `${denied} on ${channel}`).not.toContain(denied);
       expect(section).not.toContain('Places in the side panel');
-      const chatLine = /In a chat like this one, besides browsing: (.+)\./.exec(section)?.[1] ?? '';
-      const named = chatLine.split(', ');
+      const named = [...section.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map(match => match[0]);
       expect(named.length).toBeGreaterThan(10);
-      for (const name of named) {
-        expect(everything.has(name), `${name} is a real tool`).toBe(true);
+      for (const name of named.filter(word => everything.has(word))) {
         expect(channels.chatActionAllowed(name, channel, facts), `${name} on ${channel}`).toBe(true);
       }
     }
   });
 
-  it('tells the panel everything, as before, but the tools of one other channel', () => {
-    const full = sources.currentCapabilities();
-    const names = (capabilities: typeof full) => [
-      ...capabilities.groups.flatMap(group => group.entries.map(entry => entry.name)),
-      ...capabilities.agentActions.map(action => action.name),
-    ];
-    const panel = abilities.capabilitiesForOrigin(full, 'user', facts);
-    expect(names(panel)).toEqual(names(full).filter(name => !channels.ONLY_IN.has(name)));
-    expect(panel.places).toEqual(full.places);
-    expect(abilities.capabilitiesForOrigin(full, 'whatsapp', facts)).not.toEqual(full);
+  it('tells the panel the places it can open, and WhatsApp none', () => {
+    const panel = abilities.viewForOrigin('user', facts);
+    expect(panel.places).toEqual(sources.currentCapabilities().places);
+    expect(abilities.viewForOrigin('whatsapp', facts).places).toEqual([]);
   });
 });

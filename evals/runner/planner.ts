@@ -3,7 +3,8 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { ProviderTypeEnum } from '@extension/storage';
 import { createChatModel } from '@src/background/llm/providers';
 import type { ChatModel } from '@src/background/llm/types';
-import { currentCapabilities } from '@src/background/capabilities/sources';
+import { channelViewNow } from '@src/background/tools/abilities';
+import { channelOfOrigin } from '@src/background/tools/channels';
 import { COMING } from '@src/background/capabilities/coming';
 import MessageManager from '@src/background/agent/messages/service';
 import type { AgentContext } from '@src/background/agent/types';
@@ -65,7 +66,7 @@ function liveModel(): ChatModel {
 /** The planner's answer to the case's message, with the system prompt it was given, as in a real chat. */
 export async function plannerAnswer(evalCase: PlannerCase): Promise<{ answer: string; prompt: string }> {
   const channel = buildChannelSection(evalCase.channel);
-  const abilities = buildAbilitiesSection(currentCapabilities(), COMING);
+  const abilities = buildAbilitiesSection(channelViewNow(channelOfOrigin(evalCase.channel)), COMING);
   const messageManager = new MessageManager();
   messageManager.initTaskMessages(
     new NavigatorPrompt(10, '', 'Ava', null, undefined, channel).getSystemMessage(),

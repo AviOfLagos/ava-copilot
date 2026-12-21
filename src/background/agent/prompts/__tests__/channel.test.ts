@@ -1,18 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { buildCapabilities } from '@src/background/capabilities/catalog';
 import { COMING } from '@src/background/capabilities/coming';
+import { buildToolSpecs, channelView } from '@src/background/tools/specs';
 import { buildAbilitiesSection, buildChannelSection } from '../channel';
 
-const capabilities = buildCapabilities({
-  voiceTools: [
+const specs = buildToolSpecs({
+  chat: [
+    { name: 'click_element', description: 'Clicks.' },
+    { name: 'search_knowledge', description: 'Searches the knowledge base.' },
     { name: 'get_schedule', description: "Reads today's calendar." },
     { name: 'run_workflow', description: 'Runs a routine.' },
     { name: 'brand_new_tool', description: 'Something registered later.' },
+    { name: 'open_place', description: 'Opens a place.' },
   ],
-  agentActions: [
-    { name: 'click_element', description: 'Clicks.' },
-    { name: 'search_knowledge', description: 'Searches the knowledge base.' },
+  voice: [
+    { name: 'get_schedule', description: "Reads today's calendar." },
+    { name: 'leave_call', description: 'Leaves the call.' },
   ],
+  browsing: new Set(['click_element']),
+});
+const panel = channelView(specs, 'panel', {
   places: [{ id: 'agents', label: 'Agents' }],
   settingsSections: [{ id: 'voice', label: 'Voice' }],
 });
@@ -39,20 +45,25 @@ describe('buildChannelSection', () => {
 
 describe('buildAbilitiesSection', () => {
   it('lists what is registered, a tool added later included, and what is coming', () => {
-    const section = buildAbilitiesSection(capabilities, COMING);
+    const section = buildAbilitiesSection(panel, COMING);
     expect(section).toContain('get_schedule');
     expect(section).toContain('brand_new_tool');
-    expect(section).toContain('In short: meetings and your day; routines; and in any chat, browsing');
-    // The browser agent's own steps are one phrase; what was registered for chats is named
-    expect(section).toContain('In a chat like this one, besides browsing: search_knowledge.');
+    expect(section).toContain(
+      'In short: meetings and your day; memory, knowledge, google drive and other chats; routines;',
+    );
+    // The browser agent's own steps are one phrase; the chat's other tools are named
+    expect(section).toContain('search_knowledge');
     expect(section).not.toContain('click_element');
     expect(section).toContain('Places in the side panel (open_place): Agents.');
+    // A voice-only tool is never named in a chat: it is said where it can be done
+    expect(section).not.toContain('leave_call');
+    expect(section).toContain('Leave the call (by voice, at the computer)');
     expect(section).toContain('Coming, not built yet:');
     expect(section).toContain('WhatsApp groups');
     expect(section).toContain("not yet, it's coming");
   });
 
   it('leaves out the coming list when nothing is coming', () => {
-    expect(buildAbilitiesSection(capabilities, [])).not.toContain('Coming, not built yet');
+    expect(buildAbilitiesSection(panel, [])).not.toContain('Coming, not built yet');
   });
 });

@@ -2,6 +2,8 @@ import type { z } from 'zod';
 import type { Action } from '../agent/actions/builder';
 import type { AgentContext } from '../agent/types';
 import { createLogger } from '../log';
+import { chatActionAllowed } from '../tools/channels';
+import type { ChannelFacts, ToolChannel } from '../tools/channels';
 
 /**
  * Where features plug into the background without editing the shared files: panel commands, startup
@@ -98,7 +100,17 @@ export interface RegisteredAction {
   create: (context: AgentContext) => Action;
   // Lines added to the navigator's instructions about when to use it
   prompt?: string;
+  // Instead of prompt, when the words depend on the chat's channel (what it can do there)
+  promptFor?: (scope: PromptScope) => string;
 }
+
+/** The chat a navigator prompt is for: its channel and what its workspace has (tools/channels.ts). */
+export interface PromptScope {
+  channel: ToolChannel;
+  facts: ChannelFacts;
+}
+
+const PANEL_SCOPE: PromptScope = { channel: 'panel', facts: { hasProduct: true } };
 
 const actions: RegisteredAction[] = [];
 
@@ -146,9 +158,33 @@ export function registeredActionSchemas(): { name: string; description: string }
   });
 }
 
-/** The registered actions' instructions, as one section of the navigator's prompt; empty when none. */
-export function registeredActionPrompts(): string {
-  const lines = actions.map(action => action.prompt?.trim()).filter(Boolean);
+// Each registration's action name, built once from a stand-in context; null when it cannot be built that way
+const actionNames = new WeakMap<RegisteredAction, string | null>();
+function actionName(action: RegisteredAction): string | null {
+  if (!actionNames.has(action)) {
+    let name: string | null = null;
+    try {
+      name = action.create({} as AgentContext).name();
+    } catch {
+      // Its words are kept: better a rule too many than a tool with none
+    }
+    actionNames.set(action, name);
+  }
+  return actionNames.get(action) ?? null;
+}
+
+/**
+ * The registered actions' instructions, as one section of the navigator's prompt; empty when none. Only for the
+ * actions this chat's channel is offered, so a chat is never told how to use a tool it does not have.
+ */
+export function registeredActionPrompts(scope: PromptScope = PANEL_SCOPE): string {
+  const lines = actions
+    .filter(action => {
+      const name = actionName(action);
+      return name === null || chatActionAllowed(name, scope.channel, scope.facts);
+    })
+    .map(action => (action.promptFor ? action.promptFor(scope) : action.prompt)?.trim())
+    .filter(Boolean);
   return lines.length ? `\n# MORE ACTIONS:\n${lines.join('\n')}\n` : '';
 }
 
