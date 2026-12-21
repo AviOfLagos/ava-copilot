@@ -105,8 +105,20 @@ export async function launchExtension(mock, { onboarding = false, model = true, 
       // build's own seed
       const seededWorkspaces = {
         items: [
-          { id: 'nexprove', name: 'Nexprove', about: 'My company.', keywords: ['nexprove', 'next prove'], accounts: {} },
-          { id: 'tech-ember-fest', name: 'Tech Ember Fest', about: 'The Tech Ember Fest event.', keywords: ['tech ember', 'techember', 'tech ember fest'], accounts: {} },
+          {
+            id: 'nexprove',
+            name: 'Nexprove',
+            about: 'My company.',
+            keywords: ['nexprove', 'next prove'],
+            accounts: {},
+          },
+          {
+            id: 'tech-ember-fest',
+            name: 'Tech Ember Fest',
+            about: 'The Tech Ember Fest event.',
+            keywords: ['tech ember', 'techember', 'tech ember fest'],
+            accounts: {},
+          },
           { id: 'ellum-ai', name: 'Ellum AI', about: '', keywords: ['ellum', 'ellum ai'], accounts: {} },
         ].map(item => ({ ...item, createdAt: Date.now() })),
         seeded: true,

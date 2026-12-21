@@ -159,75 +159,87 @@ test("a personality's Live voice, and a switch mid-conversation restarts the ses
   await extension.setStorage({ personalities: { custom: [], activeId: 'default', workspaceDefaults: {} } });
 });
 
-test("an agent's answer is said in the agent's own voice, its name first", async () => {
-  const session = await openSession(extension, mock);
-  await session.panel.setViewport({ width: 400, height: 900 });
-  await session.panel.bringToFront();
-  // The starter team's Research agent (personality: the engineer), created from its template
-  await session.click('Menu');
-  await session.click('Agents');
-  await session.panel.waitForSelector('[data-team-setup]', { timeout: 10000 });
-  await session.panel.evaluate(() => document.querySelector('[data-team-setup]').click());
-  await session.panel.waitForSelector('[data-team-template="team_research"]', { timeout: 10000 });
-  await session.panel.evaluate(() => document.querySelector('[data-team-template="team_research"]').click());
-  await session.panel.evaluate(() => document.querySelector('[data-team-create]').click());
-  const draft = await waitFor(
-    async () => (await readStore(session.panel, 'agents')).find(a => a.name === 'Research'),
-    'the draft',
-  );
-  assert.equal(draft.personalityId, 'engineer');
-  await session.panel.waitForSelector('[data-agent="Research"]', { timeout: 10000 });
-  await session.panel.evaluate(() => document.querySelector('[data-agent="Research"]').click());
-  await session.panel.waitForSelector('[data-agent-draft]', { timeout: 10000 });
-  await session.click('Create');
-  await waitFor(
-    async () => (await readStore(session.panel, 'agents')).find(a => a.id === draft.id)?.status === 'active',
-    'the agent created',
-  );
+// The line is said in the engineer's Kitten voice, which exists only in a build that packs the voice models
+const hasKitten = (() => {
+  const file = path.join(import.meta.dirname, '..', 'dist/voice/manifest.json');
+  return fs.existsSync(file) && Boolean(JSON.parse(fs.readFileSync(file, 'utf8'))?.components?.kitten);
+})();
 
-  // Its editor: a personality and a voice per engine, each with Preview
-  await session.click('Edit agent');
-  await session.panel.waitForSelector('[data-voice-picker] [data-voice-slot="kitten"]', { timeout: 10000 });
-  const options = await session.panel.evaluate(
-    () => document.querySelector('[data-voice-picker] [data-voice-slot="kitten"] option').textContent,
-  );
-  assert.match(options, /From its personality \(Leo\)/);
-  await session.panel.evaluate(() =>
-    document.getElementById('agent-edit-personality').scrollIntoView({ block: 'center' }),
-  );
-  await sleep(300);
-  await shot(session.panel, 'agent-editor-voices');
-  await session.click('Cancel');
+test(
+  "an agent's answer is said in the agent's own voice, its name first",
+  {
+    skip: hasKitten ? false : 'the build has no voice models: run node scripts/voice-models-setup.mjs, then pnpm build',
+  },
+  async () => {
+    const session = await openSession(extension, mock);
+    await session.panel.setViewport({ width: 400, height: 900 });
+    await session.panel.bringToFront();
+    // The starter team's Research agent (personality: the engineer), created from its template
+    await session.click('Menu');
+    await session.click('Agents');
+    await session.panel.waitForSelector('[data-team-setup]', { timeout: 10000 });
+    await session.panel.evaluate(() => document.querySelector('[data-team-setup]').click());
+    await session.panel.waitForSelector('[data-team-template="team_research"]', { timeout: 10000 });
+    await session.panel.evaluate(() => document.querySelector('[data-team-template="team_research"]').click());
+    await session.panel.evaluate(() => document.querySelector('[data-team-create]').click());
+    const draft = await waitFor(
+      async () => (await readStore(session.panel, 'agents')).find(a => a.name === 'Research'),
+      'the draft',
+    );
+    assert.equal(draft.personalityId, 'engineer');
+    await session.panel.waitForSelector('[data-agent="Research"]', { timeout: 10000 });
+    await session.panel.evaluate(() => document.querySelector('[data-agent="Research"]').click());
+    await session.panel.waitForSelector('[data-agent-draft]', { timeout: 10000 });
+    await session.click('Create');
+    await waitFor(
+      async () => (await readStore(session.panel, 'agents')).find(a => a.id === draft.id)?.status === 'active',
+      'the agent created',
+    );
 
-  // Asked by voice: the run starts, and its answer comes back in its own voice
-  mock.start('agent-voice-run');
-  mock.live.voiceRequest = 'Run my research agent';
-  mock.live.voiceTool = { name: 'run_agent', args: { name: 'Research' } };
-  await session.web.bringToFront();
-  await session.click('Talk to Ava');
-  const line = await waitFor(
-    async () => {
-      const { runtime } = await command(session.panel, { type: 'voice_engine_status' });
-      return runtime?.lastLine?.text?.startsWith('Research:') ? runtime.lastLine : null;
-    },
-    "the agent's line",
-    90000,
-  );
-  // The run's answer (the scripted model ends every run with this line)
-  assert.match(line.text, /^Research: E2E scenario finished\./);
-  // The Live session cannot change voice: the line plays on the device in the engineer's Kitten voice
-  assert.deepEqual([line.engine, line.voice], ['kitten', 'Leo']);
-  // Live is told it was said (as data), and Ava did not announce it herself
-  await waitFor(() => mock.live.context.some(c => /in another voice/.test(c.text)), 'Live told what was said');
-  assert.ok(!mock.live.notices.some(n => /Research .* is done/.test(n)), "not announced in Ava's voice too");
-  const runAnswer = JSON.stringify(mock.live.toolResponses.find(r => r.name === 'run_agent').response);
-  assert.match(runAnswer, /tells the user its answer itself, in its own voice/);
+    // Its editor: a personality and a voice per engine, each with Preview
+    await session.click('Edit agent');
+    await session.panel.waitForSelector('[data-voice-picker] [data-voice-slot="kitten"]', { timeout: 10000 });
+    const options = await session.panel.evaluate(
+      () => document.querySelector('[data-voice-picker] [data-voice-slot="kitten"] option').textContent,
+    );
+    assert.match(options, /From its personality \(Leo\)/);
+    await session.panel.evaluate(() =>
+      document.getElementById('agent-edit-personality').scrollIntoView({ block: 'center' }),
+    );
+    await sleep(300);
+    await shot(session.panel, 'agent-editor-voices');
+    await session.click('Cancel');
 
-  await session.click('Stop talking');
-  mock.live.voiceTool = undefined;
-  assert.deepEqual(session.panelErrors, []);
-  await session.close();
-});
+    // Asked by voice: the run starts, and its answer comes back in its own voice
+    mock.start('agent-voice-run');
+    mock.live.voiceRequest = 'Run my research agent';
+    mock.live.voiceTool = { name: 'run_agent', args: { name: 'Research' } };
+    await session.web.bringToFront();
+    await session.click('Talk to Ava');
+    const line = await waitFor(
+      async () => {
+        const { runtime } = await command(session.panel, { type: 'voice_engine_status' });
+        return runtime?.lastLine?.text?.startsWith('Research:') ? runtime.lastLine : null;
+      },
+      "the agent's line",
+      90000,
+    );
+    // The run's answer (the scripted model ends every run with this line)
+    assert.match(line.text, /^Research: E2E scenario finished\./);
+    // The Live session cannot change voice: the line plays on the device in the engineer's Kitten voice
+    assert.deepEqual([line.engine, line.voice], ['kitten', 'Leo']);
+    // Live is told it was said (as data), and Ava did not announce it herself
+    await waitFor(() => mock.live.context.some(c => /in another voice/.test(c.text)), 'Live told what was said');
+    assert.ok(!mock.live.notices.some(n => /Research .* is done/.test(n)), "not announced in Ava's voice too");
+    const runAnswer = JSON.stringify(mock.live.toolResponses.find(r => r.name === 'run_agent').response);
+    assert.match(runAnswer, /tells the user its answer itself, in its own voice/);
+
+    await session.click('Stop talking');
+    mock.live.voiceTool = undefined;
+    assert.deepEqual(session.panelErrors, []);
+    await session.close();
+  },
+);
 
 test('a built-in personality takes voices of its own from the editor', async () => {
   const session = await openSession(extension, mock);
