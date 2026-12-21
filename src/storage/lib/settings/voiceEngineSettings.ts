@@ -70,7 +70,8 @@ export const DEFAULT_VOICE_ENGINE_SETTINGS: VoiceEngineSettings = {
   modeChosen: false,
   stt: 'moonshine',
   sttChosen: false,
-  moonshineSize: 'tiny',
+  // Base, not tiny: the most accurate local recogniser that keeps up, measured (voiceMeasured.ts, #42)
+  moonshineSize: 'base',
   sttGpu: true,
   kittenVoice: 'Bella',
   kokoroVoice: 'af_heart',
@@ -220,7 +221,11 @@ export function localSttChoice(
  * engine installed (Moonshine, then Whisper, then Vosk); null when none is.
  */
 export function economyStt(settings: VoiceEngineSettings, installed: InstalledVoiceModels): LocalSttEngineId | null {
-  const has = (engine: LocalSttEngineId) => Boolean(installed[sttModelId(engine, settings.moonshineSize)]);
+  // Either size of Moonshine counts: tiny stays installed for people who had it before base was the default
+  const has = (engine: LocalSttEngineId) =>
+    engine === 'moonshine'
+      ? Boolean(installed['moonshine-tiny'] || installed['moonshine-base'])
+      : Boolean(installed[sttModelId(engine, settings.moonshineSize)]);
   if (settings.stt !== 'gemini' && has(settings.stt)) return settings.stt;
   // The chosen size of Moonshine is missing but the other is there
   if (settings.stt === 'moonshine' && (installed['moonshine-tiny'] || installed['moonshine-base'])) return 'moonshine';
