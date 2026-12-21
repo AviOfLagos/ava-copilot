@@ -395,6 +395,12 @@ describe('the off switch, keyed on the launching program too', () => {
     expect(isAgentOff(h, 'claude-code', '/Applications/Cursor.app/Contents/MacOS/Cursor')).toBe(true); // renamed
     expect(isAgentOff(h, 'claude-code', '/Users/x/.local/bin/claude')).toBe(false);
     expect(isAgentOff(h, 'claude-code')).toBe(false);
+    // Many launchers later, the first one is still there
+    for (let i = 0; i < 20; i++) seeAgent(h, 'claude-code', 300 + i, `/tmp/x${i}`);
+    expect(isAgentOff(h, 'claude-code', '/Users/x/.local/bin/claude')).toBe(false);
+    setAgentOff(h, 'claude-code', true);
+    expect(isAgentOff(h, 'other', '/Users/x/.local/bin/claude')).toBe(true);
+    setAgentOff(h, 'claude-code', false);
     // An off agent is never dropped from the seen list, or its launcher would be forgotten
     for (let i = 0; i < 60; i++) seeAgent(h, `agent-${i}`, 100 + i, `/bin/a${i}`);
     expect(isAgentOff(h, 'renamed', '/Applications/Cursor.app/Contents/MacOS/Cursor')).toBe(true);

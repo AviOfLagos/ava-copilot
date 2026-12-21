@@ -40,14 +40,26 @@ if grep -q -- '"--label"' "$LIBEXEC/app/lib/vault-cli.mjs"; then
 else
   # Only a clean checkout at GitHub's main: the code built here becomes root-owned (offboard's own rule). A clean
   # checkout that is only behind is brought up to main first.
-  git -C "$OFFBOARD" fetch -q origin main
-  if [ -n "$(git -C "$OFFBOARD" status --porcelain)" ]; then
+  # git with no hooks, fsmonitor or ext transport, so nothing in the checkout's own config runs here
+  G() { git -c core.hooksPath=/dev/null -c core.fsmonitor= -c protocol.ext.allow=never -C "$OFFBOARD" "$@"; }
+  ORIGIN=$(G remote get-url origin)
+  case "$ORIGIN" in
+    https://github.com/AviOfLagos/offboard.git|https://github.com/AviOfLagos/offboard) ;;
+    *) echo "1/2 offboard: $OFFBOARD fetches from $ORIGIN, not GitHub's AviOfLagos/offboard; nothing installed."; exit 1 ;;
+  esac
+  G fetch -q origin main
+  if [ -n "$(G status --porcelain)" ]; then
     echo "1/2 offboard: $OFFBOARD has local changes; nothing installed."
     exit 1
   fi
-  if [ "$(git -C "$OFFBOARD" rev-parse HEAD)" != "$(git -C "$OFFBOARD" rev-parse origin/main)" ]; then
-    if [ "$(git -C "$OFFBOARD" branch --show-current)" = main ] && git -C "$OFFBOARD" merge-base --is-ancestor HEAD origin/main; then
-      git -C "$OFFBOARD" merge -q --ff-only origin/main
+  # vault init copies every lib/*.mjs, tracked or not: no ignored or untracked file may sit where it builds from
+  if [ -n "$(G ls-files --others -- lib native offboard.mjs)" ]; then
+    echo "1/2 offboard: $OFFBOARD has extra files in lib/ or native/; nothing installed."
+    exit 1
+  fi
+  if [ "$(G rev-parse HEAD)" != "$(G rev-parse origin/main)" ]; then
+    if [ "$(G branch --show-current)" = main ] && G merge-base --is-ancestor HEAD origin/main; then
+      G merge -q --ff-only origin/main
     else
       echo "1/2 offboard: $OFFBOARD is not on main at origin/main; nothing installed."
       exit 1

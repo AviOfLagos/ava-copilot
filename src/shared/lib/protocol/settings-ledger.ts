@@ -282,6 +282,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   ...k('brain.files', 'setting', 'companion/src', [
     'state.json',
     'agents-off.json',
+    // Ava Keys' per-project command allow-lists (#60), ~/.ava-keys/allow.json, written by Avi
+    'allow.json',
     'whatsapp-groups.json',
     'whatsapp-guests.json',
     'whatsapp-folders.json',

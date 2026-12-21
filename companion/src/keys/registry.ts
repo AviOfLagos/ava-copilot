@@ -92,11 +92,13 @@ export function seeAgent(home: string, name: string, now: number, launcher?: str
   // Launchers are only added, never replaced, and an off agent's are frozen at his click: a call from somewhere else
   // can neither move its record (a rename would then pass) nor widen it (other programs would be locked out)
   const launchers = [...(before?.launchers ?? [])];
-  if (launcher && !off.has(name) && !launchers.includes(launcher)) launchers.push(launcher);
+  // The first ones are kept: a flood of new launchers can never push out the one his click was about
+  if (launcher && !off.has(name) && !launchers.includes(launcher) && launchers.length < LAUNCHERS_MAX)
+    launchers.push(launcher);
   seen[name] = {
     firstSeen: before?.firstSeen ?? now,
     lastSeen: now,
-    ...(launchers.length ? { launchers: launchers.slice(-LAUNCHERS_MAX) } : {}),
+    ...(launchers.length ? { launchers } : {}),
   };
   const kept = Object.entries(seen)
     .sort((a, b) => Number(off.has(b[0])) - Number(off.has(a[0])) || b[1].lastSeen - a[1].lastSeen)
