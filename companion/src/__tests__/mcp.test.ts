@@ -315,7 +315,8 @@ print(json.dumps(out))
       expect(seen.LSOpen).not.toBe(0);
       // The tools that do the same are refused by name too, and `open` starts nothing
       for (const tool of ['/usr/bin/open', '/usr/bin/shortcuts', '/usr/bin/automator', '/usr/bin/osacompile']) {
-        expect(run(tool, ['-h']).status, tool).not.toBe(0);
+        // Each exits non-zero on -h anyway, so only the sandbox's own refusal counts
+        expect(run(tool, ['-h']).stderr, tool).toContain(`execvp() of '${tool}' failed: Operation not permitted`);
       }
       run('/usr/bin/open', ['-g', '-j', app]);
       await new Promise(done => setTimeout(done, 1500));

@@ -10,7 +10,7 @@ import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
  * - the folders that hold logins and keys (`~/.ssh`, `~/.aws`, keychains, browser cookies, …);
  * - secret files anywhere (`.env`, `.netrc`, `.npmrc`, private keys and certificates);
  * - Ava Brain's own folder (tokens, database, `mcp.json`), Ava's app bundles and the checkout Ava Brain runs from.
- * It also never writes what would later run outside the fence (login items, shell start-up files, git settings and
+ * It also never writes the best-known places that run later outside the fence (login items, shell start-up files, git settings and
  * hooks), and never reaches the keychain or Docker's socket.
  *
  * Nothing it starts may run outside the fence (#451). Denying tools by path alone is not enough, since any binary can
@@ -23,6 +23,8 @@ import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
  * by path as well. A copy of one placed elsewhere does not get round that: macOS kills a copied Apple tool at launch
  * (launch constraints), and SBPL cannot match a signing identity on exec, so path plus the shut doors is the fence.
  * A server that wants to open a sign-in page in the browser cannot; it should print the link instead.
+ * Not covered (a denylist cannot): other files he can write that something runs later (scripts a LaunchAgent starts,
+ * tools in a writable bin folder, node_modules), and local services that run commands for any caller on loopback.
  * Everything else (the network, the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
