@@ -204,10 +204,14 @@ export class MailLimits {
     return fresh.length;
   }
 
-  /** New people a sender's agents emailed today. */
+  /** New people a product sender (an address), or an agent (`agent:<id>`, as given), emailed today. */
   newToday(sender: string): number {
+    return this.countToday(sender.startsWith('agent:') ? sender : mailAddress(sender));
+  }
+
+  // The key exactly as admit stores it: never normalised a second time
+  private countToday(key: string): number {
     const from = this.startOfDay();
-    const key = sender.includes('@') ? mailAddress(sender) : sender;
     return this.stored.people.filter(item => item.sender === key && item.firstAt >= from).length;
   }
 
@@ -263,7 +267,7 @@ export class MailLimits {
         `${personal.split('@')[1]} is a personal mailbox. An agent writes to new people at work addresses only; Avi can send it himself.`,
       );
     }
-    const today = this.newToday(sender);
+    const today = this.countToday(sender);
     if (fresh.length && today + fresh.length > MAIL_NEW_PEOPLE_PER_DAY) {
       fail(
         'quota',

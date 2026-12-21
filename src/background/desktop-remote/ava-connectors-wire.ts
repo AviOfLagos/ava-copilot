@@ -10,6 +10,7 @@ import {
   avaIdOf,
   DEFAULT_AVA_CONNECTORS_STATE,
   forgetAvaConnectors,
+  mailStopsAfter,
   pushMailStops,
   syncAvaConnectors,
   toListed,
@@ -87,12 +88,20 @@ const syncDeps = () => ({
 /** One paired tick (desktop-remote/register.ts). */
 export async function avaConnectorsTick(): Promise<void> {
   await pushMailStops({
-    since: async () => (await stateStorage.get())?.mailStopsAt ?? 0,
+    since: async () => {
+      const state = await stateStorage.get();
+      return { at: state?.mailStopsAt ?? 0, email: state?.mailStopsEmail ?? '' };
+    },
     newer: async (since, limit) =>
-      (await db.teamSuppressed.filter(row => row.at > since).toArray()).sort((a, b) => a.at - b.at).slice(0, limit),
+      mailStopsAfter(await db.teamSuppressed.filter(row => row.at >= since.at).toArray(), since, limit),
     send: request => viaBrain(() => companionClient.mailStop(request)),
-    done: async at =>
-      stateStorage.set({ ...DEFAULT_AVA_CONNECTORS_STATE, ...(await stateStorage.get()), mailStopsAt: at }),
+    done: async ({ at, email }) =>
+      stateStorage.set({
+        ...DEFAULT_AVA_CONNECTORS_STATE,
+        ...(await stateStorage.get()),
+        mailStopsAt: at,
+        mailStopsEmail: email,
+      }),
   }).catch(() => undefined);
   try {
     await syncAvaConnectors({

@@ -4084,7 +4084,7 @@ export const avaConnectorCallRequestSchema = z.object({
   // `sender` is the address in that chat's product profile, the only one its agent may send from.
   caller: z
     .object({
-      agent: z.string().min(1).max(128),
+      agent: z.string().regex(/^[\w:.-]{1,128}$/),
       sender: z.string().max(320).nullable().default(null),
     })
     .optional(),

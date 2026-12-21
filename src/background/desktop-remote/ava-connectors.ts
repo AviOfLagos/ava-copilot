@@ -60,8 +60,9 @@ export interface AvaConnectorsState {
   seen: string[];
   // Ava Brain's hash of each tool as last listed, by `<record id>:<tool>`; sent back with every call
   hashes?: Record<string, string>;
-  // The newest do-not-write entry already given to Ava Brain (#79)
+  // The newest do-not-write entry already given to Ava Brain (#79): its time, and its address for a tie
   mailStopsAt?: number;
+  mailStopsEmail?: string;
 }
 export const DEFAULT_AVA_CONNECTORS_STATE: AvaConnectorsState = { seen: [], hashes: {} };
 
@@ -182,11 +183,24 @@ export async function forgetAvaConnectors(
  * Gives Ava Brain the browser's do-not-write list (#79): every agent's email goes through Ava Brain and is checked
  * against its list, so one list holds both. Only what was added since the last time, a batch a tick.
  */
+export interface MailStopsCursor {
+  at: number;
+  email: string;
+}
+
+/** Entries after the cursor, ordered by time then address, so entries sharing a time are never skipped. */
+export function mailStopsAfter(rows: readonly SuppressedAddress[], since: MailStopsCursor, limit: number) {
+  return rows
+    .filter(row => row.at > since.at || (row.at === since.at && row.email > since.email))
+    .sort((a, b) => a.at - b.at || (a.email < b.email ? -1 : a.email > b.email ? 1 : 0))
+    .slice(0, limit);
+}
+
 export async function pushMailStops(deps: {
-  since: () => Promise<number>;
-  newer: (since: number, limit: number) => Promise<SuppressedAddress[]>;
+  since: () => Promise<MailStopsCursor>;
+  newer: (since: MailStopsCursor, limit: number) => Promise<SuppressedAddress[]>;
   send: (request: MailStopRequest) => Promise<unknown>;
-  done: (at: number) => Promise<void>;
+  done: (cursor: MailStopsCursor) => Promise<void>;
 }): Promise<void> {
   const since = await deps.since();
   const batch = await deps.newer(since, MAIL_STOP_BATCH);
@@ -195,5 +209,6 @@ export async function pushMailStops(deps: {
     requestId: crypto.randomUUID(),
     stops: batch.map(item => ({ address: item.email, why: item.why, at: item.at })),
   });
-  await deps.done(Math.max(...batch.map(item => item.at)));
+  const last = batch[batch.length - 1];
+  await deps.done({ at: last.at, email: last.email });
 }

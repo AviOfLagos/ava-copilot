@@ -53,6 +53,14 @@ describe('An agent’s email limits (#79)', () => {
     expect(() => send(limits, { to: [person(21)], from: 'another@acme.example' })).toThrow(/At most 20 new people/);
   });
 
+  it('counts an agent whose id looks like an address the same way it stores it', () => {
+    const limits = new MailLimits(null, () => NOON);
+    const odd = { agent: 'ag:Growth@Acme.example' };
+    for (let n = 1; n <= 20; n++) send(limits, { to: [person(n)] }, odd);
+    expect(() => send(limits, { to: [person(21)] }, odd)).toThrow(/At most 20 new people/);
+    expect(limits.newToday('agent:ag:Growth@Acme.example')).toBe(20);
+  });
+
   it('refuses every send while the list cannot be read, and never writes over it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mail-limits-'));
     dirs.push(dir);
