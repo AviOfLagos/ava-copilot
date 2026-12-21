@@ -263,6 +263,9 @@ interface Saved {
   // Her own sends, newest last: ids, chats and times only
   own: { id: string; chatId: string; at: number; kind: 'text' | 'voice' }[];
   reactedAt: number[];
+  // Answers that went, by the extension's key for each (#41): sent again after its background restarted, one is
+  // skipped. Keys and times only, a day at most
+  delivered: { key: string; at: number }[];
   // His reactions (and reactions taken back) waiting for the extension, like the queue
   reactions: QueuedReaction[];
 }
@@ -288,6 +291,7 @@ const EMPTY: Saved = {
   own: [],
   reactedAt: [],
   reactions: [],
+  delivered: [],
 };
 
 export interface WhatsAppServiceDeps {
@@ -362,6 +366,11 @@ const writtenAt = (messageAt: number, now: number) => {
 };
 const cUs = (number: string) => `${number}@c.us`;
 
+// An answer sent under a `once` key is remembered this long, and this many at most (#41)
+const DELIVERED_MS = 24 * 60 * 60_000;
+const DELIVERED_MAX = 200;
+const DUPLICATE = Symbol('duplicate');
+
 export class WhatsAppService {
   private readonly dir: string;
   private readonly file: string;
@@ -394,6 +403,8 @@ export class WhatsAppService {
   private readyAt: number | null = null;
   // His recent messages, to quote above an answer: in memory only, gone on a restart (the answer is then unquoted)
   private readonly quotable = new Map<string, { text: string; voiceSeconds: number | null }>();
+  // A send under a `once` key still going: a second try waits for it, then is skipped if it went (#41)
+  private readonly delivering = new Map<string, Promise<unknown>>();
   // Files from his folders (#204); made in init, where the folder exists
   private files: PcFiles | null = null;
   private guests: Guests | null = null;
@@ -695,14 +706,55 @@ export class WhatsAppService {
     kind: WhatsAppNoticeKind;
     replyTo?: string;
     quote?: boolean;
-  }): Promise<{ status: WhatsAppStatus; messageId: string | null }> {
-    const chatId = this.answerChat(request);
-    const messageId = await this.sendTo(chatId, request.text, { quote: this.quoteOf(request, chatId) });
-    return { status: this.status(), messageId };
+    once?: string;
+  }): Promise<{ status: WhatsAppStatus; messageId: string | null; duplicate: boolean }> {
+    const sent = await this.onceOnly(request.once, () => {
+      const chatId = this.answerChat(request);
+      return this.sendTo(chatId, request.text, { quote: this.quoteOf(request, chatId) });
+    });
+    if (sent === DUPLICATE) return { status: this.status(), messageId: null, duplicate: true };
+    return { status: this.status(), messageId: sent, duplicate: false };
+  }
+
+  /**
+   * Sends once per key (#41). The extension's background can stop after Ava Brain sent an answer but before it
+   * heard so; it then sends the same answer again under the same key, maybe in words where the first was a voice
+   * note. That second send is skipped when the first went, and waits first when the first is still going (its
+   * background stopping does not stop the send here). A send that failed is not remembered, so the next try goes.
+   */
+  private async onceOnly<T>(key: string | undefined, send: () => Promise<T>): Promise<T | typeof DUPLICATE> {
+    if (!key) return send();
+    for (let busy = this.delivering.get(key); busy; busy = this.delivering.get(key)) await busy.catch(() => {});
+    if (this.deliveredKeys().has(key)) return DUPLICATE;
+    const attempt = send();
+    this.delivering.set(key, attempt);
+    try {
+      const result = await attempt;
+      this.saved.delivered = [...this.recentDelivered(), { key, at: this.now() }].slice(-DELIVERED_MAX);
+      this.save();
+      return result;
+    } finally {
+      if (this.delivering.get(key) === attempt) this.delivering.delete(key);
+    }
+  }
+
+  private recentDelivered(): Saved['delivered'] {
+    const since = this.now() - DELIVERED_MS;
+    return (this.saved.delivered ?? []).filter(item => item.at > since);
+  }
+
+  private deliveredKeys(): Set<string> {
+    return new Set(this.recentDelivered().map(item => item.key));
   }
 
   /** A voice note the extension made (Ogg/Opus), to the same chat an answer in words would go to. */
   async sendVoice(request: Omit<WhatsAppVoiceRequest, 'requestId'>): Promise<WhatsAppStatus> {
+    const { once, ...rest } = request;
+    await this.onceOnly(once, () => this.voiceNow(rest));
+    return this.status();
+  }
+
+  private async voiceNow(request: Omit<WhatsAppVoiceRequest, 'requestId' | 'once'>): Promise<void> {
     const chatId = this.answerChat(request);
     const driver = this.ready(chatId);
     if (!driver.sendVoice) fail('unavailable', 'This WhatsApp client cannot send voice notes.');
@@ -713,7 +765,6 @@ export class WhatsAppService {
     await this.deliver(chatId, 'voice', () =>
       driver.sendVoice!(chatId, { audio, seconds: request.seconds, waveform: request.waveform }, { quote }),
     );
-    return this.status();
   }
 
   /**

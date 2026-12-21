@@ -768,8 +768,8 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       maxBodyBytes: 40_000,
       async handler({ body }) {
         const request = parse(whatsappSendRequestSchema, body);
-        const { status, messageId } = await deps.whatsapp.send(request);
-        return json({ ok: true, status, messageId });
+        const { status, messageId, duplicate } = await deps.whatsapp.send(request);
+        return json({ ok: true, status, messageId, duplicate });
       },
     },
     {

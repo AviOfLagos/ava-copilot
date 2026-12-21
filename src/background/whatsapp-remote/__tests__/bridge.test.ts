@@ -80,6 +80,10 @@ function harness(
     voiceFails?: Error;
     // Making a voice note never ends, like a background that dies partway
     voiceHangs?: boolean;
+    // Ava Brain's record of answers that went, by key (#41): shared by a background and the one after it
+    brain?: Set<string>;
+    // Ava Brain sends, but the background stops before it hears back (its sends never return)
+    stopsAfterSending?: boolean;
     // Ava Brain refuses a text with this
     sendFails?: Error;
     // Making a voice note waits for this
@@ -97,6 +101,10 @@ function harness(
   const inbox = [...(options.messages ?? [])];
   const sent: { text: string; kind: string; replyTo?: string; quote?: boolean }[] = [];
   const voices: VoiceReply[] = [];
+  const brain = options.brain ?? new Set<string>();
+  const onces: string[] = [];
+  const stops: { phase: string | null; ms: number }[] = [];
+  const dropped: { threadId: string; replyTo: string | null }[] = [];
   const spoken: string[] = [];
   const presences: { state: string; replyTo?: string }[] = [];
   const reactions: { emoji: string; messageId?: string }[] = [];
@@ -124,11 +132,22 @@ function harness(
       status: state.status ?? LINKED,
     }),
     ack: async ids => void acked.push(...ids),
-    send: async message => {
+    send: async ({ once, ...message }) => {
       if (options.sendFails) throw options.sendFails;
+      if (once) onces.push(once);
+      if (once && brain.has(once)) return { duplicate: true };
       sent.push(message);
+      if (once) brain.add(once);
+      if (options.stopsAfterSending) await new Promise(() => {});
+      return { duplicate: false };
     },
-    sendVoice: async voice => void voices.push(voice),
+    sendVoice: async ({ once, ...voice }) => {
+      if (once) onces.push(once);
+      if (once && brain.has(once)) return;
+      voices.push(voice);
+      if (once) brain.add(once);
+      if (options.stopsAfterSending) await new Promise(() => {});
+    },
     presence: async (state, replyTo) => void presences.push({ state, ...(replyTo ? { replyTo } : {}) }),
     react: async reaction => {
       if (options.refuse) throw options.refuse;
@@ -195,6 +214,8 @@ function harness(
     settings: async () => settings,
     now: () => now,
     warn: () => {},
+    stopped: report => void stops.push(report),
+    dropped: async answer => void dropped.push(answer),
     ...options.tasks,
   });
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -202,6 +223,10 @@ function harness(
     bridge,
     sent,
     voices,
+    brain,
+    onces,
+    stops,
+    dropped,
     spoken,
     presences,
     reactions,
@@ -491,6 +516,157 @@ describe('an answer survives a restart of the background', () => {
     await empty.bridge.resume();
     expect(empty.sent).toEqual([]);
     expect(empty.state().inFlight).toBeNull();
+  });
+});
+
+describe('an answer is sent exactly once across a restart (#41)', () => {
+  const said = (seq: number, actor: ThreadMessage['actor'], content: string) =>
+    ({ id: `m${seq}`, threadId: 'wa-thread', seq, actor, content, ts: seq }) as ThreadMessage;
+  const turn = [said(1, 'user', 'are you there?'), said(2, 'planner', 'Here, all good.')];
+  const linkTurn = [said(1, 'user', 'send me the doc'), said(2, 'planner', 'Here it is: https://example.com/doc')];
+
+  /** A background stopped after Ava Brain sent, before it heard back; the next one starts on the saved state. */
+  async function stoppedAfterSending(fields: { voice?: boolean; messages?: ThreadMessage[] } = {}) {
+    const brain = new Set<string>();
+    const dead = harness({ brain, stopsAfterSending: true });
+    dead.setState({ threadId: 'wa-thread', replyTo: 'v1', replyVoice: fields.voice ?? false });
+    dead.messages.set('wa-thread', fields.messages ?? turn);
+    void dead.bridge.onThreadUpdate(thread({ status: 'running' }), { status: 'idle' });
+    for (let i = 0; i < 6; i++) await dead.flush();
+    const next = harness({ thread: thread(), hour: 13, brain });
+    next.setState(dead.state());
+    next.messages.set('wa-thread', fields.messages ?? turn);
+    return { dead, next };
+  }
+
+  it('words that went before the stop are not sent again', async () => {
+    const { dead, next } = await stoppedAfterSending();
+    expect(dead.sent).toHaveLength(1);
+    expect(dead.state().inFlight?.phase).toBe('text_sending');
+
+    await next.bridge.resume();
+    expect(next.sent).toEqual([]);
+    expect(next.onces).toEqual(['answer:wa-thread:2']);
+    expect(next.state().inFlight).toBeNull();
+    expect(next.stops).toEqual([{ phase: 'text_sending', ms: 60 * 60_000 }]);
+  });
+
+  it('a voice note that went is not followed by its words', async () => {
+    const { dead, next } = await stoppedAfterSending({ voice: true });
+    expect(dead.voices).toHaveLength(1);
+    expect(dead.state().inFlight?.phase).toBe('voice_sending');
+
+    await next.bridge.resume();
+    expect(next.sent).toEqual([]);
+    expect(next.voices).toEqual([]);
+    expect(next.state().inFlight).toBeNull();
+  });
+
+  it('after a voice note with a link, only the words to tap follow, once', async () => {
+    const { next } = await stoppedAfterSending({ voice: true, messages: linkTurn });
+    await next.bridge.resume();
+    expect(next.sent.map(item => item.text)).toEqual(['Here it is: https://example.com/doc']);
+    expect(next.onces).toEqual(['answer:wa-thread:2', 'answer:wa-thread:2:link']);
+
+    expect(next.state().inFlight).toBeNull();
+  });
+
+  it('words with a link that went in place of the voice note are not sent again', async () => {
+    const brain = new Set<string>();
+    const dead = harness({ brain, stopsAfterSending: true, voiceFails: new Error('no voice') });
+    dead.setState({ threadId: 'wa-thread', replyTo: 'v1', replyVoice: true });
+    dead.messages.set('wa-thread', linkTurn);
+    void dead.bridge.onThreadUpdate(thread({ status: 'running' }), { status: 'idle' });
+    for (let i = 0; i < 6; i++) await dead.flush();
+    expect(dead.sent).toHaveLength(1);
+
+    const next = harness({ thread: thread(), hour: 13, brain });
+    next.setState(dead.state());
+    next.messages.set('wa-thread', linkTurn);
+    await next.bridge.resume();
+    expect(next.sent).toEqual([]);
+  });
+
+  it('a notice never takes the slot of an answer still on its way, and gets no ✅', async () => {
+    const h = harness({ thread: thread(), voiceHangs: true });
+    h.setState({ threadId: 'wa-thread', replyTo: 'v1', replyVoice: true, acknowledged: 'v1' });
+    h.messages.set('wa-thread', turn);
+    void h.bridge.onThreadUpdate(thread({ status: 'running' }), { status: 'idle' });
+    for (let i = 0; i < 6; i++) await h.flush();
+    await h.bridge.onThreadUpdate(thread({ status: 'running' }), {
+      status: 'waiting_confirm',
+      pendingRequest: request(),
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.state().inFlight?.key).toBe('answer:wa-thread:2');
+
+    const next = harness({ thread: thread(), hour: 13 });
+    next.setState({
+      threadId: 'wa-thread',
+      acknowledged: 'v1',
+      inFlight: {
+        threadId: 'wa-thread',
+        seq: 0,
+        replyTo: 'v1',
+        at: 1_000,
+        key: 'notice:wa-thread:req-1',
+        text: 'Waits',
+      },
+    });
+    next.setState({ inFlight: { ...next.state().inFlight!, at: new Date(2026, 9, 20, 12, 0).getTime() } });
+    await next.bridge.resume();
+    expect(next.sent.map(item => item.text)).toEqual(['Waits']);
+    expect(next.reactions).toEqual([]);
+  });
+
+  it('a notice the stop cut off still goes, once', async () => {
+    const brain = new Set<string>();
+    const dead = harness({ brain, stopsAfterSending: true });
+    dead.setState({ threadId: 'wa-thread', replyTo: 'v1' });
+    void dead.bridge.onThreadUpdate(thread({ status: 'running' }), {
+      status: 'waiting_confirm',
+      pendingRequest: request(),
+    });
+    for (let i = 0; i < 6; i++) await dead.flush();
+    expect(dead.sent).toHaveLength(1);
+    expect(dead.state().inFlight?.text).toContain('wava_reply_needsClick');
+
+    const next = harness({ thread: thread(), hour: 13, brain });
+    next.setState(dead.state());
+    await next.bridge.resume();
+    expect(next.sent).toEqual([]);
+    expect(next.state().inFlight).toBeNull();
+
+    // One that never reached Ava Brain goes now
+    const lost = harness({ thread: thread(), hour: 13 });
+    lost.setState(dead.state());
+    await lost.bridge.resume();
+    expect(lost.sent.map(item => item.text)).toEqual([dead.sent[0].text]);
+  });
+
+  it('an answer let go after a day without WhatsApp is said in the Inbox', async () => {
+    const { next } = await stoppedAfterSending();
+    next.brain.clear();
+    next.setState({
+      status: { ...LINKED, state: 'disconnected' },
+      inFlight: { ...next.state().inFlight!, at: next.state().inFlight!.at - 25 * 60 * 60_000 },
+    });
+    await next.bridge.resume();
+    expect(next.sent).toEqual([]);
+    expect(next.state().inFlight).toBeNull();
+    expect(next.dropped).toEqual([{ threadId: 'wa-thread', replyTo: 'v1' }]);
+  });
+
+  it('an answer an older build left (no key) goes under its threadId and seq', async () => {
+    const h = harness({ thread: thread(), hour: 13 });
+    h.messages.set('wa-thread', turn);
+    h.setState({
+      threadId: 'wa-thread',
+      inFlight: { threadId: 'wa-thread', seq: 2, replyTo: 'v1', at: new Date(2026, 9, 20, 12, 0).getTime() },
+    });
+    await h.bridge.resume();
+    expect(h.onces).toEqual(['answer:wa-thread:2']);
+    expect(h.stops).toEqual([{ phase: null, ms: expect.any(Number) }]);
   });
 });
 

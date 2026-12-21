@@ -11,7 +11,10 @@ import { startMockLlm } from './mock-llm.mjs';
  */
 
 const FINISHED = 'E2E scenario finished.';
-const scenarios = { 'wa-restart': [() => [{ done: { text: FINISHED, success: true } }]] };
+const scenarios = {
+  'wa-restart': [() => [{ done: { text: FINISHED, success: true } }]],
+  'wa-restart-sent': [() => [{ done: { text: FINISHED, success: true } }]],
+};
 
 let mock;
 let companion;
@@ -90,4 +93,26 @@ test('an answer caught by a restart mid voice note still reaches him, once, in w
   await restartServiceWorker(extension, page);
   await sleep(3000);
   assert.equal(whatsapp.sent.filter(item => item.replyTo === 'wa-r1').length, 1, 'sent once');
+});
+
+test('an answer that went just before the restart is not sent again (#41)', async () => {
+  const { whatsapp } = companion;
+  mock.start('wa-restart-sent');
+  whatsapp.holdAfterSend = true;
+  whatsapp.inbox.push({ id: 'wa-r2', text: 'Still there?', at: Date.now(), kind: 'text', media: null, link: null });
+  await until(
+    () => whatsapp.sent.find(item => item.replyTo === 'wa-r2'),
+    `the first send reached Ava Brain (sent: ${JSON.stringify(whatsapp.sent)})`,
+    60000,
+  );
+
+  // Ava Brain sent it; the background stops before it hears so, and tries again on its next start
+  whatsapp.holdAfterSend = false;
+  await restartServiceWorker(extension, page);
+  await sleep(4000);
+  await restartServiceWorker(extension, page);
+  await sleep(3000);
+  const sent = whatsapp.sent.filter(item => item.replyTo === 'wa-r2');
+  assert.equal(sent.length, 1, `sent once, not twice (sent: ${JSON.stringify(sent)})`);
+  assert.ok(sent[0].once, 'it went under its key');
 });
