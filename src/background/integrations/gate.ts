@@ -5,6 +5,7 @@ import { Actors, ExecutionState } from '../agent/event/types';
 import type { AgentContext } from '../agent/types';
 import { classifyLabel } from '../gate/classify';
 import type { GateAnswer } from '../gate/confirmGate';
+import { noteAnswered, noteDeclined, whyNoRule } from '../gate/decisions';
 import { ruleMayAnswer, ruleMayBeOffered } from '../gate/taint';
 
 /**
@@ -101,6 +102,14 @@ function ruleScope(review: ToolCallReview): string {
     : '';
 }
 
+/** Whether a rule was saved for this tool at an earlier version of it (its fingerprint hash differs). */
+async function toolChanged(review: ToolCallReview): Promise<boolean> {
+  if (!review.connector.id || !review.tool.hash) return false;
+  const prefix = `tool:${review.connector.id}/${review.tool.tool}@`;
+  const rules = await permissionRulesStore.list().catch(() => []);
+  return rules.some(rule => rule.kind === 'tool' && rule.scope.startsWith(prefix) && rule.scope !== ruleScope(review));
+}
+
 /**
  * Shows the confirm card for a tool call and waits for the user's answer. A tool the user allowed every time
  * runs without the card, unless the call repeats one already made.
@@ -116,10 +125,19 @@ export async function reviewToolCall(context: AgentContext, review: ToolCallRevi
     const rule = await permissionRulesStore.find('tool', scope, { taskId: context.taskId }).catch(() => null);
     if (rule) {
       await permissionRulesStore.used(rule.id).catch(() => undefined);
+      noteAnswered(rule.id, 'tool');
       await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, t('gate_allowedByRule', [rule.label]));
       return 'approved';
     }
   }
+  noteDeclined(
+    'tool',
+    await whyNoRule(context, 'tool', {
+      repeat: !!review.repeat,
+      keepable: !!scope && toolMayKeep(kind),
+      fingerprintChanged: await toolChanged(review),
+    }),
+  );
   // A chat started from WhatsApp or by voice is never offered a rule (#462)
   const request = toolCallRequest(context, review, mayKeep && (await ruleMayBeOffered(context)));
   const answer = await context.confirmGate.ask(

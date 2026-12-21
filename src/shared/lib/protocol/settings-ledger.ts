@@ -117,6 +117,7 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'agent-models',
     'speech-to-text-model',
     'permission-rules',
+    'gate-decision-log',
     'onboarding',
   ]),
   ...k('extension.local', 'setting', 'src/storage/lib', [

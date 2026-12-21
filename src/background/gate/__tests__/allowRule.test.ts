@@ -15,7 +15,7 @@ vi.hoisted(() => {
   });
 });
 
-const { permissionRulesStore, threadStore } = await import('@extension/storage');
+const { permissionRulesStore, threadStore, gateLogStore, countReasons } = await import('@extension/storage');
 const { askOrAllowed } = await import('../allowRule');
 const { ConfirmGate } = await import('../confirmGate');
 const { ExecutionState } = await import('../../agent/event/types');
@@ -153,5 +153,59 @@ describe('askOrAllowed', () => {
       expect(asked.cards[0]!.always).toBeUndefined();
     }
     expect(await permissionRulesStore.list()).toHaveLength(0);
+  });
+});
+
+describe('gate decision log (#363)', () => {
+  const settled = () => gateLogStore.record({ ruleId: null, kind: 'x', outcome: 'declined', reason: 'no rule' });
+
+  beforeEach(async () => {
+    await gateLogStore.clear();
+  });
+
+  it('logs the rule that answered, with no content', async () => {
+    const rule = (await permissionRulesStore.allow(speak))!;
+    await askOrAllowed(user('decline', false).context, request(), speak);
+    await settled();
+    const [first] = await gateLogStore.list();
+    expect(first).toMatchObject({ ruleId: rule.id, kind: 'send', outcome: 'answered', reason: 'rule' });
+    expect(JSON.stringify(await gateLogStore.list())).not.toMatch(/Hello|meet\.google|abc-defg/);
+  });
+
+  it('logs why a rule did not answer: nothing saved, a repeat, outside content, an unreadable chat', async () => {
+    await askOrAllowed(user('approve', false).context, request(), speak);
+    await permissionRulesStore.allow(speak);
+    const repeat = { status: 'started' as const, at: 1, label: 'say words' };
+    await askOrAllowed(user('approve', false).context, { ...request(), repeat }, speak);
+    const dirty = await threadStore.create({ origin: 'agent', tainted: true });
+    await askOrAllowed(user('approve', false, dirty.id).context, request(), speak);
+    await askOrAllowed(user('approve', false, 'no-such-chat').context, request(), speak);
+    await settled();
+    const reasons = (await gateLogStore.list()).map(entry => entry.reason);
+    expect(reasons.slice(0, 4)).toEqual(['no rule', 'repeat', 'tainted', 'unknown taint']);
+    expect((await gateLogStore.list()).slice(0, 4).every(entry => entry.outcome === 'declined')).toBe(true);
+  });
+
+  it('logs a kind that never gets a rule', async () => {
+    await askOrAllowed(user('approve', false).context, request(), { ...speak, scope: 'meet:speak' });
+    await settled();
+    expect((await gateLogStore.list())[0]!.reason).toBe('never-rule kind');
+  });
+
+  it('keeps the newest 300 and counts by reason', async () => {
+    for (let i = 0; i < 305; i++) {
+      await gateLogStore.record({
+        ruleId: null,
+        kind: 'send',
+        outcome: 'declined',
+        reason: i % 2 ? 'repeat' : 'tainted',
+      });
+    }
+    const entries = await gateLogStore.list();
+    expect(entries).toHaveLength(300);
+    expect(countReasons(entries)).toEqual([
+      { reason: 'repeat', count: 150 },
+      { reason: 'tainted', count: 150 },
+    ]);
   });
 });

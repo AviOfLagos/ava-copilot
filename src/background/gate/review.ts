@@ -39,6 +39,7 @@ import { classifyClick, classifyKeys, classifyLabel, classifyNeedsUser, EMPTY_TA
 import type { GateTarget } from './classify';
 import { readCommitContent, readCommitEffect, readFocus, readLiveLabel } from './probes';
 import type { CommitContent, FocusReading } from './probes';
+import { noteAnswered, noteDeclined, whyNoRule } from './decisions';
 import { ruleMayAnswer, ruleMayBeOffered } from './taint';
 import { describeTarget, targetFromRaw } from './target';
 
@@ -483,7 +484,19 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
       : null;
   if (rule) {
     await permissionRulesStore.used(rule.id).catch(() => undefined);
+    noteAnswered(rule.id, rule.kind);
     await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, t('gate_allowedByRule', [rule.label]));
+  } else if (needsCard && !auto) {
+    // Why no saved rule answered (#363): the log keeps the reason only, never the step's content
+    noteDeclined(
+      ruleKind,
+      await whyNoRule(context, ruleKind, {
+        repeat: !!repeat,
+        otherAccount,
+        keepable: !ALWAYS_ASK_KINDS.includes(kind) && ['send', 'publish', 'submit'].includes(ruleKind),
+        guessed,
+      }),
+    );
   }
 
   // Running a step again is the user's call, whatever the settings say

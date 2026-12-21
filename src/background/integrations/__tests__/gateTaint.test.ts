@@ -15,7 +15,7 @@ vi.hoisted(() => {
   });
 });
 
-const { permissionRulesStore, threadStore, toolScope } = await import('@extension/storage');
+const { permissionRulesStore, threadStore, toolScope, gateLogStore } = await import('@extension/storage');
 const { reviewToolCall } = await import('../gate');
 const { ConfirmGate } = await import('../../gate/confirmGate');
 const { ExecutionState } = await import('../../agent/event/types');
@@ -108,5 +108,34 @@ describe('a connector tool call and a saved rule', () => {
     expect(await reviewToolCall(run.context, review)).toBe('approved');
     expect(run.cards).toHaveLength(1);
     expect(run.cards[0]!.always).toBeUndefined();
+  });
+});
+
+describe('the decision log for a connector tool (#363)', () => {
+  const last = async () => {
+    await gateLogStore.record({ ruleId: null, kind: 'x', outcome: 'declined', reason: 'no rule' });
+    const all = await gateLogStore.list();
+    return all[all.length - 2]!;
+  };
+
+  it('says "fingerprint changed" when the tool is not the one that was allowed', async () => {
+    const thread = await threadStore.create({ origin: 'user' });
+    const changed = { ...review, tool: { ...review.tool, hash: 'h2' } };
+    await reviewToolCall(user(thread.id, false).context, changed);
+    expect(await last()).toMatchObject({
+      kind: 'tool',
+      outcome: 'declined',
+      reason: 'fingerprint changed',
+      ruleId: null,
+    });
+  });
+
+  it('says which rule answered, and keeps the arguments out', async () => {
+    const thread = await threadStore.create({ origin: 'user' });
+    await reviewToolCall(user(thread.id, false).context, review);
+    const entry = await last();
+    expect(entry).toMatchObject({ outcome: 'answered', reason: 'rule' });
+    expect(entry.ruleId).toBe((await permissionRulesStore.list())[0]!.id);
+    expect(JSON.stringify(entry)).not.toMatch(/r1|done|Mail/);
   });
 });

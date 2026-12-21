@@ -13883,5 +13883,55 @@
         "example": "x"
       }
     }
+  },
+  "settings_permissions_log_title": {
+    "message": "Por que as regras responderam ou não"
+  },
+  "settings_permissions_log_empty": {
+    "message": "Nenhuma decisão ainda. Cada passo que chega ao portão aparece aqui, sem o conteúdo."
+  },
+  "settings_permissions_log_line": {
+    "message": "$KIND$: $WHAT$ · $WHEN$",
+    "placeholders": {
+      "kind": {
+        "content": "$1"
+      },
+      "what": {
+        "content": "$2"
+      },
+      "when": {
+        "content": "$3"
+      }
+    }
+  },
+  "settings_permissions_log_clear": {
+    "message": "Limpar registro"
+  },
+  "settings_permissions_reason_rule": {
+    "message": "Uma regra salva respondeu"
+  },
+  "settings_permissions_reason_noRule": {
+    "message": "Nenhuma regra salva"
+  },
+  "settings_permissions_reason_repeat": {
+    "message": "Repetição de um passo"
+  },
+  "settings_permissions_reason_neverRule": {
+    "message": "Tipo que sempre pergunta"
+  },
+  "settings_permissions_reason_tainted": {
+    "message": "O chat leu conteúdo de fora"
+  },
+  "settings_permissions_reason_unknownTaint": {
+    "message": "Não foi possível verificar o chat"
+  },
+  "settings_permissions_reason_fingerprint": {
+    "message": "A ferramenta mudou desde a permissão"
+  },
+  "settings_permissions_reason_otherAccount": {
+    "message": "Outra conta está conectada"
+  },
+  "settings_permissions_reason_guessed": {
+    "message": "O tipo do passo era um palpite"
   }
 }
