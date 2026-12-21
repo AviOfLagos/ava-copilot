@@ -112,6 +112,8 @@
       "ava-look-shared",
       "ava-rail-collapsed",
       "ava-workspace",
+      "ava.floorMuted",
+      "ava.floorPauseMinutes",
       "ava.macVoice",
       "ava.microphone",
       "ava.settings-ledger",
