@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { redactSecrets } from '../security/secrets';
 
 /**
  * Keeps a big tool result out of the conversation (#325). Every later model call in a turn sends a tool result
@@ -14,11 +15,14 @@ export const OFFLOADED_TOOLS = ['gh', 'mcp_read', 'mcp_call'] as const;
 export const OFFLOAD_DIR = '.tool-results';
 // read_file reads files up to 1 MB (MAX_READ_BYTES), so a bigger result could not be read back: it is cut instead
 const MAX_SAVED_BYTES = 1_000_000;
+// Saved results kept per profile; older ones are deleted
+export const KEEP_RESULTS = 50;
 const PREVIEW_LINES = 20;
 const PREVIEW_CHARS = 2_000;
 
 interface Saver {
   writeFile(profileId: string, path: string, content: string): Promise<{ bytes: number }>;
+  pruneOldest?(profileId: string, dir: string, keep: number): Promise<void>;
 }
 
 export interface Offloaded {
@@ -40,8 +44,12 @@ export async function offloadLarge(
   output: unknown,
   { maxBytes = OFFLOAD_MAX_BYTES, canRead = true }: { maxBytes?: number; canRead?: boolean } = {},
 ): Promise<unknown> {
-  const text = typeof output === 'string' ? output : JSON.stringify(output, null, 1);
-  if (text === undefined) return output;
+  const raw = typeof output === 'string' ? output : JSON.stringify(output, null, 1);
+  if (raw === undefined) return output;
+  const bytes0 = Buffer.byteLength(raw, 'utf8');
+  if (bytes0 <= maxBytes) return output;
+  // What is saved and shown has secrets masked, so a file left in the workspace never keeps one
+  const text = redactSecrets(raw).text;
   const bytes = Buffer.byteLength(text, 'utf8');
   if (bytes <= maxBytes) return output;
   const lines = text.split('\n').length;
@@ -59,6 +67,7 @@ export async function offloadLarge(
   const path = `${OFFLOAD_DIR}/${tool}-${id}.${typeof output === 'string' ? 'txt' : 'json'}`;
   try {
     await sandbox.writeFile(profileId, path, text);
+    await sandbox.pruneOldest?.(profileId, OFFLOAD_DIR, KEEP_RESULTS).catch(() => undefined);
   } catch {
     return cut('could not be saved');
   }

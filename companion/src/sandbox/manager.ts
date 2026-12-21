@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readdir, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_SANDBOX_POLICY, DOCKER_START_TIMEOUT_MS, isSafeRelativePath, sandboxPolicySchema } from '@protocol';
 import type { DockerState, SandboxPolicy, SandboxRunReply } from '@protocol';
@@ -183,6 +183,26 @@ export class SandboxManager {
         flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
       });
       return { bytes };
+    });
+  }
+
+  /** Keeps only the newest `keep` plain files of a workspace folder; a folder that is not there is fine. */
+  async pruneOldest(profileId: string, dir: string, keep: number): Promise<void> {
+    const root = this.workspace(profileId);
+    return this.serial(profileId, async () => {
+      let folder: string;
+      try {
+        folder = await resolveInside(root, dir, false);
+      } catch {
+        return;
+      }
+      const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+      const files = await Promise.all(
+        entries
+          .filter(entry => entry.isFile())
+          .map(async entry => ({ path: join(folder, entry.name), at: (await stat(join(folder, entry.name))).mtimeMs })),
+      );
+      for (const old of files.sort((a, b) => b.at - a.at).slice(keep)) await unlink(old.path).catch(() => undefined);
     });
   }
 

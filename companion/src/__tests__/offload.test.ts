@@ -55,3 +55,20 @@ describe('offloadLarge (#325)', () => {
     expect(out.path).toBe(`${OFFLOAD_DIR}/gh-x.json`);
   });
 });
+
+describe('offloadLarge safety', () => {
+  it('cuts a 1-2 MB result (read_file reads 1 MB) and masks secrets in what it saves', async () => {
+    const sandbox = memory();
+    expect(await offloadLarge(sandbox, 'p', 'gh', 'c', 'y'.repeat(1_500_000))).not.toHaveProperty('path');
+    const withKey = { stdout: `token ghp_${'a1B2c3D4e5'.repeat(4)}\n${'z\n'.repeat(15_000)}` };
+    const out = (await offloadLarge(sandbox, 'p', 'gh', 'k', withKey)) as { path: string };
+    expect(sandbox.files.get(out.path)).not.toContain('ghp_a1B2c3D4e5');
+  });
+
+  it('asks the workspace to prune old results after saving', async () => {
+    const calls: unknown[][] = [];
+    const sandbox = { ...memory(), pruneOldest: async (...args: unknown[]) => void calls.push(args) };
+    await offloadLarge(sandbox, 'p', 'gh', 'c', big);
+    expect(calls).toEqual([['p', OFFLOAD_DIR, 50]]);
+  });
+});
