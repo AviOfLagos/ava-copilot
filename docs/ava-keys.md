@@ -149,6 +149,8 @@ Done by the masker, inside the process that already holds the values, so the val
 - Steps are numbered, one action each, plain words, at most 10 steps, 140 characters a step.
 - `target` (optional) is what the pointer points at: a CSS selector in Ava's browser, an accessibility path or
   screen rectangle on the desktop. v0 ignores it and shows the text only.
+- In the app (the window is open): an alert the moment the ask arrives, titled "<agent> needs you" with what it is for;
+  its click opens Ava Keys, and it is read aloud when he is away from the window (`desktop/src/renderer/keys-notice.ts`).
 - v0: a macOS notification plus a dialog with the numbered steps and two buttons, **Done** and **I can't**. No text
   field, ever: Ava never asks Avi to type a secret into something an agent wrote.
 - Later in the Ava panel and the desktop app: the steps as a checklist, and for each step a numbered pointer drawn

@@ -185,9 +185,10 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
         if (invalid) throw new Error(invalid);
         const timeoutSeconds = input.timeout_seconds ?? 600;
         const started = now();
-        // In the app's Keys view when it is open, with a notification so he looks; otherwise the dialog
+        // In the app's Keys view when it is open: the window raises its own alert the moment the ask arrives (who
+        // asks, what for, its click opens Ava Keys, read aloud when he is away). `ask` only comes back once he has
+        // answered, so a notification raised here would come after the fact. Otherwise the dialog.
         const shown = deps.bridge ? await deps.bridge.ask({ ...ask, timeoutSeconds }) : null;
-        if (shown) void notifyAvi(`Ava: ${ask.agent} needs you`, ask.purpose, deps.runner).catch(() => {});
         // Handed back (Ava Brain or the window went away): the dialog, for the time left
         const left = Math.max(15, timeoutSeconds - Math.round((now() - started) / 1000));
         const result = shown ?? (await askHuman({ ...ask, timeoutSeconds: left }, deps.runner));
