@@ -65,6 +65,15 @@ else
       exit 1
     fi
   fi
+  # The index can hide edits (assume-unchanged, skip-worktree): refuse those, then compare the files with main itself
+  if G ls-files -v | grep -q '^[a-zS]'; then
+    echo "1/2 offboard: $OFFBOARD hides changes from git (assume-unchanged or skip-worktree); nothing installed."
+    exit 1
+  fi
+  if ! G diff --no-ext-diff --no-textconv --quiet origin/main -- lib native offboard.mjs; then
+    echo "1/2 offboard: $OFFBOARD differs from origin/main; nothing installed."
+    exit 1
+  fi
   if ! grep -q -- '"--label"' "$OFFBOARD/lib/vault-cli.mjs"; then
     echo "1/2 offboard: main at $OFFBOARD has no --label yet; nothing installed."
     exit 1
