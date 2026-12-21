@@ -71,6 +71,15 @@ describe('add_task in a recurring sweep (#460)', () => {
     expect(data.list('tasks')).toHaveLength(2);
   });
 
+  it('treats the same task with another due date as a new one (a weekly report)', async () => {
+    const { data, call } = setup();
+    const week1 = await call('add_task', { title: 'Send the weekly report', notes: '', due: '2026-12-14' });
+    await call('set_task_status', { id: week1.id, status: 'done' });
+    const week2 = await call('add_task', { title: 'Send the weekly report', notes: '', due: '2026-12-21' });
+    expect(week2).toMatchObject({ added: true });
+    expect(data.list('tasks')).toHaveLength(2);
+  });
+
   it('treats a task in another workspace as a different one', async () => {
     const { data } = setup();
     data.addTask('Reply to the venue', '', null, T0, { workspaceId: 'ws-a' });

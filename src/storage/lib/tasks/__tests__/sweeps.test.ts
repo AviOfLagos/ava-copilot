@@ -61,6 +61,24 @@ describe('a sweep reading a chat again', () => {
     expect(again).toMatchObject({ added: false, task: { id: first!.task.id } });
   });
 
+  it('does not keep an open task alive: a re-read leaves its last change as it was', async () => {
+    const first = await tasks.record(sweep({ due: '2026-12-07' }));
+    clock = T0 + 30 * DAY;
+    const again = await tasks.record(sweep({ due: '2026-12-07', at: T0 + 30 * DAY }));
+    expect(again?.task.updatedAt).toBe(first!.task.updatedAt);
+    expect((await tasks.expireOverdue()).map(task => task.id)).toEqual([first!.task.id]);
+  });
+
+  it('finds a ticked-off task moved to another workspace', async () => {
+    const first = await tasks.record(sweep());
+    await tasks.move([first!.task.id], 'ws-2', 'avi');
+    await tasks.setStatus(first!.task.id, 'done', 'avi');
+    clock = T0 + 3 * DAY;
+    const again = await tasks.record(sweep({ at: T0 + 3 * DAY }));
+    expect(again).toMatchObject({ added: false, task: { id: first!.task.id, status: 'done', workspaceId: 'ws-2' } });
+    expect(await tasks.list()).toHaveLength(1);
+  });
+
   it('a new request for the same thing, from another source, is still a new task', async () => {
     const first = await tasks.record(sweep());
     await tasks.setStatus(first!.task.id, 'done', 'avi');

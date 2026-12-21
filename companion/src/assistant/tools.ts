@@ -791,7 +791,7 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
         }
         // A recurring job reads the same things again: the task it found last time is not added twice, and one he
         // ticked off does not come back (#460)
-        const same = data.findOwnTask(cleanWords(title), facts.workspaceId ?? null);
+        const same = data.findOwnTask(cleanWords(title), facts.workspaceId ?? null, due ?? null);
         if (same && same.facts.status !== 'done') {
           return { added: false, id: same.id, note: 'Already on his list: nothing was added.' };
         }

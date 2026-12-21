@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie';
 import { db as defaultDb } from '../threads/db';
 import type { AviCopilotDb } from '../threads/db';
 import { dueFromText } from './due';
-import { findSameTask, ownerKey } from './match';
+import { findSameTask, ownerKey, rereadOf } from './match';
 import { newTaskId } from './types';
 import type { Task, TaskCandidate, TaskListQuery, TaskStatus, WorkspaceSetBy } from './types';
 
@@ -291,8 +291,20 @@ export function createTaskStore(db: AviCopilotDb = defaultDb, options: { now?: (
       const workspaceId = candidate.workspaceId ?? null;
 
       return db.transaction('rw', db.tasks, async () => {
-        const same = findSameTask(await inWorkspace(workspaceId), { ...candidate, title, ownerName }, at);
+        const pool = await inWorkspace(workspaceId);
+        // A sweep re-reading a source also finds the tasks it gave before, in whatever workspace they are now (#460)
+        if (candidate.reread && sourceId !== undefined) {
+          const known = new Set(pool.map(task => task.id));
+          const sourced = await db.tasks
+            .filter(task => !known.has(task.id) && (task.seenIn.includes(sourceId) || task.source.id === sourceId))
+            .toArray();
+          pool.push(...sourced);
+        }
+        const same = findSameTask(pool, { ...candidate, title, ownerName }, at);
         if (same) {
+          // A re-read is the old mention, not a new one: it does not make the task look recent (or keep it from
+          // expiring)
+          const fresh = !rereadOf(same, candidate);
           const seen = sourceId !== undefined && !same.seenIn.includes(sourceId);
           const kept = new Set(same.edited ?? []);
           const fillOwner = !kept.has('ownerName');
@@ -306,7 +318,7 @@ export function createTaskStore(db: AviCopilotDb = defaultDb, options: { now?: (
             ...(same.dueText || !dueText || !fillDue ? {} : { dueText }),
             ...(same.detail || !candidate.detail ? {} : { detail: candidate.detail.trim().slice(0, 2000) }),
             // A closed task is not made to look recent by an old mention
-            updatedAt: same.status === 'open' ? Math.max(same.updatedAt, at) : same.updatedAt,
+            updatedAt: same.status === 'open' && fresh ? Math.max(same.updatedAt, at) : same.updatedAt,
           };
           const changed = JSON.stringify(next) !== JSON.stringify(same);
           if (changed) await db.tasks.put(next);

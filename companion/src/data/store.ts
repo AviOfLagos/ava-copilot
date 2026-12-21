@@ -450,16 +450,20 @@ export class DataStore {
 
   /**
    * One of Ava's own tasks with the same title in the same place (workspaceId, none: General), the latest first: an
-   * open one before a closed one. What a recurring job adds again finds the one already there (#460).
+   * open one before a closed one. What a recurring job adds again finds the one already there (#460); a different due
+   * date (YYYY-MM-DD on both) is a different task.
    */
-  findOwnTask(title: string, workspaceId: string | null): DataItem | null {
+  findOwnTask(title: string, workspaceId: string | null, due: string | null = null): DataItem | null {
     const key = taskTitleKey(title);
     if (!key) return null;
+    // Two dates are two tasks: this week's report and next week's
+    const dated = (value: string | null | undefined) => value?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null;
     const same = this.list('tasks').filter(
       item =>
         item.source === 'ava' &&
         taskTitleKey(item.title) === key &&
-        (item.facts.workspaceId ?? null) === (workspaceId ?? null),
+        (item.facts.workspaceId ?? null) === (workspaceId ?? null) &&
+        (!dated(due) || !dated(item.facts.due) || dated(due) === dated(item.facts.due)),
     );
     return same.find(item => item.facts.status !== 'done') ?? same[0] ?? null;
   }
