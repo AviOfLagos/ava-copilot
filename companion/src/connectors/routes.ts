@@ -1,6 +1,7 @@
 import {
   AVA_CONNECTORS_ROUTES,
   avaConnectorCallRequestSchema,
+  mailStopRequestSchema,
   BRAIN_CONNECTOR_CALLBACK_PATH,
   brainConnectorWidens,
   DESKTOP_BRAIN_CONNECTORS_ROUTES,
@@ -83,10 +84,22 @@ export function brainConnectorsRoutes(deps: { hub: ConnectorHub }): Route[] {
       handler: async ({ body, signal }) => {
         const parsed = avaConnectorCallRequestSchema.safeParse(body);
         if (!parsed.success) fail('invalid', 'The request is not valid.');
-        const { id, tool, args, approved, hash } = parsed.data;
-        const result = await hub.callForBrowser(id, tool, args, { signal, approved, hash });
+        const { id, tool, args, approved, hash, caller } = parsed.data;
+        const result = await hub.callForBrowser(id, tool, args, { signal, approved, hash, caller });
         // Untrusted: the extension wraps it before any model sees it
         return json({ ok: true, isError: result.isError, content: [{ type: 'text', text: result.text }] });
+      },
+    },
+    {
+      method: 'POST',
+      path: AVA_CONNECTORS_ROUTES.mailStop,
+      name: 'avaConnectors.mailStop',
+      auth: 'api',
+      rate: 'run',
+      handler: async ({ body }) => {
+        const parsed = mailStopRequestSchema.safeParse(body);
+        if (!parsed.success) fail('invalid', 'The request is not valid.');
+        return json({ ok: true, added: hub.stopMailFromBrowser(parsed.data.stops) });
       },
     },
     {

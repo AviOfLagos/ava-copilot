@@ -1,5 +1,5 @@
 import { AppError, toAppError } from '@extension/shared';
-import { workspaceStore } from '@extension/storage';
+import { db, workspaceStore } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { companionClient } from '../companion/client';
@@ -10,6 +10,8 @@ import {
   avaIdOf,
   DEFAULT_AVA_CONNECTORS_STATE,
   forgetAvaConnectors,
+  mailStopsAfter,
+  pushMailStops,
   syncAvaConnectors,
   toListed,
 } from './ava-connectors';
@@ -54,14 +56,22 @@ registerCompanionToolBridge({
     }
     return found.tools.map(toListed);
   },
-  async callTool(connector, tool, args, { signal, approved }) {
+  async callTool(connector, tool, args, { signal, approved, caller }) {
     const id = avaIdOf(connector);
     if (!id) throw notFromApp();
     // Ava Brain's hash of the tool as it was listed here: one that changed in the app since is refused there
     const hash = ((await stateStorage.get()).hashes ?? {})[`${connector.id}:${tool}`];
     const reply = await viaBrain(() =>
       companionClient.avaConnectorCall(
-        { requestId: crypto.randomUUID(), id, tool, args, approved, ...(hash ? { hash } : {}) },
+        {
+          requestId: crypto.randomUUID(),
+          id,
+          tool,
+          args,
+          approved,
+          ...(hash ? { hash } : {}),
+          ...(caller ? { caller } : {}),
+        },
         signal,
       ),
     );
@@ -77,6 +87,22 @@ const syncDeps = () => ({
 
 /** One paired tick (desktop-remote/register.ts). */
 export async function avaConnectorsTick(): Promise<void> {
+  await pushMailStops({
+    since: async () => {
+      const state = await stateStorage.get();
+      return { at: state?.mailStopsAt ?? 0, email: state?.mailStopsEmail ?? '' };
+    },
+    newer: async (since, limit) =>
+      mailStopsAfter(await db.teamSuppressed.filter(row => row.at >= since.at).toArray(), since, limit),
+    send: request => viaBrain(() => companionClient.mailStop(request)),
+    done: async ({ at, email }) =>
+      stateStorage.set({
+        ...DEFAULT_AVA_CONNECTORS_STATE,
+        ...(await stateStorage.get()),
+        mailStopsAt: at,
+        mailStopsEmail: email,
+      }),
+  }).catch(() => undefined);
   try {
     await syncAvaConnectors({
       ...syncDeps(),

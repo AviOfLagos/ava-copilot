@@ -4029,7 +4029,22 @@ export type DesktopBrainConnectorsReply = z.infer<typeof desktopBrainConnectorsR
 
 // The paired extension's view of Ava's own connectors (docs/desktop-app.md §7.13): only the tools he allowed in the
 // app, with whether each asks first. Calls run in Ava Brain with the sign-in it keeps; no secret leaves it.
-export const AVA_CONNECTORS_ROUTES = { list: '/v1/ava-connectors', call: '/v1/ava-connectors/call' } as const;
+export const AVA_CONNECTORS_ROUTES = {
+  list: '/v1/ava-connectors',
+  call: '/v1/ava-connectors/call',
+  // The browser's do-not-write list, so Ava Brain keeps the one list every agent's email is checked against (#79)
+  mailStop: '/v1/ava-connectors/mail-stop',
+} as const;
+export const MAIL_STOP_WHYS = ['replied', 'unsubscribed', 'bounced', 'asked'] as const;
+export const MAIL_STOP_BATCH = 500;
+export const mailStopRequestSchema = z.object({
+  requestId: requestIdSchema,
+  stops: z
+    .array(z.object({ address: z.string().min(3).max(320), why: z.enum(MAIL_STOP_WHYS), at: z.number() }))
+    .max(MAIL_STOP_BATCH),
+});
+export type MailStopRequest = z.infer<typeof mailStopRequestSchema>;
+export const mailStopReplySchema = z.object({ ok: z.literal(true), added: z.number() });
 export const avaConnectorToolSchema = z.object({
   name: z.string().min(1).max(128),
   title: z.string().max(200).nullable(),
@@ -4065,6 +4080,14 @@ export const avaConnectorCallRequestSchema = z.object({
   approved: z.boolean().default(false),
   // The hash Ava Brain gave the tool when it was listed (optional, for older listings)
   hash: z.string().min(1).max(128).optional(),
+  // Set when an agent's chat makes the call: Ava Brain keeps an agent's email limits (#79, connectors/mail-limits.ts).
+  // `sender` is the address in that chat's product profile, the only one its agent may send from.
+  caller: z
+    .object({
+      agent: z.string().regex(/^[\w:.-]{1,128}$/),
+      sender: z.string().max(320).nullable().default(null),
+    })
+    .optional(),
 });
 export type AvaConnectorCallRequest = z.infer<typeof avaConnectorCallRequestSchema>;
 
@@ -4959,6 +4982,7 @@ export * from './brief';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';
+export * from './mail';
 
 // ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
 // The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her

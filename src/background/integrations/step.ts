@@ -5,6 +5,7 @@ import { filterExternalContent } from '../agent/messages/utils';
 import { localDate } from '../workflows/engine';
 import type { StepExecutor } from '../workflows/engine';
 import { lookupPath, resolveTemplate, templateRefs } from '../workflows/template';
+import { agentMailCheck } from './mail';
 import type { ConnectorService } from './service';
 
 /**
@@ -104,12 +105,16 @@ export function toolStepExecutor(service: ConnectorService, database: AviCopilot
           { retryable: false },
         );
       }
+      // An agent's routine sends email within its limits (#79), as its chats do
+      const mail = await agentMailCheck(prepared.connector, prepared.fingerprint.tool, prepared.args, scope);
+      if ('refused' in mail) throw new AppError('forbidden', mail.refused, { retryable: false });
       // A step that is not read-only gets here only after the user's click on its approval
       const result = await service.invoke(prepared, {
         signal,
         retry: false,
         maxChars: STEP_RESULT_CHARS,
         approved: prepared.policy === 'approve',
+        ...(mail.caller ? { caller: mail.caller } : {}),
       });
       if (result.isError) {
         const said = filterExternalContent(result.text).replace(/\s+/g, ' ').slice(0, 300);
