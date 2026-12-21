@@ -292,6 +292,7 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'last-build.json',
     'diagnostics.json',
     'findings-book.json',
+    'registrations.json',
   ]),
 ];
 

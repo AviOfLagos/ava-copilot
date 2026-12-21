@@ -160,6 +160,7 @@
       "pairing.json",
       "profiles.json",
       "recordings.json",
+      "registrations.json",
       "self-reports.json",
       "state.json",
       "whatsapp-folders.json",
