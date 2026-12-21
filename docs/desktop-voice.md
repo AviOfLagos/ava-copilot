@@ -255,3 +255,21 @@ Each is its own PR: a review subagent, green CI, merge, install, then a check on
 
 The wake word, the meeting recorder, ambient listening and the voice health check stay in the extension. They are
 about the browser's computer, tabs and calls.
+
+## V8: the floor (#45)
+
+One voice at a time. Everything the app says goes through `desktop/src/renderer/voice/floor.ts` (plain code, tested in
+`voice-floor.test.ts`): a request for his click first, then an answer to him, then an update. After an agent speaks,
+another agent waits for his reply or the pause (2 minutes). Stop silences whoever speaks and holds the queue until his
+next message; Quiet and Do not disturb speak nothing (the line is only kept as a caption); each agent can be muted;
+a line he asks for with the speaker button plays at once. The speaking widget (`Player` in `App.tsx`) shows who speaks,
+Pause/Play, Skip, Stop, Quiet and Hide, and stays up while Quiet is on so he can turn the voice back on. Today only Ava
+and her chat speak in the app; agents plug in with `voice.speak(id, text, { who, kind })`. Not built yet: a settings
+field for the pause, a mute button on each agent's card, and replay from the feed.
+
+## Default recogniser in the extension (#42)
+
+The extension's default recogniser is Moonshine **base**, the most accurate local one measured (5.6 % against Whisper
+base's 5.7 %, and four times faster; `storage/lib/settings/voiceMeasured.ts`). A test fails if the default is not the
+best measured, or if it is a recogniser nobody measured (Moonshine tiny). Settings already says it is English-only.
+Still due: the same table from Avi's own recordings with a radio in the background.

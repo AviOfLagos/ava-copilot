@@ -1620,6 +1620,13 @@ button.toggle[aria-checked='true'] {
   font-size: 13px;
 }
 
+.player-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+
 /* The chat's live browser card (docs/desktop-tasks-browser.md, part 1) */
 .browser-live {
   align-self: stretch;
