@@ -4,6 +4,7 @@
  * Results are JSON text with names, counts and masked output; never a secret value. stdout is the MCP channel,
  * so nothing else here writes to it.
  */
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -13,8 +14,9 @@ import type { ProcessRunner } from '../sandbox/process';
 import { switchAccount } from './accounts';
 import { askHuman, notifyAvi, validateAsk } from './ask';
 import type { KeysBridge } from './bridge';
+import { checkAllowed, loadAllowList } from './allow';
 import { isAgentOff, logActivity, seeAgent } from './registry';
-import { ensureMasker } from './install';
+import { type PathProbe, pickMasker, vaultHasLabel } from './install';
 import { runWithSecrets } from './run';
 import { getStatus, listSecrets } from './status';
 
@@ -35,6 +37,26 @@ export interface KeysServerDeps {
   // The app's Keys view through Ava Brain (#61); null: the dialog only
   bridge?: KeysBridge | null;
   now?: () => number;
+  // The root-owned masker (#60); overridable in tests
+  rootMaskerPath?: string;
+  rootProbe?: PathProbe;
+  // Does the installed offboard know `vault run --label`? Default: read its installed CLI
+  vaultLabel?: () => boolean;
+  // The program that started this process (the agent), for the off switch; default: asked of macOS once
+  launcher?: string;
+}
+
+/** The executable of this process's parent (the agent that started Ava Keys), or '' when macOS will not say. */
+export function parentExecutable(pid: number = process.ppid): string {
+  try {
+    return execFileSync('/bin/ps', ['-o', 'comm=', '-p', String(pid)], {
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin' },
+      timeout: 5000,
+    }).trim();
+  } catch {
+    return '';
+  }
 }
 
 /** The MCP client's own name (e.g. "claude-code"), cleaned for the approval prompt. */
@@ -57,15 +79,16 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
   const server = new McpServer({ name: 'ava-keys', version: deps.version });
   const agent = () => agentName(server.server.getClientVersion()?.name);
   const now = deps.now ?? Date.now;
+  const launcher = deps.launcher ?? parentExecutable();
   // Every call: the agent is seen, and refused when Avi switched it off in the Keys view
   const refusal = (): string | null => {
     const name = agent();
     try {
-      seeAgent(deps.home, name, now());
+      seeAgent(deps.home, name, now(), launcher || undefined);
     } catch {
       // Not being able to note it never stops a call; the off switch is read below
     }
-    return isAgentOff(deps.home, name)
+    return isAgentOff(deps.home, name, launcher || undefined)
       ? `Avi switched ${name} off in Ava Keys. Ask him to switch it on again in the Ava app's Keys view.`
       : null;
   };
@@ -126,7 +149,17 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
         await deps.bridge?.event({ id: runId, agent: agent(), tool: 'run_with_secrets', label: what, state });
       };
       try {
-        const masker = ensureMasker({ packageDir: deps.packageDir, nodePath: deps.nodePath, home: deps.home });
+        const masker = pickMasker({
+          packageDir: deps.packageDir,
+          nodePath: deps.nodePath,
+          home: deps.home,
+          rootPath: deps.rootMaskerPath,
+          probe: deps.rootProbe,
+        });
+        if ('refuse' in masker) {
+          await finish('failed');
+          return text({ approved: false, ran: false, message: masker.refuse }, true);
+        }
         const result = await runWithSecrets(
           {
             project: input.project,
@@ -139,7 +172,14 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
             agent: agent(),
             timeoutSeconds: input.timeout_seconds,
           },
-          { runner: deps.runner, maskPath: masker.path, expectedMaskHash: masker.hash, home: deps.home },
+          {
+            runner: deps.runner,
+            maskPath: masker.path,
+            expectedMaskHash: masker.hash,
+            home: deps.home,
+            label: (deps.vaultLabel ?? vaultHasLabel)(),
+            checkRun: run => checkAllowed(loadAllowList(deps.home), run),
+          },
         );
         await finish(!result.approved ? 'denied' : result.ran ? 'ok' : 'failed');
         return text(result, !result.approved);
@@ -185,9 +225,10 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
         if (invalid) throw new Error(invalid);
         const timeoutSeconds = input.timeout_seconds ?? 600;
         const started = now();
-        // In the app's Keys view when it is open, with a notification so he looks; otherwise the dialog
+        // In the app's Keys view when it is open: the window raises its own alert the moment the ask arrives (who
+        // asks, what for, its click opens Ava Keys, read aloud when he is away). `ask` only comes back once he has
+        // answered, so a notification raised here would come after the fact. Otherwise the dialog.
         const shown = deps.bridge ? await deps.bridge.ask({ ...ask, timeoutSeconds }) : null;
-        if (shown) void notifyAvi(`Ava: ${ask.agent} needs you`, ask.purpose, deps.runner).catch(() => {});
         // Handed back (Ava Brain or the window went away): the dialog, for the time left
         const left = Math.max(15, timeoutSeconds - Math.round((now() - started) / 1000));
         const result = shown ?? (await askHuman({ ...ask, timeoutSeconds: left }, deps.runner));
@@ -269,7 +310,8 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
     {
       title: 'Is Ava Keys ready?',
       description:
-        'Says whether Ava Brain is running, the vault is installed (root-owned), the masker on disk is the current one, which ' +
+        'Says whether Ava Brain is running, the vault is installed (root-owned), which masker runs (root-owned or ~/.ava-keys) and ' +
+        'whether it is current, whether the prompt shows who asked on its own line, whether an allow-list is on, which ' +
         'coding agents have Ava Keys registered, and what failed quietly in Ava Brain (connector tools cut off, notices not ' +
         'sent, parts that did not start). Booleans, counts and names only.',
       inputSchema: {},
@@ -289,6 +331,9 @@ export function createKeysServer(deps: KeysServerDeps): McpServer {
             vaultBin: deps.vaultBin,
             claudePath: deps.claudePath,
             dataDir: deps.dataDir,
+            rootMaskerPath: deps.rootMaskerPath,
+            rootProbe: deps.rootProbe,
+            vaultLabel: deps.vaultLabel,
           }),
         );
       } catch (error) {

@@ -1,4 +1,5 @@
 import { level, SpeechGate } from '@voice-gate';
+import { isBackchannel } from '@voice-intents';
 import { BLIND_LEVEL, ECHO_TAIL_MS, EchoGuard, isEcho } from './echo';
 
 /**
@@ -277,6 +278,8 @@ export class TalkLoop {
     const overlapped = this.overlapped;
     this.overlapped = false;
     if (!text || (overlapped && isEcho(text, this.deps.spokenRecently?.(SPOKEN_WINDOW_MS) ?? []))) return this.notHim();
+    // "Mm-hm" while she speaks is listening, not a turn: she carries on and does not answer it
+    if (this.interrupted && isBackchannel(text)) return this.notHim();
     if (this.interrupted) {
       this.interrupted = false;
       this.deps.stopSpeaking();

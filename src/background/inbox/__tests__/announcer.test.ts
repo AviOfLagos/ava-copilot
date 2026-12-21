@@ -68,7 +68,8 @@ describe('shouldAnnounce', () => {
 describe('lineForItem', () => {
   it('names the title for an approval, never the body', () => {
     const line = lineForItem(item({ kind: 'approval', title: 'Send the weekly report?', priority: 'high' }));
-    expect(line).toContain('Send the weekly report?');
+    expect(line).toContain('Send the weekly report');
+    expect(line).toContain('Ava needs your OK');
     expect(line).not.toContain('secret');
   });
 

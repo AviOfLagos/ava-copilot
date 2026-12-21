@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { HelperDetail, HelperView } from '@protocol';
+import { FLOOR_PREFS_EVENT, mutedAgents, setAgentMuted } from '../voice/floor-prefs';
 import { helperActive, helperName, helpersLine, helperState } from './helpers-text';
 
 /**
@@ -98,8 +99,20 @@ function HelperOpen({ helper, actions }: { helper: HelperView; actions: HelperAc
   );
 }
 
+/** Who is muted on the floor (#45): a muted helper's lines are never spoken, only kept as captions. */
+function useMuted(): string[] {
+  const [muted, setMuted] = useState<string[]>(mutedAgents);
+  useEffect(() => {
+    const read = () => setMuted(mutedAgents());
+    window.addEventListener(FLOOR_PREFS_EVENT, read);
+    return () => window.removeEventListener(FLOOR_PREFS_EVENT, read);
+  }, []);
+  return muted;
+}
+
 export function HelpersCard({ helpers, actions }: { helpers: HelperView[]; actions: HelperActions }) {
   const [open, setOpen] = useState<string | null>(null);
+  const muted = useMuted();
   const [note, setNote] = useState<string | null>(null);
   if (!helpers.length) return null;
   const anyActive = helpers.some(helperActive);
@@ -144,6 +157,14 @@ export function HelpersCard({ helpers, actions }: { helpers: HelperView[]; actio
                       Stop
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    className="ghost small"
+                    aria-pressed={muted.includes(helper.id)}
+                    aria-label={`${muted.includes(helper.id) ? 'Unmute' : 'Mute'} the voice of ${helperName(helper)}`}
+                    onClick={() => setAgentMuted(helper.id, !muted.includes(helper.id))}>
+                    {muted.includes(helper.id) ? 'Unmute' : 'Mute'}
+                  </button>
                   <button
                     type="button"
                     className="ghost small"

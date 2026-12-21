@@ -5,7 +5,9 @@ import { shortDescription, TOOL_GROUPS } from '../capabilities/catalog';
 import type { CapabilityGroupId } from '../capabilities/catalog';
 import { registeredVoiceTools } from '../registry';
 import { VOICE_TOOLS } from '../voice/prompt';
-import { chatActionChannels, voiceToolChannels } from './channels';
+import { toolMeta } from './catalogue';
+import type { ToolEffect } from './catalogue';
+import { chatActionAllowed, chatActionChannels, voiceToolChannels } from './channels';
 import type { ToolChannel } from './channels';
 
 /**
@@ -24,6 +26,9 @@ export interface ToolRow {
   chatChars: number;
   voiceChars: number;
   description: string;
+  // From the one catalogue (tools/catalogue.ts): what a person reads, and what it does to the world
+  title: string | undefined;
+  effect: ToolEffect | undefined;
 }
 
 const CHANNEL_ORDER: ToolChannel[] = ['panel', 'voice', 'whatsapp', 'agent', 'routine'];
@@ -50,6 +55,8 @@ export function toolInventory(chatActions: Action[] = builtChatActions()): ToolR
       chatChars: 0,
       voiceChars: 0,
       description: shortDescription(description),
+      title: toolMeta(name)?.title,
+      effect: toolMeta(name)?.effect,
     };
     if (existing && existing.in !== kind) row.in = 'both';
     if (kind === 'chat') row.chatChars = chars;
@@ -96,7 +103,8 @@ export function renderToolTable(rows: ToolRow[]): string {
     'when a tool has no row, or when a tool has no group in `TOOL_GROUPS`. Which channels carry a tool is decided in',
     '`src/background/tools/channels.ts`: WhatsApp, agents and routines are not offered what needs the user at the screen,',
     "and are offered the growth team's tools only when the chat's workspace has a product (the channels below show the",
-    'case with a product).',
+    'case with a product). "voice (via chat)" means voice hands it to a chat with do_task. The title and the effect',
+    'come from the one catalogue, `src/background/tools/catalogue.ts`: each channel\'s "what I can do" is made from it.',
     '',
     `${rows.length} tools. Per channel: ${(['panel', 'voice', 'whatsapp', 'agent', 'routine'] as ToolChannel[])
       .map(channel => `${channel} ${count(channel)}`)
@@ -105,15 +113,19 @@ export function renderToolTable(rows: ToolRow[]): string {
     '"In" says where the tool is defined (chat action, voice tool, or both under one name). "Chars" is the size of its',
     'definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an agent or a routine.',
     '',
-    '| Tool | In | Group | Channels | Chars | What it does |',
-    '| --- | --- | --- | --- | --- | --- |',
+    '| Tool | Title | In | Group | Effect | Channels | Chars | What it does |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
   ];
   for (const row of rows) {
     const chars = [row.chatChars ? String(row.chatChars) : '-', row.voiceChars ? String(row.voiceChars) : '-'];
     const group = row.group ? GROUP_LABEL[row.group] : 'NONE';
     const what = row.description.replace(/\|/g, '\\|');
+    const where: string[] = [...row.channels];
+    if (!where.includes('voice') && row.in === 'chat' && chatActionAllowed(row.name, 'panel')) {
+      where.splice(1, 0, 'voice (via chat)');
+    }
     lines.push(
-      `| \`${row.name}\` (${plainName(row.name)}) | ${row.in} | ${group} | ${row.channels.join(', ')} | ${chars.join(' / ')} | ${what} |`,
+      `| \`${row.name}\` | ${row.title ?? 'NONE'} | ${row.in} | ${group} | ${row.effect ?? 'NONE'} | ${where.join(', ')} | ${chars.join(' / ')} | ${what} |`,
     );
   }
   return `${lines.join('\n')}\n`;

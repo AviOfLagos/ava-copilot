@@ -131,6 +131,12 @@ export const AVA_TOOLS: ToolInfo[] = [
     description: 'Each service’s tools have their own rule in Connections.',
   },
   {
+    name: 'hand_to_agent',
+    label: 'Hand work to an agent',
+    kind: 'act',
+    description: 'Passes your request to the agent whose area it is. It answers in its DM in your Inbox.',
+  },
+  {
     name: 'email_do_not_write',
     label: 'Stop emailing someone',
     kind: 'act',

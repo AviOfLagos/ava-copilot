@@ -14,7 +14,7 @@ import { announceItem, announceMeetingSoon } from './announcer';
 import { answerApproval, registerApprovalHandler } from './approvals';
 import { refreshBadge } from './badge';
 import { RETENTION_CRON, RETENTION_JOB_KEY, WATCH_CRON, WATCH_JOB_KEY, snoozeJobKey } from './constants';
-import { notifyHighPriority } from './notify';
+import { clearInboxAlert, notifyApproval, notifyHighPriority } from './notify';
 import { markDone, markRead, markUnread, pruneDone, rescheduleSnoozes, snoozeItem, wakeSnoozed } from './store';
 import { registerInboxVoiceTools } from './voice';
 import { runWatchers } from './watchers';
@@ -78,8 +78,9 @@ command('inbox_watch_now', z.object({}), async () => {
   return { added };
 });
 
-// What a new item does on its own: the badge, a workflow event trigger, a throttled desktop
-// notification for high priority, and a short spoken line when it is worth interrupting for. Deferred
+// What a new item does on its own: the badge, a workflow event trigger, an on-screen alert (every approval, saying
+// who needs him and what to do; other items only at high priority, throttled), and a short spoken line when it is
+// worth interrupting for and he is not looking at Ava. Deferred
 // past the write (Dexie hooks run inside the transaction) exactly as the workflows stream's own
 // meetings hook does.
 async function handleNewItem(item: InboxItem): Promise<void> {
@@ -87,7 +88,12 @@ async function handleNewItem(item: InboxItem): Promise<void> {
   await workflowService.fireEvent('inbox_item', item.id, item.source).catch(error => {
     logger.warning('An inbox event trigger failed', error);
   });
-  await notifyHighPriority(item);
+  if (item.kind === 'approval') {
+    const agent = item.agentId ? await db.agents.get(item.agentId).catch(() => undefined) : undefined;
+    await notifyApproval(item, agent?.name ?? null);
+  } else {
+    await notifyHighPriority(item);
+  }
   await announceItem(item);
 }
 
@@ -97,8 +103,12 @@ db.inbox.hook('creating', (_primKey, item) => {
   });
 });
 // A status change (read, done, snoozed, un-snoozed, an approval answered) can change the unread count
-db.inbox.hook('updating', () => {
+db.inbox.hook('updating', (changes: Partial<InboxItem>, primKey) => {
   setTimeout(() => void refreshBadge().catch(() => {}));
+  // Answered, read or put aside: its alert (kept on screen until then) has nothing left to say
+  if (changes.status && changes.status !== 'unread') {
+    setTimeout(() => void clearInboxAlert(String(primKey)).catch(() => {}));
+  }
 });
 // Meetings own the badge while one records; once none does, the Inbox's own count is due back
 db.meetings.hook('updating', (changes: Partial<{ status: string }>) => {

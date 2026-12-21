@@ -6,11 +6,13 @@ import { agentSpeaker } from '../personalities/voices';
 import type { Speaker } from '../personalities/voices';
 import type { Reminder } from '../calendar/watcher';
 import { ANNOUNCE_MIN_GAP_MS } from './constants';
+import { approvalLine } from './who';
 
 /**
  * Turns a high-priority item, an approval, or a meeting about to start into one short spoken line:
  * the Live conversation says it when it is on, a local/system voice otherwise (`speak.ts`). Gated by
- * "Speak up when something needs me", quiet hours and a minimum gap, so it never talks over itself.
+ * "Speak up when something needs me", quiet hours and a minimum gap, so it never talks over itself. An item is only
+ * read aloud while he is not looking at Ava (`lookingAtAva`): on screen, the alert and the card already say it.
  * Never reads a message's body aloud: only a title (a sender name, a short label) or a plain fact.
  */
 
@@ -64,8 +66,8 @@ function sourceLabel(source: string): string {
 }
 
 /** The line spoken for an item. `item.title` is a sender name or a short label, never the message body. */
-export function lineForItem(item: InboxItem): string {
-  if (item.kind === 'approval') return `You have an approval waiting: ${item.title}.`;
+export function lineForItem(item: InboxItem, agentName: string | null = null, named = false): string {
+  if (item.kind === 'approval') return approvalLine(item, agentName, named);
   if (item.digestCount) return `${item.title}, from ${sourceLabel(item.source)}.`;
   return `A new message from ${item.title}.`;
 }
@@ -111,11 +113,30 @@ async function maybeAnnounce(line: string, now: number = Date.now(), speaker: Sp
   await speakLine(line, speaker);
 }
 
-/** Called when a new item lands; speaks up only for what is worth interrupting for. */
+/**
+ * Whether Ava's panel is open on the tab he has in front, in the browser window that has focus. Then nothing is read
+ * aloud: he can see the card. Any doubt (no window, an API that fails) counts as not looking, so he is still told.
+ */
+export async function lookingAtAva(): Promise<boolean> {
+  try {
+    const window = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+    if (!window?.focused || window.id === undefined) return false;
+    const [tab] = await chrome.tabs.query({ active: true, windowId: window.id });
+    if (tab?.id === undefined) return false;
+    const panels = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.SIDE_PANEL] });
+    return panels.some(panel => panel.documentUrl?.includes(`sidepanel.html?tab=${tab.id}`) ?? false);
+  } catch {
+    return false;
+  }
+}
+
+/** Called when a new item lands; speaks up only for what is worth interrupting for, and only when he is away. */
 export async function announceItem(item: InboxItem): Promise<void> {
   if (item.priority !== 'high' && item.kind !== 'approval') return;
+  if (await lookingAtAva()) return;
   const speaker = item.agentId ? await agentSpeaker(item.agentId).catch(() => null) : null;
-  await maybeAnnounce(lineForItem(item), Date.now(), speaker);
+  // The agent's voice says its name first, so the line itself says "I need your OK"
+  await maybeAnnounce(lineForItem(item, speaker?.name ?? null, speaker !== null), Date.now(), speaker);
 }
 
 /** Called on every calendar reminder. Skipped while Live is on: it already announces this itself. */

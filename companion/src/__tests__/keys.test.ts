@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -243,7 +243,7 @@ describe('run_with_secrets', () => {
     ]);
     // offboard's helper refuses NODE_* and friends; nothing of this process's environment goes along
     expect(Object.keys(run.options.env).sort()).toEqual(Object.keys(vaultEnv(dir.path, dir.path)).sort());
-    expect(run.options.cwd).toBe(dir.path);
+    expect(run.options.cwd).toBe(realpathSync(dir.path));
   });
 
   it('never says nothing ran once the command started, even when the result is lost', async () => {
@@ -392,6 +392,8 @@ describe('install and the MCP server', () => {
       nodePath: process.execPath,
       home: dir.path,
       version: 'test',
+      rootMaskerPath: join(dir.path, 'no-root-masker'),
+      vaultLabel: () => false,
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await server.connect(a);
@@ -624,6 +626,8 @@ describe('list_secrets and get_status (issue #54)', () => {
       statusProbe: async () => true,
       vaultBin: '/nonexistent/offboard-vault',
       claudePath: '/fake/claude',
+      rootMaskerPath: join(dir.path, 'no-root-masker'),
+      vaultLabel: () => false,
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await server.connect(a);
@@ -634,6 +638,9 @@ describe('list_secrets and get_status (issue #54)', () => {
       brainUp: true,
       vaultInstalled: false,
       maskerCurrent: true,
+      masker: 'user',
+      promptLabel: false,
+      allowList: 'none',
       agents: [{ name: 'claude-code', registered: true }],
       diagnostics: { counts: {}, newest: [] },
     });

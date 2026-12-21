@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { callView, Row, Section } from '../ui';
+import { FLOOR_PREFS_EVENT, PAUSE_CHOICES, floorPauseMinutes, setFloorPauseMinutes } from '../../voice/floor-prefs';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
 import { DEFAULT_LIVE_VOICE, DEFAULT_VOICE_LANGUAGE, LIVE_VOICES, VOICE_LANGUAGES } from './lists';
 import { voiceFor, voicesFor } from '../../voice/speaker';
@@ -113,6 +114,28 @@ const PATIENCE = [
 ] as const;
 type Patience = (typeof PATIENCE)[number]['value'];
 
+/** How long another agent waits after one has spoken (#45): one voice at a time, the next waits for him or this pause. */
+function FloorPauseRow() {
+  const [minutes, setMinutes] = useState(() => String(floorPauseMinutes()));
+  useEffect(() => {
+    const read = () => setMinutes(String(floorPauseMinutes()));
+    window.addEventListener(FLOOR_PREFS_EVENT, read);
+    return () => window.removeEventListener(FLOOR_PREFS_EVENT, read);
+  }, []);
+  return (
+    <Row
+      label="Wait before another agent speaks"
+      hint="Only one voice speaks at a time. After one agent has spoken, the next waits until you reply, or this long.">
+      <Choice<string>
+        label="Wait before another agent speaks"
+        value={minutes}
+        options={PAUSE_CHOICES}
+        onChange={value => setFloorPauseMinutes(Number(value))}
+      />
+    </Row>
+  );
+}
+
 /**
  * Talking with Ava hands-free (docs/desktop-voice.md, V3): how long a pause ends his turn (the same setting as the
  * extension's live voice), and "Check voice", which tests the whole loop on this Mac without his voice.
@@ -154,6 +177,7 @@ function HandsFreeSection({ lang }: { lang: string }) {
       </RecordStatus>
       <TalkEngineRow />
       <SmartPausesRow />
+      <FloorPauseRow />
       <Row
         label="Check voice"
         hint="Tests the microphone, Ava’s voice and writing down on this Mac. You don’t need to talk, and nothing is played aloud.">

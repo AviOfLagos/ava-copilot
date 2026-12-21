@@ -8,12 +8,17 @@
  *   ava://tasks             Tasks
  *   ava://chat              the chat
  *
+ * 'keys' (Ava Keys, where an agent's ask waits for Done or "I can't") is a target of Ava's own notifications only:
+ * no ava:// link opens it, so a page cannot put that pane in front of him.
+ *
  * Pure: the main process parses links with it and the window opens what it returns.
  */
 
-export type OpenTarget = { view: 'inbox' | 'tasks' | 'chat'; id: string | null };
+export type OpenTarget = { view: 'inbox' | 'tasks' | 'chat' | 'keys'; id: string | null };
 
-const VIEWS = new Set<OpenTarget['view']>(['inbox', 'tasks', 'chat']);
+const VIEWS = new Set<OpenTarget['view']>(['inbox', 'tasks', 'chat', 'keys']);
+// What a link may open: never 'keys'
+const LINK_VIEWS = new Set<OpenTarget['view']>(['inbox', 'tasks', 'chat']);
 // Ids are Ava Brain's own: a few hundred plain characters at most
 const ID_MAX = 300;
 
@@ -26,7 +31,7 @@ export function parseTarget(url: string): OpenTarget | null {
   const match = /^ava:\/\/([a-z]+)\/?([^?#]*)/i.exec(url.trim());
   if (!match) return null;
   const view = match[1].toLowerCase() as OpenTarget['view'];
-  if (!VIEWS.has(view)) return null;
+  if (!LINK_VIEWS.has(view)) return null;
   let id: string | null = null;
   if (match[2]) {
     try {
@@ -46,6 +51,7 @@ export function isTarget(value: unknown): value is OpenTarget {
   return (
     typeof view === 'string' &&
     VIEWS.has(view as OpenTarget['view']) &&
+    (view !== 'keys' || id === null) &&
     (id === null || (typeof id === 'string' && id.length > 0 && id.length <= ID_MAX))
   );
 }

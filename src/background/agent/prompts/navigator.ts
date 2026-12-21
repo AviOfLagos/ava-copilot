@@ -1,4 +1,5 @@
 import { registeredActionPrompts } from '@src/background/registry';
+import type { PromptScope } from '@src/background/registry';
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { BasePrompt } from './base';
 import type { SystemModelMessage, UserModelMessage } from '@src/background/llm/types';
@@ -30,6 +31,8 @@ export class NavigatorPrompt extends BasePrompt {
     channelSection = '',
     // Brief answers (#44): on unless turned off in Settings
     briefAnswers = true,
+    // The chat's channel, so the tool rules cover only the tools it is offered (tools/channels.ts)
+    scope?: PromptScope,
   ) {
     super();
 
@@ -37,7 +40,7 @@ export class NavigatorPrompt extends BasePrompt {
     const promptTemplate = navigatorSystemPromptTemplate.replace(
       '</system_instructions>',
       () =>
-        `${identitySection ? '' : buildIdentitySection(assistantName)}${navigatorGateSection}${navigatorReaderSection}${navigatorKnowledgeSection}${registeredActionPrompts()}${identitySection ?? ''}${channelSection}${buildBriefSection(briefAnswers, 'the text of the done action')}${buildStyleSection(stylePrompt, 'the text of the done action')}${buildPersonalitySection(personality, 'the text of the done action')}</system_instructions>`,
+        `${identitySection ? '' : buildIdentitySection(assistantName)}${navigatorGateSection}${navigatorReaderSection}${navigatorKnowledgeSection}${registeredActionPrompts(scope)}${identitySection ?? ''}${channelSection}${buildBriefSection(briefAnswers, 'the text of the done action')}${buildStyleSection(stylePrompt, 'the text of the done action')}${buildPersonalitySection(personality, 'the text of the done action')}</system_instructions>`,
     );
     // Format the template with the maxActionsPerStep
     const formattedPrompt = promptTemplate.replace('{{max_actions}}', this.maxActionsPerStep.toString()).trim();

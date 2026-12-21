@@ -3,15 +3,17 @@
  * ever holds secret values (they are in its environment). It runs the real command, captures its output, masks
  * every value and prints one JSON object with the masked text. Values never leave this process unmasked.
  *
- *   mask "<agent>: <purpose>" /absolute/command [args...]
+ *   mask /absolute/command [args...]
+ *   mask "<agent>: <purpose>" /absolute/command [args...]     (offboard without --label)
  *
- * The first argument is only there so the approval prompt shows who asked and why; it is not used.
- * Built to dist/ava-keys-mask.mjs and installed as ~/.ava-keys/mask (see ./install.ts).
+ * The label argument is only there so the approval prompt shows who asked and why; it is not used.
+ * Built to dist/ava-keys-mask.mjs and installed root-owned as /usr/local/libexec/ava-keys/mask, run by offboard's node
+ * (scripts/ava-keys-harden.sh), or as ~/.ava-keys/mask where that is not installed (see ./install.ts).
  */
 import { spawn } from 'node:child_process';
 import { writeSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
-import { applyMask, MASK_MARKER, type MaskReport, planMask, secretEntries } from './mask-core';
+import { applyMask, MASK_MARKER, MASK_PROTOCOL, type MaskReport, planMask, secretEntries } from './mask-core';
 
 const MAX_OUTPUT = 400_000;
 // Longer than Ava Brain's own limit (30 min, approval included), which stops us first through the parent watch
@@ -32,9 +34,12 @@ function emit(report: MaskReport): void {
 }
 
 async function main(): Promise<void> {
-  const [, , , command, ...args] = process.argv;
+  // `mask <command> [args]`, or `mask "<agent>: <purpose>" <command> [args]` when offboard has no --label. A label
+  // never starts with "/" (agent names are [a-z0-9._-]), so the two cannot be confused.
+  const rest = process.argv.slice(2);
+  const [command, ...args] = rest[0]?.startsWith('/') ? rest : rest.slice(1);
   // First line: proof the command is about to start, so Ava Brain never reports "nothing ran" when something did
-  writeSync(1, `${JSON.stringify({ marker: MASK_MARKER, started: true })}\n`);
+  writeSync(1, `${JSON.stringify({ marker: MASK_MARKER, started: true, protocol: MASK_PROTOCOL })}\n`);
   const plan = planMask(secretEntries(process.env));
   const masked: Record<string, number> = {};
   const base: MaskReport = {

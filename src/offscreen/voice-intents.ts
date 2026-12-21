@@ -155,3 +155,15 @@ export function classifyIntent(text: string, nameWords: string[] = ['ava']): Int
   }
   return null;
 }
+
+// Pure listening sounds only. "Yes", "yeah", "sure", "okay" are left out: they may be the answer to her question
+const BACKCHANNEL = /^(?:mm+ ?hm+|m+ ?hm+|uh huh|uh-huh|hm+|mm+|i see|got it|interesting|wow|cool|i know)$/;
+
+/**
+ * A listening sound, not a turn: "mm-hm", "uh huh", "I see", "got it" (#35). Said while Ava is speaking it should not stop
+ * her, and she should not answer it. Only the whole utterance counts, so "yeah but wait" is a real interruption.
+ */
+export function isBackchannel(text: string): boolean {
+  const said = plain(text);
+  return said.length > 0 && said.split(' ').length <= 4 && BACKCHANNEL.test(said);
+}

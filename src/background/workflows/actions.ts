@@ -25,6 +25,7 @@ import { userTimezone } from './service';
 import { groupOf, parseSpec } from './spec';
 import type { WorkflowSpec } from './spec';
 import { isMeetingLinksRequest, meetingLinks } from './templates';
+import { routineAbilities } from '../tools/abilities';
 
 /**
  * What the browser agent can do with workflows from a chat: draft one from the user's words, change one,
@@ -130,6 +131,7 @@ async function authorFor(context: AgentContext, request: string, current: Workfl
     current,
     timezone: userTimezone(),
     tools: await toolCatalogueSectionFor(connectorService, context),
+    abilities: routineAbilities(),
     generate: async ({ system, user }) =>
       (
         await generateStructured<AuthoredSpec>({

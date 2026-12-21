@@ -138,6 +138,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'favorites',
     'meet-voice-settings',
     'whatsapp-bulk-settings',
+    // The audience builder per workspace (docs/audience-builder.md): targeting, mode, queue, log
+    'audience',
   ]),
   ...k('extension.local', 'setting', 'src/background', [
     'rounds',
@@ -224,6 +226,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   // ── Ava app: the window's localStorage ──────────────────────────────────────────────────────────────────────────
   ...k('desktop.window', 'setting', 'desktop/src/renderer', [
     'ava.macVoice',
+    'ava.floorPauseMinutes',
+    'ava.floorMuted',
     'ava.talkEngine',
     'ava.microphone',
     'ava.speaker',
@@ -280,6 +284,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   ...k('brain.files', 'setting', 'companion/src', [
     'state.json',
     'agents-off.json',
+    // Ava Keys' per-project command allow-lists (#60), ~/.ava-keys/allow.json, written by Avi
+    'allow.json',
     'whatsapp-groups.json',
     'whatsapp-guests.json',
     'whatsapp-folders.json',

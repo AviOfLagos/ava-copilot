@@ -6,6 +6,7 @@ import type { ReadAloud } from './speakable';
 import { AudioSpeaker, WebAudioOut } from './player';
 import { IDLE, Speaker, voiceFor } from './speaker';
 import { Floor } from './floor';
+import { FLOOR_PREFS_EVENT, floorPauseMinutes, mutedAgents } from './floor-prefs';
 import type { Caption, FloorKind, FloorMode, FloorSource, FloorView } from './floor';
 import { engineVoiceFor, isNatural } from './natural';
 import type { SpeakOptions, SpeakerState } from './speaker';
@@ -161,6 +162,17 @@ export function useVoiceOut(): VoiceOut {
       }, stopAll),
     [active, stopAll],
   );
+  // His choices about the floor (Settings › Voice, and the mute on each helper): the wait and who is muted
+  useEffect(() => {
+    const apply = () => {
+      floor.setHandoff(floorPauseMinutes() * 60_000);
+      const muted = new Set(mutedAgents());
+      for (const id of new Set([...floor.view().muted, ...muted])) floor.mute(id, muted.has(id));
+    };
+    apply();
+    window.addEventListener(FLOOR_PREFS_EVENT, apply);
+    return () => window.removeEventListener(FLOOR_PREFS_EVENT, apply);
+  }, [floor]);
   const [view, setView] = useState<FloorView>(() => floor.view());
   useEffect(() => floor.subscribe(setView), [floor]);
   useEffect(() => {

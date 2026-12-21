@@ -1,7 +1,9 @@
 // The agents stream registers its places and settings sections here (see ../registry.ts).
+import { lazy } from 'react';
 import { Bot } from 'lucide-react';
 import { registerPlace, registerTurnAddon } from '../registry';
-import AgentsPlace from './AgentsPlace';
+// Loaded when the place is first opened, not with the panel (see SidePanel.tsx's Suspense)
+const AgentsPlace = lazy(() => import('./AgentsPlace'));
 import HandoffCards from './HandoffCard';
 
 registerPlace({

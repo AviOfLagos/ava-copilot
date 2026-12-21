@@ -236,3 +236,65 @@ button.work-item:hover {
   box-shadow: 0 0 0 2px rgb(var(--primary-rgb) / 0.7);
   background: rgb(var(--primary-rgb) / 0.06);
 }
+
+/* The team's DMs in the Inbox (#47) */
+.team {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+}
+.team-head {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-muted-foreground, inherit);
+}
+.team-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgb(var(--primary-rgb) / 0.12);
+  font-size: 0.85rem;
+}
+.team-messages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.team-message {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 80%;
+  padding: 8px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-l);
+  background: var(--surface-raised);
+}
+.team-from-avi {
+  align-self: flex-end;
+  background: rgb(var(--primary-rgb) / 0.08);
+}
+.team-from-ava {
+  align-self: flex-end;
+}
+.team-label {
+  font-size: 0.75rem;
+}
+.team-composer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.team-composer textarea {
+  flex: 1;
+  resize: vertical;
+  font: inherit;
+}

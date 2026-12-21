@@ -297,7 +297,7 @@ export class ActionBuilder {
           const initialTabIds = await this.context.browserContext.getAllTabIds();
           // A click that commits is tried once: a second try could send twice
           const clicked = await page.clickElementNode(this.context.options.useVision, elementNode, {
-            once: review.commit !== null,
+            once: review.commit !== null || review.once === true,
           });
           let msg = t('act_click_ok', [input.index.toString(), elementNode.getAllTextTillNextClickableElement(2)]);
           if (resolved.refound) {

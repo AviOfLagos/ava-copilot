@@ -5,14 +5,12 @@ import {
   firewallStore,
   generalSettingsStore,
   getProviderTypeByProviderId,
-  isEmptyProfile,
   isLocalProvider,
   llmProviderStore,
-  productStore,
   threadStore,
 } from '@extension/storage';
 import type { ModelConfig, RoleTarget, ThreadRecord } from '@extension/storage';
-import { capabilitiesForOrigin } from '../tools/abilities';
+import { productFacts, viewForOrigin } from '../tools/abilities';
 import type { ChannelFacts } from '../tools/channels';
 import { personalityForThread } from '../personalities/voices';
 import BrowserContext from '../browser/context';
@@ -29,7 +27,6 @@ import type { TabBinding } from './binding';
 import { buildCoreSection } from '../identity/prompt';
 import { loadIdentityContext } from '../identity/context';
 import { buildAbilitiesSection, buildChannelSection } from '../agent/prompts/channel';
-import { currentCapabilities } from '../capabilities/sources';
 import { COMING } from '../capabilities/coming';
 import { whatsappAbilitiesSection } from '../whatsapp-remote/abilities';
 import { whatsappRemoteStateStore } from '../whatsapp-remote/state';
@@ -154,18 +151,12 @@ export async function createBrowserContext(
   return browserContext;
 }
 
-/** What the chat's workspace has that a channel's tool list depends on: a product to act for. */
-async function channelFacts(workspaceId: string | null | undefined): Promise<ChannelFacts> {
-  const profile = await productStore.forWorkspace(workspaceId).catch(() => undefined);
-  return { hasProduct: Boolean(profile && !isEmptyProfile(profile)) };
-}
-
 /** What Ava can do now, for the planner; without it the chat still runs. */
 async function abilitiesSection(origin: ThreadRecord['origin'], facts: ChannelFacts): Promise<string> {
   let section = '';
   try {
     // Never list a tool this chat is not offered
-    section = buildAbilitiesSection(capabilitiesForOrigin(currentCapabilities(), origin, facts), COMING);
+    section = buildAbilitiesSection(viewForOrigin(origin, facts), COMING);
   } catch {
     // The chat still runs
   }
@@ -193,7 +184,7 @@ export async function createExecutor(options: {
   // failure to read it keeps the default
   const thread = await threadStore.get(options.threadId).catch(() => undefined);
   const personality = await personalityForThread(thread).catch(() => null);
-  const toolFacts = await channelFacts(thread?.workspaceId);
+  const toolFacts = await productFacts(thread?.workspaceId);
   return new Executor(options.task, options.threadId, options.browserContext, options.models.navigator, {
     plannerLLM: options.models.planner,
     agentOptions: {

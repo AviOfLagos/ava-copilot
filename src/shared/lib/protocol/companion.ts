@@ -4262,6 +4262,116 @@ export const mirrorGrowthSchema = z.object({
 });
 export type MirrorGrowth = z.infer<typeof mirrorGrowthSchema>;
 
+// ── The audience builder in the app (docs/audience-builder.md) ──────────────────────────────────────────────────
+export const AUDIENCE_PLATFORM_IDS = ['x', 'linkedin'] as const;
+const audiencePlatformSchema = z.enum(AUDIENCE_PLATFORM_IDS);
+export const MIRROR_AUDIENCE_WAITING_MAX = 40;
+export const MIRROR_AUDIENCE_LOG_MAX = 40;
+export const MIRROR_AUDIENCE_DNE_MAX = 100;
+const wordList = z.array(z.string().max(60)).max(20);
+export const audienceTargetSchema = z.object({
+  roles: wordList,
+  orgs: wordList,
+  signals: wordList,
+  exclude: wordList,
+  searches: wordList,
+});
+export const audienceCapsSchema = z.object({
+  followsPerHour: z.number().int().min(0).max(3),
+  followsPerDay: z.number().int().min(0).max(40),
+  likesPerDay: z.number().int().min(0).max(60),
+  repliesPerDay: z.number().int().min(0).max(20),
+  readsPerDay: z.number().int().min(0).max(80),
+});
+export const audienceHoursSchema = z.object({
+  start: z.number().int().min(0).max(23),
+  end: z.number().int().min(0).max(23),
+  days: z.array(z.number().int().min(0).max(6)).max(7),
+});
+export const mirrorAudienceSchema = z.object({
+  workspaceId: workspaceIdSchema,
+  enabled: z.boolean(),
+  description: z.string().max(2000),
+  profile: audienceTargetSchema,
+  platforms: z.array(audiencePlatformSchema).max(AUDIENCE_PLATFORM_IDS.length),
+  // Every platform Ava knows, with its own rules in one line: what Ava may do there
+  rules: z
+    .array(
+      z.object({
+        platform: audiencePlatformSchema,
+        name: z.string().max(40),
+        acts: z.enum(['browser', 'hand-off']),
+        discover: z.enum(['browser', 'none']),
+        freeFire: z.boolean(),
+        rule: z.string().max(400),
+        source: z.string().max(300),
+      }),
+    )
+    .max(AUDIENCE_PLATFORM_IDS.length),
+  freeFire: z.boolean(),
+  freeFireAllowed: z.boolean(),
+  caps: audienceCapsSchema,
+  hours: audienceHoursSchema,
+  stopped: z
+    .object({ at: z.number(), reason: z.enum(['challenge', 'avi', 'error']), detail: z.string().max(300) })
+    .nullable(),
+  running: z.string().max(200).nullable(),
+  style: z.object({ line: z.string().max(400), approved: z.number().int(), learned: z.boolean() }),
+  waiting: z
+    .array(
+      z.object({
+        id: z.string().max(60),
+        kind: z.enum(['follow', 'like', 'reply', 'open']),
+        platform: audiencePlatformSchema,
+        handle: z.string().max(100),
+        name: z.string().max(80),
+        reasons: z.array(z.string().max(60)).max(8),
+        url: z.string().max(400),
+        // The post it is about: what the platform showed, outside content
+        postText: z.string().max(600),
+        text: z.string().max(300),
+        preTicked: z.boolean(),
+      }),
+    )
+    .max(MIRROR_AUDIENCE_WAITING_MAX),
+  approvedCount: z.number().int(),
+  queued: z.number().int(),
+  doNotEngage: z
+    .array(
+      z.object({
+        platform: audiencePlatformSchema,
+        handle: z.string().max(100),
+        reason: z.enum(['avi', 'blocked', 'muted']),
+      }),
+    )
+    .max(MIRROR_AUDIENCE_DNE_MAX),
+  log: z
+    .array(
+      z.object({
+        at: z.number(),
+        kind: z.string().max(20),
+        handle: z.string().max(100).nullable(),
+        ok: z.boolean(),
+        detail: z.string().max(300),
+      }),
+    )
+    .max(MIRROR_AUDIENCE_LOG_MAX),
+  insight: z.object({
+    reached: z.number().int(),
+    follows: z.number().int(),
+    likes: z.number().int(),
+    replies: z.number().int(),
+    followBacks: z.number().int().nullable(),
+    checked: z.number().int(),
+    mutualsThisWeek: z.number().int().nullable(),
+    mutualsLastWeek: z.number().int().nullable(),
+    topics: z
+      .array(z.object({ topic: z.string().max(60), people: z.number().int(), idea: z.string().max(200) }))
+      .max(10),
+  }),
+});
+export type MirrorAudience = z.infer<typeof mirrorAudienceSchema>;
+
 export const workspacesMirrorSchema = z.object({
   workspaces: z.array(mirrorWorkspaceSchema).max(MIRROR_WORKSPACES_MAX),
   // What sits in no workspace, and how many in all
@@ -4271,6 +4381,8 @@ export const workspacesMirrorSchema = z.object({
   moves: z.array(mirrorMoveSchema).max(MIRROR_MOVES_MAX),
   products: z.array(mirrorProductSchema).max(MIRROR_WORKSPACES_MAX),
   growth: z.array(mirrorGrowthSchema).max(MIRROR_WORKSPACES_MAX),
+  // A build from before the audience builder sends none
+  audience: z.array(mirrorAudienceSchema).max(MIRROR_WORKSPACES_MAX).default([]),
   updatedAt: z.number(),
 });
 export type WorkspacesMirror = z.infer<typeof workspacesMirrorSchema>;
@@ -4318,6 +4430,54 @@ export const workspacesChangeSchema = z.discriminatedUnion('kind', [
   }),
   // "Read now": the browser reads the product's numbers again
   z.object({ kind: z.literal('growth-read'), workspaceId: workspaceIdSchema }),
+  // The audience builder (docs/audience-builder.md): his settings, his description read into a profile, his answer
+  // to the plan, Stop / Start again, the do-not-engage list, people he adds, hand-offs and the learned style's reset
+  z.object({
+    kind: z.literal('audience-settings'),
+    workspaceId: workspaceIdSchema,
+    enabled: z.boolean().optional(),
+    description: z.string().max(2000).optional(),
+    profile: audienceTargetSchema.optional(),
+    platforms: z.array(audiencePlatformSchema).max(AUDIENCE_PLATFORM_IDS.length).optional(),
+    freeFire: z.boolean().optional(),
+    caps: audienceCapsSchema.optional(),
+    hours: audienceHoursSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('audience-profile'),
+    workspaceId: workspaceIdSchema,
+    description: z.string().min(1).max(2000),
+  }),
+  z.object({
+    kind: z.literal('audience-answer'),
+    workspaceId: workspaceIdSchema,
+    approve: z
+      .array(z.object({ id: z.string().max(60), text: z.string().max(300).optional() }))
+      .max(MIRROR_AUDIENCE_WAITING_MAX),
+    skip: z.array(z.string().max(60)).max(MIRROR_AUDIENCE_WAITING_MAX),
+  }),
+  z.object({ kind: z.literal('audience-stop'), workspaceId: workspaceIdSchema }),
+  z.object({ kind: z.literal('audience-start'), workspaceId: workspaceIdSchema }),
+  z.object({ kind: z.literal('audience-style-reset'), workspaceId: workspaceIdSchema }),
+  z.object({
+    kind: z.literal('audience-dne'),
+    workspaceId: workspaceIdSchema,
+    platform: audiencePlatformSchema,
+    handle: z.string().min(1).max(300),
+    on: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal('audience-add'),
+    workspaceId: workspaceIdSchema,
+    urls: z.array(z.string().max(300)).min(1).max(50),
+  }),
+  z.object({
+    kind: z.literal('audience-handoff'),
+    workspaceId: workspaceIdSchema,
+    actionId: z.string().max(60),
+    // 'open': open the page in his browser; 'done' / 'skip': what he did there
+    step: z.enum(['open', 'done', 'skip']),
+  }),
 ]);
 export type WorkspacesChange = z.infer<typeof workspacesChangeSchema>;
 
@@ -4983,6 +5143,9 @@ export * from './brief';
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';
 export * from './mail';
+
+// The team (#47): rules every agent gets, routing by name, agent DMs in the Inbox
+export * from './agent-dms';
 
 // ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
 // The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her

@@ -81,6 +81,11 @@ upstream's guidance and still describe the code accurately. Where they conflict 
   (`companion/src/interactions/browser.ts`, ids `int_br…`), and his click there is only passed back in the next pull
   (`answers`) to `ThreadManager.answer`, where the first answer wins. Never Always, no typed code, and only chats Ava
   Brain started (`origin: 'brain'`). Giving the page back after a take-over adds `GIVEN_BACK` so the agent looks again.
+- Tools (#136): every chat action and voice tool has one row in `src/background/tools/catalogue.ts` (plain title, group,
+  effect, needs the screen or a product, one channel only). Each channel's tool list and every "what I can do" text
+  (planner, navigator rules, voice, `what_can_you_do`, the routine builder) are made from it in `tools/specs.ts`; a
+  prompt never names a tool its channel cannot call. A new tool without a row fails `tools/__tests__/catalogue.test.ts`;
+  then run `UPDATE_TOOLS_TABLE=1 pnpm exec vitest run src/background/tools` to refresh `docs/tools.md`.
 - Nothing may send, post, submit, delete, publish, buy or change permissions without passing `reviewAction` in
   `src/background/gate/review.ts`. A new action that can do any of these must call it.
 - Where each desktop page lives (`desktop/src/renderer/shell/places.ts`): the tree holds only Home, Chat, Inbox, Tasks and

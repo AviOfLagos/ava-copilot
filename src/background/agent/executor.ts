@@ -143,6 +143,7 @@ export class Executor {
       extraArgs?.identitySection,
       extraArgs?.channelSection,
       this.generalSettings?.briefAnswers !== false,
+      { channel: channelOfOrigin(extraArgs?.channel), facts: extraArgs?.toolFacts ?? { hasProduct: true } },
     );
     this.plannerPrompt = new PlannerPrompt(
       stylePrompt,

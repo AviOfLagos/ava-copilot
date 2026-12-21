@@ -38,6 +38,7 @@ import './tabs/register';
 import './threads/register';
 import './products/register';
 import './growth/register';
+import './audience/register';
 import './rounds/register';
 import './selftest/register';
 import './growth-team/register';

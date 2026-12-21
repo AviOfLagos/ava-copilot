@@ -180,6 +180,21 @@ describe('the floor: one voice at a time (#45)', () => {
     expect(nowSaying()).toBe(asked.id);
   });
 
+  it('a replay after Stop plays that line only, keeps the queue held, and does not double the caption', () => {
+    const { floor, state, end } = setup();
+    floor.setMode('quiet');
+    const held = line(scout, 'update');
+    floor.say(held);
+    floor.setMode('talk');
+    floor.stop();
+    floor.say({ ...held, requested: true });
+    expect(state.playing.at(-1)?.id).toBe(held.id);
+    end();
+    expect(floor.view().paused).toBe(true);
+    expect(floor.captions.filter(c => c.id === held.id)).toHaveLength(1);
+    expect(floor.captions.find(c => c.id === held.id)?.spoken).toBe(true);
+  });
+
   it('a stopped line ending late does not start the next one twice', () => {
     const { floor, state } = setup();
     floor.say(line());

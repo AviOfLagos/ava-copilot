@@ -35,6 +35,7 @@ import {
 import type { AccountRaw } from './account';
 import { alwaysAsks } from './origins';
 import { autoModeAllows } from './autoMode';
+import { engageVerdict } from './engage';
 import { classifyClick, classifyKeys, classifyLabel, classifyNeedsUser, EMPTY_TARGET } from './classify';
 import type { GateTarget } from './classify';
 import { readCommitContent, readCommitEffect, readFocus, readLiveLabel } from './probes';
@@ -76,7 +77,7 @@ export interface ApprovedCommit {
 
 export type ReviewOutcome =
   // The action may run. `commit` is set when it commits something, so its effect gets verified.
-  | { proceed: true; commit: ApprovedCommit | null }
+  | { proceed: true; commit: ApprovedCommit | null; once?: boolean }
   // The action must not run. `result` is what the agent is told instead.
   | { proceed: false; result: ActionResult };
 
@@ -414,6 +415,42 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
   if (needsUser !== null) {
     return handToUser(context, page, needsUser, intent, target);
   }
+  // An audience-builder run may do only its one granted thing (./engage.ts); a chat without a grant is untouched
+  // A chat whose record cannot be read is refused, never treated as one without a grant (fail closed)
+  const thread = await threadStore.get(context.taskId).then(
+    record => ({ ok: true as const, grant: record?.engage ?? null }),
+    () => ({ ok: false as const, grant: null }),
+  );
+  if (!thread.ok) {
+    const why = 'The task could not be read, so nothing is done.';
+    await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, why);
+    return blocked(why);
+  }
+  const grant = thread.grant;
+  let engageApproved = false;
+  if (grant) {
+    const verdict = engageVerdict({
+      grant,
+      pageUrl: page.url(),
+      target,
+      action: gated.action === 'click_element' ? 'click' : gated.action === 'send_keys' ? 'keys' : 'type',
+      commitKind: kind,
+      content: kind === null ? null : await readContent(page, gated),
+    });
+    if (verdict.kind === 'refuse') {
+      // One refusal ends the step: a page must not get to try another way round
+      await threadStore.update(context.taskId, { engage: { ...grant, refused: true } });
+      await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, verdict.why);
+      return blocked(verdict.why);
+    }
+    if (verdict.kind === 'open') return { proceed: true, commit: null };
+    if (verdict.kind === 'allow-once') {
+      // Used up before the click: a second try, or a failed one, is never another
+      await threadStore.update(context.taskId, { engage: { ...grant, used: true } });
+      if (kind === null) return { proceed: true, commit: null, once: true };
+      engageApproved = true;
+    }
+  }
   if (kind === null && declared) {
     kind = classifyLabel(`${intent} ${target.label}`) ?? 'submit';
     guessed = true;
@@ -453,7 +490,9 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
   // what it read must not be able to unlock an approval. The card shows as usual.
   const mayKeep = await ruleMayAnswer(context, kind);
   const mayKeepNamed = gated.rule ? await ruleMayAnswer(context, gated.rule.kind) : false;
-  const needsCard = settings.confirm[kind] || unattended || !!repeat || otherAccount;
+  // The reply he approved word for word in the audience builder (./engage.ts) needs no second card; a repeat or
+  // another account's turn still asks
+  const needsCard = !!repeat || otherAccount || (!engageApproved && (settings.confirm[kind] || unattended));
   // Auto mode: the user told this task not to ask. A repeat of a step, or another account's turn, still asks.
   const auto = needsCard && !repeat && !otherAccount && !blindKeys && (await autoModeAllows(context.taskId, kind));
   if (auto) {
