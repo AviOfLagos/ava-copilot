@@ -19,8 +19,15 @@ export interface CompanionToolBridge {
     tool: string,
     args: Record<string, unknown>,
     // approved: the user was asked and said yes (the tool's policy is "ask first")
-    options: { signal?: AbortSignal; timeoutMs: number; approved: boolean },
+    // caller: an agent's chat makes the call, so Ava Brain keeps its email limits (#79)
+    options: { signal?: AbortSignal; timeoutMs: number; approved: boolean; caller?: ConnectorCaller },
   ): Promise<unknown>;
+}
+
+/** The agent a call is made for, and the only address it may send email from (its product's), when known. */
+export interface ConnectorCaller {
+  agent: string;
+  sender: string | null;
 }
 
 let bridge: CompanionToolBridge | null = null;

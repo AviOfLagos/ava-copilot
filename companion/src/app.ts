@@ -21,6 +21,7 @@ import { BrainServer } from './http/server';
 import type { Logger } from './log';
 import { createLogger } from './log';
 import { McpManager } from './mcp/manager';
+import { MailLimits } from './connectors/mail-limits';
 import { ConnectorHub } from './connectors/hub';
 import type { ConnectorConnect } from './connectors/hub';
 import { brainConnectorsRoutes } from './connectors/routes';
@@ -349,6 +350,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     connect: deps.connectConnector,
     // A program on this Mac (stdio) runs inside the same file fence as mcp.json's servers
     fence: { dataDir: config.dataDir },
+    mail: new MailLimits(config.dataDir, now),
     now,
   });
   server.add(...brainConnectorsRoutes({ hub: connectorHub }));

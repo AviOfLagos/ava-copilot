@@ -36,6 +36,8 @@ import type { McpSandboxOptions } from '../mcp/sandbox';
 import type { ToolLike } from '../mcp/manager';
 import { qualify, uniqueSlug } from './names';
 import { hideSecrets, secretValues } from './redact';
+import { isMailConnector, sendsMail } from './mail-limits';
+import type { MailCaller, MailLimits, StopWhy } from './mail-limits';
 import { riskOf } from './risk';
 import type { Risk } from './risk';
 import type { ConnectorSecret, ConnectorSecrets } from './secrets';
@@ -246,10 +248,13 @@ export interface ConnectorsForAva {
     id: string,
     tool: string,
     args: Record<string, unknown>,
-    options: { signal: AbortSignal; hash: string; approved: boolean },
+    options: { signal: AbortSignal; hash: string; approved: boolean; caller?: MailCaller },
   ): Promise<{ isError: boolean; text: string }>;
   // A call he said no to, for the connector's call log
   noteDenied?(id: string, tool: string): void;
+  // An address no agent emails again (#79), when NexMail is connected
+  stopMail?(address: string, why: StopWhy): string;
+  hasMail?(): boolean;
 }
 
 export interface HubDeps {
@@ -266,6 +271,8 @@ export interface HubDeps {
   fetchFor?: (own: URL) => FetchLike;
   now?: () => number;
   newId?: () => string;
+  // An agent's email limits (#79): every NexMail send an agent makes passes them
+  mail?: MailLimits;
   // The file fence a program on this Mac (stdio) runs in; without one no program runs
   fence?: McpSandboxOptions;
   // How long one request may take (tests shorten it)
@@ -939,7 +946,7 @@ export class ConnectorHub implements ConnectorsForAva {
     id: string,
     tool: string,
     args: Record<string, unknown>,
-    options: { signal: AbortSignal; approved: boolean; hash?: string },
+    options: { signal: AbortSignal; approved: boolean; hash?: string; caller?: MailCaller },
   ): Promise<{ isError: boolean; text: string }> {
     const item = this.offered().find(entry => entry.id === id && entry.tool === tool);
     if (!item) fail('forbidden', `"${tool}" is not allowed in the Ava app, or it is not connected there.`);
@@ -950,7 +957,12 @@ export class ConnectorHub implements ConnectorsForAva {
     if (item.policy === 'approve' && !options.approved) {
       fail('forbidden', `"${tool}" asks first in the Ava app: set it to Ask first in your browser too.`);
     }
-    return this.call(id, tool, args, { signal: options.signal, hash: item.hash, approved: options.approved });
+    return this.call(id, tool, args, {
+      signal: options.signal,
+      hash: item.hash,
+      approved: options.approved,
+      caller: options.caller,
+    });
   }
 
   /** One line in a connector's call log: what ran and how it ended, never its inputs or answer. */
@@ -966,6 +978,15 @@ export class ConnectorHub implements ConnectorsForAva {
     this.calls.set(id, list.slice(0, BRAIN_CONNECTOR_CALLS_MAX));
   }
 
+  hasMail(): boolean {
+    return Boolean(this.deps.mail) && this.deps.store.list().some(row => row.enabled && isMailConnector(row));
+  }
+
+  stopMail(address: string, why: StopWhy): string {
+    if (!this.deps.mail) fail('unavailable', 'Email limits are not set up in Ava.');
+    return this.deps.mail!.stop(address, why);
+  }
+
   noteDenied(id: string, tool: string): void {
     if (this.deps.store.get(id)) this.note(id, tool, 'denied', this.now(), 'You said no.');
   }
@@ -974,7 +995,7 @@ export class ConnectorHub implements ConnectorsForAva {
     id: string,
     tool: string,
     args: Record<string, unknown>,
-    options: { signal: AbortSignal; hash: string; approved: boolean },
+    options: { signal: AbortSignal; hash: string; approved: boolean; caller?: MailCaller },
   ): Promise<{ isError: boolean; text: string }> {
     const started = this.now();
     const refuse = (kind: Parameters<typeof fail>[0], message: string): never => {
@@ -997,13 +1018,27 @@ export class ConnectorHub implements ConnectorsForAva {
     if (policy === 'off') refuse('forbidden', `He has not allowed "${tool}" in Ava.`);
     if (options.hash !== live.hash) refuse('forbidden', `"${tool}" changed since he was asked; nothing was done.`);
     if (policy === 'approve' && !options.approved) refuse('forbidden', `"${tool}" asks him first.`);
+    // An agent's email (#79): checked last, so a send refused for another reason takes no place in the day
+    let admitted: { release: () => void } | null = null;
+    const sent = { ...args };
+    if (options.caller && isMailConnector(row) && sendsMail(tool)) {
+      if (!this.deps.mail) refuse('unavailable', 'Email limits are not set up in Ava; an agent cannot send yet.');
+      try {
+        admitted = this.deps.mail!.admit(options.caller, tool, sent, live!.inputSchema);
+      } catch (error) {
+        const appError = toAppError(error);
+        refuse(appError.kind, appError.message);
+      }
+    }
     const hide = (text: string) => hideSecrets(text, this.hidden.get(id) ?? []);
     // A hard stop on top of the SDK's own limit: a server that never answers cannot hold the turn
     const limit = AbortSignal.timeout(this.timeoutMs + 2_000);
     const signal = AbortSignal.any([options.signal, limit]);
     try {
-      const result = await entry!.client!.callTool(tool, args, signal);
+      const result = await entry!.client!.callTool(tool, sent, signal);
       const text = hide(answerText(result.content));
+      // NexMail said no: nothing went, so the new people get their places back
+      if (result.isError) admitted?.release();
       this.note(id, tool, result.isError ? 'error' : 'ok', started, result.isError ? text.slice(0, 200) : undefined);
       return { isError: Boolean(result.isError), text };
     } catch (error) {
@@ -1013,6 +1048,10 @@ export class ConnectorHub implements ConnectorsForAva {
         (error as { code?: unknown } | null)?.code === -32001 ||
         appError.kind === 'timeout' ||
         (limit.aborted && !options.signal.aborted);
+      // Refused before anything happened: the places go back. Cut off, it may have gone, so they stay taken.
+      if (['auth', 'forbidden', 'invalid', 'not_found', 'rate_limit', 'quota'].includes(appError.kind) && !timedOut) {
+        admitted?.release();
+      }
       if (timedOut || appError.kind === 'network') {
         const message = `"${tool}" did not answer in time; it may or may not have run.`;
         this.note(id, tool, 'timeout', started, message);

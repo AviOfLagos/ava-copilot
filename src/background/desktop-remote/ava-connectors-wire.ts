@@ -54,14 +54,22 @@ registerCompanionToolBridge({
     }
     return found.tools.map(toListed);
   },
-  async callTool(connector, tool, args, { signal, approved }) {
+  async callTool(connector, tool, args, { signal, approved, caller }) {
     const id = avaIdOf(connector);
     if (!id) throw notFromApp();
     // Ava Brain's hash of the tool as it was listed here: one that changed in the app since is refused there
     const hash = ((await stateStorage.get()).hashes ?? {})[`${connector.id}:${tool}`];
     const reply = await viaBrain(() =>
       companionClient.avaConnectorCall(
-        { requestId: crypto.randomUUID(), id, tool, args, approved, ...(hash ? { hash } : {}) },
+        {
+          requestId: crypto.randomUUID(),
+          id,
+          tool,
+          args,
+          approved,
+          ...(hash ? { hash } : {}),
+          ...(caller ? { caller } : {}),
+        },
         signal,
       ),
     );

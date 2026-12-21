@@ -4065,6 +4065,14 @@ export const avaConnectorCallRequestSchema = z.object({
   approved: z.boolean().default(false),
   // The hash Ava Brain gave the tool when it was listed (optional, for older listings)
   hash: z.string().min(1).max(128).optional(),
+  // Set when an agent's chat makes the call: Ava Brain keeps an agent's email limits (#79, connectors/mail-limits.ts).
+  // `sender` is the address in that chat's product profile, the only one its agent may send from.
+  caller: z
+    .object({
+      agent: z.string().min(1).max(128),
+      sender: z.string().max(320).nullable().default(null),
+    })
+    .optional(),
 });
 export type AvaConnectorCallRequest = z.infer<typeof avaConnectorCallRequestSchema>;
 
@@ -4959,6 +4967,7 @@ export * from './brief';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';
+export * from './mail';
 
 // ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
 // The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her

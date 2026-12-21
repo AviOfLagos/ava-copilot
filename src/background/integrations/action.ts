@@ -16,6 +16,7 @@ import { callerOf } from './caller';
 import { learnFromGithub } from '../people/sources';
 import { serverDetail } from './errors';
 import { reviewToolCall } from './gate';
+import { agentMailCheck } from './mail';
 import type { ConnectorService } from './service';
 
 const logger = createLogger('Connectors');
@@ -114,6 +115,9 @@ export async function callToolAction(
   if ('refused' in prepared) return fail(context, prepared.refused);
   const { connector, fingerprint, policy } = prepared;
   const name = `${connector.name} › ${fingerprint.tool}`;
+  // An agent's email keeps its limits (#79): checked before the user is asked, so a card never shows a refused send
+  const mail = await agentMailCheck(connector, fingerprint.tool, prepared.args, scope);
+  if ('refused' in mail) return fail(context, mail.refused);
 
   // Do once: a tool that acts (anything that is not a plain read) is never run twice with the same arguments in
   // one task, and never right after a cut-off call to the same tool, without the user's click
@@ -164,6 +168,7 @@ export async function callToolAction(
       maxChars: AGENT_RESULT_CHARS,
       // A tool that asks first got here only through the user's click (or an always-allow rule of his)
       approved: policy === 'approve',
+      ...(mail.caller ? { caller: mail.caller } : {}),
     });
     // The tool answered: the step is done. An error it reports may still have done part of the work, so it is
     // not run again by itself either; the model is told what it said and can ask to run it again.
