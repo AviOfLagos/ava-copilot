@@ -27,6 +27,7 @@ import { AgentBus, BUS_KEPT_MS } from './bus';
 import { urlInDomains } from './patterns';
 import {
   clashMessage,
+  confirmReason,
   diffProfiles,
   fieldsOf,
   isDraftAgent,
@@ -337,6 +338,34 @@ export class AgentService {
     const agent = newAgentRecord(check.profile, args.request, args.template ?? null);
     await this.db.agents.add(agent);
     return agent;
+  }
+
+  /**
+   * An agent Ava wrote from a chat (#37): saved and switched on at once when it only runs when asked; otherwise (a
+   * schedule or trigger, or connectors) a draft that waits for the user's Create, with the reason. An area another
+   * agent owns also leaves it a draft. Runs still go through the gate, so it cannot send anything unasked.
+   */
+  async createFromChat(
+    profile: AgentProfileFields,
+    request: string,
+    // False when the chat has read outside content: it might have been talked into this, so the user clicks Create
+    attended = true,
+  ): Promise<{ agent: AgentProfile; on: boolean; reason: string | null }> {
+    const draft = await this.saveDraft({ profile, request });
+    const reason = attended
+      ? confirmReason(draft.draft?.profile ?? profile)
+      : 'this chat read outside content, so the choice is yours';
+    if (reason) return { agent: draft, on: false, reason };
+    let agent: AgentProfile;
+    try {
+      agent = await this.confirm(draft.id);
+    } catch (error) {
+      // An area clash or a refusal: it stays a draft for the user to settle
+      return { agent: draft, on: false, reason: toAppError(error).message };
+    }
+    // It is on now; the mark only shows the Undo, so a failure to write it must not read as a draft
+    await this.db.agents.update(agent.id, { madeByAva: true }).catch(() => 0);
+    return { agent: { ...agent, madeByAva: true }, on: true, reason: null };
   }
 
   async fromTemplate(template: AgentTemplateId, workspaceId: string | null = null): Promise<AgentProfile> {

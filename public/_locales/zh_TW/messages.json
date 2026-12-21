@@ -13750,5 +13750,84 @@
         "example": "Sample Co"
       }
     }
+  },
+  "agents_created_toast": {
+    "message": "已建立 $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_created_on": {
+    "message": "已建立並啟用"
+  },
+  "agents_created_undo": {
+    "message": "復原"
+  },
+  "agents_created_undone": {
+    "message": "已復原：$NAME$ 已刪除。",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_yours": {
+    "message": "你的代理"
+  },
+  "agents_setup_yours_hint": {
+    "message": "勾選屬於你團隊的代理。每個代理負責一個工作領域，Ava 會把該領域的工作交給它。"
+  },
+  "agents_setup_area": {
+    "message": "負責的領域，例如：研究"
+  },
+  "agents_setup_onteam": {
+    "message": "在你的團隊中：$AREAS$",
+    "placeholders": {
+      "areas": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_taken": {
+    "message": "$NAME$ 已經負責 $AREA$。",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      },
+      "area": {
+        "content": "$2",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_use": {
+    "message": "使用它"
+  },
+  "agents_setup_using": {
+    "message": "使用 $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_replace": {
+    "message": "取代它"
+  },
+  "agents_setup_replaced": {
+    "message": "$NAME$ 已暫停，現在可以勾選這個。",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
   }
 }

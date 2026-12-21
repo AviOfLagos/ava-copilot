@@ -24,7 +24,8 @@ import { findAgent, isTerminalRun } from './service';
 /**
  * What the browser agent can do with the user's agents from a chat: draft one from the user's words, change
  * one, run one, list them. The agent itself is written by a separate structured call, never by the browser
- * agent's own output; it is saved as a draft that only the user's click in the panel turns on. Agents and
+ * agent's own output. A new one that only runs when asked is created and on at once (#37, with an Undo in the
+ * panel); one that wakes by itself, or uses connectors, is a draft that only the user's click turns on. Agents and
  * routines cannot make or change agents: only a chat with the user can.
  */
 
@@ -36,7 +37,7 @@ const intent = z.string().default('').describe('purpose of this action');
 export const createAgentSchema = {
   name: 'create_agent',
   description:
-    "Draft an agent (works for the user on its own, again and again: on a schedule, when they open a page, when a message arrives) from the user's words. It is saved as a draft for the user to check and create",
+    "Create an agent (works for the user on its own, again and again: on a schedule, when they open a page, when a message arrives) from the user's words. One that only runs when asked is saved and switched on at once; one that wakes by itself waits as a draft for the user's click to create it",
   schema: z.object({
     intent,
     request: z.string().describe("the user's request in their words: what the agent does and when"),
@@ -70,7 +71,7 @@ export const listAgentsSchema = {
   schema: z.object({ intent }),
 } satisfies ActionSchema;
 
-export const AGENT_ACTIONS_PROMPT = `- create_agent drafts an agent when the user wants open-ended browser work done for them on its own, again and again: watching pages they open, checking a site, researching on a schedule ("watch my X mentions", "every weekday morning research AI agent news"). Pass their request in their words; do not design it or browse for it yourself. For fixed steps (fetch these sources, summarise, put it in my brief) use create_workflow instead. It is only a draft: tell the user to open Agents, check it and click Create. Nothing runs before that.
+export const AGENT_ACTIONS_PROMPT = `- create_agent drafts an agent when the user wants open-ended browser work done for them on its own, again and again: watching pages they open, checking a site, researching on a schedule ("watch my X mentions", "every weekday morning research AI agent news"). Pass their request in their words; do not design it or browse for it yourself. For fixed steps (fetch these sources, summarise, put it in my brief) use create_workflow instead. An agent that only runs when asked is created and on at once: say "Created and on" and that Undo is on screen for a short while. One with a schedule, a trigger or connectors is a draft: tell the user to open Agents, check it and click Create. Nothing of it runs before that.
 - update_agent changes an agent when the user gives feedback on one; pass the change in their words. It makes a draft for them to apply.
 - run_agent runs an agent now, in its own window; list_agents lists them with their ids. Use these for the user's agents instead of browsing.`;
 
@@ -174,9 +175,12 @@ export function registerAgentActions(service: AgentService): void {
           const workspaceId = allowed.thread?.workspaceId ?? null;
           const result = await authorFor(context, input.request, null, workspaceId);
           if (!result.ok) return fail(context, result.error);
-          const agent = await service.saveDraft({ profile: result.profile, request: input.request });
+          const made = await service.createFromChat(result.profile, input.request, allowed.thread?.tainted !== true);
+          const { agent } = made;
           return new ActionResult({
-            extractedContent: `Drafted the agent "${agent.name}" (id ${agent.id}): it ${agentSummary(result.profile)}. It is only a draft: tell the user to open Agents from the menu, check it and click Create. Nothing runs before they do.`,
+            extractedContent: made.on
+              ? `Created and on: the agent "${agent.name}" (id ${agent.id}): it ${agentSummary(result.profile)}. Tell the user "Created and on", with its name; an Undo shows for a short while. It still asks before it sends, posts or deletes anything.`
+              : `Drafted the agent "${agent.name}" (id ${agent.id}): it ${agentSummary(result.profile)}. It waits for the user because ${made.reason}: tell the user to open Agents from the menu, check it and click Create. Nothing runs before they do.`,
             includeInMemory: true,
           });
         } catch (error) {
