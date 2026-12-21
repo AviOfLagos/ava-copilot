@@ -118,10 +118,22 @@ async function main(): Promise<void> {
     }
     case 'keys': {
       if (process.argv[3] === 'uninstall') {
+        let clean = true;
         const claude = findClaude();
-        if (claude) process.stdout.write(`${await removeClaude(runProcess, { claude, home: homedir() })}\n`);
-        for (const r of unregisterAgents({ home: homedir() })) process.stdout.write(`${r.message}\n`);
-        process.stdout.write(`${removeMasker(homedir())}\n`);
+        if (claude) {
+          const said = await removeClaude(runProcess, { claude, home: homedir() });
+          if (said.includes('could not')) clean = false;
+          process.stdout.write(`${said}\n`);
+        } else process.stdout.write('Claude Code: not found, skipped\n');
+        for (const r of unregisterAgents({ home: homedir() })) {
+          if (!r.ok) clean = false;
+          process.stdout.write(`${r.message}\n`);
+        }
+        if (clean) process.stdout.write(`${removeMasker(homedir())}\n`);
+        else {
+          process.stdout.write('Masker kept: something is still registered. Fix the lines above and run it again.\n');
+          process.exitCode = 1;
+        }
         return;
       }
       if (process.argv[3] !== 'install') {

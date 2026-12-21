@@ -57,7 +57,18 @@ const backupDir = (home: string) => join(home, '.ava-keys', 'backups');
 
 function readManifest(home: string): Manifest {
   try {
-    return JSON.parse(readFileSync(manifestPath(home), 'utf8')) as Manifest;
+    const raw = JSON.parse(readFileSync(manifestPath(home), 'utf8')) as Manifest;
+    const out: Manifest = {};
+    const targets = new Set(agentTargets(home).map(t => t.file));
+    for (const [file, r] of Object.entries(raw)) {
+      // The manifest is on disk and could be edited: trust only known files and backups inside our folder
+      const backupOk =
+        r.backup === null ||
+        (typeof r.backup === 'string' && r.backup.startsWith(backupDir(home) + '/') && !r.backup.includes('..'));
+      if (targets.has(file) && typeof r.created === 'boolean' && typeof r.writtenSha === 'string' && backupOk)
+        out[file] = r;
+    }
+    return out;
   } catch {
     return {};
   }
@@ -97,7 +108,7 @@ function jsonWithout(text: string): string {
 
 const BEGIN = '# >>> ava-keys (added by `ava-brain keys install`; `keys uninstall` removes it)';
 const END = '# <<< ava-keys';
-const BLOCK_RE = new RegExp(`\\n?${esc(BEGIN)}\\n[\\s\\S]*?${esc(END)}\\n?`);
+const BLOCK_RE = new RegExp(`(?:^|\\n)${esc(BEGIN)}\\n(?:(?!# >>> ava-keys)[\\s\\S])*?^${esc(END)}\\n?`, 'm');
 function esc(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -116,7 +127,12 @@ function tomlBlock(command: string[]): string {
 
 function tomlWith(text: string | null, command: string[]): string {
   const base = text ?? '';
-  if (new RegExp(`^\\s*\\[mcp_servers\\.("?)${MCP_NAME}\\1\\]`, 'm').test(base.replace(BLOCK_RE, '')))
+  const rest = base.replace(BLOCK_RE, '');
+  if (
+    new RegExp(`^\\s*\\[mcp_servers\\."?${MCP_NAME}"?[\\].]|^\\s*"?${MCP_NAME}"?\\s*=|^\\s*mcp_servers\\s*=`, 'm').test(
+      rest,
+    )
+  )
     throw new Error(`${MCP_NAME} is already set up by hand in this file`);
   const without = base.replace(BLOCK_RE, '');
   const sep = without === '' ? '' : without.endsWith('\n') ? '\n' : '\n\n';
@@ -132,6 +148,8 @@ function tomlWithout(text: string): string {
 export interface AgentResult {
   id: AgentTarget['id'];
   message: string;
+  /** False when something of ours is still registered there. */
+  ok: boolean;
 }
 
 function backup(home: string, target: AgentTarget, text: string): string {
@@ -148,17 +166,19 @@ export function registerAgents(opts: { command: string[]; home?: string }): Agen
   const out: AgentResult[] = [];
   for (const target of agentTargets(home)) {
     if (!existsSync(target.dir)) {
-      out.push({ id: target.id, message: `${target.label}: not found, skipped` });
+      out.push({ id: target.id, ok: true, message: `${target.label}: not found, skipped` });
       continue;
     }
     try {
       const before = existsSync(target.file) ? readFileSync(target.file, 'utf8') : null;
+      const prior = manifest[target.file];
+      if (!prior && before !== null && (target.kind === 'json' ? jsonHas(before) : /ava-keys/.test(before)))
+        throw new Error(`${MCP_NAME} is already set up by hand in this file`);
       const after = target.kind === 'json' ? jsonWith(before, opts.command) : tomlWith(before, opts.command);
       if (after === before) {
-        out.push({ id: target.id, message: `${target.label}: already registered` });
+        out.push({ id: target.id, ok: true, message: `${target.label}: already registered` });
         continue;
       }
-      const prior = manifest[target.file];
       // Keep the very first backup: a later re-install must not replace the true original
       const kept = prior ?? {
         created: before === null,
@@ -166,15 +186,22 @@ export function registerAgents(opts: { command: string[]; home?: string }): Agen
         backup: before === null ? null : backup(home, target, before),
       };
       writeFileSync(target.file, after, before === null ? { mode: 0o600 } : undefined);
-      manifest[target.file] = { ...kept, writtenSha: sha256(after) };
+      // Only a file still exactly as we left it can be restored whole; once the user has edited it, uninstall
+      // removes just our entry
+      if (prior && before !== null && sha256(before) !== prior.writtenSha) {
+        if (prior.backup) rmSync(prior.backup, { force: true });
+        manifest[target.file] = { created: false, writtenSha: '', backup: null };
+      } else manifest[target.file] = { ...kept, writtenSha: sha256(after) };
       writeManifest(home, manifest);
       out.push({
         id: target.id,
+        ok: true,
         message: `${target.label}: ${before === null ? 'created' : 'added'} the ${MCP_NAME} MCP server in ${target.file}${kept.backup ? ` (backup ${kept.backup})` : ''}`,
       });
     } catch (error) {
       out.push({
         id: target.id,
+        ok: false,
         message: `${target.label}: left alone, ${target.file} could not be edited (${(error as Error).message})`,
       });
     }
@@ -195,7 +222,17 @@ export function unregisterAgents(opts: { home?: string } = {}): AgentResult[] {
       const text = readFileSync(target.file, 'utf8');
       const record = manifest[target.file];
       const ours = target.kind === 'json' ? jsonHas(text) : BLOCK_RE.test(text);
+      if (!record) {
+        if (ours || /ava-keys/.test(text))
+          out.push({
+            id: target.id,
+            ok: false,
+            message: `${target.label}: ${MCP_NAME} in ${target.file} was not added by keys install, left alone`,
+          });
+        continue;
+      }
       if (!ours) {
+        if (record.backup) rmSync(record.backup, { force: true });
         delete manifest[target.file];
         continue;
       }
@@ -209,10 +246,15 @@ export function unregisterAgents(opts: { home?: string } = {}): AgentResult[] {
       }
       if (record?.backup) rmSync(record.backup, { force: true });
       delete manifest[target.file];
-      out.push({ id: target.id, message: `${target.label}: removed the ${MCP_NAME} MCP server from ${target.file}` });
+      out.push({
+        id: target.id,
+        ok: true,
+        message: `${target.label}: removed the ${MCP_NAME} MCP server from ${target.file}`,
+      });
     } catch (error) {
       out.push({
         id: target.id,
+        ok: false,
         message: `${target.label}: could not edit ${target.file} (${(error as Error).message})`,
       });
     }

@@ -111,3 +111,41 @@ describe('keys install / uninstall for Cursor, Codex and Windsurf', () => {
     expect(removeMasker(home)).toContain('not installed');
   });
 });
+
+describe('keys agents: edits after install', () => {
+  it('re-install after a user edit keeps the user edit on uninstall', () => {
+    const dir = tempDir();
+    const home = dir.path;
+    const t = agentTargets(home)[0];
+    mkdirSync(t.dir, { recursive: true });
+    registerAgents({ command: COMMAND, home });
+    writeFileSync(t.file, readFileSync(t.file, 'utf8').replace('{', '{"mine":1,'));
+    registerAgents({ command: ['/opt/node2', ...COMMAND.slice(1)], home });
+    unregisterAgents({ home });
+    expect(JSON.parse(readFileSync(t.file, 'utf8'))).toEqual({ mine: 1, mcpServers: {} });
+    dir.remove();
+  });
+
+  it('never overwrites or removes a hand-made ava-keys entry', () => {
+    const dir = tempDir();
+    const home = dir.path;
+    const t = agentTargets(home)[0];
+    mkdirSync(t.dir, { recursive: true });
+    const mine = '{"mcpServers":{"ava-keys":{"command":"mine"}}}';
+    writeFileSync(t.file, mine);
+    expect(registerAgents({ command: COMMAND, home })[0].ok).toBe(false);
+    expect(unregisterAgents({ home })[0].ok).toBe(false);
+    expect(readFileSync(t.file, 'utf8')).toBe(mine);
+    dir.remove();
+  });
+
+  it('refuses Codex files with an inline or dotted ava-keys', () => {
+    const dir = tempDir();
+    const home = dir.path;
+    const t = agentTargets(home)[1];
+    mkdirSync(t.dir, { recursive: true });
+    writeFileSync(t.file, '[mcp_servers]\nava-keys = { command = "x" }\n');
+    expect(registerAgents({ command: COMMAND, home })[1].ok).toBe(false);
+    dir.remove();
+  });
+});
