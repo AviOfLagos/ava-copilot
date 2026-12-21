@@ -301,7 +301,7 @@ export function Message({
             icon={reading ? VolumeOff : Volume2}
             label={reading ? 'Stop reading' : 'Read aloud'}
             pressed={reading}
-            onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text))}
+            onClick={() => (reading ? voice.stop() : voice.speak(speakKey, line.text, { requested: true }))}
           />
           {canAskAgain && !busy ? (
             <Act icon={RotateCcw} label="Ask again for a new answer" onClick={() => onAskAgain(line)} />

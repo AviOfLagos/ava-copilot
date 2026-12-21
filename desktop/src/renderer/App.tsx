@@ -153,14 +153,34 @@ function RestartBanner() {
   );
 }
 
-/** While Ava speaks: where she is, and pause, skip and stop, as in the extension's player. */
+/**
+ * The speaking widget (docs/team-plan.md §1, #45): shown only while a voice plays, or while Quiet / Do not disturb
+ * is on. Who is speaking, Pause / Play, Skip, Stop, Quiet, and Hide for this line.
+ */
 function Player({ voice }: { voice: VoiceOut }) {
-  const { state } = voice;
-  if (state.status === 'idle') return null;
+  const { state, floor } = voice;
+  const [hidden, setHidden] = useState<string | null>(null);
+  const speaker = floor.speaking?.source;
+  if (floor.mode !== 'talk') {
+    return (
+      <div className="player" role="group" aria-label="Voice is quiet">
+        <span className="muted" aria-live="polite">
+          {floor.mode === 'dnd' ? 'Do not disturb: nothing is spoken' : 'Quiet: nothing is spoken'}
+        </span>
+        <button type="button" className="ghost" onClick={() => voice.setMode('talk')}>
+          Turn voice on
+        </button>
+      </div>
+    );
+  }
+  if (state.status === 'idle' || hidden === state.lineId) return null;
+  const label = speaker?.name ?? 'Ava';
   return (
-    <div className="player" role="group" aria-label="Ava is speaking">
+    <div className="player" role="group" aria-label={`${label} is speaking`}>
+      {speaker?.color && <span className="player-dot" style={{ background: speaker.color }} aria-hidden="true" />}
       <span className="muted" aria-live="polite">
-        {`${state.status === 'paused' ? 'Paused' : 'Speaking'} · ${state.index + 1} of ${state.total}`}
+        {`${label} · ${state.status === 'paused' ? 'Paused' : 'Speaking'} · ${state.index + 1} of ${state.total}`}
+        {floor.waiting.length ? ` · ${floor.waiting.length} waiting` : ''}
       </span>
       {state.status === 'paused' ? (
         <button type="button" className="ghost" onClick={voice.resume}>
@@ -180,6 +200,12 @@ function Player({ voice }: { voice: VoiceOut }) {
       <button type="button" className="ghost" onClick={voice.stop}>
         <Icon icon={Square} size={14} />
         Stop
+      </button>
+      <button type="button" className="ghost" onClick={() => voice.setMode('quiet')}>
+        Quiet
+      </button>
+      <button type="button" className="ghost" onClick={() => setHidden(state.lineId)}>
+        Hide
       </button>
     </div>
   );
@@ -661,7 +687,7 @@ export function App() {
 
   // Ava's voice (docs/desktop-voice.md, V1): read aloud on request, or as answers arrive when he set Always
   const voice = useVoiceOut();
-  const { stop: stopVoice, speak: speakVoice, readAloud, ready: voiceReady } = voice;
+  const { stop: stopVoice, moveOn: moveOnVoice, speak: speakVoice, readAloud, ready: voiceReady } = voice;
   // Whether the words in the box, and the last message sent, came from his voice (V2)
   const spokenDraft = useRef(false);
   const lastSendSpoken = useRef(false);
@@ -740,7 +766,7 @@ export function App() {
     const id = `m${Date.now()}`;
     lastSendSpoken.current = spoken;
     // He moved on: what she was reading stops
-    stopVoice();
+    moveOnVoice();
     const meta = files.map(file => ({ name: file.name, kind: file.kind, mime: file.mime, size: file.size }));
     setChat(current => addSent(current, text, Date.now(), id, meta));
     const result = await chats.send(text, files, spoken);
@@ -904,7 +930,7 @@ export function App() {
     void talk.start();
   };
   const micClick = () => {
-    // Talking stops her reading
+    // Talking stops her reading; the queue waits until his message is sent
     stopVoice();
     voiceIn.toggle();
   };

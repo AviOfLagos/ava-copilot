@@ -207,8 +207,8 @@ describe('modelsNeeded', () => {
     geminiSpeechToText: false,
   };
 
-  it('asks for Moonshine tiny and KittenTTS before the first conversation on the device', () => {
-    expect(modelsNeeded('talk', base)).toEqual({ required: ['moonshine-tiny'], optional: ['kitten'] });
+  it('asks for Moonshine base and KittenTTS before the first conversation on the device', () => {
+    expect(modelsNeeded('talk', base)).toEqual({ required: ['moonshine-base'], optional: ['kitten'] });
   });
 
   it('asks for nothing once they are here, or when the conversation goes to Gemini Live', () => {
@@ -218,7 +218,7 @@ describe('modelsNeeded', () => {
     expect(modelsNeeded('talk', { ...base, hasGeminiKey: true })).toEqual({ required: [], optional: [] });
     expect(
       modelsNeeded('talk', { ...base, hasGeminiKey: true, settings: { ...base.settings, mode: 'economy' } }),
-    ).toEqual({ required: ['moonshine-tiny'], optional: ['kitten'] });
+    ).toEqual({ required: ['moonshine-base'], optional: ['kitten'] });
   });
 
   it('follows the engines chosen: the system voices picked need no voice download', () => {
@@ -232,7 +232,7 @@ describe('modelsNeeded', () => {
   });
 
   it('dictation needs a recogniser unless Gemini writes it down; the wake word needs Vosk', () => {
-    expect(modelsNeeded('dictation', base)).toEqual({ required: ['moonshine-tiny'], optional: [] });
+    expect(modelsNeeded('dictation', base)).toEqual({ required: ['moonshine-base'], optional: [] });
     expect(modelsNeeded('dictation', { ...base, geminiSpeechToText: true })).toEqual({ required: [], optional: [] });
     expect(modelsNeeded('wake', base)).toEqual({ required: ['vosk'], optional: [] });
     expect(modelsNeeded('wake', { ...base, installed: { vosk: { bytes: 1 } } })).toEqual({

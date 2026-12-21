@@ -81,7 +81,7 @@ function VoiceDownload({ api, recheck }: { api: Api; recheck: () => Promise<void
         <Button
           size="sm"
           onClick={() =>
-            void flow.choose(voiceModelRequirement(['moonshine-tiny', 'kitten'], api.request), async () => {
+            void flow.choose(voiceModelRequirement(['moonshine-base', 'kitten'], api.request), async () => {
               await api.request({ type: 'voice_models_changed' }).catch(() => {});
               await recheck();
             })

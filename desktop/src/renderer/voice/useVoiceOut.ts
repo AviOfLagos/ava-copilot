@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { text, useSettingsRecord } from '../views/settings-common/record';
 import { DEFAULT_VOICE_LANGUAGE } from '../views/settings-voice/lists';
 import { readAloudOf } from './speakable';
 import type { ReadAloud } from './speakable';
 import { AudioSpeaker, WebAudioOut } from './player';
 import { IDLE, Speaker, voiceFor } from './speaker';
+import { Floor } from './floor';
+import type { Caption, FloorKind, FloorMode, FloorSource, FloorView } from './floor';
 import { engineVoiceFor, isNatural } from './natural';
 import type { SpeakOptions, SpeakerState } from './speaker';
 
@@ -33,12 +35,29 @@ export function useMacVoices(): SpeechSynthesisVoice[] {
 // "Hear it" in Settings speaks on the same Mac voice: it asks the chat's voice to stop first
 export const VOICE_STOP_EVENT = 'ava-voice-stop';
 
+export interface SpeakHow {
+  who?: FloorSource;
+  kind?: FloorKind;
+  requested?: boolean;
+}
+
+export const AVA_SOURCE: FloorSource = { id: 'ava', name: 'Ava' };
+
 export interface VoiceOut {
   state: SpeakerState;
   // His voice settings were read (until then, nothing is read aloud by itself)
   ready: boolean;
   readAloud: ReadAloud;
-  speak: (lineId: string, words: string) => void;
+  // Reads a line through the floor: `who` and `kind` decide its place in the queue; no `who` means Ava answering him.
+  // `requested` is for a line he asked for (the speaker button): it plays at once
+  speak: (lineId: string, words: string, how?: SpeakHow) => void;
+  // He moved on (sent a message, started talking): what is playing stops, and the queue carries on
+  moveOn: () => void;
+  // The floor (docs/team-plan.md §1): who speaks, who waits, the mode, who is muted, and what was said
+  floor: FloorView;
+  captions: readonly Caption[];
+  setMode: (mode: FloorMode) => void;
+  mute: (sourceId: string, on: boolean) => void;
   // Whether she is paused now
   pause: () => boolean;
   resume: () => void;
@@ -113,7 +132,8 @@ export function useVoiceOut(): VoiceOut {
   const rate = typeof ttsValue.rate === 'number' ? ttsValue.rate : 1;
   const voices = useMacVoices();
 
-  const speak = useCallback(
+  // What plays one line now: she is never heard over herself, whoever asked
+  const playNow = useCallback(
     (lineId: string, words: string) => {
       stopAll();
       const chosen = chosenMacVoice();
@@ -124,6 +144,47 @@ export function useVoiceOut(): VoiceOut {
       (speakers.played ?? speakers.system)?.speak(lineId, words, options);
     },
     [speakers, stopAll, rate, lang, voices],
+  );
+  const playRef = useRef(playNow);
+  playRef.current = playNow;
+  // The floor decides who speaks next; this tells it when a line has ended
+  const ended = useRef<(() => void) | null>(null);
+  const floor = useMemo(
+    () =>
+      new Floor((line, done) => {
+        playRef.current(line.id, line.text);
+        // Nothing to read (empty text) ends at once
+        if ((active()?.current ?? IDLE).status === 'idle') return done();
+        ended.current = done;
+      }, stopAll),
+    [active, stopAll],
+  );
+  const [view, setView] = useState<FloorView>(() => floor.view());
+  useEffect(() => floor.subscribe(setView), [floor]);
+  useEffect(() => {
+    if (state.status !== 'idle') return;
+    const done = ended.current;
+    ended.current = null;
+    done?.();
+  }, [state.status, state.lineId]);
+  // A line waiting out another agent's turn is tried again when the pause is over
+  useEffect(() => {
+    const wait = floor.wakeInMs();
+    if (wait === null) return;
+    const timer = setTimeout(() => floor.pump(), wait + 50);
+    return () => clearTimeout(timer);
+  }, [floor, view]);
+  const speak = useCallback(
+    (lineId: string, words: string, how: SpeakHow = {}) => {
+      floor.say({
+        id: lineId,
+        text: words,
+        source: how.who ?? AVA_SOURCE,
+        kind: how.kind ?? 'answer',
+        requested: how.requested,
+      });
+    },
+    [floor],
   );
   return {
     state,
@@ -136,8 +197,20 @@ export function useVoiceOut(): VoiceOut {
       return now?.current.status === 'paused';
     }, [active]),
     resume: useCallback(() => active()?.resume(), [active]),
-    skip: useCallback(() => active()?.skip(), [active]),
-    stop: stopAll,
+    skip: useCallback(() => {
+      // The sentence ends the line; with another waiting, skip goes to it
+      if (floor.view().waiting.length) floor.skip();
+      else active()?.skip();
+    }, [active, floor]),
+    stop: useCallback(() => floor.stop(), [floor]),
+    moveOn: useCallback(() => {
+      floor.stop();
+      floor.userReplied();
+    }, [floor]),
+    floor: view,
+    captions: floor.captions,
+    setMode: useCallback((mode: FloorMode) => floor.setMode(mode), [floor]),
+    mute: useCallback((id: string, on: boolean) => floor.mute(id, on), [floor]),
     // His language (voice-identity), which listening uses too
     lang,
     level: useCallback(() => {
