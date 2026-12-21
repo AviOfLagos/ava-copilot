@@ -128,6 +128,7 @@ import type {
   SessionAnswerRequest,
   SessionCreateRequest,
   SessionEvent,
+  SessionMessageRequest,
   ToolCallRequest,
   WorkflowPutRequest,
   WorkflowsPushRequest,
@@ -452,7 +453,8 @@ export class CompanionClient {
     });
   }
 
-  sendMessage(sessionId: string, request: { requestId: string; message: string }, signal?: AbortSignal) {
+  /** A follow-up; while the agent works, `turnPolicy` says whether it joins the task or waits its turn (#324). */
+  sendMessage(sessionId: string, request: SessionMessageRequest, signal?: AbortSignal) {
     return this.call({
       method: 'POST',
       path: `${COMPANION_ROUTES.sessions}/${encodeURIComponent(sessionId)}/messages`,
@@ -466,6 +468,28 @@ export class CompanionClient {
     return this.call({
       method: 'POST',
       path: `${COMPANION_ROUTES.sessions}/${encodeURIComponent(sessionId)}/answer`,
+      schema: okReplySchema,
+      body: request,
+      signal,
+    });
+  }
+
+  /** Summarises the agent's older steps now; waits for a running task to end first (#327). */
+  compactSession(sessionId: string, request: { requestId: string }, signal?: AbortSignal) {
+    return this.call({
+      method: 'POST',
+      path: `${COMPANION_ROUTES.sessions}/${encodeURIComponent(sessionId)}/compact`,
+      schema: okReplySchema,
+      body: request,
+      signal,
+    });
+  }
+
+  /** Starts the agent fresh in the same session: stops a running task, forgets the conversation, keeps the rest (#327). */
+  clearSession(sessionId: string, request: { requestId: string }, signal?: AbortSignal) {
+    return this.call({
+      method: 'POST',
+      path: `${COMPANION_ROUTES.sessions}/${encodeURIComponent(sessionId)}/clear`,
       schema: okReplySchema,
       body: request,
       signal,

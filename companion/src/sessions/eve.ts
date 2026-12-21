@@ -6,7 +6,7 @@ import { chmod } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { abortableSleep } from '@extension/shared';
-import type { SessionEvent } from '@protocol';
+import type { SessionEvent, SessionTurnPolicy } from '@protocol';
 import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
 import { redact } from '../log';
@@ -34,9 +34,13 @@ export interface SessionEngine {
   start(): Promise<void>;
   stop(): Promise<void>;
   create(profileId: string, message: string): Promise<string>;
-  send(sessionId: string, message: string): Promise<void>;
+  // While a task runs, `turnPolicy` says whether the message joins it (steer, eve's default) or waits (queue) (#324)
+  send(sessionId: string, message: string, turnPolicy?: SessionTurnPolicy): Promise<void>;
   answer(sessionId: string, approvalId: string, approved: boolean, note?: string): Promise<void>;
   cancel(sessionId: string): Promise<void>;
+  // Summarise older history now (after a running turn), or empty it keeping the session and its workspace (#327)
+  compact(sessionId: string): Promise<void>;
+  clear(sessionId: string): Promise<void>;
   // `observe` sees every event of the session, before the cursor too (the approvals ledger reads it)
   events(
     sessionId: string,
@@ -251,8 +255,11 @@ export class EveEngine implements SessionEngine {
     return reply.sessionId;
   }
 
-  async send(sessionId: string, message: string): Promise<void> {
-    await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}`, { message });
+  async send(sessionId: string, message: string, turnPolicy?: SessionTurnPolicy): Promise<void> {
+    await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}`, {
+      message,
+      ...(turnPolicy ? { turnPolicy } : {}),
+    });
   }
 
   async answer(sessionId: string, approvalId: string, approved: boolean, note?: string): Promise<void> {
@@ -269,6 +276,14 @@ export class EveEngine implements SessionEngine {
 
   async cancel(sessionId: string): Promise<void> {
     await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}/cancel`, {});
+  }
+
+  async compact(sessionId: string): Promise<void> {
+    await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}/compact`, {});
+  }
+
+  async clear(sessionId: string): Promise<void> {
+    await this.post(`/eve/v1/session/${encodeURIComponent(sessionId)}/clear`, {});
   }
 
   async *events(
