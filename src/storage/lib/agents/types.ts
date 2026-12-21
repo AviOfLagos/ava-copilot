@@ -87,6 +87,8 @@ export interface AgentProfile extends AgentProfileFields {
   lastRunStatus?: RunStatus | null;
   // The template it was made from
   template?: string | null;
+  // Made by Ava from a chat and switched on at once (#37): the panel offers Undo for a short while
+  madeByAva?: boolean;
 }
 
 /** What one agent run was asked to do, kept on its RunRecord (`spec`) as it was when the run was made. */

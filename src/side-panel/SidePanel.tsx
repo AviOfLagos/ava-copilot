@@ -61,6 +61,7 @@ import { useSpeechInput } from './hooks/useSpeechInput';
 import SpeakingBar from './voice/SpeakingBar';
 import { PendingSends } from './chat/pendingSends';
 import UpdateBanner from './update/UpdateBanner';
+import { CreatedAgentToasts } from './agents/CreatedAgentToast';
 import { PendingWorkspaceOffers } from './workspaces/MakeWorkspaceButton';
 import { CallTaskCards } from './call-tasks/CallTaskCards';
 import RecordingBar from './recordings/RecordingBar';
@@ -1106,6 +1107,8 @@ const SidePanel = () => {
       {(view === 'home' || view === 'chat') && <UpdateBanner api={panelApi} />}
       {/* A workspace made by voice: its Undo, and the sheet for what looks like it (docs/pm-desk.md, Part 3) */}
       <PendingWorkspaceOffers />
+      {/* An agent Ava just created and switched on: its Undo (#37) */}
+      <CreatedAgentToasts api={panelApi} />
       {/* On a call: whether a spoken task is heard, and a card per task just said (docs/pm-desk.md Part 6) */}
       <CallTaskCards />
 

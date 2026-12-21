@@ -266,6 +266,17 @@ export function workspacesOverlap(a: string | null | undefined, b: string | null
   return !a || !b || a === b;
 }
 
+/**
+ * Why an agent Ava wrote still waits for the user's Create click (#37): it would wake by itself (a schedule, a page,
+ * an Inbox item, another agent, a meeting) or it asks for connectors, whose tools may write. null means it only runs
+ * when asked, so Ava may create it and switch it on. Anything it does still goes through the gate on each run.
+ */
+export function confirmReason(profile: Pick<AgentProfileFields, 'triggers' | 'connectors'>): string | null {
+  if (profile.connectors.length) return 'it asks for connectors, whose tools may write';
+  const auto = profile.triggers.find(trigger => trigger.type !== 'manual');
+  return auto ? 'it would run on its own (a schedule or trigger)' : null;
+}
+
 /** Created, switched on: the agents whose areas count. */
 export const ownsWork = (agent: Pick<AgentProfile, 'status' | 'enabled'>): boolean =>
   !isDraftAgent(agent) && agent.enabled;
