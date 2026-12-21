@@ -153,6 +153,7 @@
       "calendar-access.json",
       "diagnostics.json",
       "downloads-seen.json",
+      "findings-book.json",
       "last-build.json",
       "mcp.json",
       "obsidian.json",

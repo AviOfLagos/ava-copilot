@@ -4977,6 +4977,7 @@ export type DiagnosticKind = DiagnosticEntry['kind'];
 export const DESKTOP_DIAGNOSTICS_ROUTES = {
   list: '/desktop/v1/diagnostics',
   dismiss: '/desktop/v1/diagnostics/dismiss',
+  analyse: '/desktop/v1/diagnostics/analyse',
 } as const;
 /**
  * A finding (#192): a rule over the content-free run log says something is slow, failing or retrying. Code decides it;
@@ -4990,11 +4991,47 @@ export const diagnosticFindingSchema = z.object({
   fix: z.string().max(300),
 });
 export type DiagnosticFinding = z.infer<typeof diagnosticFindingSchema>;
+// Sightings (one an hour at most) that make a finding "keeps coming back": his model may read it, Ava may file it
+export const FINDING_REPEAT_MIN = 3;
+const findingIssueSchema = z.object({
+  number: z.number().int(),
+  url: z.string().max(300),
+  state: z.enum(['open', 'closed']),
+});
+/**
+ * A finding with what Ava Brain's findings book knows of it (#192): how often it was seen (once an hour at most), his
+ * model's reading when he asked for one, and the `self-report` issue filed for it. Older Brains send none of these.
+ */
+export const findingStateSchema = diagnosticFindingSchema.extend({
+  seen: z.number().int().default(0),
+  firstAt: z.number().nullable().default(null),
+  analysis: z
+    .object({ text: z.string().max(1500), at: z.number() })
+    .nullable()
+    .default(null),
+  issue: findingIssueSchema.nullable().default(null),
+});
+export type FindingState = z.infer<typeof findingStateSchema>;
+/** The weekly review (#192): each filed finding and how often it fired in the last seven days. */
+export const findingReviewItemSchema = z.object({
+  id: z.string().max(80),
+  title: z.string().max(160),
+  thisWeek: z.number().int(),
+  seen: z.number().int(),
+  lastAt: z.number(),
+  issue: findingIssueSchema,
+});
+export type FindingReviewItem = z.infer<typeof findingReviewItemSchema>;
 export const desktopDiagnosticsReplySchema = z.object({
   ok: z.literal(true),
   entries: z.array(diagnosticEntrySchema).max(100),
-  findings: z.array(diagnosticFindingSchema).max(20).default([]),
+  findings: z.array(findingStateSchema).max(40).default([]),
+  review: z.array(findingReviewItemSchema).max(100).default([]),
+  // Ava files her own issues here (her GitHub token is connected); otherwise he opens a pre-filled page
+  filesItself: z.boolean().default(false),
 });
+export const desktopDiagnosticsAnalyseSchema = z.object({ id: z.string().min(1).max(80) });
+export const desktopDiagnosticsAnalyseReplySchema = z.object({ ok: z.literal(true), finding: findingStateSchema });
 export const desktopDiagnosticsDismissSchema = z.object({
   kind: z.enum(DIAGNOSTIC_KINDS),
   name: z.string().max(120),

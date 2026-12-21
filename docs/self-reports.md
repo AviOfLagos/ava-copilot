@@ -60,3 +60,24 @@ select repositories → `AviOfLagos/ava-copilot`** and **Repository permissions 
 read-only is added by GitHub). Nothing else. It is pasted in Settings › Connections › "Reports to Ava’s team" (the "Connect GitHub for reports" field) and
 kept in the Keychain as `GITHUB_ISSUES_TOKEN`; the window never reads it back. Without it, Ava tells the person she
 noted it and tells the owner instead.
+
+## Self-diagnosis (#192)
+
+Ava also files what she measures herself, from content-free traces only. Code: `companion/src/diagnostics`.
+
+- **Rules, no model** (`findings.ts`): model runs failing, slow or retrying (the run log, #179); her voice making
+  speech slower than it plays, or failing (`voice-trace.ts`: characters, work time and speech length per sentence,
+  never the words); a connection that worked and stopped (#12, by id, never its line); a part of Ava Brain that keeps
+  failing to start; a task stuck past its turn's limit.
+- **The findings book** (`selfdiag.ts`, `findings-book.json`): every 15 minutes the rules run, and each finding true
+  then is counted, once an hour at most. Seen 3 times, it "keeps coming back".
+- **His model, on his click**: Settings › Diagnostics › "Ask your model why" sends only the report (ids, titles,
+  measurements, counts) to the model he set up, and keeps the answer, scrubbed like any report (`anonymise`), next to
+  the finding. Nothing is asked without the click.
+- **Filing**: where Ava's GitHub token is connected (the owner's build), a finding that keeps coming back is filed
+  by Ava herself, labelled `from-ava`, `self-report`, `bug`, titled `[self-report:<id>] …`, at most 2 a pass. The
+  book holds the issue number, and a GitHub search on the exact title marker finds one filed before (open, or closed
+  in the last 30 days), so the same finding is never filed twice. Elsewhere, "Open an issue" opens the same report as
+  a pre-filled page he sends himself. His model's reading, when there is one, goes in fenced.
+- **Weekly review**: "Filed this way" lists each self-report issue with how often its finding fired in the last
+  seven days; the issue's open or closed state is read again once a day.

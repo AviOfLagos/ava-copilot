@@ -96,7 +96,10 @@ import { JobRunner } from './jobs/runner';
 import { jobRoutes } from './jobs/routes';
 import { JobStore, jobIdOf } from './jobs/store';
 import { todayRoutes } from './today/routes';
-import { diagnosticsRoutes } from './diagnostics/routes';
+import { diagnosticsRoutes, stuckJobs } from './diagnostics/routes';
+import { findConnectionProblems, findRunProblems, findStuckProblems, findVoiceProblems } from './diagnostics/findings';
+import { DIAGNOSE_EVERY_MS, FindingsBook, SelfDiagnosis } from './diagnostics/selfdiag';
+import { VoiceTrace } from './diagnostics/voice-trace';
 import { DiagnosticsRing } from './diagnostics/ring';
 import { runLogRoutes } from './runs/routes';
 import { RunLog } from './runs/store';
@@ -637,7 +640,26 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       waiting: () => interactions.waiting(20).items,
     }),
   );
-  server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, runs: runLog, now }));
+  // Self-diagnosis (#192): every area's rules, counted in the findings book, filed once when they keep coming back
+  const voiceTrace = new VoiceTrace();
+  const selfDiagnosis = new SelfDiagnosis({
+    book: new FindingsBook({ dataDir: config.dataDir, log }),
+    findings: () => {
+      const at = now();
+      return [
+        ...findRunProblems(runLog.list(2000), at),
+        ...findStuckProblems(stuckJobs(jobStore, at), at),
+        ...findVoiceProblems(voiceTrace.list(), at),
+        ...findConnectionProblems(connectionHealth.latest(), diagnostics.list(), at),
+      ];
+    },
+    client: async () => ((await keys.get(GITHUB_TOKEN_REF)) ? issues : null),
+    model: { complete: (prompt, signal) => assistant.complete(prompt, signal) },
+    version: config.version,
+    log,
+    now,
+  });
+  server.add(...diagnosticsRoutes({ ring: diagnostics, jobs: jobStore, runs: runLog, selfDiagnosis, now }));
   server.add(...runLogRoutes({ runs: runLog }));
   server.add(
     ...todayRoutes({
@@ -662,6 +684,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   let learnTimer: ReturnType<typeof setInterval> | null = null;
   // Ava's own tasks a week past their due day expire (#460); checked at start and every hour
   let expiryTimer: ReturnType<typeof setInterval> | null = null;
+  let diagnoseTimer: ReturnType<typeof setInterval> | null = null;
   const expireTasks = () => {
     try {
       const expired = dataStore.expireTasks(now());
@@ -799,7 +822,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     ...voiceRoutes({
       models: listenModels,
       transcriber: new Transcriber({ models: listenModels }),
-      speech: new Speech({ models: listenModels }),
+      speech: new Speech({ models: listenModels, trace: line => voiceTrace.record(line) }),
       turn: new TurnDetector({ models: listenModels }),
       live: new LiveTokens({
         model: () => assistant.model(),
@@ -869,6 +892,8 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
         expireTasks();
         expiryTimer = setInterval(expireTasks, 60 * 60_000);
         expiryTimer.unref?.();
+        diagnoseTimer = setInterval(() => void selfDiagnosis.tick(), DIAGNOSE_EVERY_MS);
+        diagnoseTimer.unref?.();
       }
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
@@ -893,6 +918,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       twinService.stop();
       if (learnTimer) clearInterval(learnTimer);
       if (expiryTimer) clearInterval(expiryTimer);
+      if (diagnoseTimer) clearInterval(diagnoseTimer);
       modelWatch.stop();
       connectionHealth.stop();
       await whatsapp.stop();
