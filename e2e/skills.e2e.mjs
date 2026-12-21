@@ -76,8 +76,8 @@ before(async () => {
   mock = await startMockLlm(scenarios);
   extension = await launchExtension(mock);
   options = await extension.browser.newPage();
-  await options.goto(`${extension.origin}/options.html`);
-  await clickText(options, 'Skills');
+  // Skills are a section of the Privacy page
+  await options.goto(`${extension.origin}/options.html#privacy`);
   await options.waitForFunction(() => document.body.innerText.includes('/gmail'), { polling: 300, timeout: 10000 });
 });
 
