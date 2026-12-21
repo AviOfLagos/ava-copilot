@@ -397,7 +397,8 @@ export async function pressToolbarButton(extension, page) {
   if (!tab) throw new Error(`No tab for ${page.url()}`);
   await session.send('Extensions.triggerAction', { id: new URL(extension.origin).host, targetId: tab.targetId });
   await session.detach();
-  const panel = await extension.browser.waitForTarget(target => target.url().endsWith('/sidepanel.html'));
+  // The panel is per tab: it opens at sidepanel.html?tab=<id> (src/background/threads/tabPanels.ts)
+  const panel = await extension.browser.waitForTarget(target => target.url().split('?')[0].endsWith('/sidepanel.html'));
   return panel.asPage();
 }
 
