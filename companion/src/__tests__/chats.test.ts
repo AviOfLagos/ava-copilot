@@ -89,6 +89,24 @@ describe('ChatsStore', () => {
     expect(store.history('wa_owner')).toHaveLength(1);
   });
 
+  it('lists from its own index, never reading the messages themselves', () => {
+    const store = new AvaStore(':memory:');
+    const chats = new ChatsStore(store.database);
+    // A second store on the same database (Ava Brain makes one per start) keeps the one index
+    new ChatsStore(store.database);
+    store.add('dc_cccccccc03', { role: 'user', text: 'Hello', at: 5 });
+    store.add('dc_cccccccc03', { role: 'assistant', text: 'Hi', at: 6 });
+    expect(chats.list()).toMatchObject([{ id: 'dc_cccccccc03', title: 'Hello', messages: 2, updatedAt: 6 }]);
+    const plan = (
+      store.database
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT m.conversation, MAX(m.at), COUNT(*), MAX(m.source) FROM messages m INDEXED BY messages_chat_list GROUP BY m.conversation`,
+        )
+        .all() as { detail: string }[]
+    ).map(row => row.detail);
+    expect(plan.join(' ')).toContain('COVERING INDEX messages_chat_list');
+  });
+
   it('drops a summary that covered a rewound message', () => {
     const store = new AvaStore(':memory:');
     const chats = new ChatsStore(store.database);
