@@ -42,12 +42,12 @@ export function addressedAgent<T extends { name: string }>(
   for (const agent of named) {
     const name = escape(agent.name.trim());
     const forms = [
-      // "Scout, find…" / "Scout: find…" / "Scout - find…"
-      new RegExp(`${LEAD}@?${name}\\s*[,:\\u2013\\u2014-]\\s*([\\s\\S]+)$`, 'i'),
+      // "Scout, find…" / "Scout: find…" / "Scout - find…" (a dash only with spaces round it: not "Scout-based")
+      new RegExp(`${LEAD}@?${name}(?:\\s*[,:]|\\s+[\\u2013\\u2014-])\\s*([\\s\\S]+)$`, 'i'),
       // "@Scout find…"
       new RegExp(`${LEAD}@${name}\\b\\s+([\\s\\S]+)$`, 'i'),
-      // "Ask Scout to find…" / "Tell Scout: …" / "Ask Scout find…"
-      new RegExp(`${LEAD}(?:ask|tell|get)\\s+@?${name}\\b\\s*(?:to\\s+|[,:]\\s*)?([\\s\\S]+)$`, 'i'),
+      // "Ask Scout to find…" / "Tell Scout: …" ("Get sales numbers" is not for an agent called Sales)
+      new RegExp(`${LEAD}(?:ask|tell)\\s+@?${name}\\b\\s*(?:to\\s+|[,:]\\s*)([\\s\\S]+)$`, 'i'),
     ];
     for (const form of forms) {
       const match = form.exec(text);

@@ -85,7 +85,17 @@ export class AgentRunner {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    this.waiting.length = 0;
+    // A message still waiting for an answer says so in its DM, rather than going quiet
+    for (const item of this.waiting.splice(0)) {
+      if (item.dm)
+        this.deps.dms?.add(
+          item.agentId,
+          'agent',
+          'I could not answer: Ava Brain stopped. Write again.',
+          this.now(),
+          true,
+        );
+    }
     for (const controller of this.running.values()) controller.abort();
     await Promise.allSettled([...this.inFlight]);
   }
@@ -160,7 +170,8 @@ export class AgentRunner {
     }
     const message = dms.add(agentId, from, text, this.now());
     // A run already waiting reads the DM too; else one more is queued behind any run going now
-    if (waiting) waiting.dm = true;
+    // A schedule's run waiting becomes his: it answers him whatever its runs a day say
+    if (waiting) Object.assign(waiting, { dm: true, dueAt: null, occasion: 'The user wrote to you' });
     else
       this.enqueue({
         agentId,

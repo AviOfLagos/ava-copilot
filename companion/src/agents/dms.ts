@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { AGENT_DM_TEXT_MAX } from '@protocol';
 import type { AgentDmFrom, AgentDmMessage } from '@protocol';
+import { wrapUntrusted } from '../workflows/executors';
 
 /**
  * Each agent's DM thread (docs/team-plan.md §1, #47): his messages, Ava passing his words on, and the agent's answers
@@ -90,16 +91,19 @@ function toMessage(row: Record<string, unknown>): AgentDmMessage {
   };
 }
 
-/** The DM as the agent reads it: who said what, oldest first. Its own words are marked as its own. */
+/**
+ * The DM as the agent reads it: who said what, oldest first. Its own earlier answers may carry what a page said, so
+ * they are fenced as outside content: only his words, and Ava passing them on, are read as asks.
+ */
 export function dmContext(messages: readonly AgentDmMessage[], agentName: string): string {
-  const who = (message: AgentDmMessage) =>
-    message.from === 'avi'
-      ? 'The user'
-      : message.from === 'ava'
-        ? 'Ava (passing on the user’s words)'
-        : `You (${agentName})`;
   return messages
     .slice(-DM_CONTEXT)
-    .map(message => `${who(message)}: ${message.text}`)
+    .map(message =>
+      message.from === 'avi'
+        ? `The user: ${message.text}`
+        : message.from === 'ava'
+          ? `Ava (passing on the user’s words): ${message.text}`
+          : `You (${agentName}), earlier, may quote outside text:\n${wrapUntrusted(message.text)}`,
+    )
     .join('\n');
 }
