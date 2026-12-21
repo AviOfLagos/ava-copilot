@@ -168,7 +168,7 @@ This is a **single pnpm package** built by **WXT**, with WXT's default layout at
   - `src/background/llm/` - AI SDK provider setup, structured generation, and LLM error handling
 - `src/side-panel/` - Main chat interface (React + TypeScript + Tailwind)
 - `src/options/` - Extension settings page (React + TypeScript)
-- `src/content/` - Content script for page injection
+- Page access goes through `chrome.scripting` (`public/buildDomTree.js`); there is no manifest content script
 - `src/storage/` - Chrome extension storage abstraction (`@extension/storage`); LLM providers and default models are defined in `src/storage/lib/settings/types.ts`
 - `src/i18n/` - Internationalization (`@extension/i18n`)
 - `src/ui/` - Shared React components and the `withUI` Tailwind helper (`@extension/ui`)
