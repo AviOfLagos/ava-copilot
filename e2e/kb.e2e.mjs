@@ -52,7 +52,7 @@ let extension;
 
 before(async () => {
   mock = await startMockLlm(scenarios);
-  extension = await launchExtension(mock);
+  extension = await launchExtension(mock, { workspaces: true });
   // A Gemini provider whose embeddings come from the mock; the agents keep the scripted model
   const keys = await extension.getStorage('llm-api-keys');
   keys.providers.gemini = {
