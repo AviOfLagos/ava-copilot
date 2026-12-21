@@ -224,6 +224,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
   // ── Ava app: the window's localStorage ──────────────────────────────────────────────────────────────────────────
   ...k('desktop.window', 'setting', 'desktop/src/renderer', [
     'ava.macVoice',
+    'ava.floorPauseMinutes',
+    'ava.floorMuted',
     'ava.talkEngine',
     'ava.microphone',
     'ava.speaker',

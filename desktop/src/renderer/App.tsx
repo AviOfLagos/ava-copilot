@@ -212,6 +212,37 @@ function Player({ voice }: { voice: VoiceOut }) {
   );
 }
 
+/** What was said aloud (and what was held back), with who said it; each can be played again (#45). */
+function Captions({ voice }: { voice: VoiceOut }) {
+  const [open, setOpen] = useState(false);
+  const lines = voice.captions.slice(-8).reverse();
+  if (!lines.length) return null;
+  return (
+    <div className="captions">
+      <button type="button" className="ghost small" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Hide captions' : 'Captions'}
+      </button>
+      {open ? (
+        <ul aria-label="What was spoken">
+          {lines.map(line => (
+            <li key={`${line.id}-${line.at}`}>
+              <strong>{line.source.name}</strong>
+              {line.spoken ? '' : ' (not spoken)'}: {line.text.length > 160 ? `${line.text.slice(0, 160)}…` : line.text}{' '}
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={`Play again: ${line.source.name}`}
+                onClick={() => voice.speak(line.id, line.text, { who: line.source, requested: true })}>
+                Replay
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 /** Above the chat box while he talks with Ava (V3): where the turn is, and Stop. */
 function TalkNote({ talk }: { talk: Talk }) {
   if (talk.error) {
@@ -1140,6 +1171,7 @@ export function App() {
           <h1>{viewTitle(placeOf(face))}</h1>
           {/* On every page: she keeps speaking when he moves away from the chat */}
           <Player voice={voice} />
+          <Captions voice={voice} />
           {face !== 'chat' && (chat.working || talk.on) ? (
             <button
               type="button"
