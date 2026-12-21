@@ -12,6 +12,7 @@ import {
   generalSettingsStore,
   localDay,
   permissionRulesStore,
+  ruleState,
   usageStore,
 } from '@extension/storage';
 import type { CommitKind, Density, GeneralSettingsConfig, PermissionRule } from '@extension/storage';
@@ -265,9 +266,23 @@ export function ConfirmSection() {
   );
 }
 
-/** What the user allowed every time, with a Remove for each. Money, deleting and access are never on it. */
+/** When a rule ends, in the user's words: "until you remove it", "this task only · ends 3 Jan", "ended 3 Jan". */
+function ruleEnds(rule: PermissionRule, now: number): string {
+  const state = ruleState(rule, now);
+  if (state === 'retired') return t('settings_permissions_retired');
+  if (rule.expiresAt == null) return t('settings_permissions_noEnd');
+  const date = new Date(rule.expiresAt).toLocaleDateString();
+  if (state === 'expired') return t('settings_permissions_ended', [date]);
+  return rule.taskId ? t('settings_permissions_taskEnds', [date]) : t('settings_permissions_ends', [date]);
+}
+
+/**
+ * What the user allowed every time: when each ends and when it was last used, with a Remove for each and a Reset
+ * all. Money, deleting and access are never on it.
+ */
 export function PermissionsSection() {
   const [rules, setRules] = useState<PermissionRule[] | null>(null);
+  const [resetArmed, setResetArmed] = useState(false);
   useEffect(() => {
     let alive = true;
     const load = () => void permissionRulesStore.list().then(next => alive && setRules(next));
@@ -279,6 +294,16 @@ export function PermissionsSection() {
     };
   }, []);
   if (!rules) return null;
+  const now = Date.now();
+  const resetAll = () => {
+    // Two clicks: the first arms it, the second removes every rule
+    if (!resetArmed) {
+      setResetArmed(true);
+      return;
+    }
+    setResetArmed(false);
+    void permissionRulesStore.clear();
+  };
   return (
     <>
       {rules.length === 0 ? (
@@ -288,9 +313,18 @@ export function PermissionsSection() {
           {rules.map(rule => (
             <li key={rule.id} className="flex items-center gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-medium">{rule.label}</div>
+                <div
+                  className={`truncate text-[12.5px] font-medium ${ruleState(rule, now) === 'active' ? '' : 'text-muted-foreground line-through'}`}>
+                  {rule.label}
+                </div>
                 <div className="text-muted-foreground text-[11px]">
                   {t('settings_permissions_used', [String(rule.uses), new Date(rule.createdAt).toLocaleDateString()])}
+                  {' · '}
+                  {rule.lastUsedAt
+                    ? t('settings_permissions_lastUsed', [new Date(rule.lastUsedAt).toLocaleDateString()])
+                    : t('settings_permissions_neverUsed')}
+                  {' · '}
+                  {ruleEnds(rule, now)}
                 </div>
               </div>
               <button
@@ -303,7 +337,18 @@ export function PermissionsSection() {
           ))}
         </ul>
       )}
-      <p className="text-muted-foreground px-3 pb-3 text-[11.5px]">{t('settings_permissions_hint')}</p>
+      {rules.length > 0 && (
+        <div className="px-3 pt-2">
+          <button
+            type="button"
+            onClick={resetAll}
+            onBlur={() => setResetArmed(false)}
+            className="border-input hover:bg-muted rounded-full border px-2.5 py-1 text-[12px]">
+            {resetArmed ? t('settings_permissions_resetAllAgain') : t('settings_permissions_resetAll')}
+          </button>
+        </div>
+      )}
+      <p className="text-muted-foreground px-3 pb-3 pt-2 text-[11.5px]">{t('settings_permissions_hint')}</p>
     </>
   );
 }

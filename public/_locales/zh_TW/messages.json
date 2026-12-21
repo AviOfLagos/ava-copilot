@@ -8975,7 +8975,7 @@
     "message": "要說的內容（逐字）"
   },
   "meetvoice_rule_label": {
-    "message": "在 Google Meet 通話中發言"
+    "message": "在 Google Meet 通話 $1 中發言"
   },
   "drive_rule_createDoc": {
     "message": "在 $1 建立 Google 文件"
@@ -13750,6 +13750,60 @@
         "example": "Sample Co"
       }
     }
+  },
+  "gate_rule_sendLabel": {
+    "message": "在 $2 傳送給 $1"
+  },
+  "gate_approvedForTask": {
+    "message": "本任務已允許：$1。"
+  },
+  "gate_approvedForWeek": {
+    "message": "7 天內已允許：$1。可在「設定 › 權限」移除。"
+  },
+  "gate_card_allowFor": {
+    "message": "允許多久"
+  },
+  "gate_card_forTask": {
+    "message": "本任務"
+  },
+  "gate_card_forWeek": {
+    "message": "7 天"
+  },
+  "gate_card_forAlways": {
+    "message": "永遠"
+  },
+  "gate_card_allowTaskHint": {
+    "message": "本任務：在此對話結束前（最多一天），Ava 不會再詢問「$1」。"
+  },
+  "gate_card_allowWeekHint": {
+    "message": "7 天：一週內 Ava 不會再詢問「$1」。可在「設定 › 權限」移除。"
+  },
+  "settings_permissions_retired": {
+    "message": "範圍太廣，已不再使用"
+  },
+  "settings_permissions_noEnd": {
+    "message": "直到你移除"
+  },
+  "settings_permissions_ended": {
+    "message": "已於 $1 結束"
+  },
+  "settings_permissions_taskEnds": {
+    "message": "僅限一個任務 · $1 結束"
+  },
+  "settings_permissions_ends": {
+    "message": "$1 結束"
+  },
+  "settings_permissions_lastUsed": {
+    "message": "上次使用 $1"
+  },
+  "settings_permissions_neverUsed": {
+    "message": "尚未使用"
+  },
+  "settings_permissions_resetAll": {
+    "message": "全部重設"
+  },
+  "settings_permissions_resetAllAgain": {
+    "message": "再按一次以移除所有規則"
   },
   "agents_created_toast": {
     "message": "已建立 $NAME$",

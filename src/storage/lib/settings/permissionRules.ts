@@ -8,7 +8,11 @@ import type { TeamAction } from '../growth-team/types';
  * "Allow every time": the user approved a kind of action in a place once and said not to ask again. A rule
  * names the kind (send, publish, submit, or a connector tool) and the place (a site and its first path segment,
  * or a connector tool), never the exact content, so the same kind of step tomorrow runs without a card.
- * Rules are kept until the user removes them in Settings › Permissions.
+ * A rule lasts as long as the user chose on the card (this task, 7 days, or until removed: RuleDuration), and
+ * Settings › Permissions shows when each ends and when it was last used, with a Reset all.
+ *
+ * A `send` rule is narrower than a place (#462): it names who receives it (sendScope), one Meet call
+ * (meetSpeakScope) or one WhatsApp number. A broad send rule saved before that answers nothing any more.
  */
 
 // Kinds that are always asked, whatever the user allowed before: money, deleting, and handing out access
@@ -48,6 +52,23 @@ export const WORKFLOW_RULE_NODE_TYPES: readonly string[] = ['step.agent'];
 export const workflowScope = (workflowId: string, nodeId: string, hash: string): string =>
   `workflow:${workflowId}/${nodeId}@${hash.slice(0, 16)}`;
 
+/** How long an "Allow every time" lasts: this task only, 7 days, or until the user removes it. */
+export type RuleDuration = 'task' | 'week' | 'always';
+export const RULE_DURATIONS: readonly RuleDuration[] = ['task', 'week', 'always'];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+// A task rule also ends after a day, so a chat left open for weeks does not keep it
+const TASK_RULE_MS = DAY_MS;
+const WEEK_RULE_MS = 7 * DAY_MS;
+
+/** A duration from an untrusted message: an unknown value is no rule at all, never "always". */
+export function ruleDurationOf(value: unknown): RuleDuration | null {
+  if (value === true) return 'always';
+  return typeof value === 'string' && (RULE_DURATIONS as readonly string[]).includes(value)
+    ? (value as RuleDuration)
+    : null;
+}
+
 export interface PermissionRule {
   id: string;
   kind: RuleKind;
@@ -58,6 +79,10 @@ export interface PermissionRule {
   createdAt: number;
   lastUsedAt: number | null;
   uses: number;
+  // When it stops answering; null or missing: until the user removes it (rules saved before #462 have none)
+  expiresAt?: number | null;
+  // Set for "this task": the one chat it answers for
+  taskId?: string | null;
 }
 
 // What the gate proposes on a card: the rule that "Allow every time" would save
@@ -73,13 +98,47 @@ interface PermissionRulesState {
 
 const MAX_RULES = 200;
 
+// Which chat asks, and when: a task rule answers only its own chat, and no rule answers after it ends
+export interface RuleLookup {
+  taskId?: string | null;
+  now?: number;
+}
+
+export interface RuleOptions {
+  duration?: RuleDuration;
+  // Required for 'task': without it no rule is saved
+  taskId?: string | null;
+  now?: number;
+}
+
 export type PermissionRulesStorage = BaseStorage<PermissionRulesState> & {
   list: () => Promise<PermissionRule[]>;
-  find: (kind: RuleKind, scope: string) => Promise<PermissionRule | null>;
-  allow: (candidate: RuleCandidate, now?: number) => Promise<PermissionRule | null>;
+  find: (kind: RuleKind, scope: string, lookup?: RuleLookup) => Promise<PermissionRule | null>;
+  allow: (candidate: RuleCandidate, options?: RuleOptions) => Promise<PermissionRule | null>;
   used: (id: string, now?: number) => Promise<void>;
   remove: (id: string) => Promise<void>;
+  // Settings › Permissions › Reset all
+  clear: () => Promise<void>;
 };
+
+/**
+ * Whether a rule still answers: not past its end, still a kind and place that may have a rule (a broad send rule
+ * saved before #462 does not), and for a task rule, only in its own chat.
+ */
+export function ruleAnswers(rule: PermissionRule, lookup: RuleLookup = {}): boolean {
+  const now = lookup.now ?? Date.now();
+  if (rule.expiresAt != null && rule.expiresAt <= now) return false;
+  if (!canAllowAlways(rule.kind, rule.scope)) return false;
+  if (rule.taskId != null && rule.taskId !== lookup.taskId) return false;
+  return true;
+}
+
+/** What Settings › Permissions says about a rule: still on, ended, or no longer used (too broad, see #462). */
+export function ruleState(rule: PermissionRule, now = Date.now()): 'active' | 'expired' | 'retired' {
+  if (!canAllowAlways(rule.kind, rule.scope)) return 'retired';
+  if (rule.expiresAt != null && rule.expiresAt <= now) return 'expired';
+  return 'active';
+}
 
 /**
  * Whether a kind may get an "Allow every time" rule at all. A team rule also depends on what it is for: only the
@@ -91,7 +150,41 @@ export const canAllowAlways = (kind: string, scope = ''): kind is RuleKind =>
     ? (TEAM_RULE_ACTIONS as readonly string[]).includes(teamActionOf(scope) ?? '')
     : kind === 'workflow'
       ? scope.startsWith('workflow:')
-      : kind === 'tool' || (['send', 'publish', 'submit'] as string[]).includes(kind);
+      : kind === 'send'
+        ? isNarrowSendScope(scope)
+        : kind === 'tool' || (['publish', 'submit'] as string[]).includes(kind);
+
+// What a send rule may name: who receives it (and where, in which workspace), one Meet call, or one WhatsApp number
+const SEND_SCOPE = /^[^|\s]+\|to:[^|\s]+\|ws:[^|\s]+$/;
+const MEET_SPEAK_SCOPE = /^meet:speak\/[a-z0-9-]+$/;
+const WHATSAPP_SCOPE = /^whatsapp:\+\d{6,16}$/;
+
+/** A send scope that names its recipients, one meeting or one number. Never a whole site or every call. */
+export const isNarrowSendScope = (scope: string): boolean =>
+  SEND_SCOPE.test(scope) || MEET_SPEAK_SCOPE.test(scope) || WHATSAPP_SCOPE.test(scope);
+
+/**
+ * The place a page `send` covers: the place (pageScope), who it goes to, and the chat's workspace. Empty, so no
+ * rule, when the place or the recipients cannot be read: a message to someone new always asks.
+ */
+export function sendScope(
+  place: string,
+  recipients: readonly string[],
+  workspaceId: string | null | undefined,
+): string {
+  const cleaned = recipients.map(recipient => recipient.trim().toLowerCase());
+  // One recipient that cannot be named safely and the whole send gets no rule
+  if (!place || /[|\s]/.test(place) || !cleaned.length || cleaned.some(r => !r || /[|,\s]/.test(r))) return '';
+  const to = [...new Set(cleaned)].sort();
+  const ws = (workspaceId ?? '-').replace(/[|\s]/g, '') || '-';
+  return `${place}|to:${to.join(',')}|ws:${ws}`;
+}
+
+/** Speaking in one Google Meet call, by its code ("abc-defg-hij"); empty when the code cannot be read. */
+export const meetSpeakScope = (meetingCode: string | null | undefined): string => {
+  const code = (meetingCode ?? '').trim().toLowerCase();
+  return /^[a-z0-9-]{3,40}$/.test(code) ? `meet:speak/${code}` : '';
+};
 
 // Hosts that serve other people's documents under one name: a rule there covers one document or account
 // ("docs.google.com/forms/d/<id>", "mail.google.com/mail/u/0"), never every form anyone made
@@ -147,16 +240,22 @@ export const permissionRulesStore: PermissionRulesStorage = {
     const counts = (await useStorage.get()) ?? {};
     return rules.map(rule => (counts[rule.id] ? { ...rule, ...counts[rule.id] } : rule));
   },
-  async find(kind, scope) {
+  async find(kind, scope, lookup = {}) {
     if (!scope || !canAllowAlways(kind, scope)) return null;
-    return (await permissionRulesStore.list()).find(rule => rule.kind === kind && rule.scope === scope) ?? null;
+    return (
+      (await permissionRulesStore.list()).find(
+        rule => rule.kind === kind && rule.scope === scope && ruleAnswers(rule, lookup),
+      ) ?? null
+    );
   },
-  async allow(candidate, now = Date.now()) {
+  async allow(candidate, options = {}) {
+    const now = options.now ?? Date.now();
+    const duration = options.duration ?? 'always';
     // A kind that is always asked never gets a rule, whatever a caller sends
     if (!candidate.scope || !canAllowAlways(candidate.kind, candidate.scope)) return null;
+    if (duration === 'task' && !options.taskId) return null;
     const rules = (await storage.get())?.rules ?? [];
-    const existing = rules.find(rule => rule.kind === candidate.kind && rule.scope === candidate.scope);
-    if (existing) return existing;
+    // The newest answer for a kind and place wins: a task rule becomes 7 days, an ended rule starts again
     const rule: PermissionRule = {
       id: crypto.randomUUID(),
       kind: candidate.kind,
@@ -165,8 +264,16 @@ export const permissionRulesStore: PermissionRulesStorage = {
       createdAt: now,
       lastUsedAt: null,
       uses: 0,
+      expiresAt: duration === 'always' ? null : now + (duration === 'week' ? WEEK_RULE_MS : TASK_RULE_MS),
+      taskId: duration === 'task' ? options.taskId : null,
     };
-    await storage.set({ rules: [...rules, rule].slice(-MAX_RULES) });
+    const kept = rules.filter(
+      old =>
+        !(old.kind === candidate.kind && old.scope === candidate.scope) &&
+        // Ended rules are dropped on the next save, so the list does not fill up with them
+        !(old.expiresAt != null && old.expiresAt <= now),
+    );
+    await storage.set({ rules: [...kept, rule].slice(-MAX_RULES) });
     return rule;
   },
   async used(id, now = Date.now()) {
@@ -179,5 +286,9 @@ export const permissionRulesStore: PermissionRulesStorage = {
     const counts = { ...((await useStorage.get()) ?? {}) };
     delete counts[id];
     await useStorage.set(counts);
+  },
+  async clear() {
+    await storage.set({ rules: [] });
+    await useStorage.set({});
   },
 };

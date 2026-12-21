@@ -6,6 +6,7 @@ import {
   onceStore,
   pageScope,
   permissionRulesStore,
+  sendScope,
   threadStore,
   workspaceStore,
 } from '@extension/storage';
@@ -38,7 +39,7 @@ import { classifyClick, classifyKeys, classifyLabel, classifyNeedsUser, EMPTY_TA
 import type { GateTarget } from './classify';
 import { readCommitContent, readCommitEffect, readFocus, readLiveLabel } from './probes';
 import type { CommitContent, FocusReading } from './probes';
-import { ruleMayAnswer } from './taint';
+import { ruleMayAnswer, ruleMayBeOffered } from './taint';
 import { describeTarget, targetFromRaw } from './target';
 
 const logger = createLogger('ConfirmGate');
@@ -103,6 +104,27 @@ async function readContent(page: Page, gated: GatedAction): Promise<CommitConten
     logger.warning('Could not read back the content to commit', error);
   }
   return { fields: [], context: '' };
+}
+
+/** The scope a page send's rule covers (see sendScope); empty when its recipients could not all be read. */
+async function pageSendScope(context: AgentContext, place: string, content: CommitContent): Promise<string> {
+  if (!place || content.recipientsUnread || !content.recipients?.length) return '';
+  const thread = await threadStore.get(context.taskId).catch(() => undefined);
+  if (!thread) return '';
+  return sendScope(place, content.recipients, thread.workspaceId ?? null);
+}
+
+/** What a page rule's card and Settings say it allows: "Send to bob@example.com on mail.google.com/mail/u/0". */
+function ruleLabel(kind: CommitKind, place: string, recipients: string[]): string {
+  if (kind !== 'send' || !recipients.length) return t('gate_rule_label', [t(KIND_TEXT[kind]), place]);
+  const shown = recipients.slice(0, 3).join(', ') + (recipients.length > 3 ? ` +${recipients.length - 3}` : '');
+  return t('gate_rule_sendLabel', [shown, place]);
+}
+
+function sameRecipients(a: CommitContent, b: CommitContent): boolean {
+  const key = (content: CommitContent) =>
+    `${content.recipientsUnread ? '?' : ''}${[...(content.recipients ?? [])].sort().join(',')}`;
+  return key(a) === key(b);
 }
 
 function sameFields(a: ConfirmField[], b: ConfirmField[]): boolean {
@@ -450,11 +472,14 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
     mayKeepNamed && gated.rule && !ALWAYS_ASK_KINDS.includes(kind) && canAllowAlways(gated.rule.kind, gated.rule.scope)
       ? gated.rule
       : null;
-  const scope = named ? named.scope : guessed ? '' : pageScope(page.url());
+  const place = named ? named.scope : guessed ? '' : pageScope(page.url());
+  // A send rule names who it goes to and the chat's workspace, not only the site (#462): a first-time recipient,
+  // or recipients that could not all be read, always get the card
+  const scope = !named && kind === 'send' ? await pageSendScope(context, place, content) : place;
   const ruleKind = named ? named.kind : kind;
   const rule =
     !auto && (named ? mayKeepNamed : mayKeep) && needsCard && !repeat && !otherAccount && scope
-      ? await permissionRulesStore.find(ruleKind, scope).catch(() => null)
+      ? await permissionRulesStore.find(ruleKind, scope, { taskId: context.taskId }).catch(() => null)
       : null;
   if (rule) {
     await permissionRulesStore.used(rule.id).catch(() => undefined);
@@ -464,10 +489,14 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
   // Running a step again is the user's call, whatever the settings say
   if (!rule && !auto && needsCard) {
     const request = await buildRequest(context, page, 'commit', kind, intent, control, content);
+    // A chat started from WhatsApp or by voice is never offered a rule: only the whole card in the panel makes one
+    const offerable = !repeat && (await ruleMayBeOffered(context));
     if (repeat) request.repeat = repeat;
-    else if (named) request.always = named;
-    else if (mayKeep && scope && canAllowAlways(kind)) {
-      request.always = { kind, scope, label: t('gate_rule_label', [t(KIND_TEXT[kind]), scope]) };
+    else if (!offerable) {
+      // Asked without "Allow every time"
+    } else if (named) request.always = named;
+    else if (mayKeep && scope && canAllowAlways(kind, scope)) {
+      request.always = { kind, scope, label: ruleLabel(kind, place, content.recipients ?? []) };
     }
     const answer = await ask(context, request);
     if (answer !== 'approved') {
@@ -475,15 +504,22 @@ export async function reviewAction(context: AgentContext, page: Page, gated: Gat
       await context.stop();
       return blocked(t('gate_declined'));
     }
-    if (request.always && context.confirmGate.takeAlways(request.id)) {
-      await permissionRulesStore.allow(request.always).catch(error => logger.warning('Could not save the rule', error));
-    }
-
     // The answer can take a while. Run the action only if it is still the one that was approved.
     const contentNow = await readContent(page, gated);
-    if (!sameFields(content.fields, contentNow.fields) || !(await isSameControl(page, gated, focus))) {
+    if (
+      !sameFields(content.fields, contentNow.fields) ||
+      !sameRecipients(content, contentNow) ||
+      !(await isSameControl(page, gated, focus))
+    ) {
       await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_FAIL, t('gate_stale'));
       return blocked(t('gate_stale'));
+    }
+    // Kept only once the step is still the one approved, for as long as the user chose on the card
+    const duration = request.always ? context.confirmGate.takeAlways(request.id) : null;
+    if (request.always && duration) {
+      await permissionRulesStore
+        .allow(request.always, { duration, taskId: context.taskId })
+        .catch(error => logger.warning('Could not save the rule', error));
     }
   }
 

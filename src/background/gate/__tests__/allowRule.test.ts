@@ -24,7 +24,7 @@ import type { AgentContext } from '../../agent/types';
 
 /** One card with a rule behind it, for a place with no page to read a scope from (speaking in a call). */
 
-const speak: RuleCandidate = { kind: 'send', scope: 'meet:speak', label: 'Speak in Google Meet calls' };
+const speak: RuleCandidate = { kind: 'send', scope: 'meet:speak/abc-defg-hij', label: 'Speak in Google Meet calls' };
 
 function request(): ConfirmRequest {
   return {
@@ -70,7 +70,7 @@ describe('askOrAllowed', () => {
   it('offers Allow every time, saves the rule on it, and skips the card afterwards', async () => {
     const first = user('approve', true);
     expect(await askOrAllowed(first.context, request(), speak)).toBe('approved');
-    expect(first.cards[0]!.always).toMatchObject({ kind: 'send', scope: 'meet:speak' });
+    expect(first.cards[0]!.always).toMatchObject({ kind: 'send', scope: 'meet:speak/abc-defg-hij' });
     expect(await permissionRulesStore.list()).toHaveLength(1);
 
     const later = user('decline', false);
@@ -120,10 +120,35 @@ describe('askOrAllowed', () => {
     expect(asked.cards[0]!.always).toBeUndefined();
   });
 
+  it('speaks by a rule only in the meeting it was made for (#462)', async () => {
+    await permissionRulesStore.allow(speak);
+    const other = user('approve', false);
+    const otherCall: RuleCandidate = { ...speak, scope: 'meet:speak/xyz-abcd-efg' };
+    expect(await askOrAllowed(other.context, request(), otherCall)).toBe('approved');
+    expect(other.cards).toHaveLength(1);
+    // Every call, or a call whose code could not be read, is never a rule
+    for (const scope of ['meet:speak', '']) {
+      const asked = user('approve', true);
+      expect(await askOrAllowed(asked.context, request(), { ...speak, scope })).toBe('approved');
+      expect(asked.cards[0]!.always).toBeUndefined();
+    }
+    expect(await permissionRulesStore.list()).toHaveLength(1);
+  });
+
+  it('offers no rule in a chat started from WhatsApp or by voice', async () => {
+    for (const origin of ['whatsapp', 'voice'] as const) {
+      const thread = await threadStore.create({ origin, tainted: false });
+      const asked = user('approve', true, thread.id);
+      expect(await askOrAllowed(asked.context, request(), speak)).toBe('approved');
+      expect(asked.cards[0]!.always).toBeUndefined();
+    }
+    expect(await permissionRulesStore.list()).toHaveLength(0);
+  });
+
   it('never offers a rule for money, deleting or access', async () => {
     for (const kind of ['purchase', 'delete', 'permission'] as const) {
       const asked = user('approve', true);
-      const candidate: RuleCandidate = { kind, scope: 'meet:speak', label: kind };
+      const candidate: RuleCandidate = { kind, scope: 'meet:speak/abc-defg-hij', label: kind };
       expect(await askOrAllowed(asked.context, { ...request(), kind }, candidate)).toBe('approved');
       expect(asked.cards[0]!.always).toBeUndefined();
     }

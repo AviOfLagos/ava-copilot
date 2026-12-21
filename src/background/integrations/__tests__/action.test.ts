@@ -183,35 +183,26 @@ describe('call_tool', () => {
     expect(result.extractedContent).toContain('sent');
   });
 
-  it('after Allow every time, the same tool runs again without a card, until the rule is removed', async () => {
+  it('never offers Allow every time for a tool that sends: a rule would cover every recipient (#462)', async () => {
     const { permissionRulesStore } = await import('@extension/storage');
-    for (const rule of await permissionRulesStore.list()) await permissionRulesStore.remove(rule.id);
-    // The user's own chat: a rule never answers for a chat that cannot be read
+    await permissionRulesStore.clear();
     await threadStore.remove('task-1').catch(() => undefined);
     await threadStore.create({ id: 'task-1', origin: 'user' });
-    const first = fakeContext('none');
-    (first.context as unknown as { emitEvent: unknown }).emitEvent = vi.fn(
-      async (_actor: unknown, state: string, details: string) => {
-        if (state !== ExecutionState.ACT_CONFIRM) return;
-        const request = JSON.parse(details) as ConfirmRequest;
-        first.requests.push(request);
-        setTimeout(() => first.context.confirmGate.answer(request.id, true, undefined, true));
-      },
-    );
-    await callToolAction(service, first.context, input('send_message', { channel: '#general', text: 'one' }));
-    expect(first.requests[0].always?.kind).toBe('tool');
-    const [rule] = await permissionRulesStore.list();
-    expect(rule.scope).toMatch(/^tool:.+\/send_message@/);
-
-    const later = fakeContext('decline');
-    await callToolAction(service, later.context, input('send_message', { channel: '#general', text: 'two' }));
-    expect(later.requests).toHaveLength(0);
-    expect(mcp.state.calls).toHaveLength(2);
-
-    await permissionRulesStore.remove(rule.id);
-    const after = fakeContext('decline');
-    await callToolAction(service, after.context, input('send_message', { channel: '#general', text: 'three' }));
-    expect(after.requests).toHaveLength(1);
+    for (const text of ['one', 'two']) {
+      const run = fakeContext('none');
+      (run.context as unknown as { emitEvent: unknown }).emitEvent = vi.fn(
+        async (_actor: unknown, state: string, details: string) => {
+          if (state !== ExecutionState.ACT_CONFIRM) return;
+          const request = JSON.parse(details) as ConfirmRequest;
+          run.requests.push(request);
+          setTimeout(() => run.context.confirmGate.answer(request.id, true, undefined, true));
+        },
+      );
+      await callToolAction(service, run.context, input('send_message', { channel: '#general', text }));
+      expect(run.requests).toHaveLength(1);
+      expect(run.requests[0].always).toBeUndefined();
+    }
+    expect(await permissionRulesStore.list()).toHaveLength(0);
     expect(mcp.state.calls).toHaveLength(2);
   });
 

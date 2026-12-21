@@ -112,12 +112,26 @@ describe('ConfirmGate', () => {
     const asked = gate.ask(request('al'), async () => {});
     gate.answer('al', true, undefined, true);
     expect(await asked).toBe('approved');
-    expect(gate.takeAlways('al')).toBe(true);
-    expect(gate.takeAlways('al')).toBe(false);
+    expect(gate.takeAlways('al')).toBe('always');
+    expect(gate.takeAlways('al')).toBeNull();
 
     const declined = gate.ask(request('no'), async () => {});
     gate.answer('no', false, undefined, true);
     expect(await declined).toBe('declined');
-    expect(gate.takeAlways('no')).toBe(false);
+    expect(gate.takeAlways('no')).toBeNull();
+  });
+
+  it('keeps how long the user allowed it, and takes nothing unknown as "always"', async () => {
+    const gate = new ConfirmGate();
+    for (const [id, given, kept] of [
+      ['t', 'task', 'task'],
+      ['w', 'week', 'week'],
+      ['x', 'forever', null],
+    ] as const) {
+      const asked = gate.ask(request(id), async () => {});
+      gate.answer(id, true, undefined, given as never);
+      expect(await asked).toBe('approved');
+      expect(gate.takeAlways(id)).toBe(kept);
+    }
   });
 });

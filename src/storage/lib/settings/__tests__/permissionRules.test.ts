@@ -14,7 +14,20 @@ vi.hoisted(() => {
   });
 });
 
-const { canAllowAlways, pageScope, permissionRulesStore, teamScope, toolScope } = await import('../permissionRules');
+const {
+  canAllowAlways,
+  meetSpeakScope,
+  pageScope,
+  permissionRulesStore,
+  ruleDurationOf,
+  ruleState,
+  sendScope,
+  teamScope,
+  toolScope,
+} = await import('../permissionRules');
+
+const GMAIL = 'mail.google.com/mail/u/0';
+const toBob = sendScope(GMAIL, ['bob@example.com'], 'ws1');
 
 describe('pageScope', () => {
   it('is the host and the first path segment', () => {
@@ -42,7 +55,8 @@ describe('pageScope', () => {
 
 describe('canAllowAlways', () => {
   it('never covers paying, deleting or giving access', () => {
-    expect(['send', 'publish', 'submit', 'tool'].every(kind => canAllowAlways(kind))).toBe(true);
+    expect(['publish', 'submit', 'tool'].every(kind => canAllowAlways(kind))).toBe(true);
+    expect(canAllowAlways('send', toBob)).toBe(true);
     expect(['purchase', 'delete', 'permission', 'login', 'captcha'].some(kind => canAllowAlways(kind))).toBe(false);
   });
 
@@ -69,12 +83,12 @@ describe('permissionRulesStore', () => {
   it('saves, finds, counts and removes a rule', async () => {
     const rule = await permissionRulesStore.allow({
       kind: 'send',
-      scope: 'mail.google.com/mail',
-      label: 'Send on Gmail',
+      scope: toBob,
+      label: 'Send to bob on Gmail',
     });
     expect(rule).not.toBeNull();
-    expect(await permissionRulesStore.find('send', 'mail.google.com/mail')).toMatchObject({ id: rule!.id });
-    expect(await permissionRulesStore.find('submit', 'mail.google.com/mail')).toBeNull();
+    expect(await permissionRulesStore.find('send', toBob)).toMatchObject({ id: rule!.id });
+    expect(await permissionRulesStore.find('submit', toBob)).toBeNull();
     await permissionRulesStore.used(rule!.id, 42);
     expect((await permissionRulesStore.list())[0]).toMatchObject({ uses: 1, lastUsedAt: 42 });
     await permissionRulesStore.remove(rule!.id);
@@ -82,15 +96,15 @@ describe('permissionRulesStore', () => {
   });
 
   it('does not bring a removed rule back when a use is counted after it', async () => {
-    const rule = await permissionRulesStore.allow({ kind: 'send', scope: 'b.example', label: 'b' });
+    const rule = await permissionRulesStore.allow({ kind: 'submit', scope: 'b.example', label: 'b' });
     await permissionRulesStore.remove(rule!.id);
     await permissionRulesStore.used(rule!.id);
     expect(await permissionRulesStore.list()).toHaveLength(0);
   });
 
   it('keeps one rule per kind and place', async () => {
-    await permissionRulesStore.allow({ kind: 'send', scope: 'a.example', label: 'a' });
-    await permissionRulesStore.allow({ kind: 'send', scope: 'a.example', label: 'a again' });
+    await permissionRulesStore.allow({ kind: 'submit', scope: 'a.example', label: 'a' });
+    await permissionRulesStore.allow({ kind: 'submit', scope: 'a.example', label: 'a again' });
     expect(await permissionRulesStore.list()).toHaveLength(1);
   });
 
@@ -121,5 +135,127 @@ describe('permissionRulesStore', () => {
   it('names a tool by its hash, so a changed tool is asked about again', () => {
     expect(toolScope('c1', 'send_message', 'abcdef0123456789zz')).toBe('tool:c1/send_message@abcdef0123456789');
     expect(toolScope('c1', 'send_message', 'ffff')).not.toBe(toolScope('c1', 'send_message', 'abcd'));
+  });
+});
+
+describe('send rules by recipient (#462)', () => {
+  beforeEach(async () => {
+    await permissionRulesStore.clear();
+  });
+
+  it('names the recipients, the place and the workspace, in any order and case', () => {
+    expect(toBob).toBe('mail.google.com/mail/u/0|to:bob@example.com|ws:ws1');
+    expect(sendScope(GMAIL, ['Carol@Example.com ', 'bob@example.com'], 'ws1')).toBe(
+      sendScope(GMAIL, ['bob@example.com', 'carol@example.com'], 'ws1'),
+    );
+    expect(sendScope(GMAIL, ['bob@example.com'], null)).toBe('mail.google.com/mail/u/0|to:bob@example.com|ws:-');
+  });
+
+  it('is no scope at all when the recipients or the place cannot be named', () => {
+    expect(sendScope(GMAIL, [], 'ws1')).toBe('');
+    expect(sendScope('', ['bob@example.com'], 'ws1')).toBe('');
+    expect(sendScope(GMAIL, ['bob@example.com', ''], 'ws1')).toBe('');
+    expect(sendScope(GMAIL, ['bob@example.com|to:x'], 'ws1')).toBe('');
+    expect(sendScope(GMAIL, ['bob smith'], 'ws1')).toBe('');
+  });
+
+  it('never keeps or answers a send rule for a whole site or every call', async () => {
+    for (const scope of [GMAIL, 'mail.google.com/mail', 'web.whatsapp.com', 'meet:speak', `${GMAIL}|to:|ws:x`]) {
+      expect(canAllowAlways('send', scope)).toBe(false);
+      expect(await permissionRulesStore.allow({ kind: 'send', scope, label: 'broad' })).toBeNull();
+    }
+    expect(canAllowAlways('send', meetSpeakScope('abc-defg-hij'))).toBe(true);
+    expect(canAllowAlways('send', 'whatsapp:+15550100')).toBe(true);
+    expect(meetSpeakScope(null)).toBe('');
+  });
+
+  it('a saved "send mail" rule does not answer for a new recipient, another account or another workspace', async () => {
+    await permissionRulesStore.allow({ kind: 'send', scope: toBob, label: 'bob' });
+    expect(await permissionRulesStore.find('send', toBob)).not.toBeNull();
+    expect(await permissionRulesStore.find('send', sendScope(GMAIL, ['carol@example.com'], 'ws1'))).toBeNull();
+    expect(
+      await permissionRulesStore.find('send', sendScope(GMAIL, ['bob@example.com', 'carol@example.com'], 'ws1')),
+    ).toBeNull();
+    expect(
+      await permissionRulesStore.find('send', sendScope('mail.google.com/mail/u/1', ['bob@example.com'], 'ws1')),
+    ).toBeNull();
+    expect(await permissionRulesStore.find('send', sendScope(GMAIL, ['bob@example.com'], 'ws2'))).toBeNull();
+  });
+
+  it('a meeting rule speaks in that one call only', async () => {
+    await permissionRulesStore.allow({ kind: 'send', scope: meetSpeakScope('abc-defg-hij'), label: 'm' });
+    expect(await permissionRulesStore.find('send', meetSpeakScope('abc-defg-hij'))).not.toBeNull();
+    expect(await permissionRulesStore.find('send', meetSpeakScope('xyz-abcd-efg'))).toBeNull();
+  });
+
+  it('retires a broad send rule saved before #462: it shows, and answers nothing', async () => {
+    await permissionRulesStore.set({
+      rules: [
+        { id: 'old', kind: 'send', scope: GMAIL, label: 'Send on Gmail', createdAt: 1, lastUsedAt: null, uses: 0 },
+      ],
+    });
+    const [old] = await permissionRulesStore.list();
+    expect(ruleState(old!)).toBe('retired');
+    expect(await permissionRulesStore.find('send', GMAIL)).toBeNull();
+  });
+});
+
+describe('how long a rule lasts (#462)', () => {
+  const place = 'app.example.com/crm';
+  beforeEach(async () => {
+    await permissionRulesStore.clear();
+  });
+
+  it('reads a duration from a message, and nothing unknown becomes "always"', () => {
+    expect(ruleDurationOf('task')).toBe('task');
+    expect(ruleDurationOf('week')).toBe('week');
+    expect(ruleDurationOf('always')).toBe('always');
+    expect(ruleDurationOf(true)).toBe('always');
+    for (const value of [false, 'forever', 1, null, undefined, {}]) expect(ruleDurationOf(value)).toBeNull();
+  });
+
+  it('a 7-day rule ends after 7 days', async () => {
+    const rule = await permissionRulesStore.allow(
+      { kind: 'submit', scope: place, label: 'x' },
+      { duration: 'week', now: 0 },
+    );
+    expect(rule!.expiresAt).toBe(7 * 24 * 3600 * 1000);
+    expect(await permissionRulesStore.find('submit', place, { now: 6 * 24 * 3600 * 1000 })).not.toBeNull();
+    expect(await permissionRulesStore.find('submit', place, { now: 7 * 24 * 3600 * 1000 })).toBeNull();
+    expect(ruleState(rule!, 8 * 24 * 3600 * 1000)).toBe('expired');
+  });
+
+  it('a task rule answers only its own task, and ends within a day', async () => {
+    expect(
+      await permissionRulesStore.allow({ kind: 'submit', scope: place, label: 'x' }, { duration: 'task' }),
+    ).toBeNull();
+    await permissionRulesStore.allow(
+      { kind: 'submit', scope: place, label: 'x' },
+      { duration: 'task', taskId: 't1', now: 0 },
+    );
+    expect(await permissionRulesStore.find('submit', place, { taskId: 't1', now: 1 })).not.toBeNull();
+    expect(await permissionRulesStore.find('submit', place, { taskId: 't2', now: 1 })).toBeNull();
+    expect(await permissionRulesStore.find('submit', place, { now: 1 })).toBeNull();
+    expect(await permissionRulesStore.find('submit', place, { taskId: 't1', now: 24 * 3600 * 1000 })).toBeNull();
+  });
+
+  it('an always rule has no end, and a newer answer for the same place replaces the older', async () => {
+    await permissionRulesStore.allow({ kind: 'submit', scope: place, label: 'x' }, { duration: 'task', taskId: 't1' });
+    const always = await permissionRulesStore.allow(
+      { kind: 'submit', scope: place, label: 'x' },
+      { duration: 'always' },
+    );
+    expect(always!.expiresAt).toBeNull();
+    expect(await permissionRulesStore.list()).toHaveLength(1);
+    expect(
+      await permissionRulesStore.find('submit', place, { taskId: 't2', now: Date.now() + 365 * 24 * 3600 * 1000 }),
+    ).not.toBeNull();
+  });
+
+  it('Reset all removes every rule and its counts', async () => {
+    const rule = await permissionRulesStore.allow({ kind: 'submit', scope: place, label: 'x' });
+    await permissionRulesStore.used(rule!.id);
+    await permissionRulesStore.clear();
+    expect(await permissionRulesStore.list()).toHaveLength(0);
   });
 });

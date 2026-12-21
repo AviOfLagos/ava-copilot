@@ -28,7 +28,7 @@ import { codeOfStepError } from '../retry/classify';
 import type { FailureCode } from '../retry/classify';
 import { chatHistoryStore } from '@extension/storage/lib/chat';
 import type { AgentStepHistory } from './history';
-import type { GeneralSettingsConfig, Personality } from '@extension/storage';
+import type { GeneralSettingsConfig, Personality, RuleDuration } from '@extension/storage';
 
 import { ensureBudget } from '../usage/budget';
 import { encodeRetryStatus, whileRetrying } from '../retry/status';
@@ -196,7 +196,12 @@ export class Executor {
    *
    * @returns false when no such request is waiting
    */
-  answerConfirmation(requestId: string, approved: boolean, replies?: string[], always = false): boolean {
+  answerConfirmation(
+    requestId: string,
+    approved: boolean,
+    replies?: string[],
+    always: RuleDuration | false = false,
+  ): boolean {
     return this.context.confirmGate.answer(requestId, approved, replies, always);
   }
 

@@ -15,7 +15,7 @@ vi.hoisted(() => {
   });
 });
 
-const { db, onceStore, threadStore } = await import('@extension/storage');
+const { db, onceStore, sendScope, threadStore } = await import('@extension/storage');
 const { reviewAction, settleCommit, verifyCommit } = await import('../review');
 const { readCommitContent, readCommitEffect, readFocus } = await import('../probes');
 const { ConfirmGate } = await import('../confirmGate');
@@ -34,6 +34,9 @@ import type { FocusReading } from '../probes';
 interface PageState {
   url: string;
   fields: { label: string; value: string }[];
+  // Who the message goes to, as the probe reads it (#462)
+  recipients?: string[];
+  recipientsUnread?: boolean;
   // How many times a send really happened on the page
   sends: number;
 }
@@ -44,7 +47,12 @@ const composerFocus: FocusReading = {
 };
 
 function fakePage(state: PageState): Page {
-  const content = () => ({ fields: state.fields, context: '' });
+  const content = () => ({
+    fields: state.fields,
+    context: '',
+    recipients: state.recipients ?? [],
+    recipientsUnread: state.recipientsUnread ?? false,
+  });
   return {
     url: () => state.url,
     title: async () => 'Compose',
@@ -127,6 +135,7 @@ beforeEach(async () => {
   state = {
     url: 'https://mail.example/compose?draft=1',
     fields: [{ label: 'Message', value: 'See you at 10.' }],
+    recipients: ['bob@example.com'],
     sends: 0,
   };
   page = fakePage(state);
@@ -357,8 +366,11 @@ describe('do once on a page', () => {
 });
 
 describe('allow every time on a page', () => {
+  // Who the composer sends to, in the chats' workspace (none): the place a send rule covers (#462)
+  const TO_BOB = sendScope('mail.example/compose', ['bob@example.com'], null);
+
   // Answers each card the way the user would: Allow once, or Allow every time
-  function answering(threadId: string, always: boolean) {
+  function answering(threadId: string, always: boolean | 'task' | 'week') {
     const made = fakeContext(threadId);
     const gate = (made.context as unknown as { confirmGate: InstanceType<typeof ConfirmGate> }).confirmGate;
     (made.context as unknown as { emitEvent: unknown }).emitEvent = vi.fn(
@@ -382,7 +394,7 @@ describe('allow every time on a page', () => {
     const threadId = await runningThread();
     const first = answering(threadId, true);
     expect((await act(first.context, page, state, pressEnter)).proceed).toBe(true);
-    expect(first.requests[0].always).toMatchObject({ kind: 'send', scope: 'mail.example/compose' });
+    expect(first.requests[0].always).toMatchObject({ kind: 'send', scope: TO_BOB });
     expect(await permissionRulesStore.list()).toHaveLength(1);
 
     // Tomorrow, another task, another message: no card
@@ -395,7 +407,7 @@ describe('allow every time on a page', () => {
 
   it('never lets a saved rule answer a run that read outside content, and offers none on its card', async () => {
     const { permissionRulesStore } = await import('@extension/storage');
-    await permissionRulesStore.allow({ kind: 'send', scope: 'mail.example/compose', label: 'x' });
+    await permissionRulesStore.allow({ kind: 'send', scope: TO_BOB, label: 'x' });
     // An agent run marked tainted, one whose starter said nothing (fails closed), and a user chat marked tainted
     for (const fields of [
       { origin: 'agent' as const, tainted: true },
@@ -415,7 +427,7 @@ describe('allow every time on a page', () => {
 
   it('still lets a saved rule answer an agent run that is known to be clean', async () => {
     const { permissionRulesStore } = await import('@extension/storage');
-    await permissionRulesStore.allow({ kind: 'send', scope: 'mail.example/compose', label: 'x' });
+    await permissionRulesStore.allow({ kind: 'send', scope: TO_BOB, label: 'x' });
     // An agent's chat always asks (unattended), so the rule is what answers
     const clean = answering(await runningThread({ origin: 'agent', tainted: false }), false);
     expect((await act(clean.context, page, state, pressEnter)).proceed).toBe(true);
@@ -428,7 +440,11 @@ describe('allow every time on a page', () => {
     await act(once.context, page, state, pressEnter);
     expect(await permissionRulesStore.list()).toHaveLength(0);
 
-    await permissionRulesStore.allow({ kind: 'send', scope: 'other.example/compose', label: 'x' });
+    await permissionRulesStore.allow({
+      kind: 'send',
+      scope: sendScope('other.example/compose', ['bob@example.com'], null),
+      label: 'x',
+    });
     const next = answering(await runningThread(), false);
     await act(next.context, page, state, pressEnter);
     expect(next.requests).toHaveLength(1);
@@ -436,7 +452,7 @@ describe('allow every time on a page', () => {
 
   it('still asks when a retried run would send where an earlier run already sent, even with a rule', async () => {
     const { permissionRulesStore } = await import('@extension/storage');
-    await permissionRulesStore.allow({ kind: 'send', scope: 'mail.example/compose', label: 'x' });
+    await permissionRulesStore.allow({ kind: 'send', scope: TO_BOB, label: 'x' });
     const threadId = await runningThread();
     const first = answering(threadId, false);
     const sent = await act(first.context, page, state, pressEnter);
@@ -476,7 +492,7 @@ describe('allow every time on a page', () => {
     await act(first.context, page, state, { ...pressEnter, rule: named });
     expect(first.requests[0].always).toMatchObject({ scope: 'drive:folder-1' });
     expect(await permissionRulesStore.find('submit', 'drive:folder-1')).not.toBeNull();
-    expect(await permissionRulesStore.find('send', 'mail.example/compose')).toBeNull();
+    expect(await permissionRulesStore.find('send', TO_BOB)).toBeNull();
 
     const next = answering(await runningThread(), false);
     await act(next.context, page, state, { ...pressEnter, rule: named });
@@ -495,7 +511,76 @@ describe('allow every time on a page', () => {
       ...pressEnter,
       rule: { kind: 'delete' as never, scope: 'drive:folder-1', label: 'x' },
     });
-    expect(run.requests[0].always).toMatchObject({ kind: 'send', scope: 'mail.example/compose' });
+    expect(run.requests[0].always).toMatchObject({ kind: 'send', scope: TO_BOB });
     expect(await permissionRulesStore.find('delete' as never, 'drive:folder-1')).toBeNull();
+  });
+
+  it('a saved "send mail" rule does not answer for a new recipient (#462)', async () => {
+    const { permissionRulesStore } = await import('@extension/storage');
+    await permissionRulesStore.allow({ kind: 'send', scope: TO_BOB, label: 'x' });
+    for (const recipients of [['carol@example.com'], ['bob@example.com', 'carol@example.com']]) {
+      state.recipients = recipients;
+      const run = answering(await runningThread(), false);
+      await act(run.context, page, state, pressEnter);
+      expect(run.requests).toHaveLength(1);
+    }
+    // Bob alone, in another workspace, is asked too
+    state.recipients = ['bob@example.com'];
+    const elsewhere = answering(await runningThread({ origin: 'user', workspaceId: 'ws-2' }), false);
+    await act(elsewhere.context, page, state, pressEnter);
+    expect(elsewhere.requests).toHaveLength(1);
+    expect((await permissionRulesStore.list())[0]!.uses).toBe(0);
+  });
+
+  it('offers no rule, and uses none, when the recipients cannot all be read', async () => {
+    const { permissionRulesStore } = await import('@extension/storage');
+    for (const read of [{ recipients: [] }, { recipients: ['bob@example.com'], recipientsUnread: true }]) {
+      Object.assign(state, read);
+      const run = answering(await runningThread(), true);
+      await act(run.context, page, state, pressEnter);
+      expect(run.requests).toHaveLength(1);
+      expect(run.requests[0]!.always).toBeUndefined();
+    }
+    expect(await permissionRulesStore.list()).toHaveLength(0);
+  });
+
+  it('never offers a rule in a chat started from WhatsApp or by voice, but a rule he made may answer there', async () => {
+    const { permissionRulesStore } = await import('@extension/storage');
+    const voice = await threadStore.create({ origin: 'voice' });
+    for (const fields of [
+      { origin: 'whatsapp' as const, tainted: false },
+      { origin: 'voice' as const },
+      { origin: 'user' as const, voiceThreadId: voice.id },
+    ]) {
+      const run = answering(await runningThread(fields), true);
+      await act(run.context, page, state, pressEnter);
+      expect(run.requests).toHaveLength(1);
+      expect(run.requests[0]!.always).toBeUndefined();
+    }
+    expect(await permissionRulesStore.list()).toHaveLength(0);
+
+    await permissionRulesStore.allow({ kind: 'send', scope: TO_BOB, label: 'x' });
+    const byVoice = answering(await runningThread({ origin: 'voice' }), false);
+    await act(byVoice.context, page, state, pressEnter);
+    expect(byVoice.requests).toHaveLength(0);
+  });
+
+  it('keeps a rule for this task only when that is what the user picked', async () => {
+    const { permissionRulesStore } = await import('@extension/storage');
+    const threadId = await runningThread();
+    const first = answering(threadId, 'task');
+    await act(first.context, page, state, pressEnter);
+    const [rule] = await permissionRulesStore.list();
+    expect(rule).toMatchObject({ taskId: threadId });
+    expect(rule!.expiresAt).toBeGreaterThan(Date.now());
+
+    // The same task again: no card. Another task: the card
+    state.fields = [{ label: 'Message', value: 'And one more thing.' }];
+    const same = answering(threadId, false);
+    await act(same.context, page, state, pressEnter);
+    expect(same.requests).toHaveLength(0);
+    const other = answering(await runningThread(), false);
+    await act(other.context, page, state, pressEnter);
+    expect(other.requests).toHaveLength(1);
   });
 });

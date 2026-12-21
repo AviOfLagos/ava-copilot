@@ -30,6 +30,10 @@ export interface CommitContent {
   fields: ConfirmField[];
   // Text of the dialog around the control, when there is one
   context: string;
+  // Who a send goes to, as email addresses read from the form (To/Cc/Bcc fields, recipient chips). Empty or
+  // `recipientsUnread` when they could not all be read: then no "Allow every time" rule may answer (#462).
+  recipients?: string[];
+  recipientsUnread?: boolean;
 }
 
 export interface CommitEffect {
@@ -220,7 +224,70 @@ export const readCommitContent = (start: Element | null): CommitContent => {
 
   const dialog = el.closest('[role="dialog"], [role="alertdialog"], dialog');
   const context = dialog instanceof HTMLElement ? clip(dialog.innerText, 600) : '';
-  return { fields, context };
+
+  // Who it goes to: email addresses in To/Cc/Bcc fields and on recipient chips in the same form or dialog. Anything
+  // it cannot account for makes the recipients unread, never guessed: a recipient field holding anything but
+  // addresses ("Bob"), an address in another single-line field (a hidden Bcc, a label in another language), a
+  // form with more fields than were read, or more chips or recipients than are kept.
+  const EMAIL = /[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+  const RECIPIENT_LABEL =
+    /^\s*(to|cc|bcc|recipients?|para|cco|an|à|destinat[aá]rios?)(\b|\s|:|$)|^\s*(收件者|副本|密件副本)/i;
+  const MAX_CHIPS = 100;
+  const MAX_RECIPIENTS = 50;
+  const recipients = new Set<string>();
+  let recipientsUnread = fields.length >= MAX_FIELDS;
+  for (const field of fields) {
+    if (!RECIPIENT_LABEL.test(field.label)) continue;
+    const found = field.value.match(EMAIL) ?? [];
+    found.forEach(address => recipients.add(address.toLowerCase()));
+    const rest = field.value.replace(EMAIL, '').replace(/[\s,;<>"']+/g, '');
+    if (rest) recipientsUnread = true;
+  }
+  const root = form ?? dialog;
+  if (root) {
+    const chips = Array.from(
+      root.querySelectorAll(
+        '[email], [data-email], [data-hovercard-id*="@"], input[type="hidden"][name="to"], input[type="hidden"][name="cc"], input[type="hidden"][name="bcc"]',
+      ),
+    );
+    if (chips.length > MAX_CHIPS) recipientsUnread = true;
+    for (const chip of chips.slice(0, MAX_CHIPS)) {
+      const raw =
+        chip.getAttribute('email') ||
+        chip.getAttribute('data-email') ||
+        chip.getAttribute('data-hovercard-id') ||
+        (chip instanceof HTMLInputElement ? chip.value : '') ||
+        '';
+      (raw.match(EMAIL) ?? []).forEach(address => recipients.add(address.toLowerCase()));
+    }
+    // Fields, seen or not, holding an address that is not one read above: a hidden Bcc, a label in another
+    // language. Inputs and lists always count; an editor counts when its value is one short line (a message body,
+    // which may quote an address, is several lines and shows in full on the card).
+    const MAX_SCANNED = 500;
+    const scanned = Array.from(root.querySelectorAll(FIELD_SELECTOR));
+    if (scanned.length > MAX_SCANNED) recipientsUnread = true;
+    for (const field of scanned.slice(0, MAX_SCANNED)) {
+      let value = '';
+      if (field instanceof HTMLInputElement) {
+        const type = field.type.toLowerCase();
+        if (['submit', 'button', 'image', 'reset', 'checkbox', 'radio', 'file', 'password'].includes(type)) continue;
+        if (type === 'hidden' && ['to', 'cc', 'bcc'].includes(field.name.toLowerCase())) continue;
+        value = field.value;
+      } else if (field instanceof HTMLSelectElement) {
+        value = Array.from(field.selectedOptions)
+          .map(option => `${option.value} ${option.textContent ?? ''}`)
+          .join(' ');
+      } else {
+        const text = field instanceof HTMLTextAreaElement ? field.value : (field.textContent ?? '');
+        if (text.trim().includes('\n') || text.length > 300) continue;
+        value = text;
+      }
+      const found = (value.match(EMAIL) ?? []).map(address => address.toLowerCase());
+      if (found.some(address => !recipients.has(address))) recipientsUnread = true;
+    }
+  }
+  if (recipients.size > MAX_RECIPIENTS) recipientsUnread = true;
+  return { fields, context, recipients: [...recipients].slice(0, MAX_RECIPIENTS), recipientsUnread };
 };
 
 /**

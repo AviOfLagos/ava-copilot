@@ -10,6 +10,7 @@ import {
   db,
   generalSettingsStore,
   meetingStore,
+  meetSpeakScope,
   threadStore,
 } from '@extension/storage';
 import type { ConfirmRequest, MeetingRecord } from '@extension/storage';
@@ -45,7 +46,6 @@ const WATCH_KEY = 'meet-voice:watch';
 const WATCH_CRON = '* * * * *';
 
 // The place an "Allow every time" rule for speaking covers: any Meet call
-const SPEAK_SCOPE = 'meet:speak';
 
 // ── State ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -371,9 +371,14 @@ function sayDeps(context: AgentContext): SayDeps {
         context: '',
         ...(repeat ? { repeat } : {}),
       };
-      // "Allow every time" is the user's own choice here: speaking in a call is `send`, kept per kind of step
-      // (every Meet call), never per meeting or per words
-      return askOrAllowed(context, request, { kind: 'send', scope: SPEAK_SCOPE, label: t('meetvoice_rule_label') });
+      // "Allow every time" is the user's own choice here: speaking in a call is `send`, kept for this one meeting
+      // (its code), never every call and never per words (#462). No code read: asked every time.
+      return askOrAllowed(context, request, {
+        kind: 'send',
+        scope: meetSpeakScope(meetCodeOf(meeting.url)),
+        // The call's code, never its title: the title is the page's words
+        label: t('meetvoice_rule_label', [meetCodeOf(meeting.url) ?? '-']),
+      });
     },
     render: async spoken => renderForCall(spoken, defaultRenderDeps((await threadStore.get(context.taskId)) ?? null)),
     send: ({ meetingCode, audio }) =>

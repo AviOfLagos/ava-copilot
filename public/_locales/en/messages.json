@@ -8975,7 +8975,7 @@
     "message": "Words, exactly as said"
   },
   "meetvoice_rule_label": {
-    "message": "Speak in Google Meet calls"
+    "message": "Speak in the Google Meet call $1"
   },
   "drive_rule_createDoc": {
     "message": "Create Google Docs in $1"
@@ -13750,6 +13750,60 @@
         "example": "Sample Co"
       }
     }
+  },
+  "gate_rule_sendLabel": {
+    "message": "Send to $1 on $2"
+  },
+  "gate_approvedForTask": {
+    "message": "Allowed for this task: $1."
+  },
+  "gate_approvedForWeek": {
+    "message": "Allowed for 7 days: $1. Remove it in Settings › Permissions."
+  },
+  "gate_card_allowFor": {
+    "message": "How long to allow it"
+  },
+  "gate_card_forTask": {
+    "message": "This task"
+  },
+  "gate_card_forWeek": {
+    "message": "7 days"
+  },
+  "gate_card_forAlways": {
+    "message": "Always"
+  },
+  "gate_card_allowTaskHint": {
+    "message": "This task: Ava will not ask again for “$1” until this chat ends (a day at most)."
+  },
+  "gate_card_allowWeekHint": {
+    "message": "7 days: Ava will not ask again for “$1” for a week. Remove it in Settings › Permissions."
+  },
+  "settings_permissions_retired": {
+    "message": "too broad, no longer used"
+  },
+  "settings_permissions_noEnd": {
+    "message": "until you remove it"
+  },
+  "settings_permissions_ended": {
+    "message": "ended $1"
+  },
+  "settings_permissions_taskEnds": {
+    "message": "one task only · ends $1"
+  },
+  "settings_permissions_ends": {
+    "message": "ends $1"
+  },
+  "settings_permissions_lastUsed": {
+    "message": "last used $1"
+  },
+  "settings_permissions_neverUsed": {
+    "message": "not used yet"
+  },
+  "settings_permissions_resetAll": {
+    "message": "Reset all"
+  },
+  "settings_permissions_resetAllAgain": {
+    "message": "Click again to remove every rule"
   },
   "agents_created_toast": {
     "message": "Created $NAME$",
