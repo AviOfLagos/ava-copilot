@@ -77,6 +77,7 @@ import type { VoiceIn } from './voice/useVoiceIn';
 import { TALK_LINES, talkEngine, useTalk } from './voice/useTalk';
 import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
+import { runSpokenCommand } from './voice/commands';
 import type { VoiceOut } from './voice/useVoiceOut';
 import { Icon } from './icons';
 import { modelChoices, presetFor } from './model-presets';
@@ -898,7 +899,16 @@ export function App() {
     ask: askAva,
     record: chats.keepVoice,
     lang: voice.lang,
-    send: words => void send(words, true),
+    // A spoken command (stop, give me a sec, quiet, carry on, skip) is obeyed, not sent as a message
+    send: words => {
+      if (
+        !runSpokenCommand(words, voice, {
+          speaking: voice.state.status !== 'idle',
+          held: voice.floor.paused || voice.floor.mode !== 'talk' || voice.state.status === 'paused',
+        })
+      )
+        void send(words, true);
+    },
     stopSpeaking: stopVoice,
     pauseSpeaking: voice.pause,
     resumeSpeaking: voice.resume,

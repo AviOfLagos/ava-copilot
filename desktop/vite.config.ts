@@ -16,6 +16,7 @@ export default defineConfig({
       // Sentence chunks, shared with the extension's local voice (plain functions, no imports)
       '@voice-text': resolve(repo, 'src/offscreen/tts-local/text.ts'),
       '@voice-gate': resolve(repo, 'src/offscreen/vad.ts'),
+      '@voice-intents': resolve(repo, 'src/offscreen/voice-intents.ts'),
       // The shared files sit outside this package: they use this package's copies
       zod: resolve(import.meta.dirname, 'node_modules/zod'),
     },

@@ -53,6 +53,8 @@ export interface VoiceOut {
   speak: (lineId: string, words: string, how?: SpeakHow) => void;
   // He moved on (sent a message, started talking): what is playing stops, and the queue carries on
   moveOn: () => void;
+  // Carries on after Stop or a pause
+  carryOn: () => void;
   // The floor (docs/team-plan.md §1): who speaks, who waits, the mode, who is muted, and what was said
   floor: FloorView;
   captions: readonly Caption[];
@@ -203,6 +205,10 @@ export function useVoiceOut(): VoiceOut {
       else active()?.skip();
     }, [active, floor]),
     stop: useCallback(() => floor.stop(), [floor]),
+    carryOn: useCallback(() => {
+      floor.resume();
+      active()?.resume();
+    }, [floor, active]),
     moveOn: useCallback(() => {
       floor.stop();
       floor.userReplied();
