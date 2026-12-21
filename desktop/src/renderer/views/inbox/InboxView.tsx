@@ -1,5 +1,11 @@
 import { ArrowLeft, Inbox } from 'lucide-react';
-import { DESKTOP_WORK_ROUTES, desktopInboxReadAllReplySchema, desktopInboxViewReplySchema } from '@protocol';
+import {
+  DESKTOP_AGENT_DM_ROUTES,
+  DESKTOP_WORK_ROUTES,
+  agentDmThreadsReplySchema,
+  desktopInboxReadAllReplySchema,
+  desktopInboxViewReplySchema,
+} from '@protocol';
 import type { DesktopInboxItem } from '@protocol';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
@@ -11,10 +17,13 @@ import type { InboxFilter } from './work-text';
 import { Icon } from '../../icons';
 import { useFocusRequest } from '../focus';
 import { focusOutcome } from './work-text';
+import { AgentDm, TeamList } from './TeamDms';
+import { teamUnread } from './team-text';
 
-// What the rail's badge shows between reads
+// What the rail's badge shows between reads: what waits on him, and the agents' answers he has not read (#47)
 let waiting: number | null = null;
-export const inboxCount = () => waiting;
+let teamWaiting = 0;
+export const inboxCount = () => (waiting === null ? null : waiting + teamWaiting);
 export const keepInboxCount = (items: readonly DesktopInboxItem[]) => {
   waiting = inboxWaiting(items);
 };
@@ -31,6 +40,10 @@ export function InboxView({ active, openChat, go }: ViewProps) {
     active,
     everyMs: 5000,
   });
+  // The team's DMs (#47): read beside the Inbox, and one open in its place
+  const team = useView(DESKTOP_AGENT_DM_ROUTES.threads, agentDmThreadsReplySchema, { active, everyMs: 5000 });
+  const threads = team.loaded.state === 'ok' ? team.loaded.data.threads : [];
+  const [dmAgent, setDmAgent] = useState<string | null>(null);
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +52,9 @@ export function InboxView({ active, openChat, go }: ViewProps) {
   useEffect(() => {
     if (loaded.state === 'ok') keepInboxCount(loaded.data.items);
   }, [loaded]);
+  useEffect(() => {
+    if (team.loaded.state === 'ok') teamWaiting = teamUnread(team.loaded.data.threads);
+  }, [team.loaded]);
 
   // A notification's click (views/focus.ts): the item opens, marked, with its action focused. Answered from a read
   // made after the click, so an item newer than the page's last read is not taken for gone
@@ -56,6 +72,7 @@ export function InboxView({ active, openChat, go }: ViewProps) {
     if (!request || loaded === before.current || loaded.state === 'loading') return;
     if (loaded.state === 'error') return done();
     const outcome = focusOutcome(loaded.data.items, request.id);
+    setDmAgent(null);
     setGone(outcome.kind === 'gone');
     setFilter(outcome.kind === 'item' ? 'all' : 'unread');
     setOpenId(outcome.kind === 'item' ? outcome.item.id : null);
@@ -85,6 +102,21 @@ export function InboxView({ active, openChat, go }: ViewProps) {
     }
     reload();
   };
+
+  // An agent's DM opens in the Inbox's place (after every hook above, which run on each draw)
+  if (dmAgent) {
+    return (
+      <Page>
+        <AgentDm
+          agentId={dmAgent}
+          onBack={() => {
+            setDmAgent(null);
+            team.reload();
+          }}
+        />
+      </Page>
+    );
+  }
 
   return (
     <Page>
@@ -134,6 +166,7 @@ export function InboxView({ active, openChat, go }: ViewProps) {
               ) : null}
               {note ? <div className="note note-wide">{note}</div> : null}
               {error ? <div className="note note-error note-wide">{error}</div> : null}
+              <TeamList threads={threads} now={now} onOpen={setDmAgent} />
               <div className="chips work-filters" role="group" aria-label="Show">
                 {(
                   [

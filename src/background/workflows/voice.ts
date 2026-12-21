@@ -16,6 +16,7 @@ import { userTimezone } from './service';
 import { parseSpec } from './spec';
 import type { WorkflowSpec } from './spec';
 import { isMeetingLinksRequest, meetingLinks } from './templates';
+import { routineAbilities } from '../tools/abilities';
 
 /**
  * Workflows by voice: draft one from the user's words, change one, run one by name, or hear the list. All are
@@ -35,6 +36,7 @@ export async function authorFromWords(request: string, current: WorkflowSpec | n
     current,
     timezone: userTimezone(),
     tools: await toolCatalogueSectionFor(connectorService, { taskId: sessionId }),
+    abilities: routineAbilities(),
     generate: async ({ system, user }) =>
       (
         await generateStructured<AuthoredSpec>({

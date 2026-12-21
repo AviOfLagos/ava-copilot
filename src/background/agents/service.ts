@@ -19,6 +19,7 @@ import type {
   ThreadRecord,
 } from '@extension/storage';
 import { wrapUntrustedContent } from '../agent/messages/utils';
+import { AGENT_STANDARDS } from '@src/shared/lib/protocol/agent-dms';
 import type { JobRunner } from '../jobs/runner';
 import { createLogger } from '../log';
 import type { InboxDraft } from '../workflows/inbox';
@@ -201,6 +202,8 @@ export function composeTask(agent: AgentProfileFields, spec: AgentRunSpec, taint
   parts.push(
     `You are "${agent.name}", one of the user's agents. You work on your own in a browser tab of your own; the user is not watching.`,
   );
+  // The rules every agent gets come before its own instructions (#47, docs/team-plan.md §2)
+  parts.push(AGENT_STANDARDS);
   parts.push(`Your instructions from the user:\n${agent.instructions}`);
   if (spec.task) parts.push(`This run's task:\n${spec.task}`);
   if (agent.domains.length) parts.push(`Use only these sites: ${agent.domains.join(', ')}.`);

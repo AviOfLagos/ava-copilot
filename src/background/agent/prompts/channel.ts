@@ -1,16 +1,7 @@
 import type { ThreadRecord } from '@extension/storage';
-import { compactCapabilities } from '@src/background/capabilities/catalog';
-import type { Capabilities } from '@src/background/capabilities/catalog';
 import type { ComingCapability } from '@src/background/capabilities/coming';
-import * as coreActionSchemas from '../actions/schemas';
-
-// The browser agent's own steps (click, scroll…): said in one phrase, not listed
-const BROWSING_ACTIONS = new Set(
-  Object.values(coreActionSchemas).flatMap(value => {
-    const name = (value as { name?: unknown })?.name;
-    return typeof name === 'string' ? [name] : [];
-  }),
-);
+import { channelAreas, modelAbilities } from '@src/background/tools/specs';
+import type { ChannelView } from '@src/background/tools/specs';
 
 export type ChatOrigin = NonNullable<ThreadRecord['origin']>;
 
@@ -47,24 +38,19 @@ ${CHANNELS[origin ?? 'user']}
 }
 
 /**
- * What Ava can do, from the capability catalogue (so it stays current), and what is coming, so "what can you do?"
- * and "can you…?" get a true answer straight away. For the planner, which answers such questions on its own.
+ * What Ava can do in this chat's channel, from the one catalogue (tools/specs.ts), and what is coming, so "what can
+ * you do?" and "can you…?" get a true answer straight away. It names only tools this channel can call; what is done
+ * elsewhere is said by title, with where. For the planner, which answers such questions on its own.
  */
-export function buildAbilitiesSection(capabilities: Capabilities, coming: ComingCapability[]): string {
-  // The catch-alls say nothing on their own
-  const areas = capabilities.groups
-    .filter(group => group.id !== 'more' && group.id !== 'conversation')
-    .map(group => group.title.toLowerCase())
-    .join('; ');
-  const chat = capabilities.agentActions.map(action => action.name).filter(name => !BROWSING_ACTIONS.has(name));
+export function buildAbilitiesSection(view: ChannelView, coming: ComingCapability[]): string {
   const soon = coming.map(item => `\n- ${item.what}`).join('');
   return `
 # WHAT YOU CAN DO:
-- Built from what is installed right now. When asked what you can do, answer in plain words (no tool names) with a few of the areas under "In short", not the browser steps. A question about what you can do ("can you…?") is not a task to carry out: answer it straight away (web_task false, done true): first check "Coming" (then say "not yet, it's coming" and what works today), then the details (then yes, and how). Never claim something that is in neither list, and never pretend to do it. For a full list the navigator can call what_can_you_do.
+- Built from what is installed right now, for this chat. When asked what you can do, answer in plain words (no tool names) with a few of the areas under "In short", not the browser steps. A question about what you can do ("can you…?") is not a task to carry out: answer it straight away (web_task false, done true): first check "Coming" (then say "not yet, it's coming" and what works today), then "Not in this channel" (then say no, and where it can be done), then the rest (then yes, and how). Never claim something that is in none of these, and never pretend to do it. For a full list the navigator can call what_can_you_do.
 <abilities>
-In short: ${areas}; and in any chat, browsing and acting on web pages in your own tab (open, read, click, type, scroll).${soon ? `\nComing, not built yet:${soon}` : ''}
-Details, across voice, the panel and chats:
-${compactCapabilities(capabilities)}${chat.length ? `\nIn a chat like this one, besides browsing: ${chat.join(', ')}.` : ''}
+In short: ${channelAreas(view).join('; ')}; and browsing and acting on web pages in your own tab (open, read, click, type, scroll).${soon ? `\nComing, not built yet:${soon}` : ''}
+In this chat:
+${modelAbilities(view)}
 </abilities>
 `;
 }

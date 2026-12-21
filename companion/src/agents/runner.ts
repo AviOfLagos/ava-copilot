@@ -5,6 +5,9 @@ import { fail } from '../errors';
 import type { Logger } from '../log';
 import type { AgentTurn } from '../assistant/loop';
 import type { AgentStore } from './store';
+import type { AgentDmStore } from './dms';
+import { dmContext } from './dms';
+import type { AgentDmFrom, AgentDmMessage } from '@protocol';
 
 /**
  * Agents' schedules on Ava Brain's clock (docs/desktop-app.md §7, D7c), so a scheduled agent runs with Chrome quit.
@@ -21,6 +24,8 @@ const QUEUE_MAX = 20;
 
 export interface AgentRunnerDeps {
   store: AgentStore;
+  // Each agent's DM (#47): given, a message there runs the agent, and every answer is posted there
+  dms?: AgentDmStore;
   assistant: { ready(): boolean; runAgent(turn: AgentTurn): Promise<string> };
   // A failed run in plain words (never a provider's raw message)
   plainError: (error: unknown) => string;
@@ -33,6 +38,8 @@ interface Waiting {
   agentId: string;
   occasion: string;
   dueAt: number | null;
+  // A message in its DM waits for an answer: the run reads the DM and answers there
+  dm?: boolean;
 }
 
 export class AgentRunner {
@@ -78,7 +85,17 @@ export class AgentRunner {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    this.waiting.length = 0;
+    // A message still waiting for an answer says so in its DM, rather than going quiet
+    for (const item of this.waiting.splice(0)) {
+      if (item.dm)
+        this.deps.dms?.add(
+          item.agentId,
+          'agent',
+          'I could not answer: Ava Brain stopped. Write again.',
+          this.now(),
+          true,
+        );
+    }
     for (const controller of this.running.values()) controller.abort();
     await Promise.allSettled([...this.inFlight]);
   }
@@ -133,6 +150,41 @@ export class AgentRunner {
     if (!this.enqueue({ agentId, occasion: 'Avi asked for a run now', dueAt: null })) {
       fail('invalid', `"${agent.name}" is waiting to run already, or too many runs are waiting. Try again soon.`);
     }
+  }
+
+  /**
+   * A message in an agent's DM, from him or from Ava passing his words on (#47). It is kept at once; the agent answers
+   * in the DM when its turn comes (after a run going now). Throws, in plain words, when the agent cannot answer.
+   */
+  message(agentId: string, text: string, from: Exclude<AgentDmFrom, 'agent'>): AgentDmMessage {
+    if (this.stopped) fail('unavailable', 'Ava Brain is stopping.');
+    const dms = this.deps.dms;
+    if (!dms) fail('unavailable', 'Agent messages are not set up in this Ava Brain.');
+    const agent = this.deps.store.get(agentId);
+    if (!agent) fail('not_found', 'Ava Brain does not have this agent yet. Open your browser once so it is sent over.');
+    if (!agent.enabled) fail('invalid', `"${agent.name}" is paused. Turn it on in Agents first.`);
+    if (!this.deps.assistant.ready()) fail('invalid', 'Set Ava’s model in the app’s Settings first.');
+    const waiting = this.waiting.find(item => item.agentId === agentId);
+    if (!waiting && this.waiting.length >= QUEUE_MAX) {
+      fail('invalid', 'Too many agent runs are waiting. Try again soon.');
+    }
+    const message = dms.add(agentId, from, text, this.now());
+    // A run already waiting reads the DM too; else one more is queued behind any run going now
+    // A schedule's run waiting becomes his: it answers him whatever its runs a day say
+    if (waiting) Object.assign(waiting, { dm: true, dueAt: null, occasion: 'The user wrote to you' });
+    else
+      this.enqueue({
+        agentId,
+        occasion: from === 'avi' ? 'The user wrote to you' : 'Ava passed on the user’s words',
+        dueAt: null,
+        dm: true,
+      });
+    return message;
+  }
+
+  /** Whether a message waits for this agent's answer. */
+  isWaiting(agentId: string): boolean {
+    return this.waiting.some(item => item.agentId === agentId);
   }
 
   /** Fires what is due. Public for tests; the timer calls it every 30 s. */
@@ -214,19 +266,30 @@ export class AgentRunner {
 
   private async run(agent: BrainAgent, item: Waiting, signal: AbortSignal): Promise<void> {
     const { store } = this.deps;
+    const { dms } = this.deps;
     const id = store.startRun(agent.id, item.occasion, item.dueAt, this.now());
+    // A DM's words go after its own instructions, marked as the conversation they are
+    const thread = item.dm && dms ? dmContext(dms.list(agent.id, 50), agent.name) : '';
+    const instructions = thread
+      ? `${agent.instructions}\n\nYour DM with the user (newest last). Answer the newest message there:\n${thread}`
+      : agent.instructions;
     try {
       const answer = await this.deps.assistant.runAgent({
         conversation: `ag:${agent.id}`,
         name: agent.name,
-        instructions: agent.instructions,
+        instructions,
         occasion: item.occasion,
         steps: agent.maxStepsPerRun,
         signal,
       });
       store.endRun(id, 'ok', answer, this.now());
+      // Its answer is posted in its DM: the Inbox is where he reads the team
+      dms?.add(agent.id, 'agent', answer, this.now(), Boolean(item.dm));
     } catch (error) {
-      store.endRun(id, 'error', this.deps.plainError(error).slice(0, 300), this.now());
+      const plain = this.deps.plainError(error).slice(0, 300);
+      store.endRun(id, 'error', plain, this.now());
+      // A stop at shutdown is not news; a failed answer to his message is
+      if (item.dm && !this.stopped) dms?.add(agent.id, 'agent', `I could not answer: ${plain}`, this.now(), true);
     }
   }
 

@@ -93,6 +93,8 @@ import type { AssistantDeps } from './assistant/loop';
 import { assistantRoutes } from './assistant/routes';
 import { AgentStore } from './agents/store';
 import { AgentRunner } from './agents/runner';
+import { AgentDmStore } from './agents/dms';
+import { Team, teamRoutes } from './agents/team';
 import { JobRunner } from './jobs/runner';
 import { jobRoutes } from './jobs/routes';
 import { JobStore, jobIdOf } from './jobs/store';
@@ -554,14 +556,21 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
   server.add(...permissionsRoutes({ permissions: permissionsStore, assistant, pairing }));
   // Agents' schedules run here, with the browser closed (D7c)
   const agentStore = new AgentStore(avaStore.database);
+  // Each agent's DM in the Inbox (#47)
+  const agentDms = new AgentDmStore(avaStore.database);
   const agentRunner = new AgentRunner({
     store: agentStore,
+    dms: agentDms,
     assistant,
     plainError: plainTurnError,
     log: log.child({ part: 'agents' }),
     now,
   });
   server.add(...agentRoutes({ runner: agentRunner }));
+  // The team (#47): his DMs with each agent, and Ava routing a request to one by name or by what it is about
+  const team = new Team({ store: agentStore, dms: agentDms, runner: agentRunner, now });
+  server.add(...teamRoutes(team));
+  assistant.setTeam(team);
   // Tasks Ava does on her own (docs/desktop-tasks-browser.md, part 2)
   const jobStore = new JobStore(avaStore.database);
   jobRunner = new JobRunner({
