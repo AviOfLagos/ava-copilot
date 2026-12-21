@@ -30,12 +30,25 @@ export const DEFAULT_WHATSAPP_REMOTE_SETTINGS: WhatsAppRemoteSettings = {
   voiceForText: false,
 };
 
-/** An answer being sent, so one a stopped background left halfway can still go. */
+/** What an answer on its way was doing when last heard of (#41). */
+export type AnswerPhase = 'voice_making' | 'voice_sending' | 'text_sending';
+
+/** An answer being sent, so one a stopped background left halfway can still go, once. */
 export interface InFlightAnswer {
   threadId: string;
   seq: number;
   replyTo: string | null;
   at: number;
+  // Its key with Ava Brain (#41): every try at it goes under this, so one that already went is not sent again.
+  // Absent in one an older build left: the key of threadId and seq is used
+  key?: string;
+  // Written before each step, so a restart can say what it stopped
+  phase?: AnswerPhase;
+  phaseAt?: number;
+  // It was meant as a voice note: after one that went, its words still follow when they hold a link
+  spoken?: boolean;
+  // A notice in place of an answer (the chat stopped, or waits for his click): its own words
+  text?: string;
 }
 
 export interface WhatsAppRemoteState {

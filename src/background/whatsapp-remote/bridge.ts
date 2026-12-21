@@ -16,7 +16,7 @@ import { commandOf } from './commands';
 import { clip, describeRequest, plainOutside, requestKind, toWhatsAppText } from './format';
 import { mayNotify } from './notices';
 import { answersInVoice, replyModeOf } from './reply-mode';
-import type { InFlightAnswer, WhatsAppRemoteSettings, WhatsAppRemoteState } from './state';
+import type { AnswerPhase, InFlightAnswer, WhatsAppRemoteSettings, WhatsAppRemoteState } from './state';
 
 /**
  * Ava on WhatsApp, in the background: pulls the owner's messages from Ava Brain into the day's WhatsApp chat
@@ -35,7 +35,15 @@ import type { InFlightAnswer, WhatsAppRemoteSettings, WhatsAppRemoteState } from
 export interface BridgeDeps {
   inbox: () => Promise<{ messages: WhatsAppMessage[]; reactions?: WhatsAppReaction[]; status: WhatsAppStatus }>;
   ack: (ids: string[]) => Promise<void>;
-  send: (request: { text: string; kind: WhatsAppNoticeKind; replyTo?: string; quote?: boolean }) => Promise<void>;
+  // `once`: the answer's key, so Ava Brain sends it only once however often it is tried (#41); `duplicate` in the
+  // reply when it had already gone
+  send: (request: {
+    text: string;
+    kind: WhatsAppNoticeKind;
+    replyTo?: string;
+    quote?: boolean;
+    once?: string;
+  }) => Promise<{ duplicate?: boolean } | void>;
   sendVoice: (request: VoiceReply) => Promise<void>;
   // "typing…" or "recording…" in the chat his message came from, or neither
   presence: (state: WhatsAppPresence, replyTo?: string) => Promise<void>;
@@ -81,6 +89,11 @@ export interface BridgeDeps {
   taskReaction?: (reaction: WhatsAppReaction) => Promise<void>;
   // The morning brief with its open tasks, sent once under the notice's key; true when it went
   sendBrief?: (text: string, key: string) => Promise<boolean>;
+  // The background stopped with an answer on its way (#41): what it was doing, and how long before this start it was
+  // last heard of. Kept in the start log, so restarts can be lined up with what they cut off
+  stopped?: (report: { phase: AnswerPhase | null; ms: number }) => void;
+  // An answer that never went is let go (WhatsApp was unlinked for a day): said in the Inbox, never silently
+  dropped?: (answer: { threadId: string; replyTo: string | null }) => Promise<void>;
 }
 
 // The most of a notice's own text
@@ -109,7 +122,14 @@ export interface VoiceReply {
   kind: WhatsAppNoticeKind;
   replyTo?: string;
   quote?: boolean;
+  once?: string;
 }
+
+/** An answer's key with Ava Brain: the same for every try at it (#41). */
+export const answerKey = (threadId: string, seq: number) => `answer:${threadId}:${seq}`;
+
+/** How a send ended: it went, it had already gone under its key, or it did not go. */
+type Delivery = 'sent' | 'duplicate' | 'failed';
 
 /** What a turn starts with. */
 export interface Turn {
@@ -167,6 +187,8 @@ export class WhatsAppBridge {
   private readonly startedAt: number;
   // The turn "typing…" is kept up for; anything else stops it
   private typingFor: string | null = null;
+  // Answers a stopped background left, already told to the start log this run
+  private readonly reported = new Set<string>();
 
   constructor(private readonly deps: BridgeDeps) {
     this.startedAt = deps.now();
@@ -522,31 +544,97 @@ export class WhatsAppBridge {
   /**
    * After the background restarts: an answer it stopped in the middle of sending goes now. In words, in case the
    * voice note is what stopped it, and quoting what it answers, since it comes late. Only that answer: anything else
-   * in the chat was never going to WhatsApp. Kept for the next start if it cannot go. A background stopped between
-   * sending and saving that it had sends the answer twice, which is better than never.
+   * in the chat was never going to WhatsApp. Kept for the next start if it cannot go. It goes under the answer's own
+   * key (#41), so when the first try did reach Ava Brain (the background stopped before it heard back), Ava Brain
+   * skips it: sent once, not twice. A notice (the chat stopped, or waits for his click) is kept and sent the same way.
    */
   async resume(): Promise<void> {
     const state = await this.deps.getState();
     const pending = state.inFlight;
-    if (!pending || pending.at >= this.startedAt || state.status?.state !== 'linked') return;
-    const answer = (await this.deps.messages(pending.threadId)).find(message => message.seq === pending.seq);
-    const text = answer ? toWhatsAppText(answer.content, undefined, t('wava_reply_more')) : '';
-    if (!text || this.deps.now() - pending.at > RESUME_MAX_MS) {
+    if (!pending || pending.at >= this.startedAt) return;
+    this.report(pending);
+    const tooOld = this.deps.now() - pending.at > RESUME_MAX_MS;
+    if (state.status?.state !== 'linked') {
+      if (tooOld) await this.letGo(pending);
+      return;
+    }
+    const answer = pending.text
+      ? null
+      : (await this.deps.messages(pending.threadId)).find(message => message.seq === pending.seq);
+    const text = pending.text ?? (answer ? toWhatsAppText(answer.content, undefined, t('wava_reply_more')) : '');
+    if (!text) {
       await this.settle(pending);
       return;
     }
+    if (tooOld) {
+      await this.letGo(pending);
+      return;
+    }
     const replyTo = pending.replyTo ?? undefined;
-    if (!(await this.say(text, 'reply', replyTo, true))) return;
+    const key = keyOf(pending);
+    const words = await this.deliver(text, 'reply', replyTo, true, key);
+    if (words === 'failed') return;
+    // The voice note went before the stop: its words follow only when they hold a link to tap, as they would have
+    if (words === 'duplicate' && pending.spoken && !pending.text && LINK.test(text)) {
+      if ((await this.deliver(text, 'reply', replyTo, false, `${key}:link`)) === 'failed') return;
+    }
     await this.settle(pending);
     await this.markDone(replyTo);
+  }
+
+  /** The start log hears once what a stopped background left: how far the answer had got (#41). */
+  private report(pending: InFlightAnswer): void {
+    const key = keyOf(pending);
+    if (this.reported.has(key)) return;
+    this.reported.add(key);
+    this.deps.stopped?.({
+      phase: pending.phase ?? null,
+      ms: Math.max(0, this.startedAt - (pending.phaseAt ?? pending.at)),
+    });
+  }
+
+  /** An answer that waited a day without WhatsApp: let go, and said in the Inbox (it is still in the chat). */
+  private async letGo(pending: InFlightAnswer): Promise<void> {
+    await this.settle(pending);
+    await this.deps.dropped?.({ threadId: pending.threadId, replyTo: pending.replyTo }).catch(error => {
+      this.deps.warn('A dropped WhatsApp answer was not noted', error);
+    });
   }
 
   /** The answer is no longer on its way. A newer one may be by now: that one stays. */
   private async settle(pending: InFlightAnswer): Promise<void> {
     const { inFlight } = await this.deps.getState();
-    if (inFlight?.threadId === pending.threadId && inFlight.seq === pending.seq) {
+    if (inFlight && keyOf(inFlight) === keyOf(pending)) {
       await this.deps.updateState({ inFlight: null });
     }
+  }
+
+  /** Written before each step of an answer, so a restart can say which one it stopped (#41). */
+  private async step(pending: InFlightAnswer, phase: AnswerPhase): Promise<void> {
+    pending.phase = phase;
+    pending.phaseAt = this.deps.now();
+    const { inFlight } = await this.deps.getState();
+    if (inFlight && keyOf(inFlight) === keyOf(pending)) await this.deps.updateState({ inFlight: { ...pending } });
+  }
+
+  /** A notice in place of an answer, kept on its way like one, so a restart cannot lose it (#41). */
+  private async sayKept(key: string, threadId: string, text: string, replyTo: string | undefined): Promise<void> {
+    if (!text.trim()) return;
+    const now = this.deps.now();
+    const pending: InFlightAnswer = {
+      threadId,
+      seq: 0,
+      replyTo: replyTo ?? null,
+      at: now,
+      key,
+      text,
+      phase: 'text_sending',
+      phaseAt: now,
+    };
+    await this.deps.updateState({ inFlight: pending });
+    await this.deliver(text, 'reply', replyTo, undefined, key);
+    // Tried, even if it did not get through, like an answer
+    await this.settle(pending);
   }
 
   /** ✅ on the message that got her 👍 when the work took a while. */
@@ -566,29 +654,47 @@ export class WhatsAppBridge {
     try {
       if (thread.status === 'waiting_confirm') {
         const request: ConfirmRequest | null = thread.pendingRequest;
-        await this.say(t('wava_reply_needsClick', [describeRequest(request)]), 'reply', replyTo);
+        const key = `notice:${thread.id}:${request?.id ?? this.deps.now()}`;
+        await this.sayKept(key, thread.id, t('wava_reply_needsClick', [describeRequest(request)]), replyTo);
         return;
       }
       if (thread.status === 'error') {
         // Queued to try again by itself (src/background/retry): he hears when it is done, or stuck for good
         if (thread.failure?.retryAt) return;
-        await this.say(t('wava_reply_stopped', [plainOutside(thread.error?.message ?? '', 200)]), 'reply', replyTo);
+        const text = t('wava_reply_stopped', [plainOutside(thread.error?.message ?? '', 200)]);
+        await this.sayKept(`notice:${thread.id}:${this.deps.now()}`, thread.id, text, replyTo);
         return;
       }
       if (thread.status !== 'idle') return;
       const answer = answerOf(await this.deps.messages(thread.id));
       const done = state.repliedSeq[thread.id] ?? 0;
       if (!answer || answer.seq <= done) return;
-      const pending = { threadId: thread.id, seq: answer.seq, replyTo: replyTo ?? null, at: this.deps.now() };
-      await this.deps.updateState({ repliedSeq: { ...state.repliedSeq, [thread.id]: answer.seq }, inFlight: pending });
-      const text = toWhatsAppText(answer.content, undefined, t('wava_reply_more'));
-      const quote = state.quoteReply;
       const settings = await this.deps.settings();
       // His own "reply with voice notes" / "answer in text" wins over the settings (#203)
       const spoken = answersInVoice(state.replyMode ?? null, settings, state.replyVoice);
-      let sent = spoken ? await this.sayVoice(answer.content, thread, replyTo, quote) : false;
-      // Words when the voice note could not go, and after one that had a link in it (to tap)
-      if (!sent || LINK.test(text)) sent = (await this.say(text, 'reply', replyTo, quote && !sent)) || sent;
+      const key = answerKey(thread.id, answer.seq);
+      const now = this.deps.now();
+      const pending: InFlightAnswer = {
+        threadId: thread.id,
+        seq: answer.seq,
+        replyTo: replyTo ?? null,
+        at: now,
+        key,
+        spoken,
+        phase: spoken ? 'voice_making' : 'text_sending',
+        phaseAt: now,
+      };
+      await this.deps.updateState({ repliedSeq: { ...state.repliedSeq, [thread.id]: answer.seq }, inFlight: pending });
+      const text = toWhatsAppText(answer.content, undefined, t('wava_reply_more'));
+      const quote = state.quoteReply;
+      let sent = spoken ? await this.sayVoice(answer.content, thread, pending, quote) : false;
+      // Words when the voice note could not go, and after one that had a link in it (to tap): each under a key of
+      // its own, so a try after a restart sends neither twice
+      if (!sent || LINK.test(text)) {
+        if (spoken) await this.step(pending, 'text_sending');
+        const words = await this.deliver(text, 'reply', replyTo, quote && !sent, sent ? `${key}:link` : key);
+        sent = words !== 'failed' || sent;
+      }
       // Tried, even if it did not get through: that stays in the panel, and is not sent hours later
       await this.settle(pending);
       if (sent) await this.markDone(replyTo);
@@ -601,17 +707,25 @@ export class WhatsAppBridge {
    * The answer as a voice note in her voice, "recording…" while it is made. False (and words go instead) when it is
    * too long to listen to, has nothing to say aloud, or could not be made or sent.
    */
-  private async sayVoice(markdown: string, thread: ThreadRecord, replyTo?: string, quote?: boolean): Promise<boolean> {
+  private async sayVoice(
+    markdown: string,
+    thread: ThreadRecord,
+    pending: InFlightAnswer,
+    quote?: boolean,
+  ): Promise<boolean> {
     const spoken = toSpeakableText(markdown).trim();
     if (!spoken || spoken.length > VOICE_TEXT_MAX) return false;
+    const replyTo = pending.replyTo ?? undefined;
     await this.deps.presence('recording', replyTo).catch(() => {});
     try {
       const note = await this.deps.voiceNote(spoken, thread);
+      await this.step(pending, 'voice_sending');
       await this.deps.sendVoice({
         ...note,
         kind: 'reply',
         ...(replyTo ? { replyTo } : {}),
         ...(quote ? { quote } : {}),
+        ...(pending.key ? { once: pending.key } : {}),
       });
       return true;
     } catch (error) {
@@ -664,15 +778,35 @@ export class WhatsAppBridge {
 
   /** Sends words to him; false when they did not go. */
   private async say(text: string, kind: WhatsAppNoticeKind, replyTo?: string, quote?: boolean): Promise<boolean> {
+    return (await this.deliver(text, kind, replyTo, quote)) !== 'failed';
+  }
+
+  /** Sends words to him, under a key when it is an answer (#41): whether they went, had gone already, or did not. */
+  private async deliver(
+    text: string,
+    kind: WhatsAppNoticeKind,
+    replyTo?: string,
+    quote?: boolean,
+    once?: string,
+  ): Promise<Delivery> {
     const body = text.trim();
-    if (!body) return false;
+    if (!body) return 'failed';
     try {
-      await this.deps.send({ text: body, kind, ...(replyTo ? { replyTo } : {}), ...(quote ? { quote } : {}) });
-      return true;
+      const reply = await this.deps.send({
+        text: body,
+        kind,
+        ...(replyTo ? { replyTo } : {}),
+        ...(quote ? { quote } : {}),
+        ...(once ? { once } : {}),
+      });
+      return reply?.duplicate ? 'duplicate' : 'sent';
     } catch (error) {
       // Not linked, the hourly limit, Ava Brain closed: the chat in the panel still has it
       this.deps.warn(`A WhatsApp ${kind} was not sent`, error);
-      return false;
+      return 'failed';
     }
   }
 }
+
+/** The key an answer on its way goes under; one an older build left has none and gets its threadId and seq's. */
+const keyOf = (pending: InFlightAnswer) => pending.key ?? answerKey(pending.threadId, pending.seq);

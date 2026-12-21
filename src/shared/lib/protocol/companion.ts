@@ -1039,8 +1039,13 @@ export const whatsappInboxReplySchema = z.object({
 
 export const whatsappAckRequestSchema = z.object({ ids: z.array(z.string().min(1).max(200)).max(100) });
 
+// An answer's key for its once-only send (#41): the same for every try at it, whatever the route
+export const onceKeySchema = z.string().min(8).max(120);
 export const whatsappSendRequestSchema = z.object({
   requestId: requestIdSchema,
+  // The answer's own key (#41): a second send with it, after the extension's background restarted, is skipped by
+  // Ava Brain when the first went, whether that was this route or the other (a voice note, then the words)
+  once: onceKeySchema.optional(),
   text: z.string().min(1).max(WHATSAPP_TEXT_MAX),
   kind: z.enum(WHATSAPP_NOTICE_KINDS),
   // The owner's message this answers: the reply goes to the chat it came from
@@ -1109,6 +1114,9 @@ export const WHATSAPP_VOICE_MAX_BODY_BYTES = WHATSAPP_VOICE_BASE64_MAX + 4000;
 export const WHATSAPP_WAVEFORM_LENGTH = 64;
 export const whatsappVoiceRequestSchema = z.object({
   requestId: requestIdSchema,
+  // The answer's own key (#41): a second send with it, after the extension's background restarted, is skipped by
+  // Ava Brain when the first went, whether that was this route or the other (a voice note, then the words)
+  once: onceKeySchema.optional(),
   audio: z
     .string()
     .min(64)
@@ -1211,6 +1219,8 @@ export const whatsappSendReplySchema = z.object({
   // The id of the message that went out, when the client gave one (older Ava Brain: absent), so a task list's
   // numbers and a reaction on it can be matched later
   messageId: z.string().max(200).nullable().default(null),
+  // Nothing went: an earlier send with the same `once` key already did (older Ava Brain: absent)
+  duplicate: z.boolean().default(false),
 });
 
 // `asked`: it was the first file from its folder, so he was asked in the chat and it goes when he says yes
