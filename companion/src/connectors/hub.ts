@@ -128,6 +128,7 @@ export function sdkConnectorConnectWith(fence?: McpSandboxOptions): ConnectorCon
           readOnlyTools: [],
           disabled: false,
           sandbox: true,
+          allowPorts: [],
         },
         fence,
       );

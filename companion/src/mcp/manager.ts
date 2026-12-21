@@ -38,6 +38,9 @@ export const mcpConfigSchema = z.object({
         disabled: z.boolean().default(false),
         // Off only by his own edit of mcp.json: the server then runs without the file fence (mcp/sandbox.ts)
         sandbox: z.boolean().default(true),
+        // Local service ports this server may reach although they run commands for a caller (mcp/sandbox.ts
+        // COMMAND_PORTS), e.g. [5432] for a Postgres server; whole numbers only, so nothing else reaches the profile
+        allowPorts: z.array(z.number().int().min(1).max(65535)).max(20).default([]),
       }),
     )
     .default({}),
@@ -112,7 +115,7 @@ export function toContent(raw: unknown): ToolCallReply['content'] {
 export const sdkConnect: McpConnect = async (name, config, fence) => {
   const run =
     config.sandbox && fence
-      ? sandboxedCommand(config.command, config.args, fence)
+      ? sandboxedCommand(config.command, config.args, { ...fence, allowPorts: config.allowPorts })
       : { command: config.command, args: config.args, sandboxed: false };
   const transport = new StdioClientTransport({
     command: run.command,
