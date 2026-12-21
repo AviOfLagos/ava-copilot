@@ -1,7 +1,9 @@
 // The inbox stream registers its places and settings sections here (see ../registry.ts).
+import { lazy } from 'react';
 import { Inbox } from 'lucide-react';
 import { registerPlace, registerSettingsSection } from '../registry';
-import InboxPlace from './InboxPlace';
+// Loaded when the place is first opened, not with the panel (see SidePanel.tsx's Suspense)
+const InboxPlace = lazy(() => import('./InboxPlace'));
 import InboxSettingsSection from './InboxSettingsSection';
 
 registerPlace({
