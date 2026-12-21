@@ -14,7 +14,7 @@ import { announceItem, announceMeetingSoon } from './announcer';
 import { answerApproval, registerApprovalHandler } from './approvals';
 import { refreshBadge } from './badge';
 import { RETENTION_CRON, RETENTION_JOB_KEY, WATCH_CRON, WATCH_JOB_KEY, snoozeJobKey } from './constants';
-import { notifyApproval, notifyHighPriority } from './notify';
+import { clearInboxAlert, notifyApproval, notifyHighPriority } from './notify';
 import { markDone, markRead, markUnread, pruneDone, rescheduleSnoozes, snoozeItem, wakeSnoozed } from './store';
 import { registerInboxVoiceTools } from './voice';
 import { runWatchers } from './watchers';
@@ -103,8 +103,12 @@ db.inbox.hook('creating', (_primKey, item) => {
   });
 });
 // A status change (read, done, snoozed, un-snoozed, an approval answered) can change the unread count
-db.inbox.hook('updating', () => {
+db.inbox.hook('updating', (changes: Partial<InboxItem>, primKey) => {
   setTimeout(() => void refreshBadge().catch(() => {}));
+  // Answered, read or put aside: its alert (kept on screen until then) has nothing left to say
+  if (changes.status && changes.status !== 'unread') {
+    setTimeout(() => void clearInboxAlert(String(primKey)).catch(() => {}));
+  }
 });
 // Meetings own the badge while one records; once none does, the Inbox's own count is due back
 db.meetings.hook('updating', (changes: Partial<{ status: string }>) => {

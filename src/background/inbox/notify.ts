@@ -59,3 +59,8 @@ export async function notifyApproval(item: InboxItem, agentName: string | null =
     inboxTarget(item),
   ).catch(() => {});
 }
+
+/** Takes an item's alert off the screen once it no longer waits on him. */
+export async function clearInboxAlert(itemId: string): Promise<void> {
+  await chrome.notifications.clear(`inbox:${itemId}`);
+}

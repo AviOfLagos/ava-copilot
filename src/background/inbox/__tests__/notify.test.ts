@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InboxItem } from '@extension/storage';
 import { NOTIFY_MIN_GAP_MS } from '../constants';
-import { notifyApproval, notifyHighPriority, shouldNotify } from '../notify';
+import { clearInboxAlert, notifyApproval, notifyHighPriority, shouldNotify } from '../notify';
 
 const item = (priority: InboxItem['priority'] = 'high'): InboxItem => ({
   id: 'x|1',
@@ -118,5 +118,14 @@ describe('notifyApproval', () => {
   it('does nothing for an item that is not an approval', async () => {
     await notifyApproval(item('high'));
     expect(chrome.notifications.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('clearInboxAlert', () => {
+  it("takes the item's own alert off the screen", async () => {
+    const clear = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('chrome', { notifications: { clear } });
+    await clearInboxAlert('x|1');
+    expect(clear).toHaveBeenCalledWith('inbox:x|1');
   });
 });
