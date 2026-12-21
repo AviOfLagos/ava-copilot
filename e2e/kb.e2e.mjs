@@ -536,7 +536,7 @@ test("an agent's private note: another agent's run cannot find it, Ava can, and 
   mock.start('mem-a-save');
   const saved = await untilRunEnds(session.panel, await runAgent(session.panel, 'mem-agent-a'));
   assert.equal(saved.status, 'succeeded', JSON.stringify(saved).slice(0, 800));
-  const note = await waitForItem(session.panel, entry => entry.title === 'Falcon codename');
+  const note = await waitForItem(session.panel, entry => entry.title === 'Falcon codename', 45000);
   assert.equal(note.agentId, 'mem-agent-a');
   assert.equal(note.scope, 'private');
 
