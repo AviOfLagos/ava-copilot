@@ -11,8 +11,19 @@ import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
  * - secret files anywhere (`.env`, `.netrc`, `.npmrc`, private keys and certificates);
  * - Ava Brain's own folder (tokens, database, `mcp.json`), Ava's app bundles and the checkout Ava Brain runs from.
  * It also never writes what would later run outside the fence (login items, shell start-up files, git settings and
- * hooks), never starts launchctl, crontab, at or osascript, and never reaches the keychain or Docker's socket. A server
- * that speaks to launchd over XPC by itself is not stopped by this profile. Everything else (the network, the rest of his files) stays as the server needs it. The same list as
+ * hooks), and never reaches the keychain or Docker's socket.
+ *
+ * Nothing it starts may run outside the fence (#451). Denying tools by path alone is not enough, since any binary can
+ * ask macOS to start something for it, so the doors themselves are shut, whichever binary knocks:
+ * - LaunchServices (`lsopen`: `open`, NSWorkspace, LSOpen…), which would start an app or a `.command` file as him;
+ * - Apple events (`appleevent-send`), which would tell Terminal or another app to run a command;
+ * - launchd jobs (`job-creation`; launchd also refuses a sandboxed caller on its own);
+ * - the XPC services that run shortcuts and register login items or background tasks.
+ * The tools that do the same (launchctl, crontab, at, osascript, open, shortcuts, automator, osacompile) are refused
+ * by path as well. A copy of one placed elsewhere does not get round that: macOS kills a copied Apple tool at launch
+ * (launch constraints), and SBPL cannot match a signing identity on exec, so path plus the shut doors is the fence.
+ * A server that wants to open a sign-in page in the browser cannot; it should print the link instead.
+ * Everything else (the network, the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
 
@@ -63,6 +74,29 @@ const NO_WRITE_HOME = [
   '.config/fish',
   '.ssh',
 ];
+
+// Tools that start something outside the fence or later (copies are killed by macOS launch constraints)
+export const LAUNCHER_TOOLS = [
+  '/bin/launchctl',
+  '/usr/bin/crontab',
+  '/usr/bin/at',
+  '/usr/bin/batch',
+  '/usr/bin/osascript',
+  '/usr/bin/osacompile',
+  '/usr/bin/open',
+  '/usr/bin/shortcuts',
+  '/usr/bin/automator',
+];
+
+// XPC services that run shortcuts, or register login items and background tasks, for whoever asks
+export const LAUNCHER_SERVICES = [
+  'com.apple.siri.VoiceShortcuts.xpc',
+  'com.apple.linkd.autoShortcut',
+  'com.apple.backgroundtaskmanagementagent',
+  'com.apple.xpc.loginitemregisterd',
+  'com.apple.xpc.smd',
+];
+const LAUNCHER_SERVICE_PREFIXES = ['com.apple.WorkflowKit.', 'com.apple.backgroundtaskmanagement.'];
 
 /** A regex that ignores case the only way SBPL can: each letter as [xX] (SBPL has no (?i)). */
 export function anyCase(pattern: string): string {
@@ -122,10 +156,13 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
     '(deny network-outbound (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
     `    ${regex('/\\.(docker|orbstack|colima|lima)/.*\\.sock$')})`,
-    // Tools that start something later, outside the fence (a server talking to launchd over XPC itself is not
-    // stopped by this; the write-denies above keep it from leaving files that would run)
-    '(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/crontab") (literal "/usr/bin/at")',
-    '    (literal "/usr/bin/osascript") (literal "/usr/bin/batch"))',
+    // Nothing starts outside the fence (#451): the doors any binary would use are shut, not only the tools' paths
+    '(deny lsopen)',
+    '(deny appleevent-send)',
+    '(deny job-creation)',
+    `(deny mach-lookup ${LAUNCHER_SERVICES.map(name => `(global-name ${literal(name)})`).join(' ')}`,
+    `    ${LAUNCHER_SERVICE_PREFIXES.map(name => `(global-name-prefix ${literal(name)})`).join(' ')})`,
+    `(deny process-exec ${LAUNCHER_TOOLS.map(path => `(literal ${literal(path)})`).join(' ')})`,
     '',
   ].join('\n');
 }

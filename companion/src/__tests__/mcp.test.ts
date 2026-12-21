@@ -242,4 +242,86 @@ describe('the MCP file fence (#436)', () => {
       expect(spawnSync(command, args, { encoding: 'utf8' }).status).not.toBe(0);
     },
   );
+
+  // #451: a server must not start anything outside the fence, whatever binary it uses. macOS itself kills a copied
+  // Apple tool (launch constraints) and launchd refuses a sandboxed caller, so the doors left are LaunchServices,
+  // Apple events and the XPC services that run shortcuts or register login items. A Python with ctypes stands in for
+  // "any binary": it is none of the tools the profile names.
+  const PYTHON = [
+    '/Library/Developer/CommandLineTools/usr/bin/python3',
+    '/Applications/Xcode.app/Contents/Developer/usr/bin/python3',
+  ].find(path => existsSync(path));
+  const PROBE = `
+import ctypes, json, os, sys
+libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
+out = {}
+port = ctypes.c_uint()
+bootstrap = ctypes.c_uint.in_dll(libc, 'bootstrap_port')
+for name in sys.argv[2:]:
+    out[name] = libc.bootstrap_look_up(bootstrap, name.encode(), ctypes.byref(port))
+libc.sandbox_check.restype = ctypes.c_int
+for op in ('appleevent-send', 'lsopen', 'job-creation'):
+    out[op] = libc.sandbox_check(os.getpid(), op.encode(), 0)
+cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+cs = ctypes.CDLL('/System/Library/Frameworks/CoreServices.framework/CoreServices')
+cf.CFURLCreateFromFileSystemRepresentation.restype = ctypes.c_void_p
+cf.CFURLCreateFromFileSystemRepresentation.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
+cs.LSOpenCFURLRef.restype = ctypes.c_int
+cs.LSOpenCFURLRef.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+app = sys.argv[1].encode()
+out['LSOpen'] = cs.LSOpenCFURLRef(cf.CFURLCreateFromFileSystemRepresentation(None, app, len(app), True), None)
+print(json.dumps(out))
+`;
+  const XPC_DOORS = [
+    'com.apple.siri.VoiceShortcuts.xpc',
+    'com.apple.WorkflowKit.ShortcutsViewService',
+    'com.apple.backgroundtaskmanagementagent',
+    'com.apple.xpc.loginitemregisterd',
+  ];
+
+  it.runIf(process.platform === 'darwin' && existsSync(SANDBOX_EXEC) && PYTHON)(
+    'starts nothing outside the fence through LaunchServices, Apple events or XPC, from any binary (#451)',
+    async () => {
+      const data = tempDir();
+      const work = tempDir();
+      dirs.push(data, work);
+      // An app that, once started, writes into the fenced folder: only a process outside the fence could
+      const marker = join(data.path, 'escaped');
+      const app = join(work.path, 'Marker.app');
+      mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true });
+      writeFileSync(
+        join(app, 'Contents', 'Info.plist'),
+        '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+          '<key>CFBundleExecutable</key><string>m</string>' +
+          `<key>CFBundleIdentifier</key><string>test.ava.fence.${process.pid}</string>` +
+          '<key>LSUIElement</key><true/></dict></plist>',
+      );
+      writeFileSync(join(app, 'Contents', 'MacOS', 'm'), `#!/bin/sh\n/usr/bin/touch '${marker}'\n`, { mode: 0o755 });
+
+      const fence = { dataDir: data.path, ownRoots: [] };
+      const run = (cmd: string, args: string[]) => {
+        const wrapped = sandboxedCommand(cmd, args, fence);
+        return spawnSync(wrapped.command, wrapped.args, { encoding: 'utf8' });
+      };
+      const probe = run(PYTHON!, ['-I', '-c', PROBE, app, ...XPC_DOORS, 'com.apple.cfprefsd.agent']);
+      expect(probe.status, probe.stderr).toBe(0);
+      const seen = JSON.parse(probe.stdout) as Record<string, number>;
+      // The fence still lets an ordinary service through, so the probe itself is sound
+      expect(seen['com.apple.cfprefsd.agent']).toBe(0);
+      for (const name of XPC_DOORS) expect(seen[name], name).not.toBe(0);
+      expect(seen['appleevent-send']).toBe(1);
+      expect(seen.lsopen).toBe(1);
+      expect(seen['job-creation']).toBe(1);
+      expect(seen.LSOpen).not.toBe(0);
+      // The tools that do the same are refused by name too, and `open` starts nothing
+      for (const tool of ['/usr/bin/open', '/usr/bin/shortcuts', '/usr/bin/automator', '/usr/bin/osacompile']) {
+        expect(run(tool, ['-h']).status, tool).not.toBe(0);
+      }
+      run('/usr/bin/open', ['-g', '-j', app]);
+      await new Promise(done => setTimeout(done, 1500));
+      expect(existsSync(marker)).toBe(false);
+      // What servers really run still works
+      expect(run(process.execPath, ['-e', 'console.log(6 * 7)'])).toMatchObject({ status: 0, stdout: '42\n' });
+    },
+  );
 });
