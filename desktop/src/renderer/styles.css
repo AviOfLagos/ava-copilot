@@ -410,18 +410,48 @@ button.rail-toggle:hover {
   background:
     radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.85), transparent 28%),
     radial-gradient(circle at 40% 40%, rgb(var(--primary-rgb)), rgb(var(--call-rgb) / 0.9) 78%);
-  box-shadow:
-    0 0 0 1px rgb(255 255 255 / 0.12) inset,
-    0 0 18px rgb(var(--primary-rgb) / 0.45);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12) inset;
   animation: orb-breathe 4s ease-in-out infinite;
+}
+/* Its glow at rest (::before) and at the top of a breath (::after), crossfaded: animating opacity and scale costs the
+   window nothing while it sits still, where animating the shadow itself repainted it 60 times a second (~14% CPU) */
+.orb::before,
+.orb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.orb::before {
+  box-shadow: 0 0 18px rgb(var(--primary-rgb) / 0.45);
+  animation: orb-glow-rest 4s ease-in-out infinite;
+}
+.orb::after {
+  box-shadow: 0 0 26px rgb(var(--primary-rgb) / 0.7);
+  opacity: 0;
+  animation: orb-glow-peak 4s ease-in-out infinite;
 }
 @keyframes orb-breathe {
   50% {
-    box-shadow:
-      0 0 0 1px rgb(255 255 255 / 0.12) inset,
-      0 0 26px rgb(var(--primary-rgb) / 0.7);
     transform: scale(1.04);
   }
+}
+@keyframes orb-glow-rest {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes orb-glow-peak {
+  50% {
+    opacity: 1;
+  }
+}
+/* His window is elsewhere (away.ts): the breath holds where it is. The thinking orb keeps going */
+:root[data-away] .orb:not(.orb-busy),
+:root[data-away] .orb:not(.orb-busy)::before,
+:root[data-away] .orb:not(.orb-busy)::after {
+  animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -692,15 +722,23 @@ button:disabled {
   margin-top: 1px;
   animation: none;
 }
+.orb.msg-mark::before,
+.orb.msg-mark::after {
+  animation: none;
+}
 .orb.orb-busy {
   animation: orb-think 1.4s ease-in-out infinite;
+}
+.orb.orb-busy::before {
+  animation: orb-glow-rest 1.4s ease-in-out infinite;
+}
+.orb.orb-busy::after {
+  box-shadow: 0 0 24px rgb(var(--primary-rgb) / 0.8);
+  animation: orb-glow-peak 1.4s ease-in-out infinite;
 }
 @keyframes orb-think {
   50% {
     transform: scale(0.86);
-    box-shadow:
-      0 0 0 1px rgb(255 255 255 / 0.12) inset,
-      0 0 24px rgb(var(--primary-rgb) / 0.8);
   }
 }
 
