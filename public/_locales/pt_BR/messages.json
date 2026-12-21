@@ -13933,5 +13933,23 @@
   },
   "settings_permissions_reason_guessed": {
     "message": "O tipo do passo era um palpite"
+  },
+  "audience_inbox_waiting_title": {
+    "message": "Construtor de público: ações aguardam sua marcação"
+  },
+  "audience_inbox_waiting_body": {
+    "message": "$1 seguidas, curtidas e respostas estão planejadas. Abra Configurações › Público no app Ava para aprovar ou pular."
+  },
+  "audience_inbox_stopped_title": {
+    "message": "Construtor de público parado"
+  },
+  "audience_inbox_challenge_title": {
+    "message": "Construtor de público parado: a plataforma reagiu"
+  },
+  "audience_inbox_challenge_body": {
+    "message": "Ele viu $1. Nada mais roda neste espaço até você verificar a conta e clicar em Iniciar de novo em Configurações › Público."
+  },
+  "audience_inbox_stopped_body": {
+    "message": "$1 Nada mais roda neste espaço até você clicar em Iniciar de novo em Configurações › Público."
   }
 }

@@ -70,6 +70,22 @@ export function checkWorkspacesChange(change: WorkspacesChange, mirror: Workspac
     case 'growth-read':
       workspace(change.workspaceId);
       return false;
+    // The audience builder (docs/audience-builder.md): switching it on, or free fire, waits for his second click
+    case 'audience-settings': {
+      workspace(change.workspaceId);
+      const before = (mirror.audience ?? []).find(item => item.workspaceId === change.workspaceId);
+      return change.freeFire === true || (change.enabled === true && !before?.enabled);
+    }
+    case 'audience-profile':
+    case 'audience-answer':
+    case 'audience-stop':
+    case 'audience-start':
+    case 'audience-style-reset':
+    case 'audience-dne':
+    case 'audience-add':
+    case 'audience-handoff':
+      workspace(change.workspaceId);
+      return false;
   }
 }
 
@@ -122,7 +138,7 @@ export function workspacesRoutes(deps: { store: WorkspacesStore; now: () => numb
         const request = parse(desktopWorkspacesChangeRequestSchema, body);
         const widens = checkWorkspacesChange(request.change, deps.store.mirror()?.mirror ?? null);
         if (widens && !request.confirmed) {
-          fail('forbidden', 'This lets agents spend or offer more: confirm it with a second click.');
+          fail('forbidden', 'This lets agents act, spend or offer more: confirm it with a second click.');
         }
         const queued = deps.store.queue(request.change, deps.now());
         return json({ ok: true, id: queued.id });

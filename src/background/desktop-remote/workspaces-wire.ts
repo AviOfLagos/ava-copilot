@@ -1,4 +1,5 @@
 import {
+  audienceStore,
   growthStore,
   placementStorage,
   productStore,
@@ -12,6 +13,8 @@ import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import type { MirrorGrowth } from '@src/shared/lib/protocol/companion';
 import { MIRROR_GROWTH_DAYS } from '@src/shared/lib/protocol/companion';
+import { applyAudienceChange, audienceMirror } from '../audience/app';
+import { audienceCommandDeps } from '../audience/live';
 import { companionClient } from '../companion/client';
 import { queryMetric } from '../growth/query';
 import { reasonText } from '../growth/reasons';
@@ -95,7 +98,9 @@ export const workspacesSync = new WorkspacesSync({
     ]);
     const growth: MirrorGrowth[] = [];
     for (const profile of Object.values(products)) growth.push(await growthOf(profile));
-    return buildWorkspacesMirror({ workspaces, defaultId, items, placement, products, growth, now: Date.now() });
+    const now = Date.now();
+    const audience = audienceMirror(await audienceStore.all(), new Set(workspaces.map(item => item.id)), now);
+    return buildWorkspacesMirror({ workspaces, defaultId, items, placement, products, growth, audience, now });
   },
   push: request => companionClient.workspacesPush(request),
   apply: change =>
@@ -111,6 +116,7 @@ export const workspacesSync = new WorkspacesSync({
         readNow: async id => {
           await run({ type: 'growth_collect', workspaceId: id });
         },
+        audience: audienceChange => applyAudienceChange(audienceCommandDeps(), audienceChange),
       },
       change,
     ),
@@ -123,3 +129,4 @@ export const workspacesSync = new WorkspacesSync({
 workspaceStore.subscribe(() => workspacesSync.markDirty());
 productStore.subscribe(() => workspacesSync.markDirty());
 placementStorage.subscribe(() => workspacesSync.markDirty());
+audienceStore.subscribe(() => workspacesSync.markDirty());
