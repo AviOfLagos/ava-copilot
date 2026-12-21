@@ -37,7 +37,7 @@ import type { ToolLike } from '../mcp/manager';
 import { qualify, uniqueSlug } from './names';
 import { hideSecrets, secretValues } from './redact';
 import { isMailConnector, sendsMail } from './mail-limits';
-import type { MailCaller, MailLimits, StopWhy } from './mail-limits';
+import type { MailAdmission, MailCaller, MailLimits, StopWhy } from './mail-limits';
 import { riskOf } from './risk';
 import type { Risk } from './risk';
 import type { ConnectorSecret, ConnectorSecrets } from './secrets';
@@ -255,6 +255,8 @@ export interface ConnectorsForAva {
   // An address no agent emails again (#79), when NexMail is connected
   stopMail?(address: string, why: StopWhy): string;
   hasMail?(): boolean;
+  // Checks an agent's send before he is asked, and fills in `args` as it will go (throws when it may not)
+  checkMail?(id: string, tool: string, args: Record<string, unknown>, caller: MailCaller): void;
 }
 
 export interface HubDeps {
@@ -982,6 +984,20 @@ export class ConnectorHub implements ConnectorsForAva {
     return Boolean(this.deps.mail) && this.deps.store.list().some(row => row.enabled && isMailConnector(row));
   }
 
+  checkMail(id: string, tool: string, args: Record<string, unknown>, caller: MailCaller): void {
+    const row = this.deps.store.get(id);
+    if (!row || !isMailConnector(row) || !sendsMail(tool)) return;
+    if (!this.deps.mail) fail('unavailable', 'Email limits are not set up in Ava; an agent cannot send yet.');
+    const schema = this.live.get(id)?.tools.find(item => item.name === tool)?.inputSchema;
+    this.deps.mail!.admit(caller, tool, args, schema, { dry: true });
+  }
+
+  /** The browser's do-not-write list, added to Ava's own. */
+  stopMailFromBrowser(stops: readonly { address: string; why: StopWhy; at: number }[]): number {
+    if (!this.deps.mail) return 0;
+    return this.deps.mail.stopAll(stops);
+  }
+
   stopMail(address: string, why: StopWhy): string {
     if (!this.deps.mail) fail('unavailable', 'Email limits are not set up in Ava.');
     return this.deps.mail!.stop(address, why);
@@ -1019,7 +1035,7 @@ export class ConnectorHub implements ConnectorsForAva {
     if (options.hash !== live.hash) refuse('forbidden', `"${tool}" changed since he was asked; nothing was done.`);
     if (policy === 'approve' && !options.approved) refuse('forbidden', `"${tool}" asks him first.`);
     // An agent's email (#79): checked last, so a send refused for another reason takes no place in the day
-    let admitted: { release: () => void } | null = null;
+    let admitted: MailAdmission | null = null;
     const sent = { ...args };
     if (options.caller && isMailConnector(row) && sendsMail(tool)) {
       if (!this.deps.mail) refuse('unavailable', 'Email limits are not set up in Ava; an agent cannot send yet.');
@@ -1039,6 +1055,7 @@ export class ConnectorHub implements ConnectorsForAva {
       const text = hide(answerText(result.content));
       // NexMail said no: nothing went, so the new people get their places back
       if (result.isError) admitted?.release();
+      else admitted?.went();
       this.note(id, tool, result.isError ? 'error' : 'ok', started, result.isError ? text.slice(0, 200) : undefined);
       return { isError: Boolean(result.isError), text };
     } catch (error) {
@@ -1051,7 +1068,7 @@ export class ConnectorHub implements ConnectorsForAva {
       // Refused before anything happened: the places go back. Cut off, it may have gone, so they stay taken.
       if (['auth', 'forbidden', 'invalid', 'not_found', 'rate_limit', 'quota'].includes(appError.kind) && !timedOut) {
         admitted?.release();
-      }
+      } else admitted?.went();
       if (timedOut || appError.kind === 'network') {
         const message = `"${tool}" did not answer in time; it may or may not have run.`;
         this.note(id, tool, 'timeout', started, message);

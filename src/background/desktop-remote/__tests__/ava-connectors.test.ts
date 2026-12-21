@@ -235,3 +235,48 @@ describe('the Ava app’s connectors in the extension', () => {
     expect(state).toEqual({ seen: [], hashes: {} });
   });
 });
+
+describe('The do-not-write list given to Ava Brain (#79)', () => {
+  it('sends only what was added since the last time, oldest first, a batch at a time', async () => {
+    const { pushMailStops } = await import('../ava-connectors');
+    const rows = Array.from({ length: 502 }, (_, n) => ({
+      email: `person${n}@example.com`,
+      why: 'unsubscribed' as const,
+      at: 1000 - n,
+    }));
+    let since = 0;
+    const sent: string[][] = [];
+    const deps = {
+      since: async () => since,
+      newer: async (after: number, limit: number) =>
+        rows
+          .filter(row => row.at > after)
+          .sort((a, b) => a.at - b.at)
+          .slice(0, limit),
+      send: async (request: { stops: { address: string }[] }) => void sent.push(request.stops.map(s => s.address)),
+      done: async (at: number) => void (since = at),
+    };
+    await pushMailStops(deps);
+    expect(sent[0]).toHaveLength(500);
+    expect(sent[0][0]).toBe('person501@example.com');
+    await pushMailStops(deps);
+    expect(sent[1]).toEqual(['person1@example.com', 'person0@example.com']);
+    await pushMailStops(deps);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('keeps its place when Ava Brain could not take them', async () => {
+    const { pushMailStops } = await import('../ava-connectors');
+    let since = 0;
+    const deps = {
+      since: async () => since,
+      newer: async () => [{ email: 'ada@example.com', why: 'replied' as const, at: 5 }],
+      send: async () => {
+        throw new Error('not paired');
+      },
+      done: async (at: number) => void (since = at),
+    };
+    await expect(pushMailStops(deps)).rejects.toThrow('not paired');
+    expect(since).toBe(0);
+  });
+});

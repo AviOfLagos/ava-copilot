@@ -4029,7 +4029,22 @@ export type DesktopBrainConnectorsReply = z.infer<typeof desktopBrainConnectorsR
 
 // The paired extension's view of Ava's own connectors (docs/desktop-app.md §7.13): only the tools he allowed in the
 // app, with whether each asks first. Calls run in Ava Brain with the sign-in it keeps; no secret leaves it.
-export const AVA_CONNECTORS_ROUTES = { list: '/v1/ava-connectors', call: '/v1/ava-connectors/call' } as const;
+export const AVA_CONNECTORS_ROUTES = {
+  list: '/v1/ava-connectors',
+  call: '/v1/ava-connectors/call',
+  // The browser's do-not-write list, so Ava Brain keeps the one list every agent's email is checked against (#79)
+  mailStop: '/v1/ava-connectors/mail-stop',
+} as const;
+export const MAIL_STOP_WHYS = ['replied', 'unsubscribed', 'bounced', 'asked'] as const;
+export const MAIL_STOP_BATCH = 500;
+export const mailStopRequestSchema = z.object({
+  requestId: requestIdSchema,
+  stops: z
+    .array(z.object({ address: z.string().min(3).max(320), why: z.enum(MAIL_STOP_WHYS), at: z.number() }))
+    .max(MAIL_STOP_BATCH),
+});
+export type MailStopRequest = z.infer<typeof mailStopRequestSchema>;
+export const mailStopReplySchema = z.object({ ok: z.literal(true), added: z.number() });
 export const avaConnectorToolSchema = z.object({
   name: z.string().min(1).max(128),
   title: z.string().max(200).nullable(),

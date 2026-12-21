@@ -1,5 +1,5 @@
 import { AppError, toAppError } from '@extension/shared';
-import { workspaceStore } from '@extension/storage';
+import { db, workspaceStore } from '@extension/storage';
 import { createStorage } from '@extension/storage/lib/base/base';
 import { StorageEnum } from '@extension/storage/lib/base/enums';
 import { companionClient } from '../companion/client';
@@ -10,6 +10,7 @@ import {
   avaIdOf,
   DEFAULT_AVA_CONNECTORS_STATE,
   forgetAvaConnectors,
+  pushMailStops,
   syncAvaConnectors,
   toListed,
 } from './ava-connectors';
@@ -85,6 +86,14 @@ const syncDeps = () => ({
 
 /** One paired tick (desktop-remote/register.ts). */
 export async function avaConnectorsTick(): Promise<void> {
+  await pushMailStops({
+    since: async () => (await stateStorage.get())?.mailStopsAt ?? 0,
+    newer: async (since, limit) =>
+      (await db.teamSuppressed.filter(row => row.at > since).toArray()).sort((a, b) => a.at - b.at).slice(0, limit),
+    send: request => viaBrain(() => companionClient.mailStop(request)),
+    done: async at =>
+      stateStorage.set({ ...DEFAULT_AVA_CONNECTORS_STATE, ...(await stateStorage.get()), mailStopsAt: at }),
+  }).catch(() => undefined);
   try {
     await syncAvaConnectors({
       ...syncDeps(),

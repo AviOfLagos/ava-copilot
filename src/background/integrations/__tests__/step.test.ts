@@ -186,4 +186,21 @@ describe('the step.tool executor', () => {
       }),
     ).rejects.toMatchObject({ kind: 'forbidden' });
   });
+
+  it('keeps an agent routine’s email within its limits: no send through a NexMail added here (#79)', async () => {
+    const store = new ConnectorStore(db);
+    await store.put({ ...(await store.get('c1'))!, name: 'NexMail' });
+    await db.agents.put({ id: 'growth_marketing', connectors: ['c1'] } as never);
+    await expect(
+      toolStepExecutor(service, db).execute({
+        node: toolNode({ connector: 'NexMail', args: '{"channel":"#a","text":"hi"}' }) as never,
+        params: {},
+        run: { ...run, agentId: 'growth_marketing' } as RunRecord,
+        workflow,
+        state: null,
+        saveState: async () => {},
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ kind: 'forbidden', message: expect.stringMatching(/NexMail in the Ava app/) });
+  });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,7 @@ import type { TurnState } from '../assistant/tools';
 import { ConnectorHub } from '../connectors/hub';
 import type { ConnectorConnect, ConnectorsForAva } from '../connectors/hub';
 import { isMailConnector, MailLimits } from '../connectors/mail-limits';
+import type { MailCaller } from '../connectors/mail-limits';
 import { ConnectorSecrets } from '../connectors/secrets';
 import { BrainConnectorsStore } from '../connectors/store';
 import { memoryLogger } from '../log';
@@ -21,7 +22,7 @@ const DAY = 24 * 60 * 60_000;
 const NOON = new Date(2026, 11, 21, 12).getTime();
 const SEND_SCHEMA = { properties: { to: {}, from: {}, idempotency_key: {} } };
 
-const send = (limits: MailLimits, args: Record<string, unknown>, caller = AGENT) =>
+const send = (limits: MailLimits, args: Record<string, unknown>, caller: MailCaller = AGENT) =>
   limits.admit(caller, 'send_email', args, SEND_SCHEMA);
 
 describe('An agent’s email limits (#79)', () => {
@@ -31,28 +32,79 @@ describe('An agent’s email limits (#79)', () => {
   it('refuses the 21st new person of the day, counts a known person as known, and starts again tomorrow', () => {
     let now = NOON;
     const limits = new MailLimits(null, () => now);
-    for (let n = 1; n <= MAIL_NEW_PEOPLE_PER_DAY; n++) send(limits, { to: [person(n)], from: 'hello@acme.example' });
+    const acme = { agent: 'ag:growth', sender: 'hello@acme.example' };
+    for (let n = 1; n <= MAIL_NEW_PEOPLE_PER_DAY; n++) send(limits, { to: [person(n)] }, acme);
     expect(limits.newToday('hello@acme.example')).toBe(20);
-    expect(() => send(limits, { to: [person(21)], from: 'hello@acme.example' })).toThrow(/At most 20 new people/);
+    // Another agent of the same product shares the product's 20
+    expect(() => send(limits, { to: [person(21)] }, { ...acme, agent: 'ag:social' })).toThrow(/At most 20 new people/);
     // Someone already written to is not new
-    expect(() => send(limits, { to: [person(3)], from: 'hello@acme.example' })).not.toThrow();
-    // Another sender has its own 20
-    expect(() => send(limits, { to: [person(21)], from: 'team@other.example' })).not.toThrow();
+    expect(() => send(limits, { to: [person(3)] }, acme)).not.toThrow();
+    // Another product has its own 20
+    expect(() =>
+      send(limits, { to: [person(21)] }, { agent: 'ag:growth', sender: 'team@other.example' }),
+    ).not.toThrow();
     now += DAY;
-    expect(() => send(limits, { to: [person(21)], from: 'hello@acme.example' })).not.toThrow();
+    expect(() => send(limits, { to: [person(21)] }, acme)).not.toThrow();
+  });
+
+  it('counts per agent when no product sender is known, so moving between mailboxes gives no more people', () => {
+    const limits = new MailLimits(null, () => NOON);
+    for (let n = 1; n <= 20; n++) send(limits, { to: [person(n)], from: `box${n}@acme.example` });
+    expect(() => send(limits, { to: [person(21)], from: 'another@acme.example' })).toThrow(/At most 20 new people/);
+  });
+
+  it('refuses every send while the list cannot be read, and never writes over it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mail-limits-'));
+    dirs.push(dir);
+    // A folder where the file should be: there, but not readable as a file
+    mkdirSync(join(dir, 'mail-limits.json'));
+    const limits = new MailLimits(dir, () => NOON);
+    expect(() => send(limits, { to: [person(1)] })).toThrow(/could not read the do-not-write list/);
+    expect(() => limits.stop('ada@example.com', 'asked')).toThrow(/could not read/);
+  });
+
+  it('keeps a place another send in flight also counted on, when the first send fails', () => {
+    const limits = new MailLimits(null, () => NOON);
+    const first = send(limits, { to: [person(1)] });
+    const second = send(limits, { to: [person(1)] });
+    first.release();
+    second.went();
+    expect(limits.newToday('agent:ag:growth')).toBe(1);
+    // Both failed: the place goes back
+    const third = send(limits, { to: [person(2)] });
+    const fourth = send(limits, { to: [person(2)] });
+    third.release();
+    fourth.release();
+    expect(limits.newToday('agent:ag:growth')).toBe(1);
+  });
+
+  it('checks without taking a place, and takes many stops at once', () => {
+    const limits = new MailLimits(null, () => NOON);
+    const args: Record<string, unknown> = { to: [person(1)] };
+    limits.admit({ agent: 'ag:x', sender: 'hello@acme.example' }, 'send_email', args, SEND_SCHEMA, { dry: true });
+    expect(args).toMatchObject({ from: 'hello@acme.example', idempotency_key: expect.stringMatching(/^ava-/) });
+    expect(limits.newToday('hello@acme.example')).toBe(0);
+    expect(
+      limits.stopAll([
+        { address: 'A@example.com', why: 'replied', at: 1 },
+        { address: 'a@example.com', why: 'bounced', at: 2 },
+        { address: 'nope', why: 'asked', at: 3 },
+      ]),
+    ).toBe(1);
+    expect(limits.stoppedWhy('a@example.com')).toBe('replied');
   });
 
   it('counts every new person in one send, so a batch cannot pass the limit at once', () => {
     const limits = new MailLimits(null, () => NOON);
     const batch = Array.from({ length: 21 }, (_, n) => person(n));
     expect(() => send(limits, { to: batch.slice(0, 20), cc: [batch[20]] })).toThrow(/At most 20/);
-    expect(limits.newToday('default')).toBe(0);
+    expect(limits.newToday('agent:ag:growth')).toBe(0);
   });
 
   it('refuses an address on the do-not-write list for every agent and sender, in any spelling', () => {
     const limits = new MailLimits(null, () => NOON);
-    expect(limits.stop('Ada+news@Example.com', 'unsubscribe')).toMatch(/ada@example.com is on the do-not-write list/);
-    expect(() => send(limits, { to: ['ada@example.com'] })).toThrow(/asked not to be written to \(unsubscribe\)/);
+    expect(limits.stop('Ada+news@Example.com', 'unsubscribed')).toMatch(/ada@example.com is on the do-not-write list/);
+    expect(() => send(limits, { to: ['ada@example.com'] })).toThrow(/asked not to be written to \(unsubscribed\)/);
     expect(() => send(limits, { to: [person(1)], bcc: ['Ada <ADA@example.com>'] }, { agent: 'hp:other' })).toThrow(
       /asked not to be written to/,
     );
@@ -106,20 +158,20 @@ describe('An agent’s email limits (#79)', () => {
   it('gives the places back when the send surely did not happen', () => {
     const limits = new MailLimits(null, () => NOON);
     const { release } = send(limits, { to: [person(1), person(2)] });
-    expect(limits.newToday('default')).toBe(2);
+    expect(limits.newToday('agent:ag:growth')).toBe(2);
     release();
-    expect(limits.newToday('default')).toBe(0);
+    expect(limits.newToday('agent:ag:growth')).toBe(0);
   });
 
   it('keeps the list and the day’s people across a restart', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mail-limits-'));
     dirs.push(dir);
     const first = new MailLimits(dir, () => NOON);
-    first.stop('ada@example.com', 'bounce');
+    first.stop('ada@example.com', 'bounced');
     send(first, { to: [person(1)] });
     const second = new MailLimits(dir, () => NOON);
-    expect(second.stoppedWhy('ada@example.com')).toBe('bounce');
-    expect(second.newToday('default')).toBe(1);
+    expect(second.stoppedWhy('ada@example.com')).toBe('bounced');
+    expect(second.newToday('agent:ag:growth')).toBe(1);
   });
 
   it('knows NexMail by its name or its address', () => {
@@ -185,11 +237,11 @@ describe('NexMail through Ava’s connectors (#79)', () => {
     expect(calls).toHaveLength(20);
     expect(calls[0].args.idempotency_key).toMatch(/^ava-/);
     await expect(call(person(21), AGENT)).rejects.toThrow(/At most 20 new people/);
-    hub.stopMail('person2@example.com', 'reply');
-    await expect(call(person(2), AGENT)).rejects.toThrow(/asked not to be written to \(reply\)/);
+    hub.stopMail('person2@example.com', 'replied');
+    await expect(call(person(2), AGENT)).rejects.toThrow(/asked not to be written to \(replied\)/);
     expect(calls).toHaveLength(20);
     expect(hub.list()[0].calls[0]).toMatchObject({ outcome: 'refused' });
-    expect(mail.newToday('default')).toBe(20);
+    expect(mail.newToday('agent:ag:growth')).toBe(20);
     // What he sends himself is his: no limit
     await call(person(22));
     expect(calls).toHaveLength(21);
@@ -200,7 +252,7 @@ describe('NexMail through Ava’s connectors (#79)', () => {
     const { call, mail, fail } = await ready();
     fail();
     await call(person(1), AGENT);
-    expect(mail.newToday('default')).toBe(0);
+    expect(mail.newToday('agent:ag:growth')).toBe(0);
   });
 
   it('passes the agent’s caller from the browser', async () => {
@@ -251,5 +303,28 @@ describe('NexMail through Ava’s connectors (#79)', () => {
     await run({ agent: 'ag:growth' });
     await run();
     expect(seen).toEqual([{ agent: 'ag:growth' }, undefined]);
+  });
+
+  it('refuses an agent’s send before he is asked, and adds the browser’s list to Ava’s', async () => {
+    const { hub } = await ready();
+    expect(hub.stopMailFromBrowser([{ address: 'ada@example.com', why: 'unsubscribed', at: 1 }])).toBe(1);
+    let asked = 0;
+    const tool = connectorToolFor(
+      hub,
+      { ask: async () => ((asked += 1), true) },
+      {
+        conversation: 'ag:growth',
+        readWeb: false,
+        signal: new AbortController().signal,
+        deadline: NOON + DAY,
+      } as TurnState,
+      { agent: 'ag:growth' },
+    ) as unknown as { execute: (input: unknown, options: unknown) => Promise<{ ok: boolean; answer: string }> };
+    const result = await tool.execute(
+      { tool: 'nexmail__send_email', args: { to: ['ada@example.com'] } },
+      { toolCallId: 't', messages: [] },
+    );
+    expect(result).toMatchObject({ ok: false, answer: expect.stringMatching(/asked not to be written to/) });
+    expect(asked).toBe(0);
   });
 });

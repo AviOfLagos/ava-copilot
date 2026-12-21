@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isEmail, isPersonalMailbox, MAIL_NEW_PEOPLE_PER_DAY, mailAddress, sendsMail } from '@protocol';
+import { isEmail, isPersonalMailbox, MAIL_NEW_PEOPLE_PER_DAY, MAIL_STOP_WHYS, mailAddress, sendsMail } from '@protocol';
 import { setAsideUnreadable } from '../data/set-aside';
 import { fail } from '../errors';
 
@@ -26,7 +26,13 @@ const STOPPED_KEPT = 20_000;
 const RECIPIENT_ARGS = ['to', 'cc', 'bcc'] as const;
 const KEY_ARGS = ['idempotency_key', 'idempotencyKey'];
 
-export type StopWhy = 'reply' | 'unsubscribe' | 'bounce' | 'asked';
+/** A send's places: `went` once it may have gone, `release` when it surely did not. */
+export interface MailAdmission {
+  went: () => void;
+  release: () => void;
+}
+
+export type StopWhy = (typeof MAIL_STOP_WHYS)[number];
 
 /** Who makes a call: an agent's run or a helper in Ava, or an agent's chat in the extension. */
 export interface MailCaller {
@@ -53,7 +59,7 @@ interface Stored {
 }
 
 const empty = (): Stored => ({ people: [], stopped: [] });
-const WHYS: readonly StopWhy[] = ['reply', 'unsubscribe', 'bounce', 'asked'];
+const WHYS: readonly StopWhy[] = MAIL_STOP_WHYS;
 
 function addresses(value: unknown): string[] | null {
   if (value === undefined || value === null) return [];
@@ -85,6 +91,10 @@ function onceKeyFor(caller: MailCaller, tool: string, args: Record<string, unkno
 
 export class MailLimits {
   private stored: Stored = empty();
+  // The file is there but could not be read just now: agents send nothing, so the list is never written over
+  private unreadable = false;
+  // People whose places sends still in flight hold: how many sends, and whether one of them went
+  private open = new Map<Person, { sends: number; went: boolean }>();
 
   constructor(
     // Without a folder (tests) the lists live in memory only
@@ -102,7 +112,8 @@ export class MailLimits {
     const file = this.file();
     if (!file) return;
     try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<Stored>;
+      const parsed = (JSON.parse(readFileSync(file, 'utf8')) ?? {}) as Partial<Stored>;
+      if (typeof parsed !== 'object') throw new SyntaxError('not an object');
       const list = <T>(value: unknown, ok: (item: T) => boolean): T[] =>
         Array.isArray(value) ? (value as T[]).filter(item => item && typeof item === 'object' && ok(item)) : [];
       this.stored = {
@@ -117,8 +128,33 @@ export class MailLimits {
         ),
       };
     } catch (error) {
-      setAsideUnreadable(file, error);
-      this.stored = empty();
+      // Not there yet: an empty list. Not JSON: set aside, then empty. Anything else: kept as it is, and refused
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (error instanceof SyntaxError) {
+        setAsideUnreadable(file, error);
+        return;
+      }
+      this.unreadable = true;
+    }
+  }
+
+  private readable(): void {
+    if (this.unreadable) this.load();
+    if (this.unreadable) {
+      fail(
+        'unavailable',
+        'Ava could not read the do-not-write list just now, so no agent sends email. Try again soon.',
+      );
+    }
+  }
+
+  /** Saves, or puts the change back and throws: what is kept and what is on disk stay the same. */
+  private saveOr(undo: () => void): void {
+    try {
+      this.save();
+    } catch (error) {
+      undo();
+      throw error;
     }
   }
 
@@ -146,17 +182,32 @@ export class MailLimits {
   stop(address: string, why: StopWhy): string {
     const wanted = mailAddress(address);
     if (!isEmail(wanted)) fail('invalid', `"${address.slice(0, 80)}" is not an email address.`);
-    if (!this.stoppedWhy(wanted)) {
-      this.stored.stopped = [...this.stored.stopped, { address: wanted, why, at: this.now() }].slice(-STOPPED_KEPT);
-      this.save();
-    }
+    this.stopAll([{ address: wanted, why, at: this.now() }]);
     return `${wanted} is on the do-not-write list. No agent emails it again.`;
+  }
+
+  /** Several at once (the browser's list): addresses that are not ones are skipped. Returns how many were new. */
+  stopAll(stops: readonly Stopped[]): number {
+    this.readable();
+    const have = new Set(this.stored.stopped.map(item => item.address));
+    const fresh: Stopped[] = [];
+    for (const stop of stops) {
+      const address = mailAddress(stop.address);
+      if (!isEmail(address) || have.has(address)) continue;
+      have.add(address);
+      fresh.push({ address, why: stop.why, at: stop.at });
+    }
+    if (!fresh.length) return 0;
+    const before = this.stored.stopped;
+    this.stored.stopped = [...before, ...fresh].slice(-STOPPED_KEPT);
+    this.saveOr(() => void (this.stored.stopped = before));
+    return fresh.length;
   }
 
   /** New people a sender's agents emailed today. */
   newToday(sender: string): number {
     const from = this.startOfDay();
-    const key = mailAddress(sender);
+    const key = sender.includes('@') ? mailAddress(sender) : sender;
     return this.stored.people.filter(item => item.sender === key && item.firstAt >= from).length;
   }
 
@@ -170,9 +221,12 @@ export class MailLimits {
     tool: string,
     args: Record<string, unknown>,
     schema?: { properties?: Record<string, unknown> } | null,
-  ): { release: () => void } {
-    const nothing = { release: () => {} };
+    // Only checks and fills in `args` (for the card he is shown first): takes no place
+    options: { dry?: boolean } = {},
+  ): MailAdmission {
+    const nothing: MailAdmission = { went: () => {}, release: () => {} };
     if (!sendsMail(tool)) return nothing;
+    this.readable();
 
     const product = caller.sender ? mailAddress(caller.sender) : '';
     if (args.from !== undefined && typeof args.from !== 'string') fail('invalid', '`from` must be one address.');
@@ -181,7 +235,8 @@ export class MailLimits {
       fail('forbidden', `An agent sends from the product's address, ${product}, and nothing else.`);
     }
     if (product && !given) args.from = product;
-    const sender = product || given || 'default';
+    // Counted per product sender; with none known, per agent, so moving between mailboxes gives no more people
+    const sender = product || `agent:${caller.agent}`;
 
     if (tool.startsWith('reply') && args.to === undefined) {
       fail('invalid', 'An agent names who its reply goes to, in `to`, so the do-not-write list can be checked.');
@@ -212,7 +267,7 @@ export class MailLimits {
     if (fresh.length && today + fresh.length > MAIL_NEW_PEOPLE_PER_DAY) {
       fail(
         'quota',
-        `At most ${MAIL_NEW_PEOPLE_PER_DAY} new people a day from ${sender === 'default' ? 'one sender' : sender}; ${today} had their first email today, so ${fresh.length} more would pass it. The rest wait for tomorrow.`,
+        `At most ${MAIL_NEW_PEOPLE_PER_DAY} new people a day from ${product || 'one agent'}; ${today} had their first email today, so ${fresh.length} more would pass it. The rest wait for tomorrow.`,
       );
     }
 
@@ -221,16 +276,46 @@ export class MailLimits {
     const keyArg = KEY_ARGS.find(name => name in properties);
     if (keyArg && args[keyArg] === undefined) args[keyArg] = onceKeyFor(caller, tool, args);
 
-    if (!fresh.length) return nothing;
+    if (options.dry) return nothing;
+    // People another send in flight just took: this send holds them too, so a failed first send cannot free them
+    const shared = this.stored.people.filter(
+      item => item.sender === sender && unique.includes(item.address) && this.open.has(item),
+    );
     const at = this.now();
     const added = fresh.map(address => ({ address, sender, firstAt: at }));
-    this.stored.people = [...this.stored.people, ...added].slice(-PEOPLE_KEPT);
-    this.save();
-    return {
-      release: () => {
-        this.stored.people = this.stored.people.filter(item => !added.includes(item));
+    if (added.length) {
+      const before = this.stored.people;
+      this.stored.people = [...before, ...added].slice(-PEOPLE_KEPT);
+      this.saveOr(() => void (this.stored.people = before));
+    }
+    const held = [...added, ...shared];
+    for (const item of held) {
+      const state = this.open.get(item) ?? { sends: 0, went: false };
+      state.sends += 1;
+      this.open.set(item, state);
+    }
+    let settled = false;
+    const settle = (went: boolean) => {
+      if (settled) return;
+      settled = true;
+      const freed: Person[] = [];
+      for (const item of held) {
+        const state = this.open.get(item);
+        if (!state) continue;
+        state.sends -= 1;
+        state.went ||= went;
+        if (state.sends > 0) continue;
+        this.open.delete(item);
+        if (!state.went) freed.push(item);
+      }
+      if (!freed.length) return;
+      this.stored.people = this.stored.people.filter(item => !freed.includes(item));
+      try {
         this.save();
-      },
+      } catch {
+        // Kept in memory as freed; the next save writes it
+      }
     };
+    return { went: () => settle(true), release: () => settle(false) };
   }
 }

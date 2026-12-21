@@ -50,6 +50,7 @@ import {
   toolListReplySchema,
   AVA_CONNECTORS_ROUTES,
   avaConnectorsReplySchema,
+  mailStopReplySchema,
   workflowRunReplySchema,
   workflowSyncReplySchema,
   WHATSAPP_ROUTES,
@@ -102,6 +103,7 @@ import type {
   BrowserProgressRequest,
   BrowserRequestSettled,
   AvaConnectorCallRequest,
+  MailStopRequest,
   BrowserDoneRequest,
   BrainAgent,
   BrainDataChangesRequest,
@@ -426,6 +428,17 @@ export class CompanionClient {
       body: request,
       signal,
       timeoutMs: 90_000,
+    });
+  }
+
+  mailStop(request: MailStopRequest, signal?: AbortSignal) {
+    return this.call({
+      method: 'POST',
+      path: AVA_CONNECTORS_ROUTES.mailStop,
+      schema: mailStopReplySchema,
+      body: request,
+      idempotent: true,
+      signal,
     });
   }
 
