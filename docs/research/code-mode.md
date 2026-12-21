@@ -65,8 +65,8 @@ All numbers below are the authors' own. I found no independent benchmark. Every 
 
 - The 81% figure at its origin (first Cloudflare post), see above.
 - Any independent benchmark of either company's numbers.
-- Whether the Gemini Live setup (Ava's voice engine) can change its tool list mid-session. I did not read that page.
-- How long a WebAssembly JavaScript engine takes to start inside Ava's offscreen document. Not measured.
+- ~~Whether the Gemini Live setup can change its tool list mid-session.~~ Answered in #146: no, not inside one connection (`code-mode-146-voice-tools.md`).
+- ~~How long a WebAssembly JavaScript engine takes to start in the offscreen document.~~ Answered in #147: 16 to 50 ms, 503 KB, limits enforced (`code-mode-147-wasm-engine.md`).
 - Anthropic's API features (tool search, programmatic calling, context editing) only work with Claude models (through Anthropic's API and some partner clouds). Ava reaches models through the Vercel AI SDK (`package.json`: `ai` 7.0.126), and its browser agent asks for one JSON object back (structured output), not native tool calls (`src/background/agent/agents/navigator.ts:59-68`). So the pattern applies; the API features do not apply directly.
 
 ---
@@ -162,7 +162,7 @@ The rules that decide this:
 | Where | Isolation | Cost and limits | Verdict |
 |---|---|---|---|
 | **A. Sandbox page inside the offscreen document**, program run in a Worker that can be killed on a timeout | Chrome origin sandbox; no extension APIs; only `postMessage` out; a strict rule can also block network | Real JavaScript with `eval`; needs one new manifest entry; a new page to ship | Good second choice |
-| **B. A JavaScript engine compiled to WebAssembly** (QuickJS is the usual one; I have not read its documentation here, so treat this as a candidate), in the offscreen document | The engine has nothing but what the host hands it; memory and time limits can be set; no browser APIs exist inside | About 1 MB added; plain JavaScript only (no TypeScript: the model writes JavaScript with type comments, or Ava strips types); needs no manifest change because `wasm-unsafe-eval` is already allowed | **Best first choice** |
+| **B. A JavaScript engine compiled to WebAssembly** (QuickJS is the usual one; I have not read its documentation here, so treat this as a candidate), in the offscreen document | The engine has nothing but what the host hands it; memory and time limits can be set; no browser APIs exist inside | About 0.5 MB added (503 KB measured, #147); plain JavaScript only (no TypeScript: the model writes JavaScript with type comments, or Ava strips types); needs no manifest change because `wasm-unsafe-eval` is already allowed | **Best first choice** |
 | **C. Ava Brain (Node on the Mac)** | Docker sandbox: no network by default, read-only root, limits, only the workspace folder mounted (`companion/src/sandbox/docker.ts:16-40`, `sandboxRunArgs`) | Needs Docker running, Mac on, Brain connected; seconds to start; not for the interactive panel path | For routines only |
 | **D. No code: a typed JSON plan run by the existing workflow engine** | Nothing is generated; each step is checked against a schema (`workflows/spec.ts:105-165`: `step.tool`, `step.agent`, `step.llm`, `step.condition`, `out.inbox`, …) with `{{steps.x.output}}` places for data | Fewer abilities than a program (no loops over many items, no arbitrary logic) | Best way to get 70% of the benefit with 10% of the risk |
 
@@ -188,7 +188,7 @@ Rejected: running `eval` in the background or panel pages (blocked), Node's `vm`
 | Panel chat | 1.5k to 4k per step | 8k to 11k per step (includes the part (c) overlaps) | unknown; only on data jobs | Combined (a)+(c): about 8k to 11k of 15k to 20k |
 | WhatsApp | same | same, and highest value: short questions, many steps | none for page jobs | Plus leaving out tools that cannot work from a phone (tool-awareness.md) |
 | Agents and routines | same | same | best fit: routines are data jobs | Many routine steps do not need a chat at all |
-| Voice | 1k to 2k at session start (shorter descriptions) | not recommended: tools are fixed at session setup (not confirmed) and a search step adds delay | none | Voice already hands heavy work to `do_task` |
+| Voice | 1k to 2k at session start (shorter descriptions) | not recommended: tools are fixed at session setup (confirmed by the Live API reference, #146) and a search step adds delay | none | Voice already hands heavy work to `do_task` |
 | Connector list | cap lower than 6,000 characters when few are used | already bounded; add search over the unlisted tools | the best fit | |
 
 None of this is measured. Issue 1 gives the baseline; every later issue states the number it must move.
