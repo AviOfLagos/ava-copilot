@@ -926,12 +926,12 @@ export function App() {
     if (talk.on || talk.starting) return stopTalk();
     // The speech model first: the same question, with its size, as the Talk button (the live voice hears him itself)
     if (talkEngine() !== 'live' && !voiceIn.ready) return voiceIn.toggle();
-    moveOnVoice();
+    stopVoice();
     void talk.start();
   };
   const micClick = () => {
-    // Talking stops her reading
-    moveOnVoice();
+    // Talking stops her reading; the queue waits until his message is sent
+    stopVoice();
     voiceIn.toggle();
   };
 
