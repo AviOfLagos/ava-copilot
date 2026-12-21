@@ -36,7 +36,7 @@ let worker;
 before(async () => {
   mock = await startMockLlm(scenarios);
   mcp = await startMockMcp();
-  extension = await launchExtension(mock);
+  extension = await launchExtension(mock, { workspaces: true });
   // The MCP SDK runs in the background: anything there needing eval would be refused by the extension's CSP. A
   // refused eval caught in a try leaves no console entry, so the worker's own violation events are counted
   const target = await extension.browser.waitForTarget(

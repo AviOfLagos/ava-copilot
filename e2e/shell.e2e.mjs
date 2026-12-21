@@ -16,7 +16,7 @@ let extension;
 
 before(async () => {
   mock = await startMockLlm(scenarios);
-  extension = await launchExtension(mock);
+  extension = await launchExtension(mock, { workspaces: true });
 });
 
 after(async () => {
