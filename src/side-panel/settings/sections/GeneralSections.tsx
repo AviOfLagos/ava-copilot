@@ -12,10 +12,12 @@ import {
   generalSettingsStore,
   localDay,
   permissionRulesStore,
+  gateLogStore,
+  countReasons,
   ruleState,
   usageStore,
 } from '@extension/storage';
-import type { CommitKind, Density, GeneralSettingsConfig, PermissionRule } from '@extension/storage';
+import type { CommitKind, Density, GateDecision, GeneralSettingsConfig, PermissionRule } from '@extension/storage';
 import { Switch } from '../../components/ui/switch';
 import { useAssistantName } from '../../hooks/useAssistant';
 import { saveTheme, useTheme } from '../../layout/theme';
@@ -276,6 +278,76 @@ function ruleEnds(rule: PermissionRule, now: number): string {
   return rule.taskId ? t('settings_permissions_taskEnds', [date]) : t('settings_permissions_ends', [date]);
 }
 
+const REASON_TEXT = {
+  rule: 'settings_permissions_reason_rule',
+  'no rule': 'settings_permissions_reason_noRule',
+  repeat: 'settings_permissions_reason_repeat',
+  'never-rule kind': 'settings_permissions_reason_neverRule',
+  tainted: 'settings_permissions_reason_tainted',
+  'unknown taint': 'settings_permissions_reason_unknownTaint',
+  'fingerprint changed': 'settings_permissions_reason_fingerprint',
+  'other account': 'settings_permissions_reason_otherAccount',
+  'guessed kind': 'settings_permissions_reason_guessed',
+} as const;
+
+/** The gate decision log (#363): counts by reason and the latest few lines. No step content is ever in it. */
+function GateLog() {
+  const [entries, setEntries] = useState<GateDecision[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = () => void gateLogStore.list().then(next => alive && setEntries(next));
+    load();
+    const stop = gateLogStore.subscribe(load);
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, []);
+  const counts = countReasons(entries);
+  return (
+    <div className="border-input border-t px-3 py-2">
+      <div className="flex items-center gap-3">
+        <div className="flex-1 text-[12.5px] font-medium">{t('settings_permissions_log_title')}</div>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void gateLogStore.clear()}
+            className="border-input hover:bg-muted rounded-full border px-2.5 py-1 text-[12px]">
+            {t('settings_permissions_log_clear')}
+          </button>
+        )}
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-muted-foreground pt-1 text-[11.5px]">{t('settings_permissions_log_empty')}</p>
+      ) : (
+        <>
+          <ul className="text-muted-foreground pt-1 text-[11.5px]">
+            {counts.map(({ reason, count }) => (
+              <li key={reason}>
+                {count} · {t(REASON_TEXT[reason])}
+              </li>
+            ))}
+          </ul>
+          <ul className="text-muted-foreground pt-2 text-[11px]">
+            {entries
+              .slice(-8)
+              .reverse()
+              .map(entry => (
+                <li key={`${entry.at}-${entry.reason}-${entry.ruleId ?? ''}`}>
+                  {t('settings_permissions_log_line', [
+                    entry.kind,
+                    t(REASON_TEXT[entry.reason]),
+                    new Date(entry.at).toLocaleString(),
+                  ])}
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * What the user allowed every time: when each ends and when it was last used, with a Remove for each and a Reset
  * all. Money, deleting and access are never on it.
@@ -349,6 +421,7 @@ export function PermissionsSection() {
         </div>
       )}
       <p className="text-muted-foreground px-3 pb-3 pt-2 text-[11.5px]">{t('settings_permissions_hint')}</p>
+      <GateLog />
     </>
   );
 }

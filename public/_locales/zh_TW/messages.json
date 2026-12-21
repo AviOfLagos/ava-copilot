@@ -13883,5 +13883,55 @@
         "example": "x"
       }
     }
+  },
+  "settings_permissions_log_title": {
+    "message": "規則為何回答或未回答"
+  },
+  "settings_permissions_log_empty": {
+    "message": "尚無紀錄。每個經過關卡的步驟都會記在這裡，不含內容。"
+  },
+  "settings_permissions_log_line": {
+    "message": "$KIND$：$WHAT$ · $WHEN$",
+    "placeholders": {
+      "kind": {
+        "content": "$1"
+      },
+      "what": {
+        "content": "$2"
+      },
+      "when": {
+        "content": "$3"
+      }
+    }
+  },
+  "settings_permissions_log_clear": {
+    "message": "清除紀錄"
+  },
+  "settings_permissions_reason_rule": {
+    "message": "已儲存的規則回答了"
+  },
+  "settings_permissions_reason_noRule": {
+    "message": "沒有已儲存的規則"
+  },
+  "settings_permissions_reason_repeat": {
+    "message": "重複的步驟"
+  },
+  "settings_permissions_reason_neverRule": {
+    "message": "一律詢問的類型"
+  },
+  "settings_permissions_reason_tainted": {
+    "message": "對話讀過外部內容"
+  },
+  "settings_permissions_reason_unknownTaint": {
+    "message": "無法檢查對話"
+  },
+  "settings_permissions_reason_fingerprint": {
+    "message": "工具在允許後已變更"
+  },
+  "settings_permissions_reason_otherAccount": {
+    "message": "登入的是其他帳號"
+  },
+  "settings_permissions_reason_guessed": {
+    "message": "步驟類型為推測"
   }
 }

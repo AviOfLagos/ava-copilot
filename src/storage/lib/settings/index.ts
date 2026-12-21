@@ -5,6 +5,7 @@ export * from './geminiDefaults';
 export * from './generalSettings';
 export * from './gateSettings';
 export * from './permissionRules';
+export * from './gateLog';
 export * from './meetingSettings';
 export * from './firewall';
 export * from './speechToText';

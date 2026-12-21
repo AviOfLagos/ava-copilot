@@ -5,6 +5,7 @@ import { Actors, ExecutionState } from '../agent/event/types';
 import type { AgentContext } from '../agent/types';
 import { createLogger } from '../log';
 import type { GateAnswer } from './confirmGate';
+import { noteAnswered, noteNoRule } from './decisions';
 import { ruleMayAnswer, ruleMayBeOffered } from './taint';
 
 const logger = createLogger('AllowRule');
@@ -37,9 +38,14 @@ export async function askOrAllowed(
     : null;
   if (rule) {
     await permissionRulesStore.used(rule.id).catch(() => undefined);
+    noteAnswered(rule.id, rule.kind);
     await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, t('gate_allowedByRule', [rule.label]));
     return 'approved';
   }
+  await noteNoRule(context, candidate.kind, {
+    repeat: !!request.repeat,
+    keepable: canAllowAlways(candidate.kind, candidate.scope),
+  });
   const offer = mayKeep && (await ruleMayBeOffered(context));
   const shown: ConfirmRequest = offer ? { ...request, always: candidate } : request;
   const answer = await context.confirmGate.ask(

@@ -13883,5 +13883,55 @@
         "example": "x"
       }
     }
+  },
+  "settings_permissions_log_title": {
+    "message": "Why rules did or didn't answer"
+  },
+  "settings_permissions_log_empty": {
+    "message": "No decisions yet. Each step that reaches the gate is noted here, without its content."
+  },
+  "settings_permissions_log_line": {
+    "message": "$KIND$: $WHAT$ · $WHEN$",
+    "placeholders": {
+      "kind": {
+        "content": "$1"
+      },
+      "what": {
+        "content": "$2"
+      },
+      "when": {
+        "content": "$3"
+      }
+    }
+  },
+  "settings_permissions_log_clear": {
+    "message": "Clear log"
+  },
+  "settings_permissions_reason_rule": {
+    "message": "A saved rule answered"
+  },
+  "settings_permissions_reason_noRule": {
+    "message": "No rule saved for it"
+  },
+  "settings_permissions_reason_repeat": {
+    "message": "Repeat of a step"
+  },
+  "settings_permissions_reason_neverRule": {
+    "message": "Kind that is always asked"
+  },
+  "settings_permissions_reason_tainted": {
+    "message": "Chat read outside content"
+  },
+  "settings_permissions_reason_unknownTaint": {
+    "message": "Chat could not be checked"
+  },
+  "settings_permissions_reason_fingerprint": {
+    "message": "Tool changed since it was allowed"
+  },
+  "settings_permissions_reason_otherAccount": {
+    "message": "Another account is signed in"
+  },
+  "settings_permissions_reason_guessed": {
+    "message": "Kind of step was a guess"
   }
 }

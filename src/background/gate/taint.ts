@@ -58,14 +58,24 @@ export async function markPageRead(threadId: string, context?: Pick<AgentContext
  * usual. A task a voice conversation started also answers to what that conversation read.
  */
 export async function ruleMayAnswer(context: Pick<AgentContext, 'taskId'> & { tainted?: boolean }, kind?: string) {
+  return (await ruleVerdict(context, kind)) === 'ok';
+}
+
+/** Why a rule may or may not answer for this task: 'tainted' (read outside content) or 'unknown' (chat not found). */
+export async function ruleVerdict(
+  context: Pick<AgentContext, 'taskId'> & { tainted?: boolean },
+  kind?: string,
+): Promise<'ok' | 'tainted' | 'unknown'> {
   const thread = await threadStore.get(context.taskId).catch(() => undefined);
   const seen = thread ? withTaint(context.tainted ? { ...thread, tainted: true } : thread) : thread;
-  if (!rulesMayAnswer(seen, kind)) return false;
+  const why = (chat: typeof seen) => (!chat ? 'unknown' : 'tainted');
+  if (!rulesMayAnswer(seen, kind)) return why(seen);
   if (thread?.voiceThreadId) {
     const voice = await threadStore.get(thread.voiceThreadId).catch(() => undefined);
-    return rulesMayAnswer(voice ? withTaint(voice) : voice, kind);
+    const seenVoice = voice ? withTaint(voice) : voice;
+    return rulesMayAnswer(seenVoice, kind) ? 'ok' : why(seenVoice);
   }
-  return true;
+  return 'ok';
 }
 
 /** Whether this task's card may offer "Allow every time" at all (see mayOfferRule): side panel chats only. */
