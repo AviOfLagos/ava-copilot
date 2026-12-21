@@ -114,3 +114,15 @@ describe('commands understood by meaning (#46)', () => {
     expect(classifyIntent('Nova hold the queue for me until I am back', ['Nova'])).toMatchObject({ sure: false });
   });
 });
+
+describe('listening sounds are not turns (#35)', () => {
+  it('knows "mm-hm" and "yeah" from a real interruption', async () => {
+    const { isBackchannel } = await import('../voice-intents');
+    for (const sound of ['mm-hm', 'Mhm.', 'uh huh', 'Yeah', 'okay', 'I see', 'got it', 'yeah okay', 'right']) {
+      expect(isBackchannel(sound), sound).toBe(true);
+    }
+    for (const turn of ['yeah but wait', 'okay move the review to Friday', 'stop', 'no', 'what about Friday', '']) {
+      expect(isBackchannel(turn), turn).toBe(false);
+    }
+  });
+});

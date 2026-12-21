@@ -287,3 +287,10 @@ Still due: the same table from Avi's own recordings with a radio in the backgrou
   should be the default. Still needed: recordings of Avi's own voice with a radio playing, each with the words said, run
   through every recogniser; the result goes into `src/storage/lib/settings/voiceMeasured.ts`, which a test already
   holds the default to.
+
+## Listening sounds do not stop her (#35)
+
+While Hands-free is speaking and he says only "mm-hm", "yeah", "okay", "I see" (`isBackchannel`,
+`src/offscreen/voice-intents.ts`), she carries on and does not answer it. "Yeah but wait" is still an interruption.
+Not done: semantic end-of-turn on the extension's Gemini Live path (needs `inputTranscription` timing measured on a
+real Live session first), false-interruption resume there, and the tone hint.
