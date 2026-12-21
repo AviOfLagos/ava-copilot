@@ -1155,32 +1155,36 @@ const SidePanel = () => {
       )}
 
       {view === 'kb' && (
-        <Suspense fallback={null}>
-          <KnowledgeView
-            onAsk={(question, workspaceId, agentId) =>
-              kbRequest<KbAnswer>({ type: 'kb_ask', question, workspaceId, agentId })
-            }
-            onSavePage={async (workspaceId, agentId) =>
-              kbRequest<string>({ type: 'kb_save_page', windowId: await currentWindowId(), workspaceId, agentId })
-            }
-            onDelete={itemId => post({ type: 'kb_delete', itemId })}
-            onOpenCitation={openCitation}
-            onOpenSource={node => {
-              // A source node's id is its knowledge item's: "<type>:<source id>"
-              const sourceId = node.id.slice(node.type.length + 1);
-              if (node.type === 'thread') handleSelect(sourceId);
-              else if (node.type === 'meeting') openMeeting(sourceId);
-              else if (node.type === 'page' && /^https?:/.test(sourceId)) void chrome.tabs.create({ url: sourceId });
-            }}
-            isDarkMode={isDarkMode}
-          />
-        </Suspense>
+        <RouteBoundary key="kb">
+          <Suspense fallback={null}>
+            <KnowledgeView
+              onAsk={(question, workspaceId, agentId) =>
+                kbRequest<KbAnswer>({ type: 'kb_ask', question, workspaceId, agentId })
+              }
+              onSavePage={async (workspaceId, agentId) =>
+                kbRequest<string>({ type: 'kb_save_page', windowId: await currentWindowId(), workspaceId, agentId })
+              }
+              onDelete={itemId => post({ type: 'kb_delete', itemId })}
+              onOpenCitation={openCitation}
+              onOpenSource={node => {
+                // A source node's id is its knowledge item's: "<type>:<source id>"
+                const sourceId = node.id.slice(node.type.length + 1);
+                if (node.type === 'thread') handleSelect(sourceId);
+                else if (node.type === 'meeting') openMeeting(sourceId);
+                else if (node.type === 'page' && /^https?:/.test(sourceId)) void chrome.tabs.create({ url: sourceId });
+              }}
+              isDarkMode={isDarkMode}
+            />
+          </Suspense>
+        </RouteBoundary>
       )}
 
       {view === 'settings' && (
-        <Suspense fallback={null}>
-          <SettingsView onBack={handleNewThread} onOpenThread={handleSelect} api={panelApi} />
-        </Suspense>
+        <RouteBoundary key="settings">
+          <Suspense fallback={null}>
+            <SettingsView onBack={handleNewThread} onOpenThread={handleSelect} api={panelApi} />
+          </Suspense>
+        </RouteBoundary>
       )}
 
       {view === 'help' && <HelpView onGo={next => (next === 'chat' ? handleNewThread() : go(next))} />}
