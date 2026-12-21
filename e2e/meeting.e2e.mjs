@@ -1,4 +1,4 @@
-import test, { after, before } from 'node:test';
+import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { startMockLlm } from './mock-llm.mjs';
 import { heldNotifications, launchExtension, pressToolbarButton, restartServiceWorker, sleep } from './harness.mjs';
@@ -51,6 +51,17 @@ const tab = async label => {
 };
 // A real click, which Chrome counts as a user gesture
 const press = async label => {
+  // A panel just opened for a tab is still loading its configuration
+  await panel
+    .waitForFunction(
+      label =>
+        [...document.querySelectorAll('button')].some(
+          b => b.innerText.trim() === label || b.getAttribute('aria-label') === label,
+        ),
+      { timeout: 20000, polling: 250 },
+      label,
+    )
+    .catch(() => {});
   const handle = await panel.evaluateHandle(
     label =>
       [...document.querySelectorAll('button')].find(
@@ -58,7 +69,9 @@ const press = async label => {
       ),
     label,
   );
-  await handle.asElement().click();
+  const element = handle.asElement();
+  if (!element) throw new Error(`No button "${label}". Panel shows: ${(await panelText()).slice(0, 500)}`);
+  await element.click();
 };
 // Starts notes from the panel, getting past the first-run reminder when it shows
 const startNotes = async () => {
@@ -122,6 +135,14 @@ before(async () => {
       silenceWarnSeconds: 3,
     },
   });
+});
+
+// The panel is per tab and closes with its tab, so a test that did not press the toolbar button gets a plain one
+beforeEach(async () => {
+  if (panel && !panel.isClosed()) return;
+  panel = await extension.browser.newPage();
+  await panel.goto(`${extension.origin}/sidepanel.html`);
+  await panel.waitForSelector('textarea', { timeout: 15000 });
 });
 
 after(async () => {
@@ -334,7 +355,7 @@ test('without tab audio, notes come from the meeting captions', async () => {
   await web.bringToFront();
   await sleep(500);
 
-  await press('Take meeting notes');
+  await click('Take meeting notes');
   await waitForText('from the meeting captions');
   await tab('Transcript');
   await waitForText('Captions line', 15000);
@@ -355,7 +376,7 @@ test('a tab that cannot be recorded and has no captions explains how to allow it
   await web.bringToFront();
   await sleep(500);
 
-  await press('Take meeting notes');
+  await click('Take meeting notes');
   await waitForText('Click the Ava Copilot icon on the meeting tab');
   await web.close();
 });
@@ -630,7 +651,7 @@ test('a summary that fails says so loudly, and Retry writes it later', async () 
   await web.bringToFront();
   await sleep(500);
   await panel.bringToFront();
-  await press('Take meeting notes');
+  await click('Take meeting notes');
   await waitForText('from the meeting captions');
   const meeting = await latestMeeting();
   await waitFor(
