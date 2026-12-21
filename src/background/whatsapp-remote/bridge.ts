@@ -574,12 +574,15 @@ export class WhatsAppBridge {
     const key = keyOf(pending);
     const words = await this.deliver(text, 'reply', replyTo, true, key);
     if (words === 'failed') return;
-    // The voice note went before the stop: its words follow only when they hold a link to tap, as they would have
-    if (words === 'duplicate' && pending.spoken && !pending.text && LINK.test(text)) {
+    // The voice note went before the stop (said so, or it was being sent and its key is taken): its words follow
+    // only when they hold a link to tap, as they would have. Words that went under the key are not sent again
+    const voiceWent = pending.voiceSent || pending.phase === 'voice_sending';
+    if (words === 'duplicate' && pending.spoken && voiceWent && !pending.text && LINK.test(text)) {
       if ((await this.deliver(text, 'reply', replyTo, false, `${key}:link`)) === 'failed') return;
     }
     await this.settle(pending);
-    await this.markDone(replyTo);
+    // ✅ is for an answer; a notice never had it
+    if (!pending.text) await this.markDone(replyTo);
   }
 
   /** The start log hears once what a stopped background left: how far the answer had got (#41). */
@@ -620,6 +623,12 @@ export class WhatsAppBridge {
   /** A notice in place of an answer, kept on its way like one, so a restart cannot lose it (#41). */
   private async sayKept(key: string, threadId: string, text: string, replyTo: string | undefined): Promise<void> {
     if (!text.trim()) return;
+    // An answer of this run still on its way keeps the one slot: the notice goes under its key, unkept
+    const { inFlight } = await this.deps.getState();
+    if (inFlight && inFlight.at >= this.startedAt && keyOf(inFlight) !== key) {
+      await this.deliver(text, 'reply', replyTo, undefined, key);
+      return;
+    }
     const now = this.deps.now();
     const pending: InFlightAnswer = {
       threadId,
@@ -692,7 +701,11 @@ export class WhatsAppBridge {
       // its own, so a try after a restart sends neither twice
       if (!sent || LINK.test(text)) {
         if (spoken) await this.step(pending, 'text_sending');
-        const words = await this.deliver(text, 'reply', replyTo, quote && !sent, sent ? `${key}:link` : key);
+        let words = await this.deliver(text, 'reply', replyTo, quote && !sent, sent ? `${key}:link` : key);
+        // Taken under the answer's key: the voice note did go (its reply was lost), so the link still follows
+        if (words === 'duplicate' && !sent && LINK.test(text)) {
+          words = await this.deliver(text, 'reply', replyTo, false, `${key}:link`);
+        }
         sent = words !== 'failed' || sent;
       }
       // Tried, even if it did not get through: that stays in the panel, and is not sent hours later
@@ -727,6 +740,8 @@ export class WhatsAppBridge {
         ...(quote ? { quote } : {}),
         ...(pending.key ? { once: pending.key } : {}),
       });
+      pending.voiceSent = true;
+      await this.step(pending, 'voice_sending');
       return true;
     } catch (error) {
       this.deps.warn('A WhatsApp voice reply was not sent; sending words', error);

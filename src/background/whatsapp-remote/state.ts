@@ -47,6 +47,8 @@ export interface InFlightAnswer {
   phaseAt?: number;
   // It was meant as a voice note: after one that went, its words still follow when they hold a link
   spoken?: boolean;
+  // The voice note went (Ava Brain said so)
+  voiceSent?: boolean;
   // A notice in place of an answer (the chat stopped, or waits for his click): its own words
   text?: string;
 }
