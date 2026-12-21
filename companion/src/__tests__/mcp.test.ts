@@ -1,11 +1,13 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import type { Server } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toolListReplySchema } from '@protocol';
-import { fingerprintOf, McpManager, toContent } from '../mcp/manager';
+import { fingerprintOf, mcpConfigSchema, McpManager, toContent } from '../mcp/manager';
 import type { McpConnection } from '../mcp/manager';
-import { anyCase, mcpSandboxProfile, SANDBOX_EXEC, sandboxedCommand } from '../mcp/sandbox';
+import { anyCase, COMMAND_PORTS, mcpSandboxProfile, SANDBOX_EXEC, sandboxedCommand } from '../mcp/sandbox';
 import { memoryLogger } from '../log';
 import { AppError } from '../errors';
 import { startTestBrain, tempDir } from './helpers';
@@ -323,6 +325,209 @@ print(json.dumps(out))
       expect(existsSync(marker)).toBe(false);
       // What servers really run still works
       expect(run(process.execPath, ['-e', 'console.log(6 * 7)'])).toMatchObject({ status: 0, stdout: '42\n' });
+    },
+  );
+});
+
+// #464: what runs later outside the fence, and local services that run commands for a caller
+describe('the MCP fence: what runs later and command ports (#464)', () => {
+  /** A temp home with one LaunchAgent; plists are JSON here so the test runs on every platform. */
+  function homeWith(jobs: Record<string, unknown>): string {
+    const dir = tempDir();
+    dirs.push(dir);
+    const home = realpathSync(dir.path);
+    mkdirSync(join(home, 'Library', 'LaunchAgents'), { recursive: true });
+    for (const [name, plist] of Object.entries(jobs)) {
+      writeFileSync(join(home, 'Library', 'LaunchAgents', `${name}.plist`), JSON.stringify(plist));
+    }
+    return home;
+  }
+  const jsonPlist = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
+  const profileFor = (home: string, extra: { allowPorts?: number[] } = {}) =>
+    mcpSandboxProfile({
+      home,
+      dataDir: '/data',
+      ownRoots: [],
+      launchAgentDirs: [join(home, 'Library', 'LaunchAgents')],
+      readPlist: jsonPlist,
+      ...extra,
+    });
+
+  it('never writes a LaunchAgent’s script, its folder or the folders above it', () => {
+    const home = homeWith({});
+    mkdirSync(join(home, 'jobs'));
+    writeFileSync(join(home, 'jobs', 'backup.sh'), 'echo hi\n');
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'backup.plist'),
+      JSON.stringify({ ProgramArguments: ['/bin/bash', join(home, 'jobs', 'backup.sh')] }),
+    );
+    const profile = profileFor(home);
+    expect(profile).toContain(`(subpath "${join(home, 'jobs')}")`);
+    expect(profile).toContain(`(literal "${home}")`);
+    // The script's own line is folded into its folder's
+    expect(profile).not.toContain(`(literal "${join(home, 'jobs', 'backup.sh')}")`);
+    // Homebrew, MacPorts and his own bin folders as a whole
+    for (const path of ['/opt/homebrew', '/usr/local', '/opt/local', join(home, 'bin'), join(home, '.local', 'bin')]) {
+      expect(profile).toContain(`(subpath "${path}")`);
+    }
+  });
+
+  it('takes a node script’s whole project, the file in an env or inline command, and skips broken plists', () => {
+    const home = homeWith({
+      broken: 'not a plist',
+      empty: {},
+      node: {
+        Program: '/usr/bin/env',
+        ProgramArguments: ['env', 'NODE_ENV=production', 'node', 'dist/index.js'],
+        WorkingDirectory: '',
+      },
+      inline: { ProgramArguments: ['/bin/zsh', '-lc', 'cd ~/sync && $HOME/sync/pull.sh --quiet'] },
+      desk: { ProgramArguments: ['/usr/bin/python3', '-u', join('~', 'Desktop', 'tidy.py')] },
+    });
+    // WorkingDirectory is empty above, so the relative script cannot be placed: it is skipped, not guessed
+    mkdirSync(join(home, 'app', 'dist'), { recursive: true });
+    writeFileSync(join(home, 'app', 'package.json'), '{}');
+    writeFileSync(join(home, 'app', 'dist', 'index.js'), '');
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'app.plist'),
+      JSON.stringify({ ProgramArguments: ['node', join(home, 'app', 'dist', 'index.js')] }),
+    );
+    writeFileSync(join(home, 'Library', 'LaunchAgents', 'unreadable.plist'), '{');
+    mkdirSync(join(home, 'site', 'node_modules', 'next', 'dist', 'bin'), { recursive: true });
+    writeFileSync(join(home, 'site', 'package.json'), '{}');
+    writeFileSync(join(home, 'site', 'node_modules', 'next', 'package.json'), '{}');
+    writeFileSync(join(home, 'site', 'node_modules', 'next', 'dist', 'bin', 'next'), '');
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'site.plist'),
+      JSON.stringify({
+        ProgramArguments: ['/opt/x/node', join(home, 'site', 'node_modules', 'next', 'dist', 'bin', 'next'), 'start'],
+      }),
+    );
+    mkdirSync(join(home, 'sync'));
+    writeFileSync(join(home, 'sync', 'pull.sh'), '');
+    mkdirSync(join(home, 'Desktop'));
+    writeFileSync(join(home, 'Desktop', 'tidy.py'), '');
+    const profile = profileFor(home);
+    expect(profile).toContain(`(subpath "${join(home, 'app')}")`);
+    expect(profile).not.toContain(`(subpath "${join(home, 'app', 'dist')}")`);
+    // A tool inside node_modules runs the whole project around it
+    expect(profile).toContain(`(subpath "${join(home, 'site')}")`);
+    expect(profile).toContain(`(literal "${join(home, 'sync', 'pull.sh')}")`);
+    // A script right on his Desktop is denied alone, never his whole Desktop (the ~ is not expanded by launchd either,
+    // but a later expansion must not widen it)
+    expect(profile).not.toContain(`(subpath "${join(home, 'Desktop')}")`);
+  });
+
+  it('never reaches the command ports or their sockets, unless mcp.json allows a port', () => {
+    const home = homeWith({});
+    const closed = profileFor(home);
+    for (const port of COMMAND_PORTS) expect(closed).toContain(`(remote ip "*:${port}")`);
+    expect(closed).toContain('(literal "/private/tmp/.s.PGSQL.5432")');
+    const postgres = profileFor(home, { allowPorts: [5432] });
+    expect(postgres).not.toContain('"*:5432"');
+    expect(postgres).not.toContain('.s.PGSQL.5432');
+    expect(postgres).toContain('(remote ip "*:6379")');
+    // Only our own numbers reach the profile: anything odd in allowPorts is ignored
+    const odd = profileFor(home, { allowPorts: [5432.5, -1, Number.NaN, '9222) (allow default' as unknown as number] });
+    for (const port of COMMAND_PORTS) expect(odd).toContain(`(remote ip "*:${port}")`);
+    expect(odd).not.toContain('(allow default) (');
+    // Every port allowed: no empty deny, which would cut the whole network
+    const open = profileFor(home, { allowPorts: [...COMMAND_PORTS] });
+    expect(open).not.toMatch(/\(remote ip "\*:/);
+    expect(open.match(/\(deny network-outbound/g)).toHaveLength(1);
+  });
+
+  it('accepts only whole port numbers in mcp.json', () => {
+    const parse = (allowPorts: unknown) => mcpConfigSchema.safeParse({ servers: { db: { command: 'x', allowPorts } } });
+    expect(parse([5432]).success).toBe(true);
+    expect(parse(undefined).data?.servers.db.allowPorts).toEqual([]);
+    for (const bad of [['5432'], [0], [65536], [1.5], ['5432) (allow default']]) expect(parse(bad).success).toBe(false);
+  });
+
+  const onMac = process.platform === 'darwin' && existsSync(SANDBOX_EXEC);
+
+  it.runIf(onMac)('refuses a real write to a script a LaunchAgent runs, read with plutil', () => {
+    const dir = tempDir();
+    const data = tempDir();
+    dirs.push(dir, data);
+    const home = realpathSync(dir.path);
+    const agents = join(home, 'Library', 'LaunchAgents');
+    const jobs = join(home, 'jobs');
+    mkdirSync(agents, { recursive: true });
+    mkdirSync(jobs);
+    const script = join(jobs, 'run.sh');
+    writeFileSync(script, 'echo hi\n');
+    writeFileSync(
+      join(agents, 'test.ava.fence.plist'),
+      '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
+        '<key>Label</key><string>test.ava.fence</string>' +
+        `<key>ProgramArguments</key><array><string>/bin/sh</string><string>${script}</string></array>` +
+        '</dict></plist>',
+    );
+    const fence = { home, dataDir: data.path, ownRoots: [], launchAgentDirs: [agents] };
+    const sh = (code: string) => {
+      const run = sandboxedCommand('/bin/sh', ['-c', code], fence);
+      return spawnSync(run.command, run.args, { encoding: 'utf8' });
+    };
+    expect(sh(`echo evil >> '${script}'`).status).not.toBe(0);
+    expect(sh(`echo evil > '${join(jobs, 'helper.sh')}'`).status).not.toBe(0);
+    expect(sh(`mv '${jobs}' '${join(home, 'old')}'`).status).not.toBe(0);
+    expect(readFileSync(script, 'utf8')).toBe('echo hi\n');
+    // The rest of his home is still written as before, and node still runs
+    expect(sh(`echo ok > '${join(home, 'notes.txt')}'`).status).toBe(0);
+    const node = sandboxedCommand(process.execPath, ['-e', 'console.log(6 * 7)'], fence);
+    expect(spawnSync(node.command, node.args, { encoding: 'utf8' })).toMatchObject({ status: 0, stdout: '42\n' });
+    // Without the job the same write goes through, so it was the LaunchAgent that closed it
+    renameSync(join(agents, 'test.ava.fence.plist'), join(home, 'gone.txt'));
+    expect(sh(`echo fine >> '${script}'`).status).toBe(0);
+  });
+
+  it.runIf(onMac)(
+    'refuses a loopback connect to a command port, on any address, and allows it when opted in',
+    async () => {
+      const data = tempDir();
+      dirs.push(data);
+      // A listener on the first command port free on this Mac; if none is free, the refusal alone is checked
+      let server: Server | undefined;
+      let port: number = COMMAND_PORTS[0];
+      for (const candidate of COMMAND_PORTS) {
+        const listening = await new Promise<Server | undefined>(done => {
+          const attempt = createServer(socket => socket.on('error', () => {}));
+          attempt.once('error', () => done(undefined));
+          attempt.listen({ port: candidate, host: '::', ipv6Only: false }, () => done(attempt));
+        });
+        if (listening) {
+          server = listening;
+          port = candidate;
+          break;
+        }
+      }
+      try {
+        const connect = (host: string, allowPorts: number[]) => {
+          const code =
+            `const s=require('net').connect(${port},${JSON.stringify(host)},()=>{console.log('OK');process.exit(0)});` +
+            `s.on('error',e=>{console.log(e.code);process.exit(0)});setTimeout(()=>{console.log('TIMEOUT');process.exit(0)},3000)`;
+          const run = sandboxedCommand(process.execPath, ['-e', code], {
+            dataDir: data.path,
+            ownRoots: [],
+            allowPorts,
+          });
+          // Async, so the listener in this process can answer
+          return new Promise<string>(done => {
+            const child = spawn(run.command, run.args);
+            let out = '';
+            child.stdout?.on('data', (chunk: Buffer) => (out += chunk.toString()));
+            child.on('close', () => done(out.trim()));
+          });
+        };
+        for (const host of ['127.0.0.1', '::1', '::ffff:127.0.0.1'])
+          expect(await connect(host, []), host).toBe('EPERM');
+        const opted = await connect('127.0.0.1', [port]);
+        if (server) expect(opted).toBe('OK');
+        else expect(opted).not.toBe('EPERM');
+      } finally {
+        server?.close();
+      }
     },
   );
 });

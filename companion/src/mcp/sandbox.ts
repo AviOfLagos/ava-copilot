@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
+import { readPlistCached, runsLaterPlaces } from './runsLater';
 
 /**
  * A local MCP server runs as him, so without a fence a filesystem server could read his keys or Ava's own code.
@@ -23,8 +24,25 @@ import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
  * by path as well. A copy of one placed elsewhere does not get round that: macOS kills a copied Apple tool at launch
  * (launch constraints), and SBPL cannot match a signing identity on exec, so path plus the shut doors is the fence.
  * A server that wants to open a sign-in page in the browser cannot; it should print the link instead.
- * Not covered (a denylist cannot): other files he can write that something runs later (scripts a LaunchAgent starts,
- * tools in a writable bin folder, node_modules), and local services that run commands for any caller on loopback.
+ *
+ * What runs later outside the fence is not written either (#464, the deterministic part):
+ * - every job in his LaunchAgents (`~/Library/LaunchAgents` and `/Library/LaunchAgents`, read with plutil when the profile
+ *   is built): its program and each file named in its arguments; for a script (an interpreter's first file, or a
+ *   program that starts with `#!`) the whole folder it runs from, and for node, deno or bun the project around it
+ *   (nearest package.json, or the one holding the node_modules a tool runs from). The folders above each may not be
+ *   renamed or replaced either.
+ *   A script directly in his home or in Desktop, Documents, Library and the like is denied alone, not its folder.
+ * - his own bin folders (`~/.local/bin`, `~/bin`) and the files their links point to, and the Homebrew and MacPorts
+ *   prefixes (`/opt/homebrew`, `/usr/local`, `/opt/local`) as a whole.
+ * Local services that run commands for a caller are not reached (#464): Postgres 5432, Redis 6379, MySQL 3306, MongoDB
+ * 27017 and the Node and Chrome debuggers 9229 and 9222, on any address (SBPL's "localhost" filter misses IPv4-mapped
+ * addresses such as ::ffff:127.0.0.1, and the Mac's own LAN address reaches the same service), plus the Unix sockets
+ * Postgres, MySQL, MongoDB and Redis put in /tmp. A server that needs one of these ports (a Postgres server, a browser
+ * driver) names it in mcp.json: `"allowPorts": [5432]`.
+ * Still not covered (a denylist cannot; it needs a write allow-list or a container): a LaunchAgent added after the
+ * server starts, scripts a job reaches only indirectly (a file its script sources, a path built at run time), the
+ * libraries of an interpreter outside these folders (a pipx or nvm install, an app in /Applications), whatever his
+ * shell or editor runs from a project, and every other loopback service (other ports, other sockets).
  * Everything else (the network, the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
@@ -107,11 +125,29 @@ export function anyCase(pattern: string): string {
   );
 }
 
+// Local services that run a program for a caller they trust (trust auth, a superuser role, a debugger)
+export const COMMAND_PORTS = [5432, 6379, 3306, 27017, 9229, 9222] as const;
+// The Unix sockets the same services put in /tmp by default (matched by the real file, so links do not get round it)
+const COMMAND_SOCKETS: Record<number, readonly string[]> = {
+  5432: ['/private/tmp/.s.PGSQL.5432'],
+  6379: ['/private/tmp/redis.sock'],
+  3306: ['/private/tmp/mysql.sock', '/private/tmp/mysqlx.sock'],
+  27017: ['/private/tmp/mongodb-27017.sock'],
+};
+// Where package managers keep the tools he runs
+const TOOL_PREFIXES = ['/opt/homebrew', '/usr/local', '/opt/local'];
+const USER_BIN = ['.local/bin', 'bin'];
+
 export interface McpSandboxOptions {
   home?: string;
   dataDir: string;
   // Ava's own code; defaults to the companion package and the checkout it sits in
   ownRoots?: readonly string[];
+  // Ports of COMMAND_PORTS this server may reach (mcp.json `allowPorts`); anything else here is ignored
+  allowPorts?: readonly number[];
+  // Where LaunchAgents are read from and how; tests point these elsewhere
+  launchAgentDirs?: readonly string[];
+  readPlist?: (file: string) => unknown;
 }
 
 /** A path as an SBPL string literal. */
@@ -138,6 +174,25 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
   const subpaths = [...places].map(path => `(subpath ${literal(realPath(path))})`).join('\n    ');
   const noWrite = NO_WRITE_HOME.map(item => `(subpath ${literal(realPath(join(home, item)))})`).join('\n    ');
   const regex = (pattern: string) => `(regex #"${anyCase(pattern)}")`;
+  const later = runsLaterPlaces({
+    home,
+    launchAgentDirs: options.launchAgentDirs ?? [join(home, 'Library/LaunchAgents'), '/Library/LaunchAgents'],
+    binDirs: USER_BIN.map(dir => join(home, dir)),
+    readPlist: options.readPlist ?? readPlistCached,
+  });
+  const laterLines = [
+    ...[...TOOL_PREFIXES, ...later.folders].map(path => `(subpath ${literal(path)})`),
+    ...[...later.files, ...later.parents].map(path => `(literal ${literal(path)})`),
+  ];
+  // Only ports from our own list are ever written into the profile; allowPorts can only take some away
+  const allowed = new Set(
+    (options.allowPorts ?? []).filter(port => Number.isInteger(port) && port >= 1 && port <= 65535),
+  );
+  const deniedPorts = COMMAND_PORTS.filter(port => !allowed.has(port));
+  const portLines = deniedPorts.flatMap(port => [
+    `(remote ip "*:${port}")`,
+    ...(COMMAND_SOCKETS[port] ?? []).map(path => `(literal ${literal(path)})`),
+  ]);
   return [
     '(version 1)',
     '(allow default)',
@@ -154,6 +209,8 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     '(deny file-write*',
     `    ${noWrite}`,
     `    ${regex('/\\.git/(hooks|config)(/|$)')})`,
+    // What his LaunchAgents and his tools run later (#464): never written, and their folders never swapped
+    `(deny file-write*\n    ${laterLines.join('\n    ')})`,
     // The keychain (where gh, git and browsers keep their logins) and Docker's socket are never reached
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
     '(deny network-outbound (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
@@ -165,6 +222,9 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     `(deny mach-lookup ${LAUNCHER_SERVICES.map(name => `(global-name ${literal(name)})`).join(' ')}`,
     `    ${LAUNCHER_SERVICE_PREFIXES.map(name => `(global-name-prefix ${literal(name)})`).join(' ')})`,
     `(deny process-exec ${LAUNCHER_TOOLS.map(path => `(literal ${literal(path)})`).join(' ')})`,
+    // Local services that run commands for a caller (#464), unless mcp.json allows the port for this server.
+    // An empty (deny network-outbound) would deny everything, so it is left out when every port is allowed
+    ...(portLines.length > 0 ? [`(deny network-outbound\n    ${portLines.join('\n    ')})`] : []),
     '',
   ].join('\n');
 }
