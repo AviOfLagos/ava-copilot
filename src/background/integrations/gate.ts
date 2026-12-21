@@ -5,7 +5,7 @@ import { Actors, ExecutionState } from '../agent/event/types';
 import type { AgentContext } from '../agent/types';
 import { classifyLabel } from '../gate/classify';
 import type { GateAnswer } from '../gate/confirmGate';
-import { noteAnswered, noteDeclined, whyNoRule } from '../gate/decisions';
+import { noteAnswered, noteNoRule } from '../gate/decisions';
 import { ruleMayAnswer, ruleMayBeOffered } from '../gate/taint';
 
 /**
@@ -130,14 +130,11 @@ export async function reviewToolCall(context: AgentContext, review: ToolCallRevi
       return 'approved';
     }
   }
-  noteDeclined(
-    'tool',
-    await whyNoRule(context, 'tool', {
-      repeat: !!review.repeat,
-      keepable: !!scope && toolMayKeep(kind),
-      fingerprintChanged: await toolChanged(review),
-    }),
-  );
+  await noteNoRule(context, 'tool', {
+    repeat: !!review.repeat,
+    keepable: !!scope && toolMayKeep(kind),
+    fingerprintChanged: await toolChanged(review).catch(() => false),
+  });
   // A chat started from WhatsApp or by voice is never offered a rule (#462)
   const request = toolCallRequest(context, review, mayKeep && (await ruleMayBeOffered(context)));
   const answer = await context.confirmGate.ask(

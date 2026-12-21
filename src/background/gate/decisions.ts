@@ -39,3 +39,19 @@ export async function whyNoRule(
   if (verdict === 'unknown') return 'unknown taint';
   return facts.fingerprintChanged ? 'fingerprint changed' : 'no rule';
 }
+
+/** The kinds a page step may get a rule for (the rest are always asked). */
+export const PAGE_RULE_KINDS: readonly string[] = ['send', 'publish', 'submit'];
+
+/** Works out why no rule answered and logs it. Never throws: a log must not stop the card from showing. */
+export async function noteNoRule(
+  context: Pick<AgentContext, 'taskId'> & { tainted?: boolean },
+  kind: string,
+  facts: Parameters<typeof whyNoRule>[2],
+): Promise<void> {
+  try {
+    noteDeclined(kind, await whyNoRule(context, kind, facts));
+  } catch {
+    // Not logged
+  }
+}

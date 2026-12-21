@@ -74,7 +74,9 @@ export const gateLogStore = {
     return queue as Promise<void>;
   },
   async clear(): Promise<void> {
-    await storage.set({ entries: [] });
+    const next = queue.then(() => storage.set({ entries: [] }));
+    queue = next.catch(() => undefined);
+    await next;
   },
 };
 
