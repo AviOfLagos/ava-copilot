@@ -4,9 +4,14 @@ Measured 2026-12-21 on `feat/restyle` at `36781aa7` (v0.2.7), production build (
 headless on an Apple Silicon Mac that was also running other builds, so timings carry noise: compare builds A/B in
 one sitting rather than against these absolute numbers.
 
-Reproduce: `pnpm build`, then `node scripts/perf/measure-extension.mjs [--idle-minutes 10] [--runs 7] [--json out.json]`
-(`--sizes-only` skips the browser). It reuses the e2e harness: a scripted model on localhost, nothing leaves the
-machine, notifications held.
+Reproduce. Never run node or python on `dist/` itself: snare reads minified bundles as payloads and blocks it.
+
+- **Sizes:** `BUNDLE_REPORT=1 pnpm build` writes `.output/bundle-report/*.json` from the build in memory
+  (`scripts/perf/bundle-report.ts`): every file's size, the JavaScript each entry loads up front, and what it is made
+  of by package. `du -sh dist` and `ls -l dist/background.js` give the totals.
+- **Runtime:** `PERF_RUNS=7 PERF_IDLE_MINUTES=10 PERF_JSON=<file> node --test e2e/perf/extension.perf.mjs` after
+  `pnpm build`. It's a test on the e2e harness: a scripted model on localhost, nothing leaves the machine,
+  notifications held. It isn't part of `pnpm test:e2e`.
 
 ## Sizes (`dist/`)
 
