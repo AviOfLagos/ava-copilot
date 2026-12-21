@@ -167,7 +167,7 @@ ava-brain keys install
 3. Registers the MCP server with every agent it finds, idempotently:
    - Claude Code: `claude mcp add --scope user ava-keys -- <node> <ava-brain> keys-mcp`
    - Cursor: merges an `ava-keys` entry into `~/.cursor/mcp.json`.
-   - Codex, Windsurf and others: their config file, same shape (follow-up issue).
+   - Codex: a marked block in `~/.codex/config.toml`. Windsurf: `~/.codeium/windsurf/mcp_config.json`. Each is edited only if the tool is installed, backed up first (`~/.ava-keys/backups`), and `ava-brain keys uninstall` puts every file back as it was.
 4. Prints what it registered and how to remove it (`ava-brain keys uninstall`).
 
 v0 ships Claude Code registration; the others are issues.
