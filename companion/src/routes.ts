@@ -299,7 +299,7 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ body, params }) {
         const request = parse(sessionMessageRequestSchema, body);
         if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
-        await engine().send(params.id, request.message);
+        await engine().send(params.id, request.message, request.turnPolicy);
         return json({ ok: true });
       },
     },
@@ -337,6 +337,33 @@ export function brainRoutes(deps: RouteDeps): Route[] {
       async handler({ params }) {
         if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
         await engine().cancel(params.id);
+        return json({ ok: true });
+      },
+    },
+    // Long tasks: summarise now, or start fresh in the same session (#327). eve also compacts on its own (agent.ts)
+    {
+      method: 'POST',
+      path: `${COMPANION_ROUTES.sessions}/:id/compact`,
+      name: 'sessions.compact',
+      auth: 'api',
+      rate: 'sessions',
+      dedupe: true,
+      async handler({ params }) {
+        if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
+        await engine().compact(params.id);
+        return json({ ok: true });
+      },
+    },
+    {
+      method: 'POST',
+      path: `${COMPANION_ROUTES.sessions}/:id/clear`,
+      name: 'sessions.clear',
+      auth: 'api',
+      rate: 'sessions',
+      dedupe: true,
+      async handler({ params }) {
+        if (!deps.registry.profileOf(params.id)) fail('not_found', 'There is no such session.');
+        await engine().clear(params.id);
         return json({ ok: true });
       },
     },

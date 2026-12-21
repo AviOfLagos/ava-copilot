@@ -374,10 +374,19 @@ export type SessionCreateRequest = z.infer<typeof sessionCreateRequestSchema>;
 
 export const sessionCreateReplySchema = z.object({ ok: z.literal(true), sessionId: z.string().min(1).max(200) });
 
+/**
+ * What a message sent while the agent is still working does (#324): `steer` joins the running task (the agent reads it
+ * at its next step), `queue` waits and starts its own turn when the running one ends. Left out, it joins, as eve does.
+ */
+export const SESSION_TURN_POLICIES = ['steer', 'queue'] as const;
+export type SessionTurnPolicy = (typeof SESSION_TURN_POLICIES)[number];
+
 export const sessionMessageRequestSchema = z.object({
   requestId: requestIdSchema,
   message: z.string().trim().min(1).max(100_000),
+  turnPolicy: z.enum(SESSION_TURN_POLICIES).optional(),
 });
+export type SessionMessageRequest = z.infer<typeof sessionMessageRequestSchema>;
 
 export const sessionAnswerRequestSchema = z.object({
   requestId: requestIdSchema,
@@ -439,6 +448,14 @@ export const sessionEventSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('turn.failed'), index, turnId, message: z.string().max(2000) }),
   z.object({ type: z.literal('turn.cancelled'), index, turnId }),
+  // The agent's memory of the session was summarised (`compaction`, on its own near the model's limit or asked for) or
+  // emptied (`clear`); the workspace, tools and profile stay (#327)
+  z.object({
+    type: z.literal('context.changed'),
+    index,
+    kind: z.enum(['compaction', 'clear']),
+    outcome: z.string().max(40),
+  }),
   // Waiting for the next message
   z.object({ type: z.literal('session.idle'), index }),
   z.object({ type: z.literal('session.ended'), index, reason: z.string().max(200) }),
