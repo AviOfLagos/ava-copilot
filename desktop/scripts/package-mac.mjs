@@ -11,6 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { pruneBrainModules } from './brain-prune.mjs';
 import { chooseIdentity, designatedRequirement, permissionsVerdict } from './signing.mjs';
 
 if (process.platform !== 'darwin') {
@@ -143,6 +144,18 @@ if (existsSync(onnxBin)) {
     }
   }
 }
+// What it never loads (scripts/brain-prune.mjs), then proof that what it does load still loads from what is left
+const pruned = pruneBrainModules(join(brainDir, 'node_modules'));
+console.log(`Ava Brain: ${Math.round(pruned.bytes / 1048576)} MB it never loads left out`);
+execFileSync(
+  process.execPath,
+  [
+    '--input-type=module',
+    '-e',
+    "await import('onnxruntime-node'); await import('@huggingface/transformers'); await import('phonemizer');",
+  ],
+  { cwd: brainDir, stdio: ['ignore', 'ignore', 'inherit'] },
+);
 
 // 4b2. The Mac's own speech recognition (docs/desktop-voice.md, V5): a small helper, built here from its Swift source
 // with the Mac's own compiler. A Mac without Xcode's command-line tools builds the app without it; Ava Brain's model
