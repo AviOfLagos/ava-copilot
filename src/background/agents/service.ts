@@ -348,18 +348,24 @@ export class AgentService {
   async createFromChat(
     profile: AgentProfileFields,
     request: string,
+    // False when the chat has read outside content: it might have been talked into this, so the user clicks Create
+    attended = true,
   ): Promise<{ agent: AgentProfile; on: boolean; reason: string | null }> {
     const draft = await this.saveDraft({ profile, request });
-    const reason = confirmReason(draft.draft?.profile ?? profile);
+    const reason = attended
+      ? confirmReason(draft.draft?.profile ?? profile)
+      : 'this chat read outside content, so the choice is yours';
     if (reason) return { agent: draft, on: false, reason };
+    let agent: AgentProfile;
     try {
-      const agent = await this.confirm(draft.id);
-      await this.db.agents.update(agent.id, { madeByAva: true });
-      return { agent: { ...agent, madeByAva: true }, on: true, reason: null };
+      agent = await this.confirm(draft.id);
     } catch (error) {
       // An area clash or a refusal: it stays a draft for the user to settle
       return { agent: draft, on: false, reason: toAppError(error).message };
     }
+    // It is on now; the mark only shows the Undo, so a failure to write it must not read as a draft
+    await this.db.agents.update(agent.id, { madeByAva: true }).catch(() => 0);
+    return { agent: { ...agent, madeByAva: true }, on: true, reason: null };
   }
 
   async fromTemplate(template: AgentTemplateId, workspaceId: string | null = null): Promise<AgentProfile> {

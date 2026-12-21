@@ -224,7 +224,13 @@ describe('drafts', () => {
     await addAgent({ owns: ['research'] });
     const made = await service.createFromChat(profile({ owns: ['research'] }), 'research');
     expect(made.on).toBe(false);
-    expect(made.reason).toMatch(/already owns/);
+    expect(made.reason).toMatch(/own an area/);
+  });
+
+  it('leaves it a draft when the chat read outside content (#37)', async () => {
+    const made = await service.createFromChat(profile(), 'x', false);
+    expect(made.on).toBe(false);
+    expect(made.reason).toMatch(/outside content/);
   });
 
   it('keeps a change beside the agent, diffed against it, until applied', async () => {

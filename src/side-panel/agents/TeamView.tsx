@@ -151,7 +151,9 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
   const [using, setUsing] = useState<string[]>([]);
   const timezone = userTimezone();
   // Agents made and switched on, the user's own and the starters made earlier alike
-  const own = agents.filter(agent => agent.status !== 'draft').sort((a, b) => a.name.localeCompare(b.name));
+  const own = agents
+    .filter(agent => agent.status !== 'draft' && agent.enabled)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   // A starter whose area a switched-on agent the chat could see already owns is shown as taken
   const takenClash = (template: SetupTemplateId) =>

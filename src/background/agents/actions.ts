@@ -175,7 +175,7 @@ export function registerAgentActions(service: AgentService): void {
           const workspaceId = allowed.thread?.workspaceId ?? null;
           const result = await authorFor(context, input.request, null, workspaceId);
           if (!result.ok) return fail(context, result.error);
-          const made = await service.createFromChat(result.profile, input.request);
+          const made = await service.createFromChat(result.profile, input.request, allowed.thread?.tainted !== true);
           const { agent } = made;
           return new ActionResult({
             extractedContent: made.on
