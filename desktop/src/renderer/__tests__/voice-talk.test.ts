@@ -233,7 +233,7 @@ describe('talking with Ava', () => {
     });
 
     it('lets her carry on when what cut in was nothing, her own words, or "mm-hm" (#35)', async () => {
-      for (const heard of ['', 'First the standup, then the review.', 'Mm-hm.', 'Yeah, okay']) {
+      for (const heard of ['', 'First the standup, then the review.', 'Mm-hm.', 'Uh huh']) {
         const { loop, deps, pauseSpeaking, resumeSpeaking } = talking(heard);
         herVoice(loop, 20);
         Array.from({ length: 6 }).forEach(() => loop.frame(loud(0.3), true, HER));

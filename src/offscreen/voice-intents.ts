@@ -156,11 +156,11 @@ export function classifyIntent(text: string, nameWords: string[] = ['ava']): Int
   return null;
 }
 
-const BACKCHANNEL =
-  /^(?:(?:m+|u?h+|a+h+|o+h+)(?: ?(?:hm+|huh|hmm+|m+))*|mm+ ?hm+|uh huh|yeah|yep|yes|yup|ok|okay|right|sure|i see|got it|cool|nice|great|good|alright|i know|exactly|true|really|oh|wow|interesting)(?: (?:yeah|yep|okay|ok|right|sure|i see|got it))?$/;
+// Pure listening sounds only. "Yes", "yeah", "sure", "okay" are left out: they may be the answer to her question
+const BACKCHANNEL = /^(?:mm+ ?hm+|m+ ?hm+|uh huh|uh-huh|hm+|mm+|i see|got it|interesting|wow|cool|i know)$/;
 
 /**
- * A listening sound, not a turn: "mm-hm", "yeah", "okay", "I see" (#35). Said while Ava is speaking it should not stop
+ * A listening sound, not a turn: "mm-hm", "uh huh", "I see", "got it" (#35). Said while Ava is speaking it should not stop
  * her, and she should not answer it. Only the whole utterance counts, so "yeah but wait" is a real interruption.
  */
 export function isBackchannel(text: string): boolean {
