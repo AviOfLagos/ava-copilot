@@ -29,8 +29,13 @@ export default defineDynamic(async ctx => {
             execute: (input, toolCtx) => callAviBrain('run_command', input, toolCtx),
           }),
     read_file: defineTool({
-      description: 'Read a text file from your sandbox workspace (a path relative to /workspace).',
-      inputSchema: z.object({ path: z.string().min(1).max(240) }),
+      description:
+        'Read a text file from your sandbox workspace (a path relative to /workspace). Give from and count to read only some lines; a big tool result is saved as a file and shown as a path, so read it in parts.',
+      inputSchema: z.object({
+        path: z.string().min(1).max(240),
+        from: z.number().int().min(1).optional(),
+        count: z.number().int().min(1).max(2000).optional(),
+      }),
       execute: (input, toolCtx) => callAviBrain('read_file', input, toolCtx),
     }),
     write_file: defineTool({

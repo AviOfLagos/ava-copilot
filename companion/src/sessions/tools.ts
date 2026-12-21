@@ -9,6 +9,7 @@ import { fail } from '../errors';
 import type { McpManager } from '../mcp/manager';
 import type { SandboxManager } from '../sandbox/manager';
 import { inputHash, narrowed } from './guard';
+import { OFFLOADED_TOOLS, offloadLarge } from './offload';
 import type { ApprovalLedger } from './guard';
 import type { ProfileRegistry } from './registry';
 
@@ -25,7 +26,12 @@ import type { ProfileRegistry } from './registry';
 
 const inputs = {
   run_command: z.object({ command: z.string().trim().min(1).max(8000) }),
-  read_file: z.object({ path: relativePathSchema }),
+  read_file: z.object({
+    path: relativePathSchema,
+    // Optional: only these lines (1-based), for a file the agent saved a big result in
+    from: z.number().int().min(1).optional(),
+    count: z.number().int().min(1).max(2000).optional(),
+  }),
   write_file: z.object({ path: relativePathSchema, content: z.string().max(2_000_000) }),
   gh: z.object({ args: z.array(z.string().max(8000)).min(1).max(40) }),
   gh_write: z.object({ args: z.array(z.string().max(8000)).min(1).max(40) }),
@@ -63,6 +69,22 @@ export function isToolName(name: string): name is CompanionToolName {
 }
 
 export async function runTool(
+  deps: ToolDeps,
+  name: CompanionToolName,
+  profileId: string,
+  rawInput: unknown,
+  signal: AbortSignal,
+  options: { approved?: boolean; sessionId?: string; callId?: string } = {},
+): Promise<unknown> {
+  const output = await runToolRaw(deps, name, profileId, rawInput, signal, options);
+  if (!(OFFLOADED_TOOLS as readonly string[]).includes(name)) return output;
+  const profile = deps.registry.profile(profileId);
+  return offloadLarge(deps.sandbox, profileId, name, options.callId, output, {
+    canRead: Boolean(profile?.tools.includes('read_file')),
+  });
+}
+
+async function runToolRaw(
   deps: ToolDeps,
   name: CompanionToolName,
   profileId: string,
@@ -106,7 +128,17 @@ export async function runTool(
     }
     case 'read_file': {
       const input = parsed.data as z.infer<typeof inputs.read_file>;
-      return { path: input.path, content: await deps.sandbox.readFile(profileId, input.path) };
+      const text = await deps.sandbox.readFile(profileId, input.path);
+      if (input.from === undefined && input.count === undefined) return { path: input.path, content: text };
+      const all = text.split('\n');
+      const from = input.from ?? 1;
+      const count = input.count ?? 200;
+      return {
+        path: input.path,
+        content: all.slice(from - 1, from - 1 + count).join('\n'),
+        from,
+        totalLines: all.length,
+      };
     }
     case 'write_file': {
       const input = parsed.data as z.infer<typeof inputs.write_file>;
