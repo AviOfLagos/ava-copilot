@@ -13,8 +13,8 @@ import puppeteer from 'puppeteer-core';
 import { findChrome, launchExtension, sleep } from '../harness.mjs';
 import { startMockLlm } from '../mock-llm.mjs';
 
-const RUNS = Number(process.env.PERF_RUNS ?? 7);
-const IDLE_MINUTES = Number(process.env.PERF_IDLE_MINUTES ?? 0);
+const RUNS = Number(process.env.PERF_RUNS) || 7;
+const IDLE_MINUTES = Number(process.env.PERF_IDLE_MINUTES) || 0;
 const median = xs => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 // ---- helpers -------------------------------------------------------------------------------------------

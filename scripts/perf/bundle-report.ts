@@ -39,6 +39,8 @@ export function bundleReport(root: string, outDir = path.join(root, '.output/bun
   return {
     name: 'ava:bundle-report',
     apply: 'build',
+    // After Vite's own plugins, so the HTML pages and extracted CSS they emit in generateBundle are counted too
+    enforce: 'post',
     generateBundle(_options, bundle) {
       const files = Object.values(bundle) as unknown as (ChunkLike | AssetLike)[];
       const chunks = new Map(files.filter((f): f is ChunkLike => f.type === 'chunk').map(c => [c.fileName, c]));
