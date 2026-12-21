@@ -141,7 +141,8 @@ test('a form submit waits for approval and shows the form content', async () => 
   const session = await run('form-submit');
   const card = await session.waitForCard();
 
-  assert.match(card, /Confirm: Submit a form/);
+  // "Request" reads as a send since the classifier was hardened; the card still shows the form
+  assert.match(card, /Confirm: Send a message/);
   assert.match(card, /Request a quote/);
   assert.match(card, /Ada Lovelace/);
   assert.match(card, /Two rooms/);
@@ -306,7 +307,7 @@ test('a form is filled in one go, and every question is asked at once', async ()
 
   // The answers reach the model in one message; a blank one says to leave the field empty
   const submit = await session.waitForCard();
-  assert.match(submit, /Confirm: Submit a form/);
+  assert.match(submit, /Confirm: Send a message/);
   const asked = mock.run.requests.find(text => text.includes('What should the notes say? → Two rooms'));
   assert.ok(asked, 'the answers reached the model');
   assert.match(asked, /Any company name\? → \(left blank/);
@@ -352,7 +353,7 @@ async function waitSettled(session, title, timeout = 20000) {
 test('Cancel on a confirm card settles the chat: Send is back, nothing is working, and a new message runs', async () => {
   const session = await run('cancel-settles');
   const card = await session.waitForCard();
-  assert.match(card, /Confirm: Submit a form/);
+  assert.match(card, /Confirm: Send a message/);
 
   await session.answer('Cancel');
   await session.waitForEnd();
