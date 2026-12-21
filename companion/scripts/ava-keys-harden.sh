@@ -38,14 +38,23 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 if grep -q -- '"--label"' "$LIBEXEC/app/lib/vault-cli.mjs"; then
   echo "1/2 offboard: already shows who asked on its own line."
 else
-  if ! grep -q -- '"--label"' "$OFFBOARD/lib/vault-cli.mjs" 2>/dev/null; then
-    echo "1/2 offboard: your checkout at $OFFBOARD is older than the --label change. Update it to main, then run this again."
+  # Only a clean checkout at GitHub's main: the code built here becomes root-owned (offboard's own rule). A clean
+  # checkout that is only behind is brought up to main first.
+  git -C "$OFFBOARD" fetch -q origin main
+  if [ -n "$(git -C "$OFFBOARD" status --porcelain)" ]; then
+    echo "1/2 offboard: $OFFBOARD has local changes; nothing installed."
     exit 1
   fi
-  # Only a clean checkout at GitHub's main: the code built here becomes root-owned (offboard's own rule)
-  git -C "$OFFBOARD" fetch -q origin main
-  if [ -n "$(git -C "$OFFBOARD" status --porcelain)" ] || [ "$(git -C "$OFFBOARD" rev-parse HEAD)" != "$(git -C "$OFFBOARD" rev-parse origin/main)" ]; then
-    echo "1/2 offboard: $OFFBOARD has local changes or is not at origin/main; nothing installed."
+  if [ "$(git -C "$OFFBOARD" rev-parse HEAD)" != "$(git -C "$OFFBOARD" rev-parse origin/main)" ]; then
+    if [ "$(git -C "$OFFBOARD" branch --show-current)" = main ] && git -C "$OFFBOARD" merge-base --is-ancestor HEAD origin/main; then
+      git -C "$OFFBOARD" merge -q --ff-only origin/main
+    else
+      echo "1/2 offboard: $OFFBOARD is not on main at origin/main; nothing installed."
+      exit 1
+    fi
+  fi
+  if ! grep -q -- '"--label"' "$OFFBOARD/lib/vault-cli.mjs"; then
+    echo "1/2 offboard: main at $OFFBOARD has no --label yet; nothing installed."
     exit 1
   fi
   # offboard installs only the official node from nodejs.org (it checks the signature); same version as installed now
