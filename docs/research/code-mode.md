@@ -156,7 +156,7 @@ Estimate for (a) on the navigator: keep the 25 built-ins (2.4k to 3.6k tokens), 
 ### 3.3 Where code could run in Ava
 
 The rules that decide this:
-- The extension's pages may not build code from text. Their security rule is `script-src 'self' 'wasm-unsafe-eval'` (`wxt.config.ts:87`): WebAssembly is allowed, JavaScript `eval` and `new Function` are not. A comment in the integrations code says the same (`src/background/integrations/schema.ts:7`). Chrome's migration page says `eval` and `new Function` are still supported in sandboxed iframes ([improve security](https://developer.chrome.com/docs/extensions/develop/migrate/improve-security)).
+- The extension's pages may not build code from text. Their security rule is `script-src 'self' 'wasm-unsafe-eval'` (`wxt.config.ts:89`): WebAssembly is allowed, JavaScript `eval` and `new Function` are not. A comment in the integrations code says the same (`src/background/integrations/schema.ts:7`). Chrome's migration page says `eval` and `new Function` are still supported in sandboxed iframes ([improve security](https://developer.chrome.com/docs/extensions/develop/migrate/improve-security)).
 - A page declared in the manifest as a sandbox page has no access to extension APIs and talks to other pages only by `postMessage`, and may run `eval` ([manifest: sandbox](https://developer.chrome.com/docs/extensions/reference/manifest/sandbox)). The default sandbox rule is permissive; Ava would write a stricter one (it must keep the `sandbox` directive and must not allow same-origin). Ava's manifest has no sandbox page today. It does have an offscreen document (`wxt.config.ts:72`, `src/offscreen/`).
 
 | Where | Isolation | Cost and limits | Verdict |

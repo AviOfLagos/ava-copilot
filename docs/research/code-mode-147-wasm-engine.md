@@ -4,7 +4,7 @@
 
 ## Setup
 
-`quickjs-emscripten` 0.32.0 with `@jitl/quickjs-wasmfile-release-sync`, bundled with esbuild into an extension page whose security rule is Ava's exact one: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self';` (`wxt.config.ts:87`). Run in Chrome for Testing 1248 (Chromium), headless, 21 Dec 2026, on the dev Mac, three runs. Source: `docs/research/code-mode-147-spike/`. Not run in Avi's Brave: it was not touched; Brave is Chromium with the same WebAssembly rules, so repeat the run there once before shipping.
+`quickjs-emscripten` 0.32.0 with `@jitl/quickjs-wasmfile-release-sync`, bundled with esbuild into an extension page whose security rule is Ava's exact one: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self';` (`wxt.config.ts:89`). Run in Chrome for Testing 1248 (Chromium), headless, 21 Dec 2026, on the dev Mac, three runs. Source: `docs/research/code-mode-147-spike/`. Not run in Avi's Brave: it was not touched; Brave is Chromium with the same WebAssembly rules, so repeat the run there once before shipping.
 
 ## Numbers
 
