@@ -95,7 +95,6 @@ export class Floor {
     if (line.requested) {
       this.queue = this.queue.filter(waiting => waiting.id !== line.id);
       this.interrupt();
-      this.paused = false;
       this.start(line);
       return;
     }
@@ -210,6 +209,14 @@ export class Floor {
   }
 
   private caption(line: FloorLine, spoken: boolean): void {
+    // A line played again, or one held back and then asked for, is one caption, now spoken
+    const same = this.captionList.findIndex(known => known.id === line.id && !known.spoken && spoken);
+    if (same >= 0) {
+      this.captionList = this.captionList.map((known, i) =>
+        i === same ? { ...known, spoken: true, at: this.now() } : known,
+      );
+      return;
+    }
     this.captionList = [...this.captionList, { ...line, at: this.now(), spoken }].slice(-MAX_CAPTIONS);
   }
 
