@@ -13933,5 +13933,23 @@
   },
   "settings_permissions_reason_guessed": {
     "message": "步驟類型為推測"
+  },
+  "audience_inbox_waiting_title": {
+    "message": "受眾建立器：動作等待你勾選"
+  },
+  "audience_inbox_waiting_body": {
+    "message": "已規劃 $1 個追蹤、按讚和回覆。請在 Ava App 的「設定 › 受眾」中核准或略過。"
+  },
+  "audience_inbox_stopped_title": {
+    "message": "受眾建立器已停止"
+  },
+  "audience_inbox_challenge_title": {
+    "message": "受眾建立器已停止：平台出現阻擋"
+  },
+  "audience_inbox_challenge_body": {
+    "message": "它看到了 $1。在你檢查帳號並於「設定 › 受眾」點選「重新開始」之前，此工作區不會再執行任何動作。"
+  },
+  "audience_inbox_stopped_body": {
+    "message": "$1 在你於「設定 › 受眾」點選「重新開始」之前，此工作區不會再執行任何動作。"
   }
 }

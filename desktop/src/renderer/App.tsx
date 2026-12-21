@@ -79,6 +79,7 @@ import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import { runSpokenCommand } from './voice/commands';
 import type { VoiceOut } from './voice/useVoiceOut';
+import { useTeamVoice } from './views/inbox/useTeamVoice';
 import { Icon } from './icons';
 import { modelChoices, presetFor } from './model-presets';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
@@ -89,6 +90,8 @@ import { useRailWorkspaces } from './shell/useRailWorkspaces';
 import { OPEN_VIEW_EVENT, listViews } from './views/registry';
 import { SettingsPage } from './views/settings-page/SettingsPage';
 import { openTarget } from './views/focus';
+import { SAY_NOTICE_EVENT, isSayNotice, showMacNotice } from './views/notify';
+import { keysNotice, newKeysAsks } from './keys-notice';
 import './views/register';
 import type { View } from './rail';
 
@@ -481,7 +484,9 @@ export function App() {
   useEffect(() => {
     const open = (event: Event) => {
       const id = (event as CustomEvent<unknown>).detail;
-      if (id === 'chat' || (typeof id === 'string' && listViews().some(view => view.id === id))) setTab(id);
+      // 'keys' is a Settings pane (shell/places.ts), not a registered view: setTab opens it there
+      if (id === 'chat' || id === 'keys' || (typeof id === 'string' && listViews().some(view => view.id === id)))
+        setTab(id);
     };
     window.addEventListener(OPEN_VIEW_EVENT, open);
     return () => window.removeEventListener(OPEN_VIEW_EVENT, open);
@@ -665,6 +670,14 @@ export function App() {
     };
   }, [tab, settingsPane, readKeys]);
   const waiting = keys?.asks.length ?? 0;
+  // An agent's ask the moment it arrives: who needs him and what for, its click opens Ava Keys, and it is read aloud
+  // when he is away from the window. Once each; with Ava Keys in front the card itself tells him
+  const keysTold = useRef(new Set<string>());
+  useEffect(() => {
+    if (!keys) return;
+    const watching = document.hasFocus() && tab === 'settings' && settingsPane === 'keys';
+    for (const ask of newKeysAsks(keys.asks, keysTold.current, watching)) showMacNotice(keysNotice(ask));
+  }, [keys, tab, settingsPane]);
 
   // The Agents screen (#38)
   const readAgents = useCallback(() => {
@@ -730,6 +743,8 @@ export function App() {
   // Answers already in the chat when it opened, or in a chat switched to, are not read
   const heard = useRef<string | null>(lastAnswer(chat)?.key ?? null);
   const heardChat = useRef(chat.chatId);
+  // The agents' answers in their DMs reach his ears only through the floor (#47)
+  useTeamVoice(speakVoice, () => readAloud === 'always' || talkOn.current);
   useEffect(() => {
     const newest = lastAnswer(chat);
     if (heardChat.current !== chat.chatId) {
@@ -745,6 +760,16 @@ export function App() {
     // "When I used voice": only an answer to a message he spoke
     if (talkOn.current || readsAloud(readAloud, lastSendSpoken.current)) speakVoice(newest.key, newest.line.text);
   }, [chat, readAloud, speakVoice, voiceReady]);
+  // A notice that needs him, while he is away from the window (views/notify.ts): said first, before answers and
+  // updates, in his chosen voice. Quiet and Do not disturb hold it back like any other line
+  useEffect(() => {
+    const say = (event: Event) => {
+      const notice = (event as CustomEvent<unknown>).detail;
+      if (isSayNotice(notice)) speakVoice(`notice:${notice.id}`, notice.words, { kind: 'ask' });
+    };
+    window.addEventListener(SAY_NOTICE_EVENT, say);
+    return () => window.removeEventListener(SAY_NOTICE_EVENT, say);
+  }, [speakVoice]);
   // Escape quiets her (while the drawer is open, Escape closes the drawer only)
   useEffect(() => {
     if (voice.state.status === 'idle' || drawer) return;

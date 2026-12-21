@@ -13,7 +13,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ProviderTypeEnum } from '@extension/storage';
 import { enT } from '@src/background/skills/__tests__/en';
 import { createChatModel } from '@src/background/llm/providers';
-import { currentCapabilities } from '@src/background/capabilities/sources';
+import { channelViewNow } from '@src/background/tools/abilities';
 import { COMING } from '@src/background/capabilities/coming';
 import MessageManager from '../../messages/service';
 import type { AgentContext } from '../../types';
@@ -40,7 +40,7 @@ async function answer(task: string): Promise<string> {
     { provider: ProviderTypeEnum.Ollama, modelName: MODEL! },
   );
   const channel = BASELINE ? '' : buildChannelSection('whatsapp');
-  const abilities = BASELINE ? '' : buildAbilitiesSection(currentCapabilities(), COMING);
+  const abilities = BASELINE ? '' : buildAbilitiesSection(channelViewNow('whatsapp'), COMING);
   const messageManager = new MessageManager();
   messageManager.initTaskMessages(
     new NavigatorPrompt(10, '', 'Ava', null, undefined, channel).getSystemMessage(),

@@ -28,6 +28,7 @@ import type {
   PendingAskView,
   QuestionAnswer,
 } from '@protocol';
+import { requestNotice } from './request-notice';
 import { showMacNotice } from '../views/notify';
 import { callView } from '../views/ui';
 import { CHAT_KEY, chatStorageKey, emptyChat, fromStored, newChatId, newRequests } from '../chat';
@@ -178,13 +179,7 @@ export function useChats(args: {
     const first = noticedFor.current !== chat.chatId;
     noticedFor.current = chat.chatId;
     for (const request of newRequests(requests, noticed.current, document.hasFocus(), first)) {
-      showMacNotice({
-        title: 'Ava needs your OK',
-        // Fixed words: a notification shows on a locked screen, and a card can name a person or a number
-        body: 'Ava asks before she does something. Open the chat to answer.',
-        tag: `ask-${request.id}`,
-        target: { view: 'chat', id: null },
-      });
+      showMacNotice({ ...requestNotice(request), tag: `ask-${request.id}`, target: { view: 'chat', id: null } });
     }
   }, [requests, chat.chatId]);
   const [problem, setProblem] = useState<string | null>(null);

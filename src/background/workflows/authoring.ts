@@ -202,6 +202,8 @@ export interface AuthoringRequest {
   timezone: string;
   // The connector tools the routine may call (the agent's [Connector tools] section, marked as data), or ''
   tools?: string;
+  // What a step.browse's chat can do besides the web, from the catalogue (tools/specs.ts#routineVocabulary), or ''
+  abilities?: string;
   now?: number;
 }
 
@@ -214,7 +216,7 @@ export async function authorSpec(args: AuthoringRequest): Promise<AuthoringResul
   const request = args.current
     ? `The routine as it is now:\n${JSON.stringify(toAuthored(args.current))}\n\nThe change the user asked for, in their words:\n${args.request}`
     : `The user's request, in their words:\n${args.request}`;
-  const user = `${request}${args.tools ? `\n${args.tools}` : ''}`;
+  const user = `${request}${args.tools ? `\n${args.tools}` : ''}${args.abilities ? `\n${args.abilities}` : ''}`;
 
   let authored = await args.generate({ system: AUTHORING_INSTRUCTIONS, user });
   let check = validateSpec(fromAuthored(authored, args.timezone, budget), now);

@@ -8,6 +8,7 @@
       "ai-history",
       "ambient-settings",
       "appearance-settings",
+      "audience",
       "audio-device-settings",
       "ava-connectors-sync",
       "ava-core",
@@ -152,6 +153,7 @@
     "brain.files": [
       "agents-off.json",
       "agents-seen.json",
+      "allow.json",
       "auth.json",
       "calendar-access.json",
       "diagnostics.json",

@@ -5,7 +5,8 @@ import { buildIdentitySection } from '../agent/prompts/style';
 import { ActionBuilder } from '../agent/actions/builder';
 import { buildNavigatorJsonSchema, NavigatorActionRegistry } from '../agent/agents/navigator';
 import type { AgentContext } from '../agent/types';
-import { currentCapabilities } from '../capabilities/sources';
+import { channelViewNow } from '../tools/abilities';
+import { channelOfOrigin, voiceToolsForChannel } from '../tools/channels';
 import { COMING } from '../capabilities/coming';
 import { navigatorGateSection } from '../gate/prompt';
 import { navigatorKnowledgeSection } from '../kb/action';
@@ -41,11 +42,13 @@ function navigatorTools(): string {
 }
 
 function voiceTools(): string {
-  return JSON.stringify([...VOICE_TOOLS, ...registeredVoiceTools().map(tool => tool.declaration)]);
+  return JSON.stringify(
+    voiceToolsForChannel([...VOICE_TOOLS, ...registeredVoiceTools().map(tool => tool.declaration)]),
+  );
 }
 
 function navigatorParts(origin: 'user' | 'whatsapp' | 'agent', workspace: boolean): PromptPart[] {
-  const capabilities = currentCapabilities();
+  const scope = { channel: channelOfOrigin(origin), facts: { hasProduct: true } };
   return [
     { name: 'tool definitions', text: navigatorTools() },
     { name: 'rules', text: navigatorSystemPromptTemplate },
@@ -53,10 +56,10 @@ function navigatorParts(origin: 'user' | 'whatsapp' | 'agent', workspace: boolea
       name: 'gate, reader and knowledge rules',
       text: navigatorGateSection + navigatorReaderSection + navigatorKnowledgeSection,
     },
-    { name: 'registered action rules', text: registeredActionPrompts() },
+    { name: 'registered action rules', text: registeredActionPrompts(scope) },
     { name: 'identity', text: buildIdentitySection(undefined) },
     { name: 'channel', text: buildChannelSection(origin) },
-    { name: 'capability list', text: buildAbilitiesSection(capabilities, COMING) },
+    { name: 'capability list', text: buildAbilitiesSection(channelViewNow(scope.channel, scope.facts), COMING) },
     ...(workspace ? [{ name: 'workspace', text: workspaceSection(SAMPLE_WORKSPACE) }] : []),
   ];
 }
@@ -68,7 +71,7 @@ export function measureChannels(): Record<string, ChannelSizes> {
     undefined,
     null,
     undefined,
-    buildChannelSection('user') + buildAbilitiesSection(currentCapabilities(), COMING),
+    buildChannelSection('user') + buildAbilitiesSection(channelViewNow('panel'), COMING),
   );
   const plannerText = String(planner.getSystemMessage().content);
   return {

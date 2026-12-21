@@ -49,7 +49,8 @@ describe('ava:// links name the item that needs him', () => {
     expect(parseTarget('ava://settings/keys')).toBeNull();
     expect(parseTarget(`ava://inbox/${'x'.repeat(400)}`)).toEqual({ view: 'inbox', id: null });
     expect(isTarget({ view: 'inbox', id: 'a' })).toBe(true);
-    expect(isTarget({ view: 'keys', id: null })).toBe(false);
+    expect(parseTarget('ava://keys')).toBeNull();
+    expect(isTarget({ view: 'settings', id: null })).toBe(false);
     expect(isTarget('inbox')).toBe(false);
   });
 });

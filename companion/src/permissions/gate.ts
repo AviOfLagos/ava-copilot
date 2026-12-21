@@ -36,6 +36,8 @@ export function refusesAnyway(tool: string, kind: string, turn: Pick<GateTurn, '
   if (tool === 'forget' || tool === 'switch_model') return Boolean(turn.tainted);
   // Named, not by kind: a new acting tool that does not refuse on its own keeps its ask
   if (kind === 'act' && (tool === 'use_connector' || tool === 'use_browser')) return Boolean(turn.readWeb);
+  // Outside content never picks which agent works next (#47)
+  if (tool === 'hand_to_agent') return Boolean(turn.readWeb || turn.tainted);
   return false;
 }
 

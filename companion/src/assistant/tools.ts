@@ -28,6 +28,7 @@ import { Activity } from '../activity/record';
 import { groupTools, groupWorkspace } from './group-tools';
 import type { GroupsOnWhatsApp } from './group-tools';
 import type { ReportInput, ReportResult } from '../reports/reports';
+import type { TeamForAva } from '../agents/team';
 import { skillTools } from '../skills/tools';
 import type { SkillsForAva } from '../skills/tools';
 
@@ -288,6 +289,8 @@ export function assistantTools(deps: {
   reports?: ReportsForAva;
   // Finding and adding skills (docs/skills.md): only in his own turns, and only with his click on a card
   skills?: SkillsForAva;
+  // His agents (#47): only in his own turns, Ava hands a request to the one whose area it is
+  team?: TeamForAva;
 }): ToolSet {
   const { turn } = deps;
   // Made only when a memory tool runs (tests give stores without a database)
@@ -486,6 +489,7 @@ export function assistantTools(deps: {
       },
     });
   }
+  if (deps.team && !deps.unattended && !deps.helper) tools.hand_to_agent = handToAgentTool(deps.team, turn);
   if (deps.reports && !deps.unattended && !deps.helper)
     tools.report_to_team = reportTool(deps.reports, turn, deps.approvals);
   if (deps.skills && deps.approvals && !deps.unattended && !deps.helper)
@@ -866,6 +870,42 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
       },
     }),
   };
+}
+
+/**
+ * `hand_to_agent` (#47): Ava routes his request to the agent whose area it is, by its name. The request goes to the
+ * agent's DM as Ava passing his words on, and the agent answers there. Never on outside content: a page or a message
+ * does not get to choose who works next.
+ */
+export function handToAgentTool(team: TeamForAva, turn: TurnState) {
+  return tool({
+    description:
+      'Hands his request to one of his agents, the one whose area it is. It answers in its DM in his Inbox. Afterwards say in one line who took it.',
+    inputSchema: z.object({
+      agent: z.string().min(1).describe('the agent’s name, as in the list of his agents'),
+      task: z.string().min(1).max(4000).describe('his request, in his own words'),
+    }),
+    execute: async ({ agent, task }) => {
+      if (turn.readWeb || turn.tainted)
+        return {
+          handed: false,
+          answer:
+            'Not handed over: this chat has outside content in it, so it cannot pick an agent. Ask him to name the agent ("Scout, …").',
+        };
+      const wanted = agent.trim().toLowerCase();
+      const members = team.members();
+      const found =
+        members.find(member => member.name.toLowerCase() === wanted) ??
+        members.find(member => wanted.length >= 3 && member.name.toLowerCase().includes(wanted));
+      if (!found) return { handed: false, answer: `He has no agent called "${agent}".` };
+      try {
+        team.message(found.id, `Avi says: ${task}`, 'ava');
+        return { handed: true, agent: found.name, answer: `${found.name} took it; its answer will be in its DM.` };
+      } catch (error) {
+        return { handed: false, answer: `${found.name} could not take it: ${plainToolError(error)}` };
+      }
+    },
+  });
 }
 
 /**

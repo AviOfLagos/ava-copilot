@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { InboxItem } from '@extension/storage';
 import { NOTIFY_MIN_GAP_MS } from '../constants';
-import { notifyHighPriority, shouldNotify } from '../notify';
+import { clearInboxAlert, notifyApproval, notifyHighPriority, shouldNotify } from '../notify';
 
 const item = (priority: InboxItem['priority'] = 'high'): InboxItem => ({
   id: 'x|1',
@@ -74,5 +74,58 @@ describe('notifyHighPriority', () => {
     await notifyHighPriority(item('high'), BASE_NOW);
     await notifyHighPriority({ ...item('high'), id: 'x|2' }, BASE_NOW + NOTIFY_MIN_GAP_MS);
     expect(chrome.notifications.create).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('notifyApproval', () => {
+  beforeEach(() => {
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: { get: vi.fn(async () => ({})) },
+        session: { get: vi.fn(async () => ({})), set: vi.fn(async () => undefined) },
+      },
+      notifications: { create: vi.fn().mockResolvedValue(undefined) },
+      runtime: { getURL: (path: string) => `chrome-extension://x/${path}` },
+    });
+  });
+
+  const approval = (over: Partial<InboxItem> = {}): InboxItem => ({
+    ...item('normal'),
+    kind: 'approval',
+    title: 'Send the weekly report?',
+    approval: { requestId: 'r1', action: 'checkin' },
+    ...over,
+  });
+
+  it('raises an alert for every approval, whatever its priority, that stays until answered', async () => {
+    await notifyApproval(approval());
+    await notifyApproval(approval({ id: 'x|2' }));
+    expect(chrome.notifications.create).toHaveBeenCalledTimes(2);
+    const [id, options] = (chrome.notifications.create as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(id).toBe('inbox:x|1');
+    expect(options.title).toBe('Ava needs your OK');
+    expect(options.message).toContain('Send the weekly report?');
+    expect(options.message).not.toContain('secret body text');
+    expect(options.requireInteraction).toBe(true);
+  });
+
+  it('names the agent that asks', async () => {
+    await notifyApproval(approval({ agentId: 'ag1' }), 'Research');
+    const [, options] = (chrome.notifications.create as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(options.title).toBe('Research needs your OK');
+  });
+
+  it('does nothing for an item that is not an approval', async () => {
+    await notifyApproval(item('high'));
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('clearInboxAlert', () => {
+  it("takes the item's own alert off the screen", async () => {
+    const clear = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('chrome', { notifications: { clear } });
+    await clearInboxAlert('x|1');
+    expect(clear).toHaveBeenCalledWith('inbox:x|1');
   });
 });
