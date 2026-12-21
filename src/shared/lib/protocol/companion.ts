@@ -3893,6 +3893,13 @@ export const BRAIN_CONNECTOR_SUGGESTIONS = [
     authKind: 'oauth' as const,
     hint: 'Sign in with NexMail in your browser. Or choose "A token I paste" with a key from NexMail › Settings › Credentials.',
   },
+  {
+    // Named "Desk" so its tools read desk__lead_list
+    name: 'Desk',
+    url: 'https://nexprove-desk.vercel.app/api/mcp',
+    authKind: 'oauth' as const,
+    hint: 'Sign in with Nexprove Desk in your browser. Desk shows you only what your role there allows.',
+  },
 ] as const;
 export const brainConnectorSchema = z.object({
   id: z.string().min(1).max(64),

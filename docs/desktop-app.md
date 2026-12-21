@@ -491,7 +491,8 @@ Any MCP server can be added the same way, hosted or on this Mac. Code: `companio
   long; never inputs or answers, kept in memory only). Keys are replaced by `[hidden]` wherever a server echoes them,
   in answers, errors and the log.
 - **Suggested.** NexMail (`https://app.nexmail.nexprove.com/api/mcp`, sign in with NexMail, or a `mgw_…` key from
-  NexMail › Settings › Credentials as a token). Nexprove Desk has no MCP endpoint yet.
+  NexMail › Settings › Credentials as a token) and Desk (`https://nexprove-desk.vercel.app/api/mcp`, sign in with
+  Desk only; its tools read `desk__lead_list`).
 - **Versions.** The window and Ava Brain ship together in Ava.app. An older window cannot read a list that holds a
   "header" connector and shows the list as not loaded until it is updated.
 - **Stored.** New `brain_connectors` columns (`slug`, `transport`, `command`, `header_name`, `confirm`) are only ever
