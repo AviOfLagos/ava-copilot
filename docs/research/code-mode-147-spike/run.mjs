@@ -1,12 +1,12 @@
 import { createRequire } from 'node:module';
-const require = createRequire(process.cwd() + '/package.json') // run from the repo root, after bundling entry.mjs to ext/entry.js;
+const require = createRequire(process.cwd() + '/package.json');  // run from the repo root
 const puppeteer = require('puppeteer-core');
 const S=process.env.SPIKE_DIR;
 import fs from 'node:fs';
 const d=process.env.HOME+'/Library/Caches/ms-playwright/chromium-1248/chrome-mac-arm64/';
 const path=d+'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const ext=S+'/qjs/ext';
-const b=await puppeteer.launch({executablePath:path,headless:true,pipe:true,userDataDir:fs.mkdtempSync('./qjs/prof-'),args:['--disable-extensions-except='+ext,'--load-extension='+ext,'--no-first-run','--enable-unsafe-extension-debugging','--enable-precise-memory-info','--mute-audio']});
+const ext=S+'/ext';
+const b=await puppeteer.launch({executablePath:path,headless:true,pipe:true,userDataDir:fs.mkdtempSync(process.env.TMPDIR+'/qjs-prof-'),args:['--disable-extensions-except='+ext,'--load-extension='+ext,'--no-first-run','--enable-unsafe-extension-debugging','--enable-precise-memory-info','--mute-audio']});
 await new Promise(r=>setTimeout(r,1500));
 let id; { const sw=await b.waitForTarget(t=>t.url().startsWith('chrome-extension://'),{timeout:5000}).catch(()=>null); id=sw&&new URL(sw.url()).host; }
 console.log('id',id, b.targets().map(t=>t.type()+' '+t.url()).join(' | '));
