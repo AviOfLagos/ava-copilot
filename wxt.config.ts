@@ -136,6 +136,7 @@ export default defineConfig({
       alias: {
         '@puppeteer/browsers': resolve(import.meta.dirname, 'src/background/browser/puppeteer-browsers-stub.ts'),
         '@ai-sdk/gateway': resolve(import.meta.dirname, 'src/background/llm/gateway-stub.ts'),
+        'chromium-bidi': resolve(import.meta.dirname, 'src/background/browser/chromium-bidi-stub.ts'),
       },
       conditions: ['browser', 'module', 'import', 'default'],
       mainFields: ['browser', 'module', 'main'],
