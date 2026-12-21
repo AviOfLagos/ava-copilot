@@ -107,6 +107,10 @@ export async function startMockCompanion({ code = 'ABCD-2345', docker = {}, cale
     presences: [],
     // Leaves "recording…" unanswered, so a test can stop the background in the middle of a voice note
     holdRecording: false,
+    // Sends, then never answers: the background stops before it hears back (#41)
+    holdAfterSend: false,
+    // Answers that went, by key, as Ava Brain keeps them (#41)
+    delivered: new Set(),
     acked: [],
     mediaRequests: [],
   };
@@ -412,7 +416,13 @@ export async function startMockCompanion({ code = 'ABCD-2345', docker = {}, cale
     if (req.method === 'POST' && url.pathname === WHATSAPP_ROUTES.send) {
       const parsed = whatsappSendRequestSchema.safeParse(json());
       if (!parsed.success) return fail(400, 'invalid', 'The request is not valid.');
+      const { once } = parsed.data;
+      if (once && whatsapp.delivered.has(once)) {
+        return send(200, { ok: true, status: whatsapp.status, messageId: null, duplicate: true });
+      }
       whatsapp.sent.push(parsed.data);
+      if (once) whatsapp.delivered.add(once);
+      if (whatsapp.holdAfterSend) return;
       return send(200, { ok: true, status: whatsapp.status });
     }
     if (req.method === 'POST' && url.pathname === WHATSAPP_ROUTES.presence) {

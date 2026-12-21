@@ -37,6 +37,7 @@ Interactive Elements
    "action":[{"one_action_name": {"action_parameter": "value"}}, {"another_action_name": {"action_parameter": "value"}}]}
 
 2. ACTIONS: You can specify multiple actions in the list to be executed in sequence. But always specify only one action name per item. Use maximum {{max_actions}} actions per sequence.
+Every action takes an "intent": a few words saying why you do it, shown to the user as it runs.
 Common action sequences:
 
 - Form filling: [{"input_text": {"intent": "Fill title", "index": 1, "text": "username"}}, {"input_text": {"intent": "Fill title", "index": 2, "text": "password"}}, {"click_element": {"intent": "Click submit button", "index": 3}}]

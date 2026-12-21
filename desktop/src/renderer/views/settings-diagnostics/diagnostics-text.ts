@@ -1,4 +1,4 @@
-import type { DiagnosticEntry, DiagnosticFinding } from '@protocol';
+import type { DiagnosticEntry, DiagnosticFinding, FindingReviewItem, FindingState } from '@protocol';
 import { ISSUES_URL } from '../help/feedback';
 
 /** Words for Settings › Diagnostics (#177). Plain functions, tested on their own. */
@@ -53,17 +53,46 @@ export function reportText(findings: DiagnosticFinding[], entries: DiagnosticEnt
  * A pre-filled GitHub issue for one finding, labelled self-report. The finding's id is in the title, so the same
  * problem is found by search instead of filed twice. Nothing is sent from the app: it opens in his browser.
  */
-export function findingIssueUrl(finding: DiagnosticFinding, version: string): string {
+export function findingIssueUrl(finding: DiagnosticFinding | FindingState, version: string): string {
+  const state = finding as Partial<FindingState>;
+  const body = [
+    `Found by Ava's own diagnostics (Ava app ${version}). Counts and codes only; nothing said or read is included.`,
+    '',
+    `**What was measured:** ${finding.evidence}`,
+    '',
+    `**What Ava suggests:** ${finding.fix}`,
+  ];
+  if (state.seen) body.push('', `**Seen:** ${state.seen} ${state.seen === 1 ? 'time' : 'times'}.`);
+  if (state.analysis) {
+    // Fenced, so nothing in the model's words links, mentions or renders
+    body.push(
+      '',
+      "**My model's reading of the report** (a guess to check):",
+      '```text',
+      state.analysis.text.replaceAll('```', "'''"),
+      '```',
+    );
+  }
   const params = new URLSearchParams({
     title: `[self-report:${finding.id}] ${finding.title}`,
     labels: 'self-report',
-    body: [
-      `Found by Ava's own diagnostics (Ava app ${version}). Counts and codes only; nothing said or read is included.`,
-      '',
-      `**What was measured:** ${finding.evidence}`,
-      '',
-      `**What Ava suggests:** ${finding.fix}`,
-    ].join('\n'),
+    body: body.join('\n'),
   });
   return `${ISSUES_URL}?${params}`;
+}
+
+/** "Seen 4 times since 12/12/2026", or nothing for a finding the book has not counted yet. */
+export function findingSeenLine(finding: FindingState, timeZone?: string): string | null {
+  if (!finding.seen) return null;
+  const since = finding.firstAt
+    ? ` since ${new Date(finding.firstAt).toLocaleDateString('en-GB', { timeZone, dateStyle: 'short' })}`
+    : '';
+  return finding.seen === 1 ? `Seen once${since}` : `Seen ${finding.seen} times${since}`;
+}
+
+/** One weekly review row: "#212 · fired 9 times this week (open)". */
+export function reviewLine(item: FindingReviewItem): string {
+  const times =
+    item.thisWeek === 0 ? 'not this week' : item.thisWeek === 1 ? 'once this week' : `${item.thisWeek} times this week`;
+  return `#${item.issue.number} · fired ${times}, ${item.seen} in all${item.issue.state === 'closed' ? ' (closed)' : ''}`;
 }

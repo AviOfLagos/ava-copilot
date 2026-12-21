@@ -13804,5 +13804,84 @@
   },
   "settings_permissions_resetAllAgain": {
     "message": "Clique de novo para remover todas as regras"
+  },
+  "agents_created_toast": {
+    "message": "Criado: $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_created_on": {
+    "message": "Criado e ligado"
+  },
+  "agents_created_undo": {
+    "message": "Desfazer"
+  },
+  "agents_created_undone": {
+    "message": "Desfeito: $NAME$ foi excluído.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_yours": {
+    "message": "Seus agentes"
+  },
+  "agents_setup_yours_hint": {
+    "message": "Marque os que fazem parte da sua equipe. Cada um cuida de uma área de trabalho, e a Ava passa esse trabalho a ele."
+  },
+  "agents_setup_area": {
+    "message": "Área que ele cuida, ex.: pesquisa"
+  },
+  "agents_setup_onteam": {
+    "message": "Na sua equipe: $AREAS$",
+    "placeholders": {
+      "areas": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_taken": {
+    "message": "$NAME$ já cuida de $AREA$.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      },
+      "area": {
+        "content": "$2",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_use": {
+    "message": "Usar esse"
+  },
+  "agents_setup_using": {
+    "message": "Usando $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_replace": {
+    "message": "Substituir"
+  },
+  "agents_setup_replaced": {
+    "message": "$NAME$ foi pausado. Agora você pode marcar este.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
   }
 }

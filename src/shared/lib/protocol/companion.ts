@@ -1039,8 +1039,13 @@ export const whatsappInboxReplySchema = z.object({
 
 export const whatsappAckRequestSchema = z.object({ ids: z.array(z.string().min(1).max(200)).max(100) });
 
+// An answer's key for its once-only send (#41): the same for every try at it, whatever the route
+export const onceKeySchema = z.string().min(8).max(120);
 export const whatsappSendRequestSchema = z.object({
   requestId: requestIdSchema,
+  // The answer's own key (#41): a second send with it, after the extension's background restarted, is skipped by
+  // Ava Brain when the first went, whether that was this route or the other (a voice note, then the words)
+  once: onceKeySchema.optional(),
   text: z.string().min(1).max(WHATSAPP_TEXT_MAX),
   kind: z.enum(WHATSAPP_NOTICE_KINDS),
   // The owner's message this answers: the reply goes to the chat it came from
@@ -1109,6 +1114,9 @@ export const WHATSAPP_VOICE_MAX_BODY_BYTES = WHATSAPP_VOICE_BASE64_MAX + 4000;
 export const WHATSAPP_WAVEFORM_LENGTH = 64;
 export const whatsappVoiceRequestSchema = z.object({
   requestId: requestIdSchema,
+  // The answer's own key (#41): a second send with it, after the extension's background restarted, is skipped by
+  // Ava Brain when the first went, whether that was this route or the other (a voice note, then the words)
+  once: onceKeySchema.optional(),
   audio: z
     .string()
     .min(64)
@@ -1211,6 +1219,8 @@ export const whatsappSendReplySchema = z.object({
   // The id of the message that went out, when the client gave one (older Ava Brain: absent), so a task list's
   // numbers and a reaction on it can be matched later
   messageId: z.string().max(200).nullable().default(null),
+  // Nothing went: an earlier send with the same `once` key already did (older Ava Brain: absent)
+  duplicate: z.boolean().default(false),
 });
 
 // `asked`: it was the first file from its folder, so he was asked in the chat and it goes when he says yes
@@ -4019,7 +4029,22 @@ export type DesktopBrainConnectorsReply = z.infer<typeof desktopBrainConnectorsR
 
 // The paired extension's view of Ava's own connectors (docs/desktop-app.md §7.13): only the tools he allowed in the
 // app, with whether each asks first. Calls run in Ava Brain with the sign-in it keeps; no secret leaves it.
-export const AVA_CONNECTORS_ROUTES = { list: '/v1/ava-connectors', call: '/v1/ava-connectors/call' } as const;
+export const AVA_CONNECTORS_ROUTES = {
+  list: '/v1/ava-connectors',
+  call: '/v1/ava-connectors/call',
+  // The browser's do-not-write list, so Ava Brain keeps the one list every agent's email is checked against (#79)
+  mailStop: '/v1/ava-connectors/mail-stop',
+} as const;
+export const MAIL_STOP_WHYS = ['replied', 'unsubscribed', 'bounced', 'asked'] as const;
+export const MAIL_STOP_BATCH = 500;
+export const mailStopRequestSchema = z.object({
+  requestId: requestIdSchema,
+  stops: z
+    .array(z.object({ address: z.string().min(3).max(320), why: z.enum(MAIL_STOP_WHYS), at: z.number() }))
+    .max(MAIL_STOP_BATCH),
+});
+export type MailStopRequest = z.infer<typeof mailStopRequestSchema>;
+export const mailStopReplySchema = z.object({ ok: z.literal(true), added: z.number() });
 export const avaConnectorToolSchema = z.object({
   name: z.string().min(1).max(128),
   title: z.string().max(200).nullable(),
@@ -4055,6 +4080,14 @@ export const avaConnectorCallRequestSchema = z.object({
   approved: z.boolean().default(false),
   // The hash Ava Brain gave the tool when it was listed (optional, for older listings)
   hash: z.string().min(1).max(128).optional(),
+  // Set when an agent's chat makes the call: Ava Brain keeps an agent's email limits (#79, connectors/mail-limits.ts).
+  // `sender` is the address in that chat's product profile, the only one its agent may send from.
+  caller: z
+    .object({
+      agent: z.string().regex(/^[\w:.-]{1,128}$/),
+      sender: z.string().max(320).nullable().default(null),
+    })
+    .optional(),
 });
 export type AvaConnectorCallRequest = z.infer<typeof avaConnectorCallRequestSchema>;
 
@@ -4949,6 +4982,7 @@ export * from './brief';
 
 // The twin: the Twin page in the Ava window, and what the extension tells and asks it (docs/twin)
 export * from './twin';
+export * from './mail';
 
 // ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
 // The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her
@@ -4977,6 +5011,7 @@ export type DiagnosticKind = DiagnosticEntry['kind'];
 export const DESKTOP_DIAGNOSTICS_ROUTES = {
   list: '/desktop/v1/diagnostics',
   dismiss: '/desktop/v1/diagnostics/dismiss',
+  analyse: '/desktop/v1/diagnostics/analyse',
 } as const;
 /**
  * A finding (#192): a rule over the content-free run log says something is slow, failing or retrying. Code decides it;
@@ -4990,11 +5025,47 @@ export const diagnosticFindingSchema = z.object({
   fix: z.string().max(300),
 });
 export type DiagnosticFinding = z.infer<typeof diagnosticFindingSchema>;
+// Sightings (one an hour at most) that make a finding "keeps coming back": his model may read it, Ava may file it
+export const FINDING_REPEAT_MIN = 3;
+const findingIssueSchema = z.object({
+  number: z.number().int(),
+  url: z.string().max(300),
+  state: z.enum(['open', 'closed']),
+});
+/**
+ * A finding with what Ava Brain's findings book knows of it (#192): how often it was seen (once an hour at most), his
+ * model's reading when he asked for one, and the `self-report` issue filed for it. Older Brains send none of these.
+ */
+export const findingStateSchema = diagnosticFindingSchema.extend({
+  seen: z.number().int().default(0),
+  firstAt: z.number().nullable().default(null),
+  analysis: z
+    .object({ text: z.string().max(1500), at: z.number() })
+    .nullable()
+    .default(null),
+  issue: findingIssueSchema.nullable().default(null),
+});
+export type FindingState = z.infer<typeof findingStateSchema>;
+/** The weekly review (#192): each filed finding and how often it fired in the last seven days. */
+export const findingReviewItemSchema = z.object({
+  id: z.string().max(80),
+  title: z.string().max(160),
+  thisWeek: z.number().int(),
+  seen: z.number().int(),
+  lastAt: z.number(),
+  issue: findingIssueSchema,
+});
+export type FindingReviewItem = z.infer<typeof findingReviewItemSchema>;
 export const desktopDiagnosticsReplySchema = z.object({
   ok: z.literal(true),
   entries: z.array(diagnosticEntrySchema).max(100),
-  findings: z.array(diagnosticFindingSchema).max(20).default([]),
+  findings: z.array(findingStateSchema).max(40).default([]),
+  review: z.array(findingReviewItemSchema).max(100).default([]),
+  // Ava files her own issues here (her GitHub token is connected); otherwise he opens a pre-filled page
+  filesItself: z.boolean().default(false),
 });
+export const desktopDiagnosticsAnalyseSchema = z.object({ id: z.string().min(1).max(80) });
+export const desktopDiagnosticsAnalyseReplySchema = z.object({ ok: z.literal(true), finding: findingStateSchema });
 export const desktopDiagnosticsDismissSchema = z.object({
   kind: z.enum(DIAGNOSTIC_KINDS),
   name: z.string().max(120),

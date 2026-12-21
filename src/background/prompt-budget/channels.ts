@@ -1,9 +1,9 @@
-import { z } from 'zod';
 import { buildAbilitiesSection, buildChannelSection } from '../agent/prompts/channel';
 import { PlannerPrompt } from '../agent/prompts/planner';
 import { navigatorSystemPromptTemplate } from '../agent/prompts/templates/navigator';
 import { buildIdentitySection } from '../agent/prompts/style';
-import { ActionBuilder, buildDynamicActionSchema } from '../agent/actions/builder';
+import { ActionBuilder } from '../agent/actions/builder';
+import { buildNavigatorJsonSchema, NavigatorActionRegistry } from '../agent/agents/navigator';
 import type { AgentContext } from '../agent/types';
 import { currentCapabilities } from '../capabilities/sources';
 import { COMING } from '../capabilities/coming';
@@ -35,7 +35,9 @@ export const SAMPLE_WORKSPACE = {
 function navigatorTools(): string {
   const stub = {} as AgentContext;
   const actions = [...new ActionBuilder(stub, {} as ChatModel).buildDefaultActions(), ...registeredActions(stub)];
-  return JSON.stringify(z.toJSONSchema(buildDynamicActionSchema(actions)));
+  // What the model is sent: the whole output schema with the envelope, as the navigator builds it
+  const registry = new NavigatorActionRegistry(actions);
+  return JSON.stringify(buildNavigatorJsonSchema(registry.setupModelOutputSchema()));
 }
 
 function voiceTools(): string {

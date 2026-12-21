@@ -1,9 +1,9 @@
 {
   "panel navigator": {
-    "chars": 95457,
+    "chars": 84771,
     "parts": {
-      "tool definitions": 64503,
-      "rules": 10528,
+      "tool definitions": 53721,
+      "rules": 10624,
       "gate, reader and knowledge rules": 2813,
       "registered action rules": 13581,
       "identity": 144,
@@ -12,10 +12,10 @@
     }
   },
   "panel navigator, in a workspace": {
-    "chars": 96176,
+    "chars": 85490,
     "parts": {
-      "tool definitions": 64503,
-      "rules": 10528,
+      "tool definitions": 53721,
+      "rules": 10624,
       "gate, reader and knowledge rules": 2813,
       "registered action rules": 13581,
       "identity": 144,
@@ -25,10 +25,10 @@
     }
   },
   "whatsapp navigator": {
-    "chars": 96073,
+    "chars": 85387,
     "parts": {
-      "tool definitions": 64503,
-      "rules": 10528,
+      "tool definitions": 53721,
+      "rules": 10624,
       "gate, reader and knowledge rules": 2813,
       "registered action rules": 13581,
       "identity": 144,
@@ -37,10 +37,10 @@
     }
   },
   "agent and routine chats": {
-    "chars": 95538,
+    "chars": 84852,
     "parts": {
-      "tool definitions": 64503,
-      "rules": 10528,
+      "tool definitions": 53721,
+      "rules": 10624,
       "gate, reader and knowledge rules": 2813,
       "registered action rules": 13581,
       "identity": 144,

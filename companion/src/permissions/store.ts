@@ -130,6 +130,12 @@ export const AVA_TOOLS: ToolInfo[] = [
     kind: 'act',
     description: 'Each service’s tools have their own rule in Connections.',
   },
+  {
+    name: 'email_do_not_write',
+    label: 'Stop emailing someone',
+    kind: 'act',
+    description: 'Puts an address on the do-not-write list, so no agent emails it again. Only ever stops email.',
+  },
 ];
 
 export const toolInfo = (name: string): ToolInfo =>

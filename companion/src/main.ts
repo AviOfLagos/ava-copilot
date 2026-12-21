@@ -5,7 +5,17 @@ import { PairingStore } from './auth/pairing';
 import { loadConfig } from './config';
 import { probeDocker } from './sandbox/docker';
 import { hostToolEnv, runProcess } from './sandbox/process';
-import { ensureMasker, findClaude, registerClaude, serverCommand, stableNode, vaultInstalled } from './keys/install';
+import {
+  ensureMasker,
+  findClaude,
+  registerClaude,
+  removeClaude,
+  removeMasker,
+  serverCommand,
+  stableNode,
+  vaultInstalled,
+} from './keys/install';
+import { registerAgents, unregisterAgents } from './keys/agents';
 import { KeysBridge } from './keys/bridge';
 import { serveKeys } from './keys/server';
 
@@ -15,7 +25,8 @@ import { serveKeys } from './keys/server';
  * ava-brain unpair         forget the paired browser
  * ava-brain status         pairing and Docker, in a few lines
  * ava-brain sandbox-build  build the sandbox image (needs Docker running and the network, once)
- * ava-brain keys install   install the Ava Keys masker and register its MCP server with Claude Code
+ * ava-brain keys install   install the Ava Keys masker and register its MCP server with Claude Code, Cursor, Codex, Windsurf
+ * ava-brain keys uninstall remove every registration keys install added, and the masker
  * ava-brain keys-mcp       the Ava Keys MCP server on stdio (agents start this; see docs/ava-keys.md)
  * (the old `avi-brain` command still works as an alias)
  */
@@ -106,8 +117,27 @@ async function main(): Promise<void> {
       return;
     }
     case 'keys': {
+      if (process.argv[3] === 'uninstall') {
+        let clean = true;
+        const claude = findClaude();
+        if (claude) {
+          const said = await removeClaude(runProcess, { claude, home: homedir() });
+          if (said.includes('could not')) clean = false;
+          process.stdout.write(`${said}\n`);
+        } else process.stdout.write('Claude Code: not found, skipped\n');
+        for (const r of unregisterAgents({ home: homedir() })) {
+          if (!r.ok) clean = false;
+          process.stdout.write(`${r.message}\n`);
+        }
+        if (clean) process.stdout.write(`${removeMasker(homedir())}\n`);
+        else {
+          process.stdout.write('Masker kept: something is still registered. Fix the lines above and run it again.\n');
+          process.exitCode = 1;
+        }
+        return;
+      }
       if (process.argv[3] !== 'install') {
-        process.stderr.write('Use: ava-brain keys install\n');
+        process.stderr.write('Use: ava-brain keys install | keys uninstall\n');
         process.exitCode = 2;
         return;
       }
@@ -126,13 +156,16 @@ async function main(): Promise<void> {
           command: serverCommand(stableNode(), config.packageDir),
           home: homedir(),
         });
-        process.stdout.write(`${said}\nRemove it with: claude mcp remove --scope user ava-keys\n`);
+        process.stdout.write(`${said}\n`);
       }
+      for (const r of registerAgents({ command: serverCommand(stableNode(), config.packageDir), home: homedir() }))
+        process.stdout.write(`${r.message}\n`);
+      process.stdout.write('Remove all of it with: ava-brain keys uninstall\n');
       return;
     }
     default:
       process.stderr.write(
-        `Unknown command "${command}". Use start, pair, unpair, status, sandbox-build, keys install or keys-mcp.\n`,
+        `Unknown command "${command}". Use start, pair, unpair, status, sandbox-build, keys install, keys uninstall or keys-mcp.\n`,
       );
       process.exitCode = 2;
   }

@@ -25,7 +25,7 @@ function actionProperties(schema: Schema): Record<string, Schema> {
 }
 
 describe('buildNavigatorJsonSchema', () => {
-  it('converts the registered actions with titles and nullable anyOf branches', () => {
+  it('converts the registered actions with nullable anyOf branches, and titles on the envelope only', () => {
     const schema = buildNavigatorJsonSchema(buildRegistry().setupModelOutputSchema()) as Schema;
 
     expect(schema.required).toEqual(['current_state', 'action']);
@@ -33,12 +33,14 @@ describe('buildNavigatorJsonSchema', () => {
     expect(Object.keys(actions)).toEqual(['done', 'click_element']);
 
     const done = actions.done;
-    expect(done.title).toBe('Done');
+    // An action's and a parameter's title only repeats its name, so it is left out (#133)
+    expect(done.title).toBeUndefined();
+    expect((schema.properties as Record<string, Schema>).current_state.title).toBe('Current State');
     expect(done.description).toBe(doneActionSchema.description);
     expect(done.anyOf).toContainEqual({ type: 'null' });
 
     const doneObject = (done.anyOf as Schema[]).find(branch => branch.type === 'object')!;
-    expect((doneObject.properties as Record<string, Schema>).text.title).toBe('Text');
+    expect((doneObject.properties as Record<string, Schema>).text.title).toBeUndefined();
 
     const json = JSON.stringify(schema);
     expect(json).not.toContain('"nullable"');

@@ -1,5 +1,6 @@
-import type { ConnectorRecord, ToolPolicy } from '@extension/storage';
-import type { AvaConnector, AvaConnectorTool } from '@src/shared/lib/protocol/companion';
+import type { ConnectorRecord, SuppressedAddress, ToolPolicy } from '@extension/storage';
+import { MAIL_STOP_BATCH } from '@src/shared/lib/protocol/companion';
+import type { AvaConnector, AvaConnectorTool, MailStopRequest } from '@src/shared/lib/protocol/companion';
 import { hashTools } from '../integrations/fingerprint';
 import type { HashedTool, ListedTool } from '../integrations/fingerprint';
 
@@ -59,6 +60,9 @@ export interface AvaConnectorsState {
   seen: string[];
   // Ava Brain's hash of each tool as last listed, by `<record id>:<tool>`; sent back with every call
   hashes?: Record<string, string>;
+  // The newest do-not-write entry already given to Ava Brain (#79): its time, and its address for a tie
+  mailStopsAt?: number;
+  mailStopsEmail?: string;
 }
 export const DEFAULT_AVA_CONNECTORS_STATE: AvaConnectorsState = { seen: [], hashes: {} };
 
@@ -173,4 +177,38 @@ export async function forgetAvaConnectors(
   if (ours.length || state.seen.length || Object.keys(state.hashes ?? {}).length) {
     await deps.setState({ seen: [], hashes: {} });
   }
+}
+
+/**
+ * Gives Ava Brain the browser's do-not-write list (#79): every agent's email goes through Ava Brain and is checked
+ * against its list, so one list holds both. Only what was added since the last time, a batch a tick.
+ */
+export interface MailStopsCursor {
+  at: number;
+  email: string;
+}
+
+/** Entries after the cursor, ordered by time then address, so entries sharing a time are never skipped. */
+export function mailStopsAfter(rows: readonly SuppressedAddress[], since: MailStopsCursor, limit: number) {
+  return rows
+    .filter(row => row.at > since.at || (row.at === since.at && row.email > since.email))
+    .sort((a, b) => a.at - b.at || (a.email < b.email ? -1 : a.email > b.email ? 1 : 0))
+    .slice(0, limit);
+}
+
+export async function pushMailStops(deps: {
+  since: () => Promise<MailStopsCursor>;
+  newer: (since: MailStopsCursor, limit: number) => Promise<SuppressedAddress[]>;
+  send: (request: MailStopRequest) => Promise<unknown>;
+  done: (cursor: MailStopsCursor) => Promise<void>;
+}): Promise<void> {
+  const since = await deps.since();
+  const batch = await deps.newer(since, MAIL_STOP_BATCH);
+  if (!batch.length) return;
+  await deps.send({
+    requestId: crypto.randomUUID(),
+    stops: batch.map(item => ({ address: item.email, why: item.why, at: item.at })),
+  });
+  const last = batch[batch.length - 1];
+  await deps.done({ at: last.at, email: last.email });
 }

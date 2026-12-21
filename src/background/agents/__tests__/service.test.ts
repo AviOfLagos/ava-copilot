@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AviCopilotDb, createThreadStore, localDay } from '@extension/storage';
 import type { AgentProfile, AgentTaskState, RunRecord, ThreadErrorKind, UsageEvent } from '@extension/storage';
+import { alwaysAsks } from '../../gate/origins';
 import { JobRunner } from '../../jobs/runner';
 import type { InboxDraft } from '../../workflows/inbox';
 import { AgentService, AGENT_RUN_JOB, AUTO_PAUSE_AFTER, runJobKey, scheduleJobKey, waitsFor } from '../service';
@@ -191,6 +192,47 @@ describe('drafts', () => {
     expect(await db.jobs.count()).toBe(1);
   });
 
+  it('creates an agent Ava wrote at once when it only runs when asked (#37)', async () => {
+    const made = await service.createFromChat(
+      profile({ startUrl: 'https://example.com/', domains: ['example.com'] }),
+      'x',
+    );
+    expect(made).toMatchObject({ on: true, reason: null });
+    expect(await db.agents.get(made.agent.id)).toMatchObject({
+      status: 'active',
+      enabled: true,
+      draft: null,
+      madeByAva: true,
+    });
+  });
+
+  it('leaves an agent that would wake by itself, or uses connectors, as a draft with the reason (#37)', async () => {
+    const scheduled = await service.createFromChat(
+      profile({ triggers: [{ type: 'schedule', cron: '30 7 * * *', timezone: 'Europe/Lisbon' }] }),
+      'every morning',
+    );
+    expect(scheduled.on).toBe(false);
+    expect(scheduled.reason).toMatch(/on its own/);
+    expect(await db.agents.get(scheduled.agent.id)).toMatchObject({ status: 'draft' });
+    expect(await db.jobs.count()).toBe(0);
+    const connected = await service.createFromChat(profile({ connectors: ['mail'] }), 'read my mail');
+    expect(connected.on).toBe(false);
+    expect(connected.reason).toMatch(/connectors/);
+  });
+
+  it('leaves it a draft when another switched-on agent owns the area (#37)', async () => {
+    await addAgent({ owns: ['research'] });
+    const made = await service.createFromChat(profile({ owns: ['research'] }), 'research');
+    expect(made.on).toBe(false);
+    expect(made.reason).toMatch(/own an area/);
+  });
+
+  it('leaves it a draft when the chat read outside content (#37)', async () => {
+    const made = await service.createFromChat(profile(), 'x', false);
+    expect(made.on).toBe(false);
+    expect(made.reason).toMatch(/outside content/);
+  });
+
   it('keeps a change beside the agent, diffed against it, until applied', async () => {
     const agent = await addAgent({ name: 'Scout' });
     const changed = await service.saveDraft({
@@ -332,6 +374,18 @@ describe('runs', () => {
     });
     expect(b.id).toBe(a.id);
     expect(await db.runs.count()).toBe(1);
+  });
+
+  it('runs an agent Ava created in a chat that always asks before it sends, posts or deletes (#37)', async () => {
+    const made = await service.createFromChat(
+      profile({ startUrl: 'https://example.com/', domains: ['example.com'] }),
+      'x',
+    );
+    await service.requestRun(made.agent.id, manual);
+    const sent = await sentAt(0);
+    const thread = await db.threads.get(sent.threadId);
+    expect(thread?.origin).toBe('agent');
+    expect(alwaysAsks(thread as never)).toBe(true);
   });
 
   it('can be stopped', async () => {

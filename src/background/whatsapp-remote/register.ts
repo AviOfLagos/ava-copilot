@@ -41,6 +41,9 @@ import { HHMM, whatsappRemoteSettingsStore, whatsappRemoteStateStore } from './s
 import { TaskDesk } from './task-desk';
 import type { PendingTaskMessage } from './task-desk';
 import { voiceNoteOf } from './voice-note';
+import { addInboxItem } from '../inbox/store';
+import { describeCut } from '../starts/log';
+import { startLog } from '../starts/register';
 import { reportAnswer } from '../followups/answers';
 import { recordReport } from '../followups/report';
 import { followUpsToday } from '../followups/today';
@@ -155,7 +158,8 @@ export const whatsappBridge = new WhatsAppBridge({
     if (ids.length) await companionClient.whatsappAck(ids);
   },
   send: async request => {
-    await companionClient.whatsappSend({ requestId: crypto.randomUUID(), ...request });
+    const { duplicate } = await companionClient.whatsappSend({ requestId: crypto.randomUUID(), ...request });
+    return { duplicate };
   },
   taskCommand: (message, words) => taskDesk.handle(message, words),
   taskReaction: reaction => taskDesk.reaction(reaction),
@@ -199,6 +203,22 @@ export const whatsappBridge = new WhatsAppBridge({
   settings: () => whatsappRemoteSettingsStore.getSettings(),
   now: Date.now,
   warn: (message, error) => logger.warning(message, toAppError(error).kind),
+  stopped: ({ phase, ms }) => {
+    void startLog
+      .cut('a WhatsApp answer', phase, ms)
+      .then(entry => entry && logger.warning(describeCut(entry)))
+      .catch(() => {});
+  },
+  dropped: async ({ threadId }) => {
+    await addInboxItem({
+      source: 'whatsapp',
+      externalId: `dropped:${threadId}`,
+      kind: 'alert',
+      title: 'An answer did not reach WhatsApp',
+      body: 'WhatsApp was not linked for a day, so it was not sent. It is still in the chat in Ava.',
+      priority: 'low',
+    });
+  },
 });
 
 /** Polls Ava Brain when it is paired: always on the minute job, every few seconds while linked. */

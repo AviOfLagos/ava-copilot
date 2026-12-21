@@ -284,6 +284,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'whatsapp-folders.json',
     'whatsapp-outreach.json',
     'recordings.json',
+    // An agent's email limits (#79): the do-not-write list and who each sender has emailed
+    'mail-limits.json',
   ]),
   ...k('brain.files', 'state', 'companion/src', [
     'agents-seen.json',
@@ -291,6 +293,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'self-reports.json',
     'last-build.json',
     'diagnostics.json',
+    'findings-book.json',
+    'registrations.json',
   ]),
 ];
 

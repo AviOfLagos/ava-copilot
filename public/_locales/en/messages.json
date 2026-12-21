@@ -13804,5 +13804,84 @@
   },
   "settings_permissions_resetAllAgain": {
     "message": "Click again to remove every rule"
+  },
+  "agents_created_toast": {
+    "message": "Created $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_created_on": {
+    "message": "Created and on"
+  },
+  "agents_created_undo": {
+    "message": "Undo"
+  },
+  "agents_created_undone": {
+    "message": "Undone: $NAME$ is deleted.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_yours": {
+    "message": "Your agents"
+  },
+  "agents_setup_yours_hint": {
+    "message": "Tick the ones that belong on your team. Each owns one area of work, and Ava hands it that work."
+  },
+  "agents_setup_area": {
+    "message": "Area it owns, e.g. research"
+  },
+  "agents_setup_onteam": {
+    "message": "On your team: $AREAS$",
+    "placeholders": {
+      "areas": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_taken": {
+    "message": "$NAME$ already handles $AREA$.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      },
+      "area": {
+        "content": "$2",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_use": {
+    "message": "Use that one"
+  },
+  "agents_setup_using": {
+    "message": "Using $NAME$",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
+  },
+  "agents_setup_replace": {
+    "message": "Replace it"
+  },
+  "agents_setup_replaced": {
+    "message": "$NAME$ is paused. You can tick this one now.",
+    "placeholders": {
+      "name": {
+        "content": "$1",
+        "example": "x"
+      }
+    }
   }
 }

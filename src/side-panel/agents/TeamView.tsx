@@ -145,12 +145,34 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
   const [workspaceId, setWorkspaceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  // The user's own agents ticked for the team, and the area each one will own
+  const [mine, setMine] = useState<Record<string, string>>({});
+  // Taken starters the user chose to leave to the agent that already handles them
+  const [using, setUsing] = useState<string[]>([]);
   const timezone = userTimezone();
+  // Agents made and switched on, the user's own and the starters made earlier alike
+  const own = agents
+    .filter(agent => agent.status !== 'draft' && agent.enabled)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   // A starter whose area a switched-on agent the chat could see already owns is shown as taken
-  const takenBy = (template: SetupTemplateId) =>
-    ownershipClash({ ...agentTemplate(template, timezone), workspaceId: workspaceId || null }, null, agents)?.owner ??
-    null;
+  const takenClash = (template: SetupTemplateId) =>
+    ownershipClash({ ...agentTemplate(template, timezone), workspaceId: workspaceId || null }, null, agents);
+  const takenBy = (template: SetupTemplateId) => takenClash(template)?.owner ?? null;
+
+  // "Replace it": the agent that holds the area is paused, so the starter can be ticked
+  const replace = async (owner: AgentProfile) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.request({ type: 'agents_pause', id: owner.id, paused: true });
+      setMessage({ error: false, text: t('agents_setup_replaced', [owner.name]) });
+    } catch (problem) {
+      setMessage({ error: true, text: problem instanceof Error ? problem.message : String(problem) });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const toggle = (template: SetupTemplateId) =>
     setPicked(current =>
@@ -159,18 +181,31 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
 
   const create = async () => {
     const templates = picked.filter(template => !takenBy(template));
-    if (!templates.length) return setMessage({ error: true, text: t('agents_setup_none') });
+    const members = own.filter(agent => !agent.owns?.length && mine[agent.id]?.trim());
+    if (!templates.length && !members.length) return setMessage({ error: true, text: t('agents_setup_none') });
     setBusy(true);
     setMessage(null);
     try {
-      const reply = await api.request<{ ids: string[] }>({
-        type: 'agents_team_setup',
-        templates,
-        workspaceId: workspaceId || null,
-      });
+      // The user's own agents join the team by owning an area, as the same change the editor makes
+      for (const agent of members) {
+        await api.request({ type: 'agents_update', id: agent.id, fields: { owns: [mine[agent.id]!.trim()] } });
+      }
+      const reply = templates.length
+        ? await api.request<{ ids: string[] }>({
+            type: 'agents_team_setup',
+            templates,
+            workspaceId: workspaceId || null,
+          })
+        : { ids: [] as string[] };
       setPicked([]);
+      setMine({});
       setOpen(false);
-      setMessage({ error: false, text: t('agents_setup_done', [String(reply.ids.length)]) });
+      setMessage({
+        error: false,
+        text: reply.ids.length
+          ? t('agents_setup_done', [String(reply.ids.length)])
+          : t('agents_setup_onteam', [members.map(agent => agent.name).join(', ')]),
+      });
     } catch (problem) {
       setMessage({ error: true, text: problem instanceof Error ? problem.message : String(problem) });
     } finally {
@@ -180,20 +215,59 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
 
   const option = (template: SetupTemplateId) => {
     const profile = agentTemplate(template, timezone);
-    const owner = takenBy(template);
+    const clash = takenClash(template);
+    const owner = clash?.owner ?? null;
     const id = `team-${template}`;
+    if (clash && owner) {
+      const choseOwner = using.includes(template);
+      return (
+        <div key={template} data-team-taken={template} className="flex items-start gap-2.5 rounded-lg px-2 py-1.5">
+          <span aria-hidden className="text-[15px] leading-6">
+            {profile.avatar}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[12.5px] font-medium">{t(META[template].name)}</span>
+            <span className="block text-[11.5px] leading-relaxed">
+              {t('agents_setup_taken', [owner.name, clash.area])}
+            </span>
+            <span className="mt-1 flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant={choseOwner ? 'secondary' : 'glass'}
+                disabled={busy}
+                data-team-use={template}
+                onClick={() =>
+                  setUsing(current => (choseOwner ? current.filter(i => i !== template) : [...current, template]))
+                }>
+                {choseOwner ? t('agents_setup_using', [owner.name]) : t('agents_setup_use')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                data-team-replace={template}
+                onClick={() => void replace(owner)}>
+                {t('agents_setup_replace')}
+              </Button>
+            </span>
+          </span>
+        </div>
+      );
+    }
     return (
       <label
         key={template}
         htmlFor={id}
-        className={`flex items-start gap-2.5 rounded-lg px-2 py-1.5 ${owner ? 'opacity-60' : 'hover:bg-accent cursor-pointer'}`}>
+        className="hover:bg-accent flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5">
         <input
           id={id}
           type="checkbox"
           data-team-template={template}
           className="mt-1 accent-[var(--color-primary)]"
-          checked={picked.includes(template) && !owner}
-          disabled={Boolean(owner) || busy}
+          checked={picked.includes(template)}
+          disabled={busy}
           onChange={() => toggle(template)}
         />
         <span aria-hidden className="text-[15px] leading-6">
@@ -201,9 +275,7 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[12.5px] font-medium">{t(META[template].name)}</span>
-          <span className="text-muted-foreground block text-[11.5px] leading-relaxed">
-            {owner ? t('agents_setup_owned', [owner.name]) : t(META[template].hint)}
-          </span>
+          <span className="text-muted-foreground block text-[11.5px] leading-relaxed">{t(META[template].hint)}</span>
         </span>
       </label>
     );
@@ -239,6 +311,60 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
             <legend className="sr-only">{t('agents_setup_title')}</legend>
             {TEAM_TEMPLATE_IDS.map(option)}
           </fieldset>
+          {own.length > 0 && (
+            <fieldset className="flex flex-col gap-1" data-own-team>
+              <legend className="label-mono px-2 pt-1">{t('agents_setup_yours')}</legend>
+              <p className="text-muted-foreground px-2 text-[11.5px] leading-relaxed">{t('agents_setup_yours_hint')}</p>
+              {own.map(agent => {
+                const areas = agent.owns ?? [];
+                const ticked = mine[agent.id] !== undefined;
+                return (
+                  <div
+                    key={agent.id}
+                    className="flex items-start gap-2.5 rounded-lg px-2 py-1.5"
+                    data-team-own={agent.name}>
+                    <input
+                      type="checkbox"
+                      aria-label={agent.name}
+                      className="mt-1 accent-[var(--color-primary)]"
+                      checked={areas.length > 0 || ticked}
+                      disabled={areas.length > 0 || busy}
+                      onChange={() =>
+                        setMine(current => {
+                          const next = { ...current };
+                          if (agent.id in next) delete next[agent.id];
+                          else next[agent.id] = '';
+                          return next;
+                        })
+                      }
+                    />
+                    <span aria-hidden className="text-[15px] leading-6">
+                      {agent.avatar}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[12.5px] font-medium">{agent.name}</span>
+                      {areas.length > 0 ? (
+                        <span className="text-muted-foreground block text-[11.5px] leading-relaxed">
+                          {t('agents_setup_onteam', [areas.join(', ')])}
+                        </span>
+                      ) : (
+                        ticked && (
+                          <input
+                            className="border-input mt-1 w-full rounded-lg border bg-transparent px-2 py-1 text-[12.5px]"
+                            aria-label={t('agents_setup_area')}
+                            placeholder={t('agents_setup_area')}
+                            maxLength={40}
+                            value={mine[agent.id]}
+                            onChange={event => setMine(current => ({ ...current, [agent.id]: event.target.value }))}
+                          />
+                        )
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </fieldset>
+          )}
           <fieldset className="flex flex-col gap-1" data-growth-team>
             <legend className="label-mono px-2 pt-1">{t('agents_growth_title')}</legend>
             <p className="text-muted-foreground px-2 text-[11.5px] leading-relaxed">{t('agents_growth_intro')}</p>
@@ -261,7 +387,11 @@ export function TeamSetup({ api, agents }: { api: PanelApi; agents: AgentProfile
             </label>
           )}
           <div className="flex gap-1.5">
-            <Button type="submit" size="sm" disabled={busy || picked.length === 0} data-team-create>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={busy || (picked.length === 0 && !Object.values(mine).some(area => area.trim()))}
+              data-team-create>
               {t('agents_setup_create')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>

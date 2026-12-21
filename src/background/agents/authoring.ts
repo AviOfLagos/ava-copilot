@@ -6,7 +6,7 @@ import { AGENT_ROLES, DEFAULT_AGENT_BUDGET, validateProfile } from './profile';
  * Writing an agent from the user's words: a separate structured call to a model with its own instructions,
  * never the browser agent's own output. The model answers in a flat shape every provider's structured output
  * accepts; the answer becomes a profile, is checked, and one answer with problems gets one chance to be
- * corrected. The result is only ever a draft: the user's click in the panel turns it on.
+ * corrected. The result is a draft; chat saves it on at once only when it runs just when asked (service.createFromChat), else the user's click turns it on.
  */
 
 // The first words of the instructions; tests' scripted models recognise the call by them

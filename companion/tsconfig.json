@@ -26,5 +26,5 @@
       "@extension/storage": ["./src/engine/storage-types.ts"]
     }
   },
-  "include": ["src", "agent", "scripts/*.d.ts"]
+  "include": ["src", "agent", "evals", "scripts/*.d.ts"]
 }

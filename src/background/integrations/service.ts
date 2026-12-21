@@ -13,6 +13,7 @@ import { connectorBreaker, dropConnectorBreaker, saveConnectorBreakers } from '.
 import { listAllTools, withMcpSession } from './client';
 import type { SessionInfo } from './client';
 import { companionToolBridge, needsCompanion } from './companion';
+import type { ConnectorCaller } from './companion';
 import { allSecretRefs, clientRef, tokenHeaders, tokenRef } from './credentials';
 import type { SecretVaultLike } from './credentials';
 import { connectorError } from './errors';
@@ -680,7 +681,7 @@ export class ConnectorService {
    */
   async invoke(
     prepared: PreparedCall,
-    options: { signal?: AbortSignal; retry: boolean; maxChars: number; approved: boolean },
+    options: { signal?: AbortSignal; retry: boolean; maxChars: number; approved: boolean; caller?: ConnectorCaller },
   ): Promise<FormattedResult> {
     const { connector, fingerprint, args } = prepared;
     const timeoutMs = clampTimeout(connector.timeoutMs);
@@ -691,6 +692,7 @@ export class ConnectorService {
             signal: options.signal,
             timeoutMs,
             approved: options.approved,
+            ...(options.caller ? { caller: options.caller } : {}),
           });
         }
         const { value } = await this.guarded(connector, () =>
