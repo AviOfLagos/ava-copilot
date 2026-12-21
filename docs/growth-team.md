@@ -518,6 +518,17 @@ Limits live in the server, not in the prompt:
 - The sending domain needs SPF, DKIM and DMARC. The server refuses to send
   until a check passes.
 
+**As built (#79).** NexMail became a remote MCP connector in the Ava app
+(Settings › Connections), so there is no local server. The limits live in Ava
+Brain instead, in `companion/src/connectors/mail-limits.ts`, which every
+NexMail send an agent makes passes inside `ConnectorHub.call`: Ava's own agent
+runs and helpers, and the extension's agent chats and routines (the browser
+names the agent and its product sender, and gives Ava Brain its do-not-write
+list each paired tick). His own sends are not limited. The day's count is per
+product sender, or per agent when none is known. NexMail itself keeps the
+sending domain's checks and its own daily limit, and `send_email` is plain
+text. Follow-ups stay in the extension's outreach drafts (Part 8).
+
 ## 13. Suture agent API (in `AviOfLagos/suture`)
 
 - A small API with its own token: read sign-ups (with source), waitlist,
