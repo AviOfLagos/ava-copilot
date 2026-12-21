@@ -391,6 +391,8 @@ export async function restartServiceWorker(extension, page) {
  * panel and lets the extension record the tab. Returns the side panel page.
  */
 export async function pressToolbarButton(extension, page) {
+  // The click invokes the extension on the tab in front: another open page would take the grant
+  await page.bringToFront();
   const session = await extension.browser.target().createCDPSession();
   const { targetInfos } = await session.send('Target.getTargets', { filter: [{ type: 'tab' }] });
   const tab = targetInfos.find(info => info.url === page.url());

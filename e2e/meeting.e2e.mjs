@@ -560,7 +560,11 @@ test('a call where nothing can be recorded raises a visible alert, and the toolb
 
   // The toolbar click on the call is what lets Chrome hand over the audio: the same meeting records it
   await pressToolbarButton(extension, meet);
-  await waitFor(async () => (await latestMeeting()).source === 'audio', 'the audio to be recorded');
+  await waitFor(async () => (await latestMeeting()).source === 'audio', 'the audio to be recorded').catch(async error => {
+    const last = await latestMeeting();
+    const inbox = (await readTable('inbox')).map(item => `${item.id}: ${item.title}`).slice(-4);
+    throw new Error(`${error.message}. Meeting: ${JSON.stringify({ source: last.source, status: last.status, warnings: last.warnings })}. Inbox: ${inbox.join(' | ')}`);
+  });
   assert.equal((await latestMeeting()).id, meeting.id);
   assert.ok(!(await latestMeeting()).warnings.includes('nothing_captured'));
   assert.ok(!(await latestMeeting()).warnings.includes('captions_off'));
