@@ -26,7 +26,7 @@ import type { ConfirmRequest, RuleCandidate } from '@extension/storage';
 import type { AgentContext } from '../../agent/types';
 
 // Taint is picked up while a chat runs, and a saved rule then stops answering (Meet speak is one such rule)
-const speak: RuleCandidate = { kind: 'send', scope: 'meet:speak', label: 'Speak in Google Meet calls' };
+const speak: RuleCandidate = { kind: 'send', scope: 'meet:speak/abc-defg-hij', label: 'Speak in Google Meet calls' };
 const request = (): ConfirmRequest => ({
   id: crypto.randomUUID(),
   taskId: 't',

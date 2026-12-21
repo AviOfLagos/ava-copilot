@@ -13,6 +13,7 @@ import {
   type KbCitation,
   type OutgoingAttachment,
   meetingStore,
+  type RuleDuration,
   workspaceStore,
 } from '@extension/storage';
 import favoritesStorage, { type FavoritePrompt } from '@extension/storage/lib/prompt/favorites';
@@ -570,10 +571,10 @@ const SidePanel = () => {
 
   const handleStop = () => threadId && post({ type: 'thread_cancel', threadId });
 
-  const handleConfirmAnswer = (approved: boolean, replies?: string[], always?: boolean) => {
+  const handleConfirmAnswer = (approved: boolean, replies?: string[], always?: RuleDuration) => {
     const request = thread?.pendingRequest;
     if (request && threadId) {
-      post({ type: 'confirm_action', threadId, requestId: request.id, approved, replies, always: always === true });
+      post({ type: 'confirm_action', threadId, requestId: request.id, approved, replies, always: always ?? false });
     }
   };
 
@@ -1123,7 +1124,7 @@ const SidePanel = () => {
                 requestId: elsewhere.pendingRequest!.id,
                 approved,
                 replies,
-                always: always === true,
+                always: always ?? false,
               })
             }
             isDarkMode={isDarkMode}

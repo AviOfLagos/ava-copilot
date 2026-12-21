@@ -9,7 +9,7 @@ import {
   threadStore,
   workspaceStore,
 } from '@extension/storage';
-import type { MessageAttachment, ThreadErrorKind, ThreadRecord, ThreadStore } from '@extension/storage';
+import type { MessageAttachment, RuleDuration, ThreadErrorKind, ThreadRecord, ThreadStore } from '@extension/storage';
 import type BrowserContext from '../browser/context';
 import { isUrlAllowed } from '../browser/util';
 import type { Executor } from '../agent/executor';
@@ -18,7 +18,7 @@ import type { AgentEvent } from '../agent/event/types';
 import { generatePlainText } from '../llm/generate';
 import { systemMessage, userMessage } from '../llm/messages';
 import type { ChatModel } from '../llm/types';
-import { alwaysAsks } from '../gate/origins';
+import { alwaysAsks, mayOfferRule } from '../gate/origins';
 import { createLogger } from '../log';
 import { onceNote } from '../once';
 import type { FailureCode } from '../retry/classify';
@@ -627,17 +627,19 @@ export class ThreadManager {
     requestId: string,
     approved: boolean,
     replies?: string[],
-    always = false,
+    always: RuleDuration | false = false,
   ): Promise<boolean> {
     const runner = this.running.get(threadId);
-    const request = (await this.store.get(threadId))?.pendingRequest;
+    const thread = await this.store.get(threadId);
+    const request = thread?.pendingRequest;
     if (!runner || !request || request.id !== requestId) {
       return false;
     }
     // Answers only for a request that asked questions, one per question
     const answers = request.questions?.length && replies ? replies.slice(0, request.questions.length) : undefined;
-    // "Allow every time" counts only where the card offered it
-    const allowAlways = approved && always && !!request.always;
+    // "Allow every time" counts only where the card offered it, and never for a chat started from WhatsApp or by
+    // voice (#462): the gate does not offer it there, and an answer saying otherwise is taken as Allow once
+    const allowAlways = approved && always && !!request.always && mayOfferRule(thread) ? always : false;
     if (!runner.executor.answerConfirmation(requestId, approved, answers, allowAlways)) {
       return false;
     }
@@ -649,7 +651,14 @@ export class ThreadManager {
       threadId,
       'system',
       allowAlways && request.always
-        ? t('gate_approvedAlways', [request.always.label])
+        ? t(
+            allowAlways === 'task'
+              ? 'gate_approvedForTask'
+              : allowAlways === 'week'
+                ? 'gate_approvedForWeek'
+                : 'gate_approvedAlways',
+            [request.always.label],
+          )
         : approved
           ? t('gate_approved', [subject])
           : t('gate_declinedByUser', [subject]),

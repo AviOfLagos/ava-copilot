@@ -21,7 +21,7 @@ vi.mock('@src/background/reader/reader', async importOriginal => ({
 }));
 vi.mock('@src/background/gate/injection', () => ({ reportPageInstructions: async () => undefined }));
 
-const { db, permissionRulesStore, threadStore } = await import('@extension/storage');
+const { db, permissionRulesStore, sendScope, threadStore } = await import('@extension/storage');
 const { ActionResult } = await import('../../agent/types');
 const { NavigatorAgent, NavigatorActionRegistry } = await import('../../agent/agents/navigator');
 const { forgetTaint } = await import('../taint');
@@ -142,13 +142,18 @@ describe('a user chat that read outside content, then meets a saved send rule', 
     title: async () => 'Compose',
     evaluateInPage: async (fn: unknown, arg: unknown) => {
       if (fn === readFocus) return composer;
-      if (fn === readCommitContent) return { fields: [{ label: 'Message', value: 'Hello' }], context: '' };
+      if (fn === readCommitContent)
+        return { fields: [{ label: 'Message', value: 'Hello' }], context: '', recipients: ['bob@example.com'] };
       if (fn === readCommitEffect)
         return { url: 'https://mail.example/compose', visible: (arg as string[]).map(() => 0), pending: [] };
       throw new Error('unexpected probe');
     },
     locateElement: async () => ({
-      evaluate: async () => ({ fields: [{ label: 'Message', value: 'Hello' }], context: '' }),
+      evaluate: async () => ({
+        fields: [{ label: 'Message', value: 'Hello' }],
+        context: '',
+        recipients: ['bob@example.com'],
+      }),
     }),
   } as unknown as Page;
 
@@ -179,7 +184,11 @@ describe('a user chat that read outside content, then meets a saved send rule', 
   }
 
   it('shows the card with no "Allow every time", where a clean user chat goes through by the rule', async () => {
-    await permissionRulesStore.allow({ kind: 'send', scope: 'mail.example/compose', label: 'x' });
+    await permissionRulesStore.allow({
+      kind: 'send',
+      scope: sendScope('mail.example/compose', ['bob@example.com'], null),
+      label: 'x',
+    });
     const clean = await send({});
     expect(clean.requests).toHaveLength(0);
 

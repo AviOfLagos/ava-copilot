@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import type { ConfirmRequest } from '@extension/storage';
+import type { ConfirmRequest, RuleDuration } from '@extension/storage';
 import { t } from '@extension/i18n';
 import { Button } from './ui/button';
 import { HoldButton } from './ui/hold-button';
 
 interface ConfirmCardProps {
   request: ConfirmRequest;
-  onAnswer: (approved: boolean, replies?: string[], always?: boolean) => void;
+  // `always`: "Allow every time" and for how long (this task, 7 days, always)
+  onAnswer: (approved: boolean, replies?: string[], always?: RuleDuration) => void;
   isDarkMode?: boolean;
 }
 
@@ -15,6 +16,18 @@ const REPEAT_NOTES = {
   done: 'gate_card_repeat_done',
   started: 'gate_card_repeat_started',
   earlier: 'gate_card_repeat_earlier',
+} as const;
+
+// The card's choices for how long "Allow every time" lasts (#462): the shortest is picked first
+const DURATIONS: { value: RuleDuration; label: 'gate_card_forTask' | 'gate_card_forWeek' | 'gate_card_forAlways' }[] = [
+  { value: 'task', label: 'gate_card_forTask' },
+  { value: 'week', label: 'gate_card_forWeek' },
+  { value: 'always', label: 'gate_card_forAlways' },
+];
+const DURATION_HINTS = {
+  task: 'gate_card_allowTaskHint',
+  week: 'gate_card_allowWeekHint',
+  always: 'gate_card_allowAlwaysHint',
 } as const;
 
 const KIND_LABELS = {
@@ -105,6 +118,8 @@ function QuestionsCard({ request, onAnswer }: ConfirmCardProps) {
 }
 
 export default function ConfirmCard({ request, onAnswer, isDarkMode }: ConfirmCardProps) {
+  // How long "Allow every time" lasts; the shortest until the user picks another
+  const [duration, setDuration] = useState<RuleDuration>('task');
   if (request.kind === 'questions') {
     return <QuestionsCard request={request} onAnswer={onAnswer} isDarkMode={isDarkMode} />;
   }
@@ -194,14 +209,29 @@ export default function ConfirmCard({ request, onAnswer, isDarkMode }: ConfirmCa
       </div>
       {isCommit && request.always && (
         <>
+          <div className="mt-2 flex gap-1" role="radiogroup" aria-label={t('gate_card_allowFor')}>
+            {DURATIONS.map(choice => (
+              <button
+                key={choice.value}
+                type="button"
+                role="radio"
+                aria-checked={duration === choice.value}
+                onClick={() => setDuration(choice.value)}
+                className={`flex-1 rounded-full border px-2 py-1 text-[11.5px] ${
+                  duration === choice.value ? 'border-primary bg-primary/10 font-medium' : 'border-input hover:bg-muted'
+                }`}>
+                {t(choice.label)}
+              </button>
+            ))}
+          </div>
           <HoldButton
             className="mt-2 w-full"
-            onConfirm={() => onAnswer(true, undefined, true)}
+            onConfirm={() => onAnswer(true, undefined, duration)}
             armedLabel={t('gate_card_allowAlwaysAgain')}>
             {t('gate_card_allowAlways')}
           </HoldButton>
           <p className="text-muted-foreground mt-1.5 text-center text-[11px]">
-            {t('gate_card_allowAlwaysHint', [request.always.label])}
+            {t(DURATION_HINTS[duration], [request.always.label])}
           </p>
         </>
       )}

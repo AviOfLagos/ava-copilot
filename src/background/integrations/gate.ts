@@ -1,11 +1,11 @@
 import { t } from '@extension/i18n';
-import { canAllowAlways, permissionRulesStore, toolScope } from '@extension/storage';
+import { permissionRulesStore, toolScope } from '@extension/storage';
 import type { ConfirmField, ConfirmRequest, ConnectorRecord, ToolFingerprint } from '@extension/storage';
 import { Actors, ExecutionState } from '../agent/event/types';
 import type { AgentContext } from '../agent/types';
 import { classifyLabel } from '../gate/classify';
 import type { GateAnswer } from '../gate/confirmGate';
-import { ruleMayAnswer } from '../gate/taint';
+import { ruleMayAnswer, ruleMayBeOffered } from '../gate/taint';
 
 /**
  * The confirm gate for a connector's tool. A page action is reviewed from the page (gate/review.ts); a tool
@@ -67,8 +67,9 @@ export function toolCallRequest(
   const kind = confirmKindFor(review.tool);
   const target = `${review.connector.name} › ${review.tool.title || review.tool.tool}`;
   const scope = ruleScope(review);
-  // A tool that deletes, pays or grants access is asked about every time, and so is a repeat
-  const always = mayKeep && !!scope && !review.repeat && canAllowAlways(kind);
+  // A tool that deletes, pays or grants access is asked about every time, and so is a repeat. The rule itself is a
+  // 'tool' rule for this one tool as it is now, so a sending tool needs no recipient here.
+  const always = mayKeep && !!scope && !review.repeat && toolMayKeep(kind);
   return {
     id: crypto.randomUUID(),
     taskId: context.taskId,
@@ -85,6 +86,12 @@ export function toolCallRequest(
     ...(review.repeat ? { repeat: review.repeat } : {}),
   };
 }
+
+/**
+ * Whether a tool call of this kind may get a rule. The rule is a 'tool' rule for this one tool as it is now, so a
+ * sending tool needs no recipient here; deleting, paying, granting access and anything unclassified never do.
+ */
+const toolMayKeep = (kind: string): boolean => ['tool', 'send', 'publish', 'submit'].includes(kind);
 
 /** The place a rule for this tool covers: the connector, the tool, and the tool as it is now. */
 function ruleScope(review: ToolCallReview): string {
@@ -104,22 +111,24 @@ export async function reviewToolCall(context: AgentContext, review: ToolCallRevi
   const kind = confirmKindFor(review.tool);
   // A run that read content from outside gets no rule, answering or offered: the card still shows
   const mayKeep = await ruleMayAnswer(context, 'tool');
-  if (mayKeep && scope && !review.repeat && canAllowAlways(kind)) {
-    const rule = await permissionRulesStore.find('tool', scope).catch(() => null);
+  if (mayKeep && scope && !review.repeat && toolMayKeep(kind)) {
+    const rule = await permissionRulesStore.find('tool', scope, { taskId: context.taskId }).catch(() => null);
     if (rule) {
       await permissionRulesStore.used(rule.id).catch(() => undefined);
       await context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_START, t('gate_allowedByRule', [rule.label]));
       return 'approved';
     }
   }
-  const request = toolCallRequest(context, review, mayKeep);
+  // A chat started from WhatsApp or by voice is never offered a rule (#462)
+  const request = toolCallRequest(context, review, mayKeep && (await ruleMayBeOffered(context)));
   const answer = await context.confirmGate.ask(
     request,
     shown => context.emitEvent(Actors.NAVIGATOR, ExecutionState.ACT_CONFIRM, JSON.stringify(shown)),
     context.controller.signal,
   );
-  if (answer === 'approved' && request.always && context.confirmGate.takeAlways(request.id)) {
-    await permissionRulesStore.allow(request.always).catch(() => null);
+  const duration = answer === 'approved' && request.always ? context.confirmGate.takeAlways(request.id) : null;
+  if (request.always && duration) {
+    await permissionRulesStore.allow(request.always, { duration, taskId: context.taskId }).catch(() => null);
   }
   return answer;
 }

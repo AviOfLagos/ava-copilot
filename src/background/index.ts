@@ -1,5 +1,5 @@
 import 'webextension-polyfill';
-import { db, generalSettingsStore, meetingStore, threadStore } from '@extension/storage';
+import { db, generalSettingsStore, meetingStore, ruleDurationOf, threadStore } from '@extension/storage';
 import { t } from '@extension/i18n';
 import { createLogger } from './log';
 import { holdForDictation, releaseDictation, sttErrorMessage, transcribeAndCorrect } from './voice/dictation';
@@ -404,7 +404,8 @@ chrome.runtime.onConnect.addListener(port => {
               String(message.requestId),
               message.approved === true,
               replies,
-              message.always === true,
+              // "Allow every time" and for how long: this task, 7 days or always; anything else is Allow once
+              message.approved === true ? (ruleDurationOf(message.always) ?? false) : false,
             );
           }
           return;

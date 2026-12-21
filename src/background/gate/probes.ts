@@ -30,6 +30,10 @@ export interface CommitContent {
   fields: ConfirmField[];
   // Text of the dialog around the control, when there is one
   context: string;
+  // Who a send goes to, as email addresses read from the form (To/Cc/Bcc fields, recipient chips). Empty or
+  // `recipientsUnread` when they could not all be read: then no "Allow every time" rule may answer (#462).
+  recipients?: string[];
+  recipientsUnread?: boolean;
 }
 
 export interface CommitEffect {
@@ -220,7 +224,36 @@ export const readCommitContent = (start: Element | null): CommitContent => {
 
   const dialog = el.closest('[role="dialog"], [role="alertdialog"], dialog');
   const context = dialog instanceof HTMLElement ? clip(dialog.innerText, 600) : '';
-  return { fields, context };
+
+  // Who it goes to: email addresses in To/Cc/Bcc fields and on recipient chips in the same form or dialog. A
+  // recipient field holding anything but addresses ("Bob") makes the recipients unread, never guessed.
+  const EMAIL = /[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
+  const RECIPIENT_LABEL = /^\s*(to|cc|bcc|recipients?)\b/i;
+  const recipients = new Set<string>();
+  let recipientsUnread = false;
+  for (const field of fields) {
+    if (!RECIPIENT_LABEL.test(field.label)) continue;
+    const found = field.value.match(EMAIL) ?? [];
+    found.forEach(address => recipients.add(address.toLowerCase()));
+    const rest = field.value.replace(EMAIL, '').replace(/[\s,;<>"']+/g, '');
+    if (rest) recipientsUnread = true;
+  }
+  const root = form ?? dialog;
+  if (root) {
+    const chips = root.querySelectorAll(
+      '[email], [data-email], [data-hovercard-id*="@"], input[type="hidden"][name="to"], input[type="hidden"][name="cc"], input[type="hidden"][name="bcc"]',
+    );
+    for (const chip of Array.from(chips).slice(0, 100)) {
+      const raw =
+        chip.getAttribute('email') ||
+        chip.getAttribute('data-email') ||
+        chip.getAttribute('data-hovercard-id') ||
+        (chip instanceof HTMLInputElement ? chip.value : '') ||
+        '';
+      (raw.match(EMAIL) ?? []).forEach(address => recipients.add(address.toLowerCase()));
+    }
+  }
+  return { fields, context, recipients: [...recipients].slice(0, 50), recipientsUnread };
 };
 
 /**

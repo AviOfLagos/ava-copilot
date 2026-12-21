@@ -3,7 +3,7 @@ import type { ThreadRecord } from '@extension/storage';
 import { UNTRUSTED_CONTENT_TAG_START } from '../agent/messages/utils';
 import type { AgentContext } from '../agent/types';
 import { createLogger } from '../log';
-import { rulesMayAnswer } from './origins';
+import { mayOfferRule, rulesMayAnswer } from './origins';
 
 const logger = createLogger('Taint');
 
@@ -66,6 +66,11 @@ export async function ruleMayAnswer(context: Pick<AgentContext, 'taskId'> & { ta
     return rulesMayAnswer(voice ? withTaint(voice) : voice, kind);
   }
   return true;
+}
+
+/** Whether this task's card may offer "Allow every time" at all (see mayOfferRule): side panel chats only. */
+export async function ruleMayBeOffered(context: Pick<AgentContext, 'taskId'>): Promise<boolean> {
+  return mayOfferRule(await threadStore.get(context.taskId).catch(() => undefined));
 }
 
 /**

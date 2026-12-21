@@ -93,3 +93,15 @@ export function runRefusal(chat: Chat, what: string): string | null {
   }
   return null;
 }
+
+// Started away from the panel's card: a WhatsApp message, or a spoken request
+const ASKED_AWAY: ReadonlySet<Origin> = new Set(['whatsapp', 'voice']);
+
+/**
+ * Whether a chat's card may offer "Allow every time" (#462). Never for a chat started from WhatsApp or by voice,
+ * nor a task a voice conversation runs: what he hears or reads there cannot show everything the card does, so a rule
+ * is only ever made by reading the whole card in the side panel. A rule he made there may still answer for them.
+ */
+export function mayOfferRule(chat: (Chat & Pick<ThreadRecord, 'voiceThreadId'>) | undefined): boolean {
+  return !!chat && !has(ASKED_AWAY, chat) && !chat.voiceThreadId;
+}

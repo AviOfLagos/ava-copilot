@@ -8975,7 +8975,7 @@
     "message": "Palavras, exatamente como ditas"
   },
   "meetvoice_rule_label": {
-    "message": "Falar em chamadas do Google Meet"
+    "message": "Falar na chamada do Google Meet $1"
   },
   "drive_rule_createDoc": {
     "message": "Criar Google Docs em $1"
@@ -13750,5 +13750,59 @@
         "example": "Sample Co"
       }
     }
+  },
+  "gate_rule_sendLabel": {
+    "message": "Enviar para $1 em $2"
+  },
+  "gate_approvedForTask": {
+    "message": "Permitido nesta tarefa: $1."
+  },
+  "gate_approvedForWeek": {
+    "message": "Permitido por 7 dias: $1. Remova em Configurações › Permissões."
+  },
+  "gate_card_allowFor": {
+    "message": "Por quanto tempo permitir"
+  },
+  "gate_card_forTask": {
+    "message": "Esta tarefa"
+  },
+  "gate_card_forWeek": {
+    "message": "7 dias"
+  },
+  "gate_card_forAlways": {
+    "message": "Sempre"
+  },
+  "gate_card_allowTaskHint": {
+    "message": "Esta tarefa: a Ava não perguntará de novo sobre “$1” até este chat terminar (no máximo um dia)."
+  },
+  "gate_card_allowWeekHint": {
+    "message": "7 dias: a Ava não perguntará de novo sobre “$1” por uma semana. Remova em Configurações › Permissões."
+  },
+  "settings_permissions_retired": {
+    "message": "amplo demais, não é mais usado"
+  },
+  "settings_permissions_noEnd": {
+    "message": "até você remover"
+  },
+  "settings_permissions_ended": {
+    "message": "terminou em $1"
+  },
+  "settings_permissions_taskEnds": {
+    "message": "só uma tarefa · termina em $1"
+  },
+  "settings_permissions_ends": {
+    "message": "termina em $1"
+  },
+  "settings_permissions_lastUsed": {
+    "message": "usado por último em $1"
+  },
+  "settings_permissions_neverUsed": {
+    "message": "ainda não usado"
+  },
+  "settings_permissions_resetAll": {
+    "message": "Redefinir tudo"
+  },
+  "settings_permissions_resetAllAgain": {
+    "message": "Clique de novo para remover todas as regras"
   }
 }

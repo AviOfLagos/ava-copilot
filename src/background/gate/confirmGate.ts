@@ -1,4 +1,5 @@
-import type { ConfirmRequest } from '@extension/storage';
+import { ruleDurationOf } from '@extension/storage';
+import type { ConfirmRequest, RuleDuration } from '@extension/storage';
 
 // How a request ended: the user approved it, the user refused it, or the task was stopped while it waited
 export type GateAnswer = 'approved' | 'declined' | 'cancelled';
@@ -12,8 +13,8 @@ export class ConfirmGate {
   private readonly waiting = new Map<string, (answer: GateAnswer) => void>();
   // What the user typed in answer to a request's questions, kept until the asker takes it
   private readonly replies = new Map<string, string[]>();
-  // Requests the user approved with "Allow every time", kept until the asker saves the rule
-  private readonly always = new Set<string>();
+  // Requests the user approved with "Allow every time", and for how long, kept until the asker saves the rule
+  private readonly always = new Map<string, RuleDuration>();
 
   /**
    * Shows a request to the user and waits for the answer.
@@ -51,9 +52,10 @@ export class ConfirmGate {
    *
    * @returns false when no such request is waiting, e.g. it was already answered
    */
-  answer(requestId: string, approved: boolean, replies?: string[], always = false): boolean {
+  answer(requestId: string, approved: boolean, replies?: string[], always: RuleDuration | boolean = false): boolean {
     if (approved && replies && this.waiting.has(requestId)) this.replies.set(requestId, replies);
-    if (approved && always && this.waiting.has(requestId)) this.always.add(requestId);
+    const duration = always === false ? null : ruleDurationOf(always);
+    if (approved && duration && this.waiting.has(requestId)) this.always.set(requestId, duration);
     return this.settle(requestId, approved ? 'approved' : 'declined');
   }
 
@@ -64,9 +66,11 @@ export class ConfirmGate {
     return replies;
   }
 
-  /** Whether the user approved a request with "Allow every time", once. */
-  takeAlways(requestId: string): boolean {
-    return this.always.delete(requestId);
+  /** How long the user allowed a request's kind of step ("Allow every time"), once; null when they did not. */
+  takeAlways(requestId: string): RuleDuration | null {
+    const duration = this.always.get(requestId) ?? null;
+    this.always.delete(requestId);
+    return duration;
   }
 
   /**
