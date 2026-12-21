@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import {
   AgentNameEnum,
@@ -47,7 +47,6 @@ import VoiceThreadBar from './voice/VoiceThreadBar';
 import Onboarding from './onboarding/Onboarding';
 import { useAssistantName } from './hooks/useAssistant';
 import TodayView from './today/TodayView';
-import SettingsView from './settings/SettingsView';
 import { openSettingsPage } from '@src/shared/lib/settings-page';
 import ThreadBar from './threads/ThreadBar';
 import MeetingView, { clock, useElapsed } from './meetings/MeetingView';
@@ -55,7 +54,6 @@ import ConsentDialog from './meetings/ConsentDialog';
 import AutoNotesCard from './meetings/AutoNotesCard';
 import VoiceModelsCard from './voice-models/VoiceModelsCard';
 import { ensureVoiceModels } from './voice-models/gate';
-import KnowledgeView from './kb/KnowledgeView';
 import TeachCard from './skills/TeachCard';
 import { useLive } from './hooks/useLive';
 import { useSpeechInput } from './hooks/useSpeechInput';
@@ -70,6 +68,10 @@ import WhatsNewCard from './update/WhatsNewCard';
 import { useNotificationTarget } from './notifications/useNotificationTarget';
 import TabStart from './threads/TabStart';
 import { loadUi, panelTabId, saveUi, useTabThread } from './threads/tabPanel';
+
+// Heavy screens load when first opened, not with the panel: the knowledge graph (force layout) and Settings.
+const KnowledgeView = lazy(() => import('./kb/KnowledgeView'));
+const SettingsView = lazy(() => import('./settings/SettingsView'));
 
 // A thread tag: the user answered "Save as skill?" for this chat
 const SKILL_OFFERED_TAG = 'skill:offered';
@@ -1153,27 +1155,37 @@ const SidePanel = () => {
       )}
 
       {view === 'kb' && (
-        <KnowledgeView
-          onAsk={(question, workspaceId, agentId) =>
-            kbRequest<KbAnswer>({ type: 'kb_ask', question, workspaceId, agentId })
-          }
-          onSavePage={async (workspaceId, agentId) =>
-            kbRequest<string>({ type: 'kb_save_page', windowId: await currentWindowId(), workspaceId, agentId })
-          }
-          onDelete={itemId => post({ type: 'kb_delete', itemId })}
-          onOpenCitation={openCitation}
-          onOpenSource={node => {
-            // A source node's id is its knowledge item's: "<type>:<source id>"
-            const sourceId = node.id.slice(node.type.length + 1);
-            if (node.type === 'thread') handleSelect(sourceId);
-            else if (node.type === 'meeting') openMeeting(sourceId);
-            else if (node.type === 'page' && /^https?:/.test(sourceId)) void chrome.tabs.create({ url: sourceId });
-          }}
-          isDarkMode={isDarkMode}
-        />
+        <RouteBoundary key="kb">
+          <Suspense fallback={null}>
+            <KnowledgeView
+              onAsk={(question, workspaceId, agentId) =>
+                kbRequest<KbAnswer>({ type: 'kb_ask', question, workspaceId, agentId })
+              }
+              onSavePage={async (workspaceId, agentId) =>
+                kbRequest<string>({ type: 'kb_save_page', windowId: await currentWindowId(), workspaceId, agentId })
+              }
+              onDelete={itemId => post({ type: 'kb_delete', itemId })}
+              onOpenCitation={openCitation}
+              onOpenSource={node => {
+                // A source node's id is its knowledge item's: "<type>:<source id>"
+                const sourceId = node.id.slice(node.type.length + 1);
+                if (node.type === 'thread') handleSelect(sourceId);
+                else if (node.type === 'meeting') openMeeting(sourceId);
+                else if (node.type === 'page' && /^https?:/.test(sourceId)) void chrome.tabs.create({ url: sourceId });
+              }}
+              isDarkMode={isDarkMode}
+            />
+          </Suspense>
+        </RouteBoundary>
       )}
 
-      {view === 'settings' && <SettingsView onBack={handleNewThread} onOpenThread={handleSelect} api={panelApi} />}
+      {view === 'settings' && (
+        <RouteBoundary key="settings">
+          <Suspense fallback={null}>
+            <SettingsView onBack={handleNewThread} onOpenThread={handleSelect} api={panelApi} />
+          </Suspense>
+        </RouteBoundary>
+      )}
 
       {view === 'help' && <HelpView onGo={next => (next === 'chat' ? handleNewThread() : go(next))} />}
 
@@ -1182,7 +1194,9 @@ const SidePanel = () => {
           const { Component } = registeredPlace(place)!;
           return (
             <RouteBoundary key={place}>
-              <Component api={panelApi} />
+              <Suspense fallback={null}>
+                <Component api={panelApi} />
+              </Suspense>
             </RouteBoundary>
           );
         })()}

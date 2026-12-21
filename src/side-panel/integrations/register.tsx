@@ -1,7 +1,9 @@
 // The integrations stream registers its places and settings sections here (see ../registry.ts).
+import { lazy } from 'react';
 import { Plug } from 'lucide-react';
 import { registerPlace } from '../registry';
-import ConnectorsPlace from './ConnectorsPlace';
+// Loaded when the place is first opened, not with the panel (see SidePanel.tsx's Suspense)
+const ConnectorsPlace = lazy(() => import('./ConnectorsPlace'));
 
 registerPlace({
   id: 'connectors',
