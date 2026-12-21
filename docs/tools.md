@@ -25,7 +25,7 @@ definition as the model sees it: chat / voice. A chat is the panel, WhatsApp, an
 | `check_model` (check model) | both | Settings and checks | panel, voice | 176 / 232 | Check the models in use (chat, voice, speech-to-text) with tiny requests and recommend a switch |
 | `click_element` (click element) | chat | Screen and tabs | panel, whatsapp, agent, routine | 360 / - | Click element by index |
 | `close_tab` (close tab) | chat | Screen and tabs | panel, whatsapp, agent, routine | 153 / - | Close tab by tab id |
-| `create_agent` (create agent) | chat | Tasks | panel, whatsapp, agent, routine | 392 / - | Draft an agent (works for the user on its own, again and again: on a schedule, when they open a page, when a message arrives) from the user's words. |
+| `create_agent` (create agent) | chat | Tasks | panel, whatsapp, agent, routine | 477 / - | Create an agent (works for the user on its own, again and again: on a schedule, when they open a page, when a message arrives) from the user's words. |
 | `create_workflow` (create workflow) | both | Routines | panel, voice, whatsapp, agent, routine | 347 / 461 | Draft a routine (a workflow that runs on its own, on a schedule or an event) from the user's words. |
 | `do_task` (do task) | voice | Tasks | voice | - / 384 | Hands anything you have no tool for to the browser agent, in a chat linked to this conversation: connectors, WhatsApp drafts, creating agents or skills, longer… |
 | `done` (done) | chat | Screen and tabs | panel, whatsapp, agent, routine | 124 / - | Complete task |
