@@ -660,6 +660,16 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
     warn: message => log.warn(message),
   });
   let learnTimer: ReturnType<typeof setInterval> | null = null;
+  // Ava's own tasks a week past their due day expire (#460); checked at start and every hour
+  let expiryTimer: ReturnType<typeof setInterval> | null = null;
+  const expireTasks = () => {
+    try {
+      const expired = dataStore.expireTasks(now());
+      if (expired) log.info('Expired overdue tasks', { count: expired });
+    } catch (error) {
+      log.warn('Could not expire overdue tasks', { error: (error as Error).message });
+    }
+  };
   // What he adds to his knowledge in the app: files, folders, links, and ~/Documents/Ava, watched
   const knowledgeSources = new KnowledgeSources({
     db: avaStore.database,
@@ -856,6 +866,9 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
         connectionHealth.start();
         learnTimer = setInterval(() => void learner.tick(), LEARN_TICK_MS);
         learnTimer.unref?.();
+        expireTasks();
+        expiryTimer = setInterval(expireTasks, 60 * 60_000);
+        expiryTimer.unref?.();
       }
       await whatsapp.init();
       // Slow starters do not hold up the API: health says what is still starting
@@ -879,6 +892,7 @@ export async function createBrain(config: BrainConfig, deps: BrainDeps = {}) {
       knowledgeSources.stop();
       twinService.stop();
       if (learnTimer) clearInterval(learnTimer);
+      if (expiryTimer) clearInterval(expiryTimer);
       modelWatch.stop();
       connectionHealth.stop();
       await whatsapp.stop();

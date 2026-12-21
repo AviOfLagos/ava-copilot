@@ -114,7 +114,7 @@ function TaskRow({ task, onSet, onGive }: { task: DesktopTask; onSet: (status: T
     task.due ? `due ${task.due}` : null,
     task.owner,
     task.status === 'done' && task.doneOn ? `Done ${task.doneOn}` : null,
-    task.status === 'dropped' && task.doneOn ? `Dropped ${task.doneOn}` : null,
+    task.status === 'dropped' && task.doneOn ? `${task.expired ? 'Expired' : 'Dropped'} ${task.doneOn}` : null,
     taskFrom(task.from),
   ].filter(Boolean);
   return (

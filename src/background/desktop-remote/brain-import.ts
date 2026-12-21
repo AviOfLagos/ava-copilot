@@ -89,6 +89,8 @@ export function taskItem(task: Task): BrainDataItem {
     facts: facts({
       status: task.status === 'open' ? 'todo' : 'done',
       dropped: task.status === 'dropped' ? 'yes' : undefined,
+      // Dropped by Ava because its time passed (#460)
+      expired: task.status === 'dropped' && task.expiredAt ? 'yes' : undefined,
       due: task.due ?? task.dueText,
       owner: task.ownerName,
       doneOn: day(task.doneAt),

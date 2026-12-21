@@ -33,8 +33,10 @@ export interface Task {
   ownerName: string | null;
   status: TaskStatus;
   doneAt?: number;
-  // 'ava' only when a source says it was done
+  // 'ava' only when a source says it was done, or it expired
   doneBy?: 'avi' | 'ava';
+  // Set when Ava dropped it because its due day passed long ago and nobody touched it (#460); reopening clears it
+  expiredAt?: number;
   // ISO date (YYYY-MM-DD, local), when one could be worked out
   due?: string;
   // The words used ("by Friday")
@@ -71,6 +73,9 @@ export interface TaskCandidate {
   source: TaskSource;
   // When it was mentioned (the meeting's start, the source's date); defaults to now
   at?: number;
+  // A source read again by a sweep (the knowledge base re-reading a chat that got new messages, #460): a task that
+  // already counted this source takes the mention whenever it came, and a closed one stays closed
+  reread?: boolean;
 }
 
 export interface TaskListQuery {

@@ -94,14 +94,23 @@ export function sameOwner(
  * side without one; the mention is within 14 days of the task's last change; and the titles match.
  */
 export function isSameTask(task: Task, candidate: TaskCandidate, at: number): boolean {
+  // The same source read again: the mention it already gave, however late the source changed (#460)
+  const reread = rereadOf(task, candidate);
   // A closed task takes only mentions from before it was closed: said again afterwards, it is to be done again
-  if (task.status !== 'open' && at > (task.doneAt ?? task.updatedAt)) return false;
+  if (task.status !== 'open' && !reread && at > (task.doneAt ?? task.updatedAt)) return false;
   return (
-    (task.workspaceId ?? null) === (candidate.workspaceId ?? null) &&
+    // A re-read finds the task wherever it was moved since
+    (reread || (task.workspaceId ?? null) === (candidate.workspaceId ?? null)) &&
     sameOwner(task, candidate) &&
-    Math.abs(at - task.updatedAt) <= MERGE_WINDOW &&
+    (reread || Math.abs(at - task.updatedAt) <= MERGE_WINDOW) &&
     sameTitle(task.title, candidate.title)
   );
+}
+
+/** Whether a sweep's mention comes from a source the task already counted. */
+export function rereadOf(task: Task, candidate: TaskCandidate): boolean {
+  const id = candidate.source.id;
+  return Boolean(candidate.reread && id !== undefined && (task.seenIn.includes(id) || task.source.id === id));
 }
 
 /**
