@@ -5,6 +5,7 @@ import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
+import { bundleReport } from './scripts/perf/bundle-report';
 
 const localesDir = resolve(import.meta.dirname, 'public/_locales');
 
@@ -131,7 +132,13 @@ export default defineConfig({
     },
   },
   vite: env => ({
-    plugins: [react(), i18nWatcher(), sideEffectFree()],
+    // BUNDLE_REPORT=1 writes what each build emits to .output/bundle-report/ (docs/perf/baseline-extension.md)
+    plugins: [
+      react(),
+      i18nWatcher(),
+      sideEffectFree(),
+      ...(process.env.BUNDLE_REPORT ? [bundleReport(import.meta.dirname)] : []),
+    ],
     resolve: {
       alias: {
         '@puppeteer/browsers': resolve(import.meta.dirname, 'src/background/browser/puppeteer-browsers-stub.ts'),

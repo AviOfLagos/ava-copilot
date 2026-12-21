@@ -1,64 +1,21 @@
-// Measures the built extension in dist/: sizes per entry, side panel open time, service worker start,
-// wake-ups at idle, content-script cost on a page load, and memory at idle. Numbers go to
-// docs/perf/baseline-extension.md. Run after `pnpm build`:
-//   node scripts/perf/measure-extension.mjs [--idle-minutes 10] [--runs 7] [--json out.json]
-// It uses the e2e harness (Chrome for Testing, a scripted model on localhost); nothing leaves the machine.
+// Runtime numbers for the built extension: side panel open time, service worker start, alarms and wake-ups at idle,
+// content-script cost on a page load, and memory. A test on the e2e harness (Chrome for Testing loading dist/, a
+// scripted model on localhost, notifications held), so it runs the way the e2e suite does and nothing leaves the
+// machine. Not part of `pnpm test:e2e` (the file is not *.e2e.mjs). After `pnpm build`:
+//   PERF_RUNS=7 PERF_IDLE_MINUTES=10 PERF_JSON=/some/where.json node --test e2e/perf/extension.perf.mjs
+// Sizes come from the build itself: `BUNDLE_REPORT=1 pnpm build` (scripts/perf/bundle-report.ts). Numbers go to
+// docs/perf/baseline-extension.md.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import test from 'node:test';
 import puppeteer from 'puppeteer-core';
-import { findChrome, launchExtension, sleep } from '../../e2e/harness.mjs';
-import { startMockLlm } from '../../e2e/mock-llm.mjs';
+import { findChrome, launchExtension, sleep } from '../harness.mjs';
+import { startMockLlm } from '../mock-llm.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const dist = path.join(root, 'dist');
-const arg = (name, fallback) => {
-  const i = process.argv.indexOf(`--${name}`);
-  return i > 0 ? process.argv[i + 1] : fallback;
-};
-const RUNS = Number(arg('runs', 7));
-const IDLE_MINUTES = Number(arg('idle-minutes', 10));
+const RUNS = Number(process.env.PERF_RUNS) || 7;
+const IDLE_MINUTES = Number(process.env.PERF_IDLE_MINUTES) || 0;
 const median = xs => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
-const kb = n => Math.round(n / 1024);
-
-// ---- 1. Sizes ---------------------------------------------------------------------------------------------
-function sizes() {
-  const size = file => fs.statSync(path.join(dist, file)).size;
-  const walk = dir =>
-    fs.readdirSync(path.join(dist, dir), { withFileTypes: true }).flatMap(entry => {
-      const rel = path.join(dir, entry.name);
-      return entry.isDirectory() ? walk(rel) : [rel];
-    });
-  const all = walk('');
-  const total = all.reduce((sum, f) => sum + size(f), 0);
-  // A page loads its entry script and every chunk it preloads before it can draw
-  const eager = html => {
-    const text = fs.readFileSync(path.join(dist, html), 'utf8');
-    const files = [...text.matchAll(/(?:src|href)="\/([^"]+\.(?:js|css))"/g)].map(m => m[1]);
-    return { js: files.filter(f => f.endsWith('.js')).reduce((s, f) => s + size(f), 0), files };
-  };
-  const pages = Object.fromEntries(
-    fs
-      .readdirSync(dist)
-      .filter(f => f.endsWith('.html'))
-      .map(f => [f, kb(eager(f).js)]),
-  );
-  const manifest = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.json'), 'utf8'));
-  const content = (manifest.content_scripts ?? []).flatMap(c => c.js).reduce((s, f) => s + size(f), 0);
-  const byKind = ext => all.filter(f => f.endsWith(ext)).reduce((s, f) => s + size(f), 0);
-  return {
-    totalKB: kb(total),
-    files: all.length,
-    backgroundKB: kb(size(manifest.background.service_worker)),
-    contentScriptKB: kb(content),
-    contentScripts: (manifest.content_scripts ?? []).length,
-    eagerJsKBByPage: pages,
-    wasmKB: kb(byKind('.wasm')),
-    localesKB: kb(all.filter(f => f.startsWith('_locales')).reduce((s, f) => s + size(f), 0)),
-    jsKB: kb(byKind('.js')),
-  };
-}
 
 // ---- helpers -------------------------------------------------------------------------------------------
 async function stopWorker(page, origin) {
@@ -73,7 +30,7 @@ async function stopWorker(page, origin) {
   await session.detach();
 }
 
-// ---- 2. Runtime ------------------------------------------------------------------------------------------
+// ---- Runtime ------------------------------------------------------------------------------------------
 async function runtime() {
   const mock = await startMockLlm({});
   const ext = await launchExtension(mock);
@@ -271,12 +228,8 @@ async function contentCost() {
   return { withExtension: withExt, withoutExtension: without };
 }
 
-const result = {
-  when: new Date().toISOString(),
-  sizes: sizes(),
-  ...(process.argv.includes('--sizes-only') ? {} : await runtime()),
-};
-const json = arg('json');
-if (json) fs.writeFileSync(json, JSON.stringify(result, null, 2));
-console.log(JSON.stringify(result, null, 2));
-process.exit(0);
+test('extension runtime numbers', { timeout: (IDLE_MINUTES + 20) * 60000 }, async t => {
+  const result = { when: new Date().toISOString(), runs: RUNS, ...(await runtime()) };
+  if (process.env.PERF_JSON) fs.writeFileSync(process.env.PERF_JSON, JSON.stringify(result, null, 2));
+  t.diagnostic(JSON.stringify(result));
+});
