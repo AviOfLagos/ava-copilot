@@ -21,7 +21,8 @@
       "@protocol": ["../src/shared/lib/protocol/companion.ts"],
       "@appearance": ["../src/storage/lib/settings/appearance.ts"],
       "@voice-text": ["../src/offscreen/tts-local/text.ts"],
-      "@voice-gate": ["../src/offscreen/vad.ts"]
+      "@voice-gate": ["../src/offscreen/vad.ts"],
+      "@voice-intents": ["../src/offscreen/voice-intents.ts"]
     }
   },
   "include": ["src", "vite.config.ts", "vitest.config.ts"]
