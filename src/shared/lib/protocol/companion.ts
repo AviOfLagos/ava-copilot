@@ -4984,6 +4984,9 @@ export * from './brief';
 export * from './twin';
 export * from './mail';
 
+// The team (#47): rules every agent gets, routing by name, agent DMs in the Inbox
+export * from './agent-dms';
+
 // ── Today in the Ava app (docs/desktop-parity.md, Home / Today) ────────────────────────────────────────────────────
 // The day in numbers Ava Brain really has: what he asked (in the app and on WhatsApp), the steps Ava took for him, her
 // own tasks' runs, calls, and what waits on him now. Cost is not counted in Ava Brain, so it is not shown as a number.

@@ -79,6 +79,7 @@ import type { Talk } from './voice/useTalk';
 import { useVoiceOut } from './voice/useVoiceOut';
 import { runSpokenCommand } from './voice/commands';
 import type { VoiceOut } from './voice/useVoiceOut';
+import { useTeamVoice } from './views/inbox/useTeamVoice';
 import { Icon } from './icons';
 import { modelChoices, presetFor } from './model-presets';
 import { keepRailCollapsed, Rail, railCollapsed, viewTitle } from './rail';
@@ -742,6 +743,8 @@ export function App() {
   // Answers already in the chat when it opened, or in a chat switched to, are not read
   const heard = useRef<string | null>(lastAnswer(chat)?.key ?? null);
   const heardChat = useRef(chat.chatId);
+  // The agents' answers in their DMs reach his ears only through the floor (#47)
+  useTeamVoice(speakVoice, () => readAloud === 'always' || talkOn.current);
   useEffect(() => {
     const newest = lastAnswer(chat);
     if (heardChat.current !== chat.chatId) {

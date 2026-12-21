@@ -799,3 +799,17 @@ describe('restarts and removal', () => {
     expect(await db.jobs.where('kind').equals('agent-schedule').count()).toBe(0);
   });
 });
+
+describe('the rules every agent gets (#47)', () => {
+  it('come before the agent’s own instructions in every run the extension makes', async () => {
+    const { composeTask } = await import('../service');
+    const { AGENT_STANDARDS } = await import('@src/shared/lib/protocol/agent-dms');
+    const task = composeTask(
+      profile({ instructions: 'Read the mentions.' }),
+      { agentName: 'Mentions', task: null, data: null, startUrl: null, hops: 0, busMessageId: null } as never,
+      false,
+    );
+    expect(task).toContain(AGENT_STANDARDS);
+    expect(task.indexOf(AGENT_STANDARDS)).toBeLessThan(task.indexOf('Read the mentions.'));
+  });
+});
