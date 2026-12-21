@@ -6,6 +6,7 @@ import type { SessionEvent } from '@protocol';
 import { EveStreamMapper, PER_LINE, ndjson } from '../sessions/events';
 import { EveEngine } from '../sessions/eve';
 import type { EngineState, SessionEngine } from '../sessions/eve';
+import agent from '../../agent/agent';
 import { dockerUp, fakeRunner, startTestBrain } from './helpers';
 
 // Recorded from a real eve 1.6.1 session (stream version 27): a tool call held for approval, approved, then answered
@@ -169,6 +170,42 @@ describe('EveStreamMapper', () => {
   });
 });
 
+describe('long tasks: compaction and clear (#327)', () => {
+  it('compacts on its own before the profile window fills, leaving room on small local models', () => {
+    const threshold = (agent as unknown as { compaction?: { threshold?: number } }).compaction?.threshold;
+    expect(threshold).toBeGreaterThan(0);
+    // Below eve's 0.9: our default window is 32k, and one tool result can be large
+    expect(threshold).toBeLessThan(0.9);
+  });
+
+  it("tells the extension when the agent's memory was summarised or emptied", () => {
+    const mapper = new EveStreamMapper();
+    const facts = (...list: unknown[]) => ({ at: 'x', facts: list });
+    // The kind is known from the start, even when the settle does not repeat it
+    expect(mapper.map(facts({ type: 'context.started', data: { changeId: 'k1', kind: 'compaction' } }), 0)).toEqual([]);
+    expect(mapper.map(facts({ type: 'context.settled', data: { changeId: 'k1', outcome: 'completed' } }), 1)).toEqual([
+      { type: 'context.changed', index: PER_LINE, kind: 'compaction', outcome: 'completed' },
+    ]);
+    expect(
+      mapper.map(
+        facts(
+          { type: 'context.started', data: { changeId: 'k2', kind: 'clear' } },
+          { type: 'context.settled', data: { changeId: 'k2', kind: 'clear', outcome: 'completed' } },
+        ),
+        2,
+      ),
+    ).toEqual([{ type: 'context.changed', index: 2 * PER_LINE + 1, kind: 'clear', outcome: 'completed' }]);
+    // A failed summary keeps the old history: said as failed. An unknown kind is not passed on
+    expect(
+      mapper.map(
+        facts({ type: 'context.settled', data: { changeId: 'k3', kind: 'compaction', outcome: 'failed' } }),
+        3,
+      ),
+    ).toEqual([{ type: 'context.changed', index: 3 * PER_LINE, kind: 'compaction', outcome: 'failed' }]);
+    expect(mapper.map(facts({ type: 'context.settled', data: { changeId: 'k4', kind: 'rewind' } }), 4)).toEqual([]);
+  });
+});
+
 describe('EveEngine', () => {
   /** An engine on a fake eve that serves the recorded stream and records what it was sent. */
   async function engineOnRecording() {
@@ -243,6 +280,29 @@ describe('EveEngine', () => {
     expect((await read(engine, 0)).map(event => event.index)).toEqual([0, 5 * PER_LINE]);
   });
 
+  it('sends a follow-up to join or wait for a running task, as asked (#324)', async () => {
+    const { engine, sent } = await engineOnRecording();
+    await engine.send('wrun_1', 'also check the other repo');
+    await engine.send('wrun_1', 'then write it up', 'queue');
+    await engine.send('wrun_1', 'skip the tests', 'steer');
+    expect(sent.map(request => [request.url.replace('http://127.0.0.1:9', ''), request.body])).toEqual([
+      // Left out, eve's own default: it joins
+      ['/eve/v1/session/wrun_1', { message: 'also check the other repo' }],
+      ['/eve/v1/session/wrun_1', { message: 'then write it up', turnPolicy: 'queue' }],
+      ['/eve/v1/session/wrun_1', { message: 'skip the tests', turnPolicy: 'steer' }],
+    ]);
+  });
+
+  it("compacts and clears through eve's session controls (#327)", async () => {
+    const { engine, sent } = await engineOnRecording();
+    await engine.compact('wrun_1');
+    await engine.clear('wrun_1');
+    expect(sent.map(request => request.url.replace('http://127.0.0.1:9', ''))).toEqual([
+      '/eve/v1/session/wrun_1/compact',
+      '/eve/v1/session/wrun_1/clear',
+    ]);
+  });
+
   it('answers an approval with eve 1.x answers: approve, or deny with the note', async () => {
     const { engine, sent } = await engineOnRecording();
     await engine.answer('wrun_1', 'int_1', true);
@@ -280,10 +340,13 @@ function fakeEngine(extra: SessionEvent[] = []) {
       calls.push(`create ${profileId} ${message}`);
       return `wrun_${++made}`;
     },
-    send: async (id, message) => void calls.push(`send ${id} ${message}`),
+    send: async (id, message, turnPolicy) =>
+      void calls.push(`send ${id} ${message}${turnPolicy ? ` ${turnPolicy}` : ''}`),
     answer: async (id, approvalId, approved, note) =>
       void calls.push(`answer ${id} ${approvalId} ${approved} ${note ?? ''}`),
     cancel: async id => void calls.push(`cancel ${id}`),
+    compact: async id => void calls.push(`compact ${id}`),
+    clear: async id => void calls.push(`clear ${id}`),
     async *events(_id, cursor, _signal, observe) {
       const all: SessionEvent[] = [
         { type: 'session.started', index: 0 },
@@ -351,6 +414,43 @@ describe('sessions over the protocol', () => {
     expect((await test.api('/v1/sessions/unknown/events')).status).toBe(404);
     // Reads are POSTs too: a GET is not part of the API
     expect((await test.api('/v1/sessions/wrun_1/events', { method: 'GET' })).status).toBe(404);
+  });
+
+  it('takes a follow-up that joins or waits, and compacts or clears a session it knows (#324, #327)', async () => {
+    const engine = fakeEngine();
+    test = await startTestBrain({ engine });
+    await test.pair();
+    await test.api('/v1/sessions', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req-session-2', profile, model, message: 'Refactor the parser' }),
+    });
+    const send = (requestId: string, extra: Record<string, unknown>) =>
+      test.api('/v1/sessions/wrun_1/messages', {
+        method: 'POST',
+        body: JSON.stringify({ requestId, message: 'also check the other repo', ...extra }),
+      });
+    expect((await send('req-msg-1', {})).status).toBe(200);
+    expect((await send('req-msg-2', { turnPolicy: 'queue' })).status).toBe(200);
+    expect((await send('req-msg-3', { turnPolicy: 'steer' })).status).toBe(200);
+    // Only the two policies eve knows
+    expect((await send('req-msg-4', { turnPolicy: 'interrupt' })).status).toBe(400);
+
+    expect(
+      (await test.api('/v1/sessions/wrun_1/compact', { method: 'POST', body: '{"requestId":"req-compact-1"}' })).status,
+    ).toBe(200);
+    expect(
+      (await test.api('/v1/sessions/wrun_1/clear', { method: 'POST', body: '{"requestId":"req-clear-1"}' })).status,
+    ).toBe(200);
+    // A session Ava Brain did not start is not eve's to touch
+    expect((await test.api('/v1/sessions/wrun_9/compact', { method: 'POST', body: '{}' })).status).toBe(404);
+    expect((await test.api('/v1/sessions/wrun_9/clear', { method: 'POST', body: '{}' })).status).toBe(404);
+    expect(engine.calls.slice(1)).toEqual([
+      'send wrun_1 also check the other repo',
+      'send wrun_1 also check the other repo queue',
+      'send wrun_1 also check the other repo steer',
+      'compact wrun_1',
+      'clear wrun_1',
+    ]);
   });
 
   it('gives the eve agent its profile and model, and runs only the tools the profile lists', async () => {

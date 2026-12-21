@@ -9,7 +9,15 @@ import { loadModel, profileIdOf } from './lib/avi-brain';
  * Ava Brain's one generic worker agent. Each session runs as one of the user's agent profiles: Ava Brain
  * puts the profile id on the session, and the model, instructions and tools come from it.
  */
+/**
+ * When eve summarises older steps so a long task keeps going (#327): a fraction of the profile's context window. Below
+ * eve's 0.9, because our profiles are often local models with small windows (32k by default) and one tool result can
+ * be large, so the summary needs room before the next step overflows.
+ */
+const COMPACTION_THRESHOLD = 0.75;
+
 export default defineAgent({
+  compaction: { threshold: COMPACTION_THRESHOLD },
   // Only the profile's tools: no eve sandbox shell, no host-side web_fetch
   defaultTools: false,
   // One rule under every tool's own approval (eve keeps the stricter): a tool not on the known-safe list asks first

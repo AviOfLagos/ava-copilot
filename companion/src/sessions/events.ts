@@ -52,6 +52,8 @@ export class EveStreamMapper {
   private readonly calls = new Map<string, { tool: string; input: unknown; turnId: string }>();
   private readonly usage = new Map<string, { inputTokens: number; outputTokens: number }>();
   private readonly hiddenCalls = new Set<string>();
+  // A context change's kind, from its start (#327)
+  private readonly contextKinds = new Map<string, string>();
   private openTurn: string | null = null;
   private idleSent = false;
 
@@ -194,6 +196,21 @@ export class EveStreamMapper {
           mapped = { type: 'turn.completed', index, turnId, ...(usage ? { usage } : {}) };
         }
         this.usage.delete(turnId);
+        break;
+      }
+      case 'context.started': {
+        const changeId = text(data.changeId, 200);
+        const kind = text(data.kind, 40);
+        if (changeId && kind) this.contextKinds.set(changeId, kind);
+        return null;
+      }
+      case 'context.settled': {
+        // Compaction keeps a long task going past the model's limit; clear starts it fresh (#327)
+        const changeId = text(data.changeId, 200);
+        const kind = text(data.kind, 40) || this.contextKinds.get(changeId) || '';
+        this.contextKinds.delete(changeId);
+        if (kind !== 'compaction' && kind !== 'clear') return null;
+        mapped = { type: 'context.changed', index, kind, outcome: text(data.outcome, 40) || 'completed' };
         break;
       }
       case 'delivery.settled':
