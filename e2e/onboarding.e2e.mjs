@@ -1,9 +1,13 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { startMockLlm, startMockOllama } from './mock-llm.mjs';
 import { launchExtension, openSession, sleep } from './harness.mjs';
+
+// The wake word model is packed into a build by scripts/wake-word-setup.mjs
+const hasWakeModel = fs.existsSync(path.join(import.meta.dirname, '..', 'dist/wake/model.tar.gz'));
 
 /**
  * End-to-end test of the first-run setup: it covers the panel on first open, names the assistant (the
@@ -145,11 +149,14 @@ test('first open shows the setup; naming it "Nova" shows Nova in the panel, and 
 
     // A name the on-device model does not know keeps "Hey Ava", and says so
     await run.typeName('Zorblax');
-    await run.waitForText(/Wake word stays “Hey Ava”: “Zorblax” isn’t in the on-device model’s vocabulary/);
+    // Without the wake model in the build (node scripts/wake-word-setup.mjs) it says it cannot check the name at all
+    await run.waitForText(
+      /Wake word stays “Hey Ava”: (“Zorblax” isn’t in the on-device model’s vocabulary|the on-device model isn’t installed)/,
+    );
 
     await run.typeName('Nova');
     await sleep(300);
-    assert.equal(await panel.$('[data-testid="wake-note"]'), null, 'Nova is in the vocabulary');
+    if (hasWakeModel) assert.equal(await panel.$('[data-testid="wake-note"]'), null, 'Nova is in the vocabulary');
     await panel.keyboard.press('Enter');
     await run.waitForText(/Step 2 of 4/i);
     await run.waitForText(/Add a model/);
@@ -168,8 +175,10 @@ test('first open shows the setup; naming it "Nova" shows Nova in the panel, and 
     await shot(panel, '3b-checklist');
     await run.clickInDialog('Next');
     await run.waitForText(/Step 4 of 4/i);
-    await run.waitForText(/Say “Hey Nova” to start talking/);
-    assert.ok(await panel.$(`${DIALOG} [role="switch"][aria-label="Listen for “Hey Nova”"]`), 'the wake switch');
+    // The wake word follows the name only when the on-device model can check it
+    const wake = hasWakeModel ? 'Nova' : 'Ava';
+    await run.waitForText(new RegExp(`Say “Hey ${wake}” to start talking`));
+    assert.ok(await panel.$(`${DIALOG} [role="switch"][aria-label="Listen for “Hey ${wake}”"]`), 'the wake switch');
     assert.equal((await extension.getStorage('meeting-settings'))?.wakeWord ?? false, false, 'the wake word stays off');
 
     await run.clickInDialog('Done');

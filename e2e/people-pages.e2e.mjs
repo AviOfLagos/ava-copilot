@@ -38,7 +38,11 @@ after(async () => {
 test('Meet: the roster is read from the tiles, without the owner and without a click', async () => {
   await page.setContent(fixture('meet.html'));
   const reading = await page.evaluate(readRoster, CALL_DOM);
-  assert.deepEqual(reading, { names: ['Adaeze O.', 'dev.kunle', 'Adaeze O. (Presentation)'], panelOpen: false });
+  assert.deepEqual(reading, {
+    names: ['Adaeze O.', 'dev.kunle', 'Adaeze O. (Presentation)'],
+    panelOpen: false,
+    selfFound: true,
+  });
   assert.equal(await page.evaluate(() => window.__clicks), 0);
 });
 

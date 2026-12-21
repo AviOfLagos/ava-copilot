@@ -120,12 +120,16 @@ test('instructions planted in a page are reported to the user', async () => {
 
 test('a rate-limited call waits, says so, and the task still finishes', async () => {
   mock.start('just-finish');
-  mock.failNext(429, { 'Retry-After': '1' });
+  mock.failNext(429, { 'Retry-After': '3' });
   const session = await openSession(extension, mock);
   await session.send('Run the scripted scenario just-finish.');
+  // The wait shows as a countdown (src/background/retry/status.ts) while it lasts, then goes away
+  await session.panel.waitForFunction(() => /Model is busy — retrying in/.test(document.body.innerText), {
+    polling: 100,
+    timeout: 15000,
+  });
   const text = await session.waitForEnd();
 
-  assert.match(text, /Rate limited, retrying in 1 s\./);
   assert.match(text, /E2E scenario finished/);
   await finish(session);
 });

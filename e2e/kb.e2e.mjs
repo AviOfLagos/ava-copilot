@@ -52,7 +52,7 @@ let extension;
 
 before(async () => {
   mock = await startMockLlm(scenarios);
-  extension = await launchExtension(mock);
+  extension = await launchExtension(mock, { workspaces: true });
   // A Gemini provider whose embeddings come from the mock; the agents keep the scripted model
   const keys = await extension.getStorage('llm-api-keys');
   keys.providers.gemini = {
@@ -117,7 +117,8 @@ async function waitForItem(page, predicate, timeout = 20000) {
     if (item) return item;
     await sleep(300);
   }
-  throw new Error('The knowledge base never got the expected item');
+  const titles = (await readStore(page, 'kbItems')).map(item => `${item.title} [${item.scope ?? ''}/${item.agentId ?? ''}]`);
+  throw new Error(`The knowledge base never got the expected item. It holds: ${titles.join('; ') || 'nothing'}`);
 }
 
 async function openKnowledge(session) {
@@ -534,8 +535,8 @@ test("an agent's private note: another agent's run cannot find it, Ava can, and 
   // A keeps a note to itself: private, filed under A
   mock.start('mem-a-save');
   const saved = await untilRunEnds(session.panel, await runAgent(session.panel, 'mem-agent-a'));
-  assert.equal(saved.status, 'succeeded');
-  const note = await waitForItem(session.panel, entry => entry.title === 'Falcon codename');
+  assert.equal(saved.status, 'succeeded', JSON.stringify(saved).slice(0, 800));
+  const note = await waitForItem(session.panel, entry => entry.title === 'Falcon codename', 45000);
   assert.equal(note.agentId, 'mem-agent-a');
   assert.equal(note.scope, 'private');
 

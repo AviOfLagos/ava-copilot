@@ -85,14 +85,11 @@ test('pairs with Ava Brain', async () => {
 test('Obsidian: picks the vault Ava Brain found, writes the memory into it and reads the user’s note', async () => {
   const settings = await extension.openSettings('#connections/obsidian');
   try {
-    await settings.waitForSelector('[data-vault="brain-pick"] [data-vault-choice]', { timeout: 15000 });
-    assert.match(await text(settings), /Your vaults/);
-    assert.match(await text(settings), new RegExp(MOCK_VAULT.path));
-    // No folder picker and no Brave flag steps while Ava Brain is paired
-    assert.equal(await settings.$('[data-vault-brave]'), null);
-    await extension.clickOn(settings, `Use ${MOCK_VAULT.name}`);
+    // The only vault Ava Brain found is chosen on its own (#33); no folder picker and no Brave flag steps while it is paired
     await settings.waitForSelector('[data-vault="brain"]', { timeout: 15000 });
+    assert.equal(await settings.$('[data-vault-brave]'), null);
     assert.equal(companion.chosenVault(), MOCK_VAULT.id);
+    assert.match(await text(settings), new RegExp(MOCK_VAULT.path));
 
     const item = await until(
       async () =>
@@ -133,6 +130,12 @@ test('Obsidian: picks the vault Ava Brain found, writes the memory into it and r
       throw new Error(`${error.message}. Shown: ${await text(settings)}. Last requests: ${seen}`);
     });
     assert.equal(companion.chosenVault(), null);
+    // Let go, it stays let go until the user picks a vault again
+    await settings.waitForSelector('[data-vault="brain-pick"] [data-vault-choice]', { timeout: 15000 });
+    assert.match(await text(settings), new RegExp(MOCK_VAULT.path));
+    await extension.clickOn(settings, `Use ${MOCK_VAULT.name}`);
+    await settings.waitForSelector('[data-vault="brain"]', { timeout: 15000 });
+    assert.equal(companion.chosenVault(), MOCK_VAULT.id);
   } finally {
     await settings.close();
   }

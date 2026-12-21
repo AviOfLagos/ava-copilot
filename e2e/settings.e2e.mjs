@@ -107,20 +107,40 @@ test('every page opens from the nav and draws its sections; one control per page
     'voice-health',
     'audio-devices',
     'wake',
+    'patience',
     'voice-ambient',
   ]);
-  assert.deepEqual(seen.general, ['setup', 'names', 'theme', 'writing', 'confirm', 'cap', 'highlights', 'agent']);
+  assert.deepEqual(seen.general, [
+    'setup',
+    'names',
+    'theme',
+    'writing',
+    'confirm',
+    'permissions',
+    'cap',
+    'highlights',
+    'agent',
+    'general-rounds',
+  ]);
   assert.deepEqual(seen.memory, [
     'about-you',
+    'memory-checks',
     'history',
     'memory-index',
     'memory-agents',
     'memory-backups',
     'memory-data',
   ]);
-  assert.deepEqual(seen.connections, ['connectors', 'obsidian', 'calendar', 'brain', 'whatsapp-remote']);
-  assert.deepEqual(seen.meetings, ['meetings', 'meetings-ava', 'brief', 'inbox']);
-  assert.deepEqual(seen.privacy, ['firewall', 'skills']);
+  assert.deepEqual(seen.connections, [
+    'connectors',
+    'connections-selftest',
+    'obsidian',
+    'calendar',
+    'brain',
+    'whatsapp-remote',
+  ]);
+  assert.deepEqual(seen.meetings, ['meetings', 'meetings-ava', 'brief', 'inbox', 'meetings-recordings']);
+  assert.deepEqual(seen.privacy, ['firewall', 'skills', 'tracing']);
   assert.deepEqual(seen.help, ['help-updates', 'help-feedback', 'help-install', 'help-tasks']);
   assert.deepEqual(seen.models, ['models']);
   assert.deepEqual(seen.personalities, ['personalities']);

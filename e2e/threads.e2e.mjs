@@ -44,7 +44,7 @@ let extension;
 
 before(async () => {
   mock = await startMockLlm(scenarios);
-  extension = await launchExtension(mock);
+  extension = await launchExtension(mock, { workspaces: true });
 });
 
 after(async () => {
@@ -98,11 +98,15 @@ test('a tab held by a running thread is refused to another thread', async () => 
   await thief.web.close();
   thief.web = holder.web;
   await thief.send(task('tab-thief'));
-  await thief.panel.waitForFunction(() => document.body.innerText.includes('Tab is in use by thread'), {
-    timeout: 5000,
-    polling: 300,
-  });
-  assert.match(await thief.panelText(), /Tab is in use by thread "Run the scripted scenario hold-tab\."/);
+  await thief.panel
+    .waitForFunction(() => document.body.innerText.includes('is working in this tab'), {
+      timeout: 5000,
+      polling: 300,
+    })
+    .catch(async error => {
+      throw new Error(`${error.message}. Panel shows: ${(await thief.panelText()).slice(0, 700)}`);
+    });
+  assert.match(await thief.panelText(), /Another chat, "Run the scripted scenario hold-tab\.", is working in this tab/);
 
   await holder.waitForEnd();
   await holder.close();

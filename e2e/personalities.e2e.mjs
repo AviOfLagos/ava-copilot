@@ -74,7 +74,7 @@ test('switching personality from the header puts its instructions in the next mo
 
   await openPicker(session.panel);
   const items = await session.panel.$$eval('[role="menuitemradio"]', els => els.map(el => el.innerText));
-  assert.equal(items.length, 6);
+  assert.equal(items.length, 9);
   assert.ok(items.some(text => text.includes('Bezos-style operator') && /inspired by/i.test(text)));
   await sleep(400);
   await shot(session.panel, 'personality-picker');
