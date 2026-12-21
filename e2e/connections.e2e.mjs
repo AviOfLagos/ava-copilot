@@ -39,7 +39,7 @@ const mcpOauthUrl = () => mcp.oauthUrl;
 before(async () => {
   mock = await startMockLlm(scenarios);
   mcp = await startMockMcp();
-  extension = await launchExtension(mock);
+  extension = await launchExtension(mock, { workspaces: true });
   session = await openSession(extension, mock);
   await session.panel.setViewport({ width: 400, height: 1100 });
 });
