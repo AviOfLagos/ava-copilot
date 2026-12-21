@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -15,8 +16,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ProcessRunner } from '../sandbox/process';
+import { MASK_PROTOCOL } from './mask-core';
 import { VAULT_BIN } from './run';
 
 export const MCP_NAME = 'ava-keys';
@@ -68,6 +70,111 @@ export function ensureMasker(opts: { packageDir: string; nodePath: string; home?
   writeFileSync(path, content, { mode: 0o500 });
   chmodSync(path, 0o500);
   return { path, hash, wrote: true };
+}
+
+/**
+ * The root-owned masker (#60): installed by Avi's own `sudo` (scripts/ava-keys-harden.sh, also in dist/), next to offboard and run by
+ * offboard's root-owned node, so nothing running as Avi can change what runs under an approved prompt. When it is there
+ * it is the only masker used; ~/.ava-keys/mask is the fallback for a Mac where it is not installed yet.
+ */
+export const ROOT_MASKER = '/usr/local/libexec/ava-keys/mask';
+export const OFFBOARD_NODE = '/usr/local/libexec/offboard/node';
+// offboard's installed CLI; `vault run --label` exists when this file knows the flag
+export const OFFBOARD_CLI = '/usr/local/libexec/offboard/app/lib/vault-cli.mjs';
+
+export interface PathProbe {
+  lstat(path: string): { uid: number; mode: number; isSymbolicLink(): boolean; isFile(): boolean };
+  read(path: string): Buffer;
+}
+const realProbe: PathProbe = { lstat: path => lstatSync(path), read: path => readFileSync(path) };
+
+/**
+ * Why `path` could be changed by someone other than root, or null when it cannot: the file and every folder above it
+ * must be owned by root, writable by nobody else, and not symlinks.
+ */
+export function rootTrustProblem(path: string, probe: PathProbe = realProbe): string | null {
+  let current = path;
+  for (;;) {
+    let st: ReturnType<PathProbe['lstat']>;
+    try {
+      st = probe.lstat(current);
+    } catch {
+      return `${current} does not exist`;
+    }
+    if (st.isSymbolicLink()) return `${current} is a symlink`;
+    if (st.uid !== 0) return `${current} is not owned by root`;
+    if (st.mode & 0o022) return `${current} can be written by others than root`;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
+
+export type RootMaskerState =
+  | { state: 'current'; path: string; hash: string }
+  | { state: 'missing' }
+  | { state: 'stale'; why: string }
+  | { state: 'untrusted'; why: string };
+
+/**
+ * Is the root masker installed, root-owned all the way up, run by offboard's root-owned node, and does it speak this
+ * Ava Brain's masker protocol? Only root can have put it there, so its exact bytes need not match this build: an Ava
+ * update does not ask for sudo again unless the protocol changed.
+ */
+export function rootMaskerState(opts: { path?: string; node?: string; probe?: PathProbe }): RootMaskerState {
+  const path = opts.path ?? ROOT_MASKER;
+  const node = opts.node ?? OFFBOARD_NODE;
+  const probe = opts.probe ?? realProbe;
+  try {
+    probe.lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { state: 'missing' };
+  }
+  const problem = rootTrustProblem(path, probe) ?? rootTrustProblem(node, probe);
+  if (problem) return { state: 'untrusted', why: problem };
+  let content: Buffer;
+  try {
+    content = probe.read(path);
+  } catch {
+    return { state: 'untrusted', why: `${path} cannot be read` };
+  }
+  const text = content.toString('utf8');
+  if (!text.startsWith(`#!${node}\n`)) return { state: 'untrusted', why: `${path} is not run by ${node}` };
+  if (!text.includes(MASK_PROTOCOL))
+    return { state: 'stale', why: `${path} is from an Ava Brain that talks to it differently` };
+  return { state: 'current', path, hash: sha256(content) };
+}
+
+export type MaskerChoice = { path: string; hash: string; root: boolean } | { refuse: string };
+
+/**
+ * The masker a run uses: the root one when installed (and only it: a changed or untrusted one refuses the run rather
+ * than falling back to a file Avi's own programs can edit); ~/.ava-keys/mask when no root one is installed.
+ */
+export function pickMasker(opts: {
+  packageDir: string;
+  nodePath: string;
+  home?: string;
+  rootPath?: string;
+  probe?: PathProbe;
+}): MaskerChoice {
+  const root = rootMaskerState({ path: opts.rootPath, probe: opts.probe });
+  if (root.state === 'current') return { path: root.path, hash: root.hash, root: true };
+  if (root.state === 'stale' || root.state === 'untrusted')
+    return {
+      refuse: `the root-owned masker cannot be used: ${root.why}. Avi needs to run the Ava Keys hardening script again (docs/ava-keys.md, "Hardening"); nothing ran.`,
+    };
+  const user = ensureMasker(opts);
+  return { path: user.path, hash: user.hash, root: false };
+}
+
+/** Does the installed offboard know `vault run --label`? Reads its root-owned CLI; false when it cannot tell. */
+export function vaultHasLabel(cli: string = OFFBOARD_CLI): boolean {
+  try {
+    return readFileSync(cli, 'utf8').includes('"--label"');
+  } catch {
+    return false;
+  }
 }
 
 /** Is offboard's vault installed root-owned (the only place Ava Keys gets values from)? */

@@ -1,7 +1,7 @@
 // Bundles Ava Brain into one file, dist/nex-brain.mjs. Its own sources, the shared protocol and the
 // extension's workflow engine (engine, spec, templates, errors, retry) are compiled in; npm packages stay
 // external and load from companion/node_modules.
-import { chmodSync } from 'node:fs';
+import { chmodSync, copyFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -84,3 +84,5 @@ await build({
   logLevel: 'warning',
 });
 console.log(`Built ${maskfile}`);
+// Its root-owned install (#60) is a script Avi runs himself; shipped next to the masker so the app carries it too
+copyFileSync(resolve(here, 'scripts/ava-keys-harden.sh'), resolve(here, 'dist/ava-keys-harden.sh'));

@@ -7,7 +7,19 @@ import type { DiagnosticEntry } from '@protocol';
 import { readRing } from '../diagnostics/ring';
 import { existsSync, readFileSync } from 'node:fs';
 import type { ProcessRunner } from '../sandbox/process';
-import { MCP_NAME, findClaude, maskPathOf, maskSourceOf, maskerContent, sha256, vaultInstalled } from './install';
+import { loadAllowList } from './allow';
+import {
+  MCP_NAME,
+  type PathProbe,
+  findClaude,
+  maskPathOf,
+  maskSourceOf,
+  maskerContent,
+  rootMaskerState,
+  sha256,
+  vaultHasLabel,
+  vaultInstalled,
+} from './install';
 import { VAULT_BIN, parseList, vaultEnv } from './run';
 
 export interface SecretNames {
@@ -73,6 +85,13 @@ export interface KeysStatus {
   brainUp: boolean;
   vaultInstalled: boolean;
   maskerCurrent: boolean;
+  // Which masker runs (#60): 'root' (root-owned, the hardened one), 'user' (~/.ava-keys/mask), or why the root one is
+  // refused ('root-stale', 'root-untrusted': runs are refused until the hardening script runs again)
+  masker: 'root' | 'user' | 'root-stale' | 'root-untrusted';
+  // offboard shows who and why on their own prompt line (`vault run --label`)
+  promptLabel: boolean;
+  // ~/.ava-keys/allow.json: none (any command), on, or broken (every run refused)
+  allowList: 'none' | 'on' | 'broken';
   agents: { name: string; registered: boolean }[];
   // What failed quietly in Ava Brain (#177): counts by kind and the newest few, names only
   diagnostics: {
@@ -94,6 +113,9 @@ export interface StatusDeps {
   claudePath?: string | null;
   // Ava Brain's data folder, where its diagnostics ring is kept (#177)
   dataDir?: string;
+  rootMaskerPath?: string;
+  rootProbe?: PathProbe;
+  vaultLabel?: () => boolean;
 }
 
 export async function getStatus(deps: StatusDeps): Promise<KeysStatus> {
@@ -110,10 +132,22 @@ export async function getStatus(deps: StatusDeps): Promise<KeysStatus> {
       (await deps.runner(claude, ['mcp', 'get', MCP_NAME], { env, timeoutMs: 20_000 }).catch(() => ({ code: 1 })))
         .code === 0;
   }
+  const root = rootMaskerState({ path: deps.rootMaskerPath, probe: deps.rootProbe });
+  const masker =
+    root.state === 'current'
+      ? 'root'
+      : root.state === 'missing'
+        ? 'user'
+        : root.state === 'stale'
+          ? 'root-stale'
+          : 'root-untrusted';
   return {
     brainUp: await (deps.probe ?? portOpen)(deps.brain.host, deps.brain.port),
     vaultInstalled: vaultInstalled(deps.vaultBin),
-    maskerCurrent: maskerCurrent(deps),
+    maskerCurrent: masker === 'root' || (masker === 'user' && maskerCurrent(deps)),
+    masker,
+    promptLabel: (deps.vaultLabel ?? vaultHasLabel)(),
+    allowList: loadAllowList(deps.home).state,
     agents: [{ name: 'claude-code', registered }],
     diagnostics: diagnosticsSummary(deps.dataDir ? readRing(deps.dataDir) : []),
   };

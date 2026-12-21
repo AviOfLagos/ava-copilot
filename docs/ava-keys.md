@@ -40,7 +40,7 @@ be tricked into asking for something Avi did not mean to allow.
 | `~/.config/offboard/vault.db` | encrypted | AES-256-GCM, key in the login keychain, released only by Touch ID through the root-owned helper (offboard `docs/architecture.md`, "Vault threat model"). |
 | The `offboard-vault` process | yes, briefly | Decrypts after approval, zeroes the key, starts the command. |
 | The command's environment | yes, while it runs | `offboard-vault run` puts values only in the child's environment, never in a file. |
-| Ava Keys' masker (`~/.ava-keys/mask`) | yes, while it runs | It is the child `offboard-vault` starts. It runs the real command, captures its output, replaces every value with `«NAME»`, and prints only the masked result. |
+| Ava Keys' masker (`/usr/local/libexec/ava-keys/mask`, root-owned; `~/.ava-keys/mask` before hardening) | yes, while it runs | It is the child `offboard-vault` starts. It runs the real command, captures its output, replaces every value with `«NAME»`, and prints only the masked result. |
 | Ava Brain's MCP server | **no** | It only ever reads masked text. It never decrypts and never sees the key. |
 | The calling agent / cloud model | **no** | Gets masked text plus names. |
 
@@ -53,11 +53,13 @@ approver as a function argument, never through the environment).
 1. *The command itself.* A command started with secrets can do anything with them: send them over the network,
    write them to a file, print them in an encoding masking does not know. Masking protects the returned text from
    *accidents*; it does not make a hostile command safe. The defence is the prompt: it shows the exact command,
-   and Avi denies what he does not recognise. Later: per-project allow-lists of commands (issue).
-2. *Same-user tampering.* An agent with a shell can edit user-writable files, including `~/.ava-keys/mask` or a
-   Homebrew binary the command uses. Ava Keys checks the masker's hash before each run (catches accidents and
-   stale copies) but that is not a security boundary against a same-user attacker. Hardening: install the masker
-   root-owned next to offboard's helper, run by offboard's root-owned node (issue).
+   and Avi denies what he does not recognise. Per-project allow-lists (`~/.ava-keys/allow.json`, §11) narrow which
+   commands and folders a project's secrets may be asked for.
+2. *Same-user tampering.* An agent with a shell can edit user-writable files. Once hardened (§11) the masker is
+   root-owned at `/usr/local/libexec/ava-keys/mask`, started by offboard's root-owned node, and it is the only masker
+   used: nothing in `~/.ava-keys` changes what runs under an approved prompt, and a root masker that is not root-owned
+   all the way up refuses the run instead of falling back. Still user-writable: the command itself (a Homebrew `pnpm`),
+   Ava Brain's own code (it can ask for a different prompt, which Avi then sees), and the allow-list and off switch.
 3. *Social engineering of Avi.* An agent can ask for a reasonable-looking purpose. The prompt names the agent,
    the purpose, the account and the command so Avi can judge; `ask_human` dialogs never contain a text field.
 4. Out of scope, as in offboard: same-user malware with unlimited time; a compromised macOS.
@@ -100,8 +102,15 @@ So Avi reads: **who** (`claude-code`, from the MCP client's own name), **why** (
 (`go-solar-me`/`local`, and how many secrets), and **exactly what runs**. Denied or cancelled: the tool returns
 `approved: false`, nothing ran.
 
-Later (offboard change, tracked as an issue): a `--label` argument on `vault run` so the agent and purpose sit in
-their own line of the prompt instead of in the command, and decryption inside the helper (offboard #14).
+With an offboard that has `vault run --label` (#60), who and why go there instead, as their own line of the prompt,
+and no longer spend the command's 150 characters:
+
+> **offboard vault** — requested by /usr/local/libexec/offboard/node …/offboard.mjs — Run with 2 secrets of
+> project=go-solar-me env=local: "/usr/local/libexec/ava-keys/mask" "/opt/homebrew/bin/pnpm" "db:migrate"
+> Requested by claude-code: run db migration
+
+Ava Keys reads whether the installed offboard knows the flag from its root-owned CLI and uses the old form when it
+does not. Still open: decryption inside the helper (offboard #14).
 
 ## 5. Output masking
 
@@ -220,4 +229,59 @@ browser's hands. Ava Keys fits without moving:
 4. `ask_human` in the Ava panel with pointers.
 5. `sign_in` through offboard's browser profile and adapters.
 6. `do_action` with deterministic adapters; local-model fallback for unknown screens.
-7. Hardening: root-owned masker; offboard `--label`; per-project command allow-lists; decrypt in helper (offboard #14).
+7. Hardening (#60, §11): root-owned masker; offboard `--label`; per-project command allow-lists; an off switch keyed on
+   the launching program too. Still open: decrypt in helper (offboard #14).
+
+## 11. Hardening (#60)
+
+**One script, run by Avi himself** (it asks for his Mac password; nothing here ever runs sudo for him):
+`sh <Ava Brain>/dist/ava-keys-harden.sh` (in the app: `/Applications/Ava.app/Contents/Resources/brain/dist/`).
+
+1. If the installed offboard has no `--label` yet: downloads the official node of the installed version from nodejs.org
+   (checksum checked; offboard then checks its signature), runs `offboard vault init` from his offboard checkout and
+   runs the one install line it prints. The keychain asks once for his login password on the next vault use.
+2. Writes the masker with a `#!` line to `/usr/local/libexec/offboard/node` and installs it with `sudo install` as
+   `/usr/local/libexec/ava-keys/mask` (root:wheel 0755), then checks the installed copy's sha256 and removes it on a
+   mismatch.
+
+**Which masker runs.** `pickMasker` in `companion/src/keys/install.ts`: the root one when it, offboard's node and every
+folder above them are root-owned, not writable by others and not symlinks, and it carries this Ava Brain's
+`MASK_PROTOCOL` (`mask-core.ts`). Only root can put it there, so it need not be byte-equal to this build: an update asks
+for sudo again only when the protocol changes (`get_status` then says `masker: "root-stale"` and runs are refused until
+the script runs again). With no root masker, `~/.ava-keys/mask` as before. `get_status` reports `masker`,
+`promptLabel` and `allowList`.
+
+**Allow-lists** (`companion/src/keys/allow.ts`), optional, in `~/.ava-keys/allow.json`:
+
+```json
+{
+  "projects": {
+    "go-solar-me": {
+      "commands": [["/opt/homebrew/bin/pnpm", "db:migrate"], ["printenv"]],
+      "folders": ["/Users/me/code/go-solar-me"]
+    },
+    "*": { "commands": [] }
+  }
+}
+```
+
+A listed project may start only a program (absolute, or a name looked up on the run's PATH) whose first arguments match
+an entry, in one of its folders (symlinks resolved). `"*"` covers projects not named. No file: no limits. A file that is
+there but broken refuses every run. Checked before any prompt.
+
+**Off switch.** The agent's name is its own claim (MCP client name). Each call also records the program that started
+the Keys process (its parent, from `ps`); an agent is off when its name is off or when it was started by the same
+program as an agent he switched off, so renaming itself does not get past his click. Agents that share a launcher go
+off together. An agent with a shell can still start its own `keys-mcp` under a new name (its launcher is then its
+shell), and a launcher path changes when the agent updates itself; this narrows renaming, it does not close it.
+
+**What the script trusts.** The offboard checkout (it refuses one with local changes or not at `origin/main`) and the
+Ava build's masker bundle. What it installs is trusted as root-owned from then on (by protocol, not by bytes), so run it
+from a build Ava's own update delivered.
+
+**The label is the agent's claim.** "Requested by claude-code: …" is what the agent says; the line above it (offboard's
+own "requested by" and the exact command) is what the helper checked.
+
+**What this is not.** The allow-list and the off list live in `~/.ava-keys`, and Ava Brain's code is user-writable:
+they stop an agent that plays by the rules, not a program with a shell running as Avi. The Touch ID prompt, which
+shows the masker's path and the exact command, stays the boundary.
