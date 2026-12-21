@@ -19,6 +19,7 @@
     "sandbox:build": "node dist/nex-brain.mjs sandbox-build",
     "test": "vitest run",
     "test:eve": "node scripts/build.mjs && EVE_TELEMETRY_DISABLED=1 eve build --skip-sandbox-prewarm && node scripts/smoke-eve.mjs",
+    "test:evals": "EVE_TELEMETRY_DISABLED=1 eve eval --strict",
     "type-check": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
