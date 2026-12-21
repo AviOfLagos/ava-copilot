@@ -38,7 +38,7 @@ export function findChrome() {
  * setup is marked done unless `{ onboarding: true }` asks to see it; `{ model: false }` starts with no model at all,
  * as a fresh install does. `{ args }` adds browser flags.
  */
-export async function launchExtension(mock, { onboarding = false, model = true, args = [] } = {}) {
+export async function launchExtension(mock, { onboarding = false, model = true, args = [], workspaces = true } = {}) {
   if (!fs.existsSync(path.join(dist, 'manifest.json'))) {
     throw new Error('dist/ is missing. Run `pnpm build` first.');
   }
@@ -99,7 +99,20 @@ export async function launchExtension(mock, { onboarding = false, model = true, 
   const options = await browser.newPage();
   await options.goto(`${origin}/options.html`);
   await options.evaluate(
-    async (baseUrl, onboarding, withModel) => {
+    async (baseUrl, onboarding, withModel, withWorkspaces) => {
+      // The workspaces the tests were written against. A build without VITE_SEED_PROFILE=avi (CI's, and every
+      // user's) seeds one "My Workspace" instead, so the tests set their own; `{ workspaces: false }` keeps the
+      // build's own seed
+      const seededWorkspaces = {
+        items: [
+          { id: 'nexprove', name: 'Nexprove', about: 'My company.', keywords: ['nexprove', 'next prove'], accounts: {} },
+          { id: 'tech-ember-fest', name: 'Tech Ember Fest', about: 'The Tech Ember Fest event.', keywords: ['tech ember', 'techember', 'tech ember fest'], accounts: {} },
+          { id: 'ellum-ai', name: 'Ellum AI', about: '', keywords: ['ellum', 'ellum ai'], accounts: {} },
+        ].map(item => ({ ...item, createdAt: Date.now() })),
+        seeded: true,
+        defaultWorkspaceId: 'nexprove',
+        defaultWorkspaceMigrated: true,
+      };
       const model = { provider: 'mock', modelName: 'scripted' };
       const models = {
         'llm-api-keys': {
@@ -124,11 +137,13 @@ export async function launchExtension(mock, { onboarding = false, model = true, 
         // As above, again: no test may reach the real Notification Center
         'os-notifications-held': true,
         ...(withModel ? models : {}),
+        ...(withWorkspaces ? { workspaces: seededWorkspaces } : {}),
       });
     },
     mock.baseUrl,
     onboarding,
     model,
+    workspaces,
   );
 
   return {
