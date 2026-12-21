@@ -22,6 +22,7 @@ import {
 } from '@src/background/agent/messages/utils';
 import { fallbackReason } from './errors';
 import { userMessage } from './messages';
+import { appendInstructions, cacheableInstructions } from './cache';
 import { whileRetrying } from '../retry/status';
 import type { ChatModel } from './types';
 import { wrapUntrustedContent } from '@src/background/agent/messages/utils';
@@ -65,7 +66,7 @@ function buildCallArgs(
   const { instructions, messages: rest } = splitInstructions(messages);
   return {
     model: chatModel.model,
-    instructions,
+    instructions: cacheableInstructions(chatModel, instructions),
     messages: rest,
     ...chatModel.settings,
     providerOptions: chatModel.providerOptions,
@@ -359,7 +360,7 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
       try {
         result = await generateText({
           ...callArgs,
-          instructions: callArgs.instructions ? `${callArgs.instructions}\n\n${toolInstruction}` : toolInstruction,
+          instructions: appendInstructions(callArgs.instructions, toolInstruction),
           tools: {
             [toolName]: tool({ description: 'Return your response by calling this tool.', inputSchema: schema }),
           },
@@ -419,9 +420,7 @@ async function generateStructuredOn<T>(args: GenerateStructuredArgs<T>): Promise
     case 'text': {
       const baseArgs = buildCallArgs(chatModel, messages, abortSignal, telemetry);
       const hint = args.textModeHint?.trim();
-      const callArgs = hint
-        ? { ...baseArgs, instructions: baseArgs.instructions ? `${baseArgs.instructions}\n\n${hint}` : hint }
-        : baseArgs;
+      const callArgs = hint ? { ...baseArgs, instructions: appendInstructions(baseArgs.instructions, hint) } : baseArgs;
       let text: string;
       let finishReason: FinishReason | undefined;
       let rawFinishReason: string | undefined;

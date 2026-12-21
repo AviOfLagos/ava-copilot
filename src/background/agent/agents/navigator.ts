@@ -4,6 +4,7 @@ import { createLogger } from '@src/background/log';
 import { ActionResult, type AgentOutput } from '../types';
 import type { Action } from '../actions/builder';
 import { buildDynamicActionSchema } from '../actions/builder';
+import { slimActionSchemas } from '../actions/slim';
 import { agentBrainSchema } from '../types';
 import { Actors, ExecutionState } from '../event/types';
 import {
@@ -85,7 +86,8 @@ export class NavigatorActionRegistry {
  * Titles on the properties make some models follow the schema better, especially Haiku.
  */
 export function buildNavigatorJsonSchema(schema: z.ZodType): JSONSchema7 {
-  return addTitlesToProperties(zodSchema(schema).jsonSchema as Record<string, unknown>) as JSONSchema7;
+  const titled = addTitlesToProperties(zodSchema(schema).jsonSchema as Record<string, unknown>);
+  return slimActionSchemas(titled) as JSONSchema7;
 }
 
 type Node = Record<string, unknown>;
