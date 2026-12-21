@@ -89,6 +89,8 @@ export function graphCandidate(
     source: { kind: sourceKindOf(item), id: item.sourceId },
     // When it was last said: a chat started weeks ago may hold today's request
     at: item.sourceUpdatedAt || item.sourceDate || action.date,
+    // The knowledge base reads a chat again each time it changes: a task ticked off stays ticked (#460)
+    reread: true,
   };
 }
 

@@ -11,8 +11,26 @@ import { backfillOnce } from './backfill';
 
 const logger = createLogger('Tasks');
 
+// Tasks whose due day passed a week ago and that nobody touched since are dropped as expired (#460)
+const EXPIRY_ALARM = 'tasks-expiry';
+
+async function expireOverdue(): Promise<void> {
+  const expired = await taskStore.expireOverdue().catch(error => {
+    logger.warning('Could not expire overdue tasks', error);
+    return [];
+  });
+  if (expired.length) logger.info(`Dropped ${expired.length} expired task(s)`);
+}
+
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === EXPIRY_ALARM) void expireOverdue();
+});
+
 registerRecovery('tasks', async () => {
   await backfillOnce().catch(error => logger.warning('Could not fill the task board from the last 30 days', error));
+  await expireOverdue();
+  // Armed once: re-creating it on every start would reset its timer
+  if (!(await chrome.alarms.get(EXPIRY_ALARM))) await chrome.alarms.create(EXPIRY_ALARM, { periodInMinutes: 60 });
 });
 
 const taskId = z.string().min(1).max(40);

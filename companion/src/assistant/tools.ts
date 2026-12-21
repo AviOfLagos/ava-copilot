@@ -769,14 +769,15 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
     }),
     add_task: tool({
       description:
-        "Adds a task to his list in Ava Brain (not his board in the browser). For a task about one of his WhatsApp groups, give its id (from whatsapp_groups find) as group: the task goes in that group's workspace.",
+        "Adds a task to his list in Ava Brain (not his board in the browser). For a task about one of his WhatsApp groups, give its id (from whatsapp_groups find) as group: the task goes in that group's workspace. Give due as YYYY-MM-DD when there is a date: a task a week past its due day and untouched expires. A task already on the list is not added twice, and one he marked done stays done: set again only when he asked for it to be done again.",
       inputSchema: z.object({
         title: z.string().trim().min(2).max(200),
         notes: z.string().max(2000).default(''),
         due: z.string().max(40).optional(),
         group: z.string().max(40).optional(),
+        again: z.boolean().default(false),
       }),
-      execute: async ({ title, notes, due, group: groupId }) => {
+      execute: async ({ title, notes, due, group: groupId, again }) => {
         let facts: Record<string, string> = {};
         if (groupId && groups) {
           const group = (await groups.change({ action: 'list' })).find(item => item.id === groupId);
@@ -786,6 +787,20 @@ function dataTools(data: DataStore, turn: TurnState, now: () => number, groups?:
             group: group.name,
             workspace: workspace.name,
             ...(workspace.id ? { workspaceId: workspace.id } : {}),
+          };
+        }
+        // A recurring job reads the same things again: the task it found last time is not added twice, and one he
+        // ticked off does not come back (#460)
+        const same = data.findOwnTask(cleanWords(title), facts.workspaceId ?? null);
+        if (same && same.facts.status !== 'done') {
+          return { added: false, id: same.id, note: 'Already on his list: nothing was added.' };
+        }
+        if (same && !again) {
+          const closed = same.facts.expired === 'yes' ? 'expired' : same.facts.dropped === 'yes' ? 'dropped' : 'done';
+          return {
+            added: false,
+            id: same.id,
+            note: `Already on his list and ${closed}${same.facts.doneOn ? ` on ${same.facts.doneOn}` : ''}: it stays so. Add it again only if he asked for it to be done again.`,
           };
         }
         const task = data.addTask(cleanWords(title), cleanWords(notes), due ?? null, now(), facts);

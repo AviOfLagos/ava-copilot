@@ -85,6 +85,7 @@ export function taskView(item: DataItem, pending: boolean): DesktopTask {
     due: fact(item, 'due'),
     owner: fact(item, 'owner'),
     doneOn: fact(item, 'doneOn'),
+    ...(status === 'dropped' && fact(item, 'expired') === 'yes' ? { expired: true } : {}),
     from: fact(item, 'from'),
     source: item.source,
     updatedAt: item.updatedAt,

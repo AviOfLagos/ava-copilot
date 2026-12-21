@@ -3056,6 +3056,8 @@ export const desktopTaskSchema = z.object({
   due: z.string().nullable(),
   owner: z.string().nullable(),
   doneOn: z.string().nullable(),
+  // Dropped because its due day passed long ago and nobody touched it (#460)
+  expired: z.boolean().optional(),
   from: z.string().nullable(),
   // 'import': on his board in the browser; 'ava': Ava's own, in Ava Brain
   source: z.enum(['import', 'ava']),

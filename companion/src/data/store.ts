@@ -32,6 +32,28 @@ export const DATA_SNIPPET_CHARS = 1500;
 export const TASK_STATUSES = ['todo', 'doing', 'done'] as const;
 // The browser makes a move he handed it on its next tick; after this, its copy is what stands (#429)
 export const PLACE_GRACE_MS = 10 * 60_000;
+// How long one of Ava's own tasks lives past its due day, and past its last change, before it expires (#460)
+export const TASK_EXPIRY_GRACE_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * When an open task of Ava's expires: a week after its due day (YYYY-MM-DD) ended and a week after it last changed.
+ * One with no due date, or a due in other words ("Friday"), never expires.
+ */
+export function taskExpiresAt(item: Pick<DataItem, 'facts' | 'updatedAt'>): number | null {
+  const match = item.facts.due?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const dueEnd = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1).getTime();
+  return Math.max(dueEnd, item.updatedAt) + TASK_EXPIRY_GRACE_MS;
+}
+
+/** A title as compared: lower case, punctuation and extra spaces gone. */
+export const taskTitleKey = (title: string): string =>
+  title
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/['’`]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 
 const IMPORTED_AT = (kind: BrainDataKind) => `data-imported-at:${kind}`;
 // The import whose parts wait aside, and the last one swapped in
@@ -427,6 +449,40 @@ export class DataStore {
   }
 
   /**
+   * One of Ava's own tasks with the same title in the same place (workspaceId, none: General), the latest first: an
+   * open one before a closed one. What a recurring job adds again finds the one already there (#460).
+   */
+  findOwnTask(title: string, workspaceId: string | null): DataItem | null {
+    const key = taskTitleKey(title);
+    if (!key) return null;
+    const same = this.list('tasks').filter(
+      item =>
+        item.source === 'ava' &&
+        taskTitleKey(item.title) === key &&
+        (item.facts.workspaceId ?? null) === (workspaceId ?? null),
+    );
+    return same.find(item => item.facts.status !== 'done') ?? same[0] ?? null;
+  }
+
+  /**
+   * Ava's own open tasks whose time passed (taskExpiresAt) are dropped as expired: done with, "dropped" and "expired",
+   * so the app says so and he can reopen one. The browser's tasks expire on his board there. Returns how many.
+   */
+  expireTasks(at: number): number {
+    const expired = this.list('tasks').filter(item => {
+      if (item.source !== 'ava' || item.facts.status === 'done') return false;
+      const end = taskExpiresAt(item);
+      return end !== null && end <= at;
+    });
+    const put = this.db.prepare("UPDATE data_items SET facts = ?, updated_at = ? WHERE kind = 'tasks' AND id = ?");
+    for (const item of expired) {
+      const facts = { ...item.facts, status: 'done', dropped: 'yes', expired: 'yes', doneOn: day(at) };
+      put.run(JSON.stringify(facts), at, item.id);
+    }
+    return expired.length;
+  }
+
+  /**
    * What changed in the extension since its last tick: each item written as the extension has it (an id that is one of
    * Ava's own is left alone), and, with `keep`, every imported item it no longer has removed. A pending edit of his
    * stays on top of the item until the extension took it. Returns how many imported items of this kind there are.
@@ -671,7 +727,12 @@ export class DataStore {
     if (task.source !== 'ava') {
       fail('invalid', 'That task is on his task board in the browser: it changes there, not here.');
     }
-    const facts = { ...task.facts, status };
+    const facts: Record<string, string> = { ...task.facts, status };
+    // Moved back to work: no longer dropped or expired (#460)
+    if (status !== 'done') {
+      delete facts.dropped;
+      delete facts.expired;
+    }
     this.db
       .prepare("UPDATE data_items SET facts = ?, updated_at = ? WHERE kind = 'tasks' AND id = ?")
       .run(JSON.stringify(facts), at, id);
@@ -705,6 +766,7 @@ export function editedFacts(kind: BrainDataKind, facts: Record<string, string>, 
   const rest = { ...facts };
   delete rest.dropped;
   delete rest.doneOn;
+  delete rest.expired;
   if (status === 'open') return { ...rest, status: 'todo' };
   if (status === 'dropped') return { ...rest, status: 'done', dropped: 'yes', doneOn: day(at) };
   return { ...rest, status: 'done', doneOn: day(at) };

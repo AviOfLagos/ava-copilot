@@ -9,6 +9,20 @@ import type { Task, TaskCandidate, TaskListQuery, TaskStatus, WorkspaceSetBy } f
 const DAY = 24 * 60 * 60 * 1000;
 // "Close everything older than two weeks" on the Tasks page
 export const OLD_TASK_AGE = 14 * DAY;
+// How long an open task lives past its due day, and past its last change, before Ava drops it as expired (#460)
+export const EXPIRY_GRACE = 7 * DAY;
+
+/**
+ * When an open task with a due date expires: a week after its due day ended and a week after it last changed (a
+ * chase, an edit or a new mention keeps it alive). A task with no due date never expires; it is closed by hand.
+ */
+export function expiresAt(task: Pick<Task, 'due' | 'updatedAt'>): number | null {
+  const match = task.due?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  // Local midnight after the due day
+  const dueEnd = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1).getTime();
+  return Math.max(dueEnd, task.updatedAt) + EXPIRY_GRACE;
+}
 
 /** One line, at most `max` characters. */
 function oneLine(text: string, max: number): string {
@@ -153,13 +167,16 @@ export function createTaskStore(db: AviCopilotDb = defaultDb, options: { now?: (
     setStatus(id: string, status: TaskStatus, by: 'avi' | 'ava'): Promise<Task | null> {
       return change(id, task => {
         if (task.status === status) return null;
+        // Whatever he sets, it is his now, not an expiry
+        const rest: Task = { ...task };
+        delete rest.expiredAt;
         if (status === 'open') {
-          const reopened: Task = { ...task, status };
+          const reopened: Task = { ...rest, status };
           delete reopened.doneAt;
           delete reopened.doneBy;
           return reopened;
         }
-        return { ...task, status, doneAt: now(), doneBy: by };
+        return { ...rest, status, doneAt: now(), doneBy: by };
       });
     },
 
@@ -331,6 +348,31 @@ export function createTaskStore(db: AviCopilotDb = defaultDb, options: { now?: (
           old.map(task => ({ ...task, status: 'dropped', doneAt: at, doneBy: 'avi', updatedAt: at })),
         );
         return old.length;
+      });
+    },
+
+    /**
+     * Drops the open tasks whose time has passed (expiresAt): dropped by Ava, not done, marked expired so the board
+     * can say so and he can reopen one. Returns the tasks it dropped.
+     */
+    expireOverdue(): Promise<Task[]> {
+      return db.transaction('rw', db.tasks, async () => {
+        const at = now();
+        const expired = (await db.tasks.where('status').equals('open').toArray())
+          .filter(task => {
+            const end = expiresAt(task);
+            return end !== null && end <= at;
+          })
+          .map(task => ({
+            ...task,
+            status: 'dropped' as const,
+            doneAt: at,
+            doneBy: 'ava' as const,
+            expiredAt: at,
+            updatedAt: at,
+          }));
+        await db.tasks.bulkPut(expired);
+        return expired;
       });
     },
 
