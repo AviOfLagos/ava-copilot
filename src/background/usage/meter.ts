@@ -49,6 +49,8 @@ export interface UsageScope extends UsageAttribution {
 /** A recorded call's details: the provider (for its price) and who it was for. */
 export interface UsageDetails extends UsageAttribution {
   providerId?: string;
+  // Input tokens the provider served from its prompt cache (#133); undefined when it does not say
+  cachedInputTokens?: number;
 }
 
 /**
@@ -148,6 +150,7 @@ async function record(
     outputTokens,
     costUsd: cost,
   };
+  if (details.cachedInputTokens !== undefined) event.cachedInputTokens = details.cachedInputTokens;
   if (details.light) {
     event.light = true;
     event.savedUsd = details.savedAgainst
@@ -218,6 +221,7 @@ export function meterModel(chatModel: ChatModel, scope: UsageScope): ChatModel {
                 result.usage.outputTokens.total ?? 0,
                 {
                   providerId: chatModel.provider,
+                  cachedInputTokens: result.usage.inputTokens.cacheRead,
                   role: scope.role,
                   light: scope.light,
                   savedAgainst: scope.savedAgainst,

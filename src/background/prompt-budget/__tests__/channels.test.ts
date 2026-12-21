@@ -49,6 +49,14 @@ describe('the size of what each channel sends', () => {
   });
 });
 
+describe('the start of every request stays the same (#133)', () => {
+  it('sends identical tools and rules every time, so a provider can serve them from its cache', () => {
+    const first = measureChannels();
+    const second = measureChannels();
+    expect(second).toEqual(first);
+  });
+});
+
 describe('growth', () => {
   const sized = (chars: number) => ({ a: sizeChannel([{ name: 'p', text: 'x'.repeat(chars) }]) });
 
