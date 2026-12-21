@@ -24,6 +24,18 @@ export function targetOf(change: WorkspacesChange): string {
       return `product:${change.workspaceId}`;
     case 'growth-read':
       return `growth:${change.workspaceId}`;
+    // The audience builder's changes are each his own click (settings are partial, answers are per item): none may
+    // replace another, so only the very same change is one target
+    case 'audience-settings':
+    case 'audience-profile':
+    case 'audience-answer':
+    case 'audience-stop':
+    case 'audience-start':
+    case 'audience-style-reset':
+    case 'audience-dne':
+    case 'audience-add':
+    case 'audience-handoff':
+      return `audience:${JSON.stringify(change)}`;
   }
 }
 

@@ -47,6 +47,7 @@ export const IN_SETTINGS: Record<string, SettingsPlace> = {
   workflows: { pane: 'workflows', label: 'Workflows', group: 'Ava' },
   workspaces: { pane: 'workspaces', label: 'Workspaces', group: 'Workspaces' },
   products: { pane: 'products', label: 'Product', group: 'Workspaces' },
+  audience: { pane: 'audience', label: 'Audience', group: 'Workspaces' },
   connections: { pane: 'connections', label: 'Connections', group: 'Connections' },
   keys: { pane: 'keys', label: 'Ava Keys', group: 'Safety' },
   twin: {

@@ -2,6 +2,7 @@ import { Dexie } from 'dexie';
 import type { CallTasksState } from './callTasks';
 import type { AgentProfile, BusMessage } from '../agents/types';
 import type { AmbientSession, AmbientUtterance } from '../ambient/types';
+import type { EngageGrant } from '../audience/types';
 import type { ArtifactRecord } from '../artifacts/types';
 import type { InboxItem } from '../inbox/types';
 import type { ConnectorRecord, ToolFingerprint } from '../integrations/types';
@@ -122,6 +123,9 @@ export interface ThreadRecord {
   // "Auto mode" for this task: submits, saves, posts and sends go ahead without a card (money, deleting, access and
   // sign-ins still ask). Written only by the user's own click in the panel (`thread_auto_mode`), never by the model.
   autoMode?: boolean;
+  // An audience-builder run (docs/audience-builder.md): the one thing its chat may do, held to by gate/engage.ts.
+  // Written only by the agent service from the run's spec, which only the audience builder sets.
+  engage?: EngageGrant | null;
   // The user said to work in the current tab ("Use the current tab"): the agent may take that page to another site.
   // Unset, a step that would leave the user's page for another site opens a new tab instead.
   stayInTab?: boolean;

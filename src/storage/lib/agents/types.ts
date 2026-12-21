@@ -1,4 +1,5 @@
 import type { ModelRole } from '../models/types';
+import type { EngageGrant } from '../audience/types';
 import type { RunStatus } from '../workflows/types';
 import type { PersonalityVoices } from '../personalities/types';
 
@@ -104,6 +105,8 @@ export interface AgentRunSpec {
   busMessageId: string | null;
   // Handed to it from a chat (hand_to_agent): where its answer goes back to
   handoff?: AgentHandoff | null;
+  // An audience-builder step: what its chat may do (gate/engage.ts). Set only by the audience builder's driver
+  engage?: EngageGrant | null;
 }
 
 /** A task Ava handed to an agent from a chat or a voice conversation, kept on the run's spec. */
