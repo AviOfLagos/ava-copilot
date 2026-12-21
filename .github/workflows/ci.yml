@@ -127,6 +127,10 @@ jobs:
       - name: Unit tests
         working-directory: companion
         run: pnpm test
+      # The real eve agent with a scripted model and a stand-in for Ava Brain: next answers from saved conversations (#328)
+      - name: Agent evals (offline)
+        working-directory: companion
+        run: pnpm test:evals
 
   twin:
     name: Twin (types, tests, evals)
