@@ -1,6 +1,11 @@
-import { DESKTOP_DIAGNOSTICS_ROUTES, desktopDiagnosticsDismissSchema } from '@protocol';
-import type { DiagnosticEntry, Job, JobRun, RunLogEntry } from '@protocol';
+import {
+  DESKTOP_DIAGNOSTICS_ROUTES,
+  desktopDiagnosticsAnalyseSchema,
+  desktopDiagnosticsDismissSchema,
+} from '@protocol';
+import type { DiagnosticEntry, DiagnosticFinding, Job, JobRun, RunLogEntry } from '@protocol';
 import { findRunProblems } from './findings';
+import type { SelfDiagnosis } from './selfdiag';
 import { fail } from '../errors';
 import { json } from '../http/server';
 import type { Route } from '../http/server';
@@ -37,8 +42,12 @@ export function diagnosticsRoutes(deps: {
   jobs: { list(): Job[]; runs(id: string): JobRun[] };
   // The local run log (#179), read for findings (#192)
   runs?: { list(limit: number): RunLogEntry[] };
+  // The loop over every area's findings (#192): counts, his model's reading, issues
+  selfDiagnosis?: SelfDiagnosis;
   now: () => number;
 }): Route[] {
+  const runFindings = (now: number): DiagnosticFinding[] =>
+    deps.runs ? findRunProblems(deps.runs.list(2000), now) : [];
   return [
     {
       method: 'POST',
@@ -48,10 +57,13 @@ export function diagnosticsRoutes(deps: {
       rate: 'desktop',
       async handler() {
         const now = deps.now();
+        const self = deps.selfDiagnosis;
         return json({
           ok: true,
           entries: [...stuckJobs(deps.jobs, now), ...deps.ring.list()].slice(0, 100),
-          findings: deps.runs ? findRunProblems(deps.runs.list(2000), now) : [],
+          findings: (self ? self.state() : runFindings(now)).slice(0, 40),
+          review: self ? self.review().slice(0, 100) : [],
+          filesItself: self ? await self.filesItself() : false,
         });
       },
     },
@@ -65,6 +77,23 @@ export function diagnosticsRoutes(deps: {
         const parsed = desktopDiagnosticsDismissSchema.safeParse(body);
         if (!parsed.success) fail('invalid', 'The request is not valid.');
         return json({ ok: true, dismissed: deps.ring.dismiss(parsed.data.kind, parsed.data.name) });
+      },
+    },
+    {
+      // His click: his own model reads the content-free report for one finding that keeps coming back
+      method: 'POST',
+      path: DESKTOP_DIAGNOSTICS_ROUTES.analyse,
+      name: 'desktop.diagnostics.analyse',
+      auth: 'desktop',
+      rate: 'desktop',
+      async handler({ body }) {
+        const parsed = desktopDiagnosticsAnalyseSchema.safeParse(body);
+        if (!parsed.success) fail('invalid', 'The request is not valid.');
+        if (!deps.selfDiagnosis) fail('unavailable', 'Self-diagnosis is not running.');
+        return json({
+          ok: true,
+          finding: await deps.selfDiagnosis.analyse(parsed.data.id, AbortSignal.timeout(90_000)),
+        });
       },
     },
   ];

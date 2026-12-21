@@ -4,6 +4,7 @@ import type { KokoroVoice } from '@protocol';
 import { fail } from '../errors';
 import type { ListenModels } from './models';
 import type { KokoroRequest, KokoroResult } from './kokoro-protocol';
+import type { VoiceLine } from '../diagnostics/voice-trace';
 
 /**
  * Ava's natural voice on this Mac (docs/desktop-voice.md, V4): Kokoro in a worker thread (kokoro-worker.ts), one
@@ -14,6 +15,7 @@ import type { KokoroRequest, KokoroResult } from './kokoro-protocol';
 export const SAMPLE_RATE = 24_000;
 // A sentence takes a second or two; the first one also loads the model. A stuck thread is not waited on for ever
 const RENDER_TIMEOUT_MS = 30_000;
+const RENDER_TIMEOUT_MESSAGE = 'The voice took too long.';
 // The model holds about 650 MB while loaded: let go after ten quiet minutes; loading it again takes half a second
 const IDLE_MS = 10 * 60_000;
 
@@ -23,6 +25,8 @@ export type Render = (request: Omit<KokoroRequest, 'id'>) => Promise<Float32Arra
 export interface SpeechDeps {
   models: Pick<ListenModels, 'isInstalled' | 'dir'>;
   render?: Render;
+  // The voice trace (#192): sizes and times of each sentence made, never its words
+  trace?: (line: VoiceLine) => void;
 }
 
 /** The voice thread: started on first use, started again if it ever stops. */
@@ -77,7 +81,7 @@ export class KokoroThread {
       const id = this.next++;
       const timer = setTimeout(() => {
         this.waiting.delete(id);
-        reject(new Error('The voice took too long.'));
+        reject(new Error(RENDER_TIMEOUT_MESSAGE));
         // A stuck model is let go; the next sentence starts a fresh thread
         void this.worker?.terminate();
         this.worker = null;
@@ -142,16 +146,32 @@ export class Speech {
       if (arrived < this.cancelledBefore) fail('cancelled', 'She was stopped before this sentence.');
       const parts: Float32Array[] = [];
       for (const piece of pieces) {
-        const samples = await this.render({ text: piece, voice, speed });
+        const began = Date.now();
+        let samples: Float32Array;
+        try {
+          samples = await this.render({ text: piece, voice, speed });
+        } catch (error) {
+          const timedOut = (error as Error).message === RENDER_TIMEOUT_MESSAGE;
+          this.trace(piece, began, 0, timedOut ? 'timeout' : 'failed');
+          throw error;
+        }
         // A model can give silence as NaN for some inputs (seen with its half-precision file): never played as noise
-        if (!samples.length || samples.some(Number.isNaN))
+        if (!samples.length || samples.some(Number.isNaN)) {
+          this.trace(piece, began, 0, 'failed');
           fail('unavailable', 'The voice could not say that sentence.');
+        }
+        this.trace(piece, began, (samples.length / SAMPLE_RATE) * 1000, 'done');
         parts.push(trimSilence(samples, SAMPLE_RATE));
       }
       return wav(parts);
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  // The length of the piece and the times, never the piece
+  private trace(piece: string, began: number, audioMs: number, outcome: VoiceLine['outcome']): void {
+    this.deps.trace?.({ at: began, chars: piece.length, workMs: Date.now() - began, audioMs, outcome });
   }
 
   /** He stopped her: sentences asked for before `before` and still waiting are not made. */
