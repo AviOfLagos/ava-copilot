@@ -25,7 +25,7 @@ const FILLER = '(?:(?:ok|okay|so|um|uh|well|right|now|please|just|for now|thanks
 const PATTERNS: [VoiceIntent, RegExp][] = [
   [
     'quiet',
-    /^(?:(?:be|go|stay|keep) quiet|quiet(?: down| mode| please)?|(?:do not|don't|dont) disturb(?: me)?|(?:do not|don't|dont) talk(?: for a while| anymore)?|mute(?: yourself| voice| the voice)?|shush|hush|keep it down|no more talking|stop talking for (?:a while|now)|stay silent|silence)$/,
+    /^(?:(?:be|go|stay|keep) quiet|go to sleep|quiet(?: down| mode(?: on)?| please)?|(?:do not|don't|dont) disturb(?: me)?|(?:do not|don't|dont) talk(?: for a while| anymore)?|mute(?: yourself| voice| the voice)?|shush|hush|keep it down|no more talking|stop talking for (?:a while|now)|stay silent|silence)$/,
   ],
   [
     'snooze',
@@ -33,11 +33,11 @@ const PATTERNS: [VoiceIntent, RegExp][] = [
   ],
   [
     'resume',
-    /^(?:resume(?: it| that| talking)?|carry on|continue|go on|go ahead|keep going|keep talking|(?:let's|lets) (?:get )?back to (?:that|it|what you were saying)|get back to (?:that|it)|back to (?:that|it)|where were we|pick (?:it )?(?:back )?up(?: again)?|as you were|you can (?:go on|continue|carry on|talk again|speak again))$/,
+    /^(?:resume(?: it| that| talking)?|carry on|keep going|keep talking|(?:let's|lets) (?:get )?back to (?:that|it|what you were saying)|get back to (?:that|it)|back to (?:that|it)|where were we|pick (?:it )?(?:back )?up(?: again)?|as you were|you can (?:carry on|talk again|speak again))$/,
   ],
   [
     'skip',
-    /^(?:skip(?: it| that| this| this one| that one)?|next(?: one| please| item)?|(?:go to |on to )?the next one|move on|on to the next|never ?mind (?:that|this) one|(?:that's|thats) enough of (?:that|this) one)$/,
+    /^(?:skip(?: it| that| this| this one| that one| ahead)?|(?:go to |on to )?the next one|move on|on to the next|never ?mind (?:that|this) one|(?:that's|thats) enough of (?:that|this) one)$/,
   ],
   [
     'pause',
@@ -45,7 +45,17 @@ const PATTERNS: [VoiceIntent, RegExp][] = [
   ],
   [
     'stop',
-    /^(?:stop(?: it| that| there| now| talking| speaking| reading| right there)?|(?:shut up|enough|(?:that's|thats|that is) enough|that will do|that'll do|okay enough|cut it out|hold on(?: a (?:sec|second|moment|minute|bit))?|hang on(?: a (?:sec|second|moment|minute|bit))?|wait(?: a (?:sec|second|moment|minute|bit))?|one (?:sec|second|moment|minute)|just a (?:sec|second|moment|minute)|give me a (?:sec|second|moment|minute|bit|breather|breath|chance)|let me (?:think|finish|speak|talk|get a word in)|let me finish(?: please)?|(?:hold|wait) (?:up|there)|hold your horses|one at a time|not so fast|that's not what i (?:said|meant)))$/,
+    /^(?:stop(?: it| that| there| now| talking| speaking| reading| right there)?|(?:shut up|cut it out|hold on(?: a (?:sec|second|moment|minute|bit))?|hang on(?: a (?:sec|second|moment|minute|bit))?|wait(?: a (?:sec|second|moment|minute|bit))?|one (?:sec|second|moment)|just a (?:sec|second|moment)|give me a (?:sec|second|moment|bit|breather|breath|chance)|let me finish(?: please)?|let me (?:finish|speak|talk|get a word in)|(?:hold|wait) (?:up|there)|hold your horses))$/,
+  ],
+];
+
+// Said to her by name only: these are ordinary words in other people's talk ("go ahead", "next", "enough")
+const NAMED_ONLY: [VoiceIntent, RegExp][] = [
+  ['resume', /^(?:continue|go on|go ahead|carry on please)$/],
+  ['skip', /^(?:next(?: one| please| item)?)$/],
+  [
+    'stop',
+    /^(?:enough|(?:that's|thats|that is) enough|that will do|that'll do|okay enough|one at a time|not so fast|that's not what i (?:said|meant)|let me think|give me a minute|one minute|just a minute)$/,
   ],
 ];
 
@@ -67,8 +77,14 @@ const NUMBERS: Record<string, number> = {
   one: 1,
   two: 2,
   three: 3,
+  four: 4,
   five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
   ten: 10,
+  twelve: 12,
   fifteen: 15,
   twenty: 20,
   thirty: 30,
@@ -92,6 +108,8 @@ function plain(text: string): string {
 function minutesIn(said: string): number | undefined {
   const half = said.match(/\b(half an hour|an hour)\b/);
   if (half) return NUMBERS[half[1]];
+  const bareNumber = said.match(/\b(?:for|in|by) (\d+)$/);
+  if (bareNumber) return Number(bareNumber[1]);
   const m = said.match(/\b(\d+|forty five|[a-z]+) (minutes?|mins?|hours?)\b/);
   if (!m) return undefined;
   const count = /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBERS[m[1]];
@@ -119,19 +137,19 @@ export function classifyIntent(text: string, nameWords: string[] = ['ava']): Int
     addressed = true;
   }
   // Leading and trailing filler: "okay just give me a sec please"
-  const bare = said
-    .replace(new RegExp(`^${FILLER}`), '')
-    .replace(/(?: (?:please|thanks|thank you|for now|now))+$/, '')
-    .trim();
+  const lead = said.replace(new RegExp(`^${FILLER}`), '').trim();
+  const bare = lead.replace(/(?: (?:please|thanks|thank you|for now|now))+$/, '').trim();
   const words = bare.split(' ').length;
   if (!bare || words > (addressed ? MAX_WORDS_ADDRESSED : MAX_WORDS_UNADDRESSED)) return null;
   for (const [intent, pattern] of PATTERNS) {
-    if (pattern.test(bare)) {
-      const minutes = intent === 'snooze' ? minutesIn(bare) : undefined;
+    const hit = [lead, bare].find(candidate => pattern.test(candidate));
+    if (hit) {
+      const minutes = intent === 'snooze' ? minutesIn(hit) : undefined;
       return minutes ? { intent, sure: true, minutes } : { intent, sure: true };
     }
   }
   if (!addressed) return null;
+  for (const [intent, pattern] of NAMED_ONLY) if (pattern.test(bare)) return { intent, sure: true };
   for (const [cue, intent] of CUES) {
     if (cue.test(bare)) return { intent, sure: false };
   }

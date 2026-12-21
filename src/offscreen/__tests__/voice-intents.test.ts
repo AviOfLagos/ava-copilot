@@ -10,22 +10,24 @@ const PHRASES: Record<VoiceIntent, string[]> = {
     'hold on',
     'hang on a second',
     'wait',
-    'okay that is enough',
+    'cut it out',
     'let me finish',
     'one moment please',
     'shut up',
     'stop talking',
     'Ava give me a moment',
+    'Ava, that is enough',
   ],
   pause: ['pause', 'pause that', 'Ava, pause', 'pause for a moment', 'pause it please'],
   resume: [
     'resume',
     'carry on',
-    'go on',
+    'Ava, go on',
     "let's get back to that",
     'keep going',
     'where were we',
     'Ava, continue',
+    'Ava, go ahead',
     'pick it back up',
   ],
   snooze: [
@@ -37,7 +39,7 @@ const PHRASES: Record<VoiceIntent, string[]> = {
     'move it back a little',
     'ask me again later',
   ],
-  skip: ['skip', 'skip that', 'next', 'next one', 'move on', 'Ava, skip this one', 'never mind that one'],
+  skip: ['skip', 'skip that', 'Ava, next', 'skip ahead', 'move on', 'Ava, skip this one', 'never mind that one'],
   quiet: [
     'be quiet',
     'go quiet',
@@ -81,12 +83,25 @@ describe('commands understood by meaning (#46)', () => {
       'it was quiet in the office this morning',
       'hold on to the receipt',
       'what is the next step',
+      'enough',
+      'go ahead',
+      'continue',
+      'next',
+      'one at a time',
+      'let me think',
+      'give me a minute',
       'I paused the build yesterday',
       'okay',
       'yes',
     ]) {
       expect(classifyIntent(talk), talk).toBeNull();
     }
+  });
+
+  it('puts "stop talking for now" with quiet, not stop, and reads small numbers', () => {
+    expect(classifyIntent('stop talking for now')).toMatchObject({ intent: 'quiet' });
+    expect(classifyIntent('snooze for four minutes')?.minutes).toBe(4);
+    expect(classifyIntent('snooze for 10')?.minutes).toBe(10);
   });
 
   it('is unsure, not sure, when addressed with a command word it cannot settle', () => {

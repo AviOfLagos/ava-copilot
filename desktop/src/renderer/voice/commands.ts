@@ -15,9 +15,19 @@ export interface VoiceControls {
  * A command spoken to Ava (#46): understood by meaning on this Mac, no model. Returns whether it was one and was done.
  * Snooze needs her tools, and a guess the patterns were unsure of may be a real message, so both go on to the chat.
  */
-export function runSpokenCommand(words: string, controls: VoiceControls, nameWords?: string[]): VoiceIntent | null {
+export function runSpokenCommand(
+  words: string,
+  controls: VoiceControls,
+  where: { speaking: boolean; held: boolean },
+  nameWords?: string[],
+): VoiceIntent | null {
   const match = classifyIntent(words, nameWords);
   if (!match?.sure) return null;
+  // While she is silent and nothing is held, "go ahead" or "stop" is an answer to her, so it goes to the chat. Only
+  // quiet is always a command
+  if (match.intent !== 'quiet' && !where.speaking && !where.held) return null;
+  if (match.intent === 'resume' && !where.held) return null;
+  if (match.intent === 'skip' && !where.speaking) return null;
   switch (match.intent) {
     case 'stop':
       controls.stop();

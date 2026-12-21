@@ -901,7 +901,13 @@ export function App() {
     lang: voice.lang,
     // A spoken command (stop, give me a sec, quiet, carry on, skip) is obeyed, not sent as a message
     send: words => {
-      if (!runSpokenCommand(words, voice)) void send(words, true);
+      if (
+        !runSpokenCommand(words, voice, {
+          speaking: voice.state.status !== 'idle',
+          held: voice.floor.paused || voice.floor.mode !== 'talk' || voice.state.status === 'paused',
+        })
+      )
+        void send(words, true);
     },
     stopSpeaking: stopVoice,
     pauseSpeaking: voice.pause,
