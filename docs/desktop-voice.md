@@ -273,3 +273,17 @@ The extension's default recogniser is Moonshine **base**, the most accurate loca
 base's 5.7 %, and four times faster; `storage/lib/settings/voiceMeasured.ts`). A test fails if the default is not the
 best measured, or if it is a recogniser nobody measured (Moonshine tiny). Settings already says it is English-only.
 Still due: the same table from Avi's own recordings with a radio in the background.
+
+## V8 follow-ups (#45, #42)
+
+- Settings › Voice › Hands-free has **Wait before another agent speaks** (No wait, 1, 2, 5, 10 minutes; default 2).
+  Each helper row in a chat has **Mute** / **Unmute** for its voice. Both are kept in the window
+  (`voice/floor-prefs.ts`) and picked up by the chat's voice at once.
+- **Captions** (under the chat's player) lists the last lines said or held back, with who said them, and **Replay**
+  plays one again at once.
+- The "every control works" test is `voice-floor.test.ts` and `voice-floor-prefs.test.ts`: two agents, a busy run of
+  say / skip / stop / quiet / mute, and one voice at most at any moment. It is not an Electron end-to-end test.
+- **Listening eval (#42):** `companion/src/voice/wer.ts` scores recognisers by word error rate and speed, and says which
+  should be the default. Still needed: recordings of Avi's own voice with a radio playing, each with the words said, run
+  through every recogniser; the result goes into `src/storage/lib/settings/voiceMeasured.ts`, which a test already
+  holds the default to.

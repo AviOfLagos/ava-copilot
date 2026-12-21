@@ -1620,6 +1620,16 @@ button.toggle[aria-checked='true'] {
   font-size: 13px;
 }
 
+.captions {
+  font-size: 13px;
+  padding-bottom: var(--s);
+}
+
+.captions ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 .player-dot {
   width: 10px;
   height: 10px;

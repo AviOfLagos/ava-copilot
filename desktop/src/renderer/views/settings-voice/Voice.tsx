@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { callView, Row, Section } from '../ui';
 import { FLOOR_PREFS_EVENT, PAUSE_CHOICES, floorPauseMinutes, setFloorPauseMinutes } from '../../voice/floor-prefs';
 import { Choice, RecordStatus, num, text, useSettingsRecord } from '../settings-common/record';
