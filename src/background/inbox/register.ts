@@ -14,7 +14,7 @@ import { announceItem, announceMeetingSoon } from './announcer';
 import { answerApproval, registerApprovalHandler } from './approvals';
 import { refreshBadge } from './badge';
 import { RETENTION_CRON, RETENTION_JOB_KEY, WATCH_CRON, WATCH_JOB_KEY, snoozeJobKey } from './constants';
-import { notifyHighPriority } from './notify';
+import { notifyApproval, notifyHighPriority } from './notify';
 import { markDone, markRead, markUnread, pruneDone, rescheduleSnoozes, snoozeItem, wakeSnoozed } from './store';
 import { registerInboxVoiceTools } from './voice';
 import { runWatchers } from './watchers';
@@ -78,8 +78,9 @@ command('inbox_watch_now', z.object({}), async () => {
   return { added };
 });
 
-// What a new item does on its own: the badge, a workflow event trigger, a throttled desktop
-// notification for high priority, and a short spoken line when it is worth interrupting for. Deferred
+// What a new item does on its own: the badge, a workflow event trigger, an on-screen alert (every approval, saying
+// who needs him and what to do; other items only at high priority, throttled), and a short spoken line when it is
+// worth interrupting for and he is not looking at Ava. Deferred
 // past the write (Dexie hooks run inside the transaction) exactly as the workflows stream's own
 // meetings hook does.
 async function handleNewItem(item: InboxItem): Promise<void> {
@@ -87,7 +88,12 @@ async function handleNewItem(item: InboxItem): Promise<void> {
   await workflowService.fireEvent('inbox_item', item.id, item.source).catch(error => {
     logger.warning('An inbox event trigger failed', error);
   });
-  await notifyHighPriority(item);
+  if (item.kind === 'approval') {
+    const agent = item.agentId ? await db.agents.get(item.agentId).catch(() => undefined) : undefined;
+    await notifyApproval(item, agent?.name ?? null);
+  } else {
+    await notifyHighPriority(item);
+  }
   await announceItem(item);
 }
 
