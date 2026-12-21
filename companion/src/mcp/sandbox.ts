@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
-import { readPlistCached, runsLaterPlaces } from './runsLater';
+import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
 
 /**
  * A local MCP server runs as him, so without a fence a filesystem server could read his keys or Ava's own code.
@@ -25,24 +25,30 @@ import { readPlistCached, runsLaterPlaces } from './runsLater';
  * (launch constraints), and SBPL cannot match a signing identity on exec, so path plus the shut doors is the fence.
  * A server that wants to open a sign-in page in the browser cannot; it should print the link instead.
  *
- * What runs later outside the fence is not written either (#464, the deterministic part):
- * - every job in his LaunchAgents (`~/Library/LaunchAgents` and `/Library/LaunchAgents`, read with plutil when the profile
- *   is built): its program and each file named in its arguments; for a script (an interpreter's first file, or a
- *   program that starts with `#!`) the whole folder it runs from, and for node, deno or bun the project around it
- *   (nearest package.json, or the one holding the node_modules a tool runs from). The folders above each may not be
- *   renamed or replaced either.
- *   A script directly in his home or in Desktop, Documents, Library and the like is denied alone, not its folder.
- * - his own bin folders (`~/.local/bin`, `~/bin`) and the files their links point to, and the Homebrew and MacPorts
- *   prefixes (`/opt/homebrew`, `/usr/local`, `/opt/local`) as a whole.
+ * What runs later outside the fence is not written either (#464, the deterministic part, read when the profile is built,
+ * so at each server start; runsLater.ts):
+ * - every job in his LaunchAgents (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, read with plutil) and his crontab
+ *   (`crontab -l`): its program and every path named in its arguments, its inline code (`sh -c`, `node -e`) and its
+ *   environment (PATH folders in his home, NODE_PATH, PYTHONPATH, NODE_OPTIONS, BASH_ENV), also a path that does not
+ *   exist yet (it may not be made). For a script the folder it runs from as a whole: the folder of an interpreter's
+ *   first path or of a `#!` program, a folder inline code `cd`s to, an interpreter's WorkingDirectory, for node, deno
+ *   or bun the project around it (nearest package.json with node_modules); for any file its Python venv, its app
+ *   bundle and the interpreter its `#!` names in his home. The folders above each may not be renamed, replaced or made.
+ *   A folder that is his home, holds it, sits near the top of the disk or is one of his home's big folders (Desktop,
+ *   Documents, Library, Application Support…) is never denied as a whole: only the files named in it.
+ * - his own bin folders (`~/.local/bin`, `~/bin`, every `~/.<name>/bin`, the usual bun, cargo, go, pnpm, volta and
+ *   shim folders, and those on Ava Brain's PATH) and the files their links point to; the Homebrew and MacPorts prefixes
+ *   (`/opt/homebrew`, `/usr/local`, `/opt/local`) as a whole.
  * Local services that run commands for a caller are not reached (#464): Postgres 5432, Redis 6379, MySQL 3306, MongoDB
  * 27017 and the Node and Chrome debuggers 9229 and 9222, on any address (SBPL's "localhost" filter misses IPv4-mapped
  * addresses such as ::ffff:127.0.0.1, and the Mac's own LAN address reaches the same service), plus the Unix sockets
  * Postgres, MySQL, MongoDB and Redis put in /tmp. A server that needs one of these ports (a Postgres server, a browser
  * driver) names it in mcp.json: `"allowPorts": [5432]`.
- * Still not covered (a denylist cannot; it needs a write allow-list or a container): a LaunchAgent added after the
- * server starts, scripts a job reaches only indirectly (a file its script sources, a path built at run time), the
- * libraries of an interpreter outside these folders (a pipx or nvm install, an app in /Applications), whatever his
- * shell or editor runs from a project, and every other loopback service (other ports, other sockets).
+ * Still not covered (a denylist cannot; it needs a write allow-list or a container): a job added after the server
+ * starts, code a job reaches only indirectly (a file its script sources, a path built at run time, a program found on
+ * a PATH outside his home), the libraries of an interpreter outside these folders (an nvm or pipx install, an app in
+ * /Applications), bin folders on his shell's PATH that are not listed above, whatever his shell or editor runs from a
+ * project, and every other loopback service (other ports, other sockets).
  * Everything else (the network, the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
@@ -136,7 +142,6 @@ const COMMAND_SOCKETS: Record<number, readonly string[]> = {
 };
 // Where package managers keep the tools he runs
 const TOOL_PREFIXES = ['/opt/homebrew', '/usr/local', '/opt/local'];
-const USER_BIN = ['.local/bin', 'bin'];
 
 export interface McpSandboxOptions {
   home?: string;
@@ -145,9 +150,10 @@ export interface McpSandboxOptions {
   ownRoots?: readonly string[];
   // Ports of COMMAND_PORTS this server may reach (mcp.json `allowPorts`); anything else here is ignored
   allowPorts?: readonly number[];
-  // Where LaunchAgents are read from and how; tests point these elsewhere
+  // Where LaunchAgents and the crontab are read from and how; tests point these elsewhere
   launchAgentDirs?: readonly string[];
   readPlist?: (file: string) => unknown;
+  crontab?: string;
 }
 
 /** A path as an SBPL string literal. */
@@ -177,8 +183,9 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
   const later = runsLaterPlaces({
     home,
     launchAgentDirs: options.launchAgentDirs ?? [join(home, 'Library/LaunchAgents'), '/Library/LaunchAgents'],
-    binDirs: USER_BIN.map(dir => join(home, dir)),
     readPlist: options.readPlist ?? readPlistCached,
+    crontab: options.crontab ?? readCrontab(),
+    path: process.env.PATH,
   });
   const laterLines = [
     ...[...TOOL_PREFIXES, ...later.folders].map(path => `(subpath ${literal(path)})`),

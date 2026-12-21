@@ -343,15 +343,69 @@ describe('the MCP fence: what runs later and command ports (#464)', () => {
     return home;
   }
   const jsonPlist = (file: string) => JSON.parse(readFileSync(file, 'utf8'));
-  const profileFor = (home: string, extra: { allowPorts?: number[] } = {}) =>
+  const profileFor = (home: string, extra: { allowPorts?: number[]; crontab?: string } = {}) =>
     mcpSandboxProfile({
       home,
       dataDir: '/data',
       ownRoots: [],
       launchAgentDirs: [join(home, 'Library', 'LaunchAgents')],
       readPlist: jsonPlist,
+      crontab: '',
       ...extra,
     });
+
+  it('protects a script that does not exist yet, cron jobs, PATH folders, cd targets, venvs and app bundles', () => {
+    const home = homeWith({});
+    // The script and its folder are missing: neither may be made
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'missing.plist'),
+      JSON.stringify({ ProgramArguments: ['/bin/bash', join(home, 'tool', 'local', 'run.sh')] }),
+    );
+    mkdirSync(join(home, 'tool'));
+    mkdirSync(join(home, 'srv'));
+    mkdirSync(join(home, 'env', 'lib'), { recursive: true });
+    writeFileSync(join(home, 'env', 'pyvenv.cfg'), '');
+    mkdirSync(join(home, 'env', 'bin'));
+    writeFileSync(join(home, 'env', 'bin', 'job'), `#!${join(home, 'env', 'bin', 'python3')}\n`);
+    mkdirSync(join(home, 'Apps', 'Helper.app', 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(join(home, 'Apps', 'Helper.app', 'Contents', 'MacOS', 'helper'), '');
+    mkdirSync(join(home, '.tool', 'bin'), { recursive: true });
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'more.plist'),
+      JSON.stringify({
+        ProgramArguments: ['/bin/sh', '-c', `cd ${join(home, 'srv')} && ./start.sh 2>/dev/null`],
+        EnvironmentVariables: { PATH: '$HOME/.cos/bin:/usr/bin' },
+      }),
+    );
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'venv.plist'),
+      JSON.stringify({ ProgramArguments: [join(home, 'env', 'bin', 'job')] }),
+    );
+    writeFileSync(
+      join(home, 'Library', 'LaunchAgents', 'app.plist'),
+      JSON.stringify({ Program: join(home, 'Apps', 'Helper.app', 'Contents', 'MacOS', 'helper') }),
+    );
+    const crontab =
+      '# a comment\nPATH=$HOME/.cron/bin:/usr/bin\n*/5 * * * * $HOME/jobs/sync.sh >> /tmp/x.log\n@reboot ~/jobs/boot.sh\n';
+    const profile = profileFor(home, { crontab });
+    for (const literalPath of [
+      join(home, 'tool', 'local', 'run.sh'),
+      join(home, 'tool', 'local'),
+      join(home, 'tool'),
+      join(home, 'jobs', 'sync.sh'),
+      join(home, 'jobs', 'boot.sh'),
+    ]) {
+      expect(profile, literalPath).toMatch(
+        new RegExp(`\\((literal|subpath) "${literalPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"\\)`),
+      );
+    }
+    for (const folder of ['srv', '.cos/bin', '.cron/bin', '.tool/bin', 'env', 'Apps/Helper.app']) {
+      expect(profile, folder).toContain(`(subpath "${join(home, folder)}")`);
+    }
+    // What every program writes is never denied, nor the shared temp folder
+    expect(profile).not.toContain('"/dev/null"');
+    expect(profile).not.toContain('(subpath "/private/tmp")');
+  });
 
   it('never writes a LaunchAgent’s script, its folder or the folders above it', () => {
     const home = homeWith({});
@@ -387,6 +441,7 @@ describe('the MCP fence: what runs later and command ports (#464)', () => {
     // WorkingDirectory is empty above, so the relative script cannot be placed: it is skipped, not guessed
     mkdirSync(join(home, 'app', 'dist'), { recursive: true });
     writeFileSync(join(home, 'app', 'package.json'), '{}');
+    mkdirSync(join(home, 'app', 'node_modules'));
     writeFileSync(join(home, 'app', 'dist', 'index.js'), '');
     writeFileSync(
       join(home, 'Library', 'LaunchAgents', 'app.plist'),
@@ -412,7 +467,8 @@ describe('the MCP fence: what runs later and command ports (#464)', () => {
     expect(profile).not.toContain(`(subpath "${join(home, 'app', 'dist')}")`);
     // A tool inside node_modules runs the whole project around it
     expect(profile).toContain(`(subpath "${join(home, 'site')}")`);
-    expect(profile).toContain(`(literal "${join(home, 'sync', 'pull.sh')}")`);
+    // Inline code that moves to a folder runs from it: the folder, not only the file
+    expect(profile).toContain(`(subpath "${join(home, 'sync')}")`);
     // A script right on his Desktop is denied alone, never his whole Desktop (the ~ is not expanded by launchd either,
     // but a later expansion must not widen it)
     expect(profile).not.toContain(`(subpath "${join(home, 'Desktop')}")`);
