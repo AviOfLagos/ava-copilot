@@ -1,0 +1,99 @@
+/* The Audience pane (docs/audience-builder.md): tokens only */
+.aud-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.aud-field textarea,
+.aud-field input,
+.aud-item textarea {
+  width: 100%;
+}
+.aud-plan,
+.aud-dne,
+.aud-log,
+.aud-topics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.aud-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.aud-tick {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.aud-post {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line);
+  color: var(--color-muted-foreground);
+  white-space: pre-wrap;
+}
+.aud-problem {
+  color: rgb(var(--destructive-rgb));
+  font-size: 12px;
+}
+.aud-handoff {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.aud-stopped {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.aud-nums {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+}
+.aud-num {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.aud-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.aud-dne-add {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+.aud-dne li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.aud-log {
+  font-size: 13px;
+  gap: 4px;
+}
+.aud-failed {
+  color: var(--color-muted-foreground);
+}
+.aud-topics li {
+  font-size: 13px;
+}
+.aud-approve {
+  background: rgb(var(--hold-rgb));
+}

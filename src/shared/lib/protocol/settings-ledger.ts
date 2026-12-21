@@ -138,6 +138,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'favorites',
     'meet-voice-settings',
     'whatsapp-bulk-settings',
+    // The audience builder per workspace (docs/audience-builder.md): targeting, mode, queue, log
+    'audience',
   ]),
   ...k('extension.local', 'setting', 'src/background', [
     'rounds',

@@ -14,6 +14,7 @@ import './workspaces/register';
 import './workspace/register';
 import './products/register';
 import './growth/register';
+import './audience/register';
 import './meetings/register';
 import './workflows/register';
 import './skills/register';

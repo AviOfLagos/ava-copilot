@@ -18,6 +18,10 @@ export type TeamTemplateId = (typeof TEAM_TEMPLATE_IDS)[number];
 export const GROWTH_TEMPLATE_IDS = ['growth_lead', 'growth_marketing', 'growth_social'] as const;
 export type GrowthTemplateId = (typeof GROWTH_TEMPLATE_IDS)[number];
 
+// The audience builder's agent (docs/audience-builder.md): made by the audience builder itself, never from the gallery,
+// and it runs only that builder's one-step runs (service.ts requestRun)
+export const AUDIENCE_AGENT_TEMPLATE = 'audience_builder';
+
 export const AGENT_TEMPLATE_IDS = [
   'social_watcher',
   'research_scout',

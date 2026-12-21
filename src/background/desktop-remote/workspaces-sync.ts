@@ -10,6 +10,7 @@ import {
   workspaceStamp,
 } from '@src/shared/lib/protocol/companion';
 import type {
+  MirrorAudience,
   MirrorGrowth,
   MirrorPlaceItem,
   MirrorProduct,
@@ -101,6 +102,8 @@ export interface WorkspacesInputs {
   placement: PlacementState;
   products: Record<string, ProductProfile>;
   growth: MirrorGrowth[];
+  // The audience builder's picture per workspace (audience/app.ts)
+  audience?: MirrorAudience[];
   now: number;
 }
 
@@ -160,6 +163,7 @@ export function buildWorkspacesMirror(inputs: WorkspacesInputs): WorkspacesMirro
       .filter(profile => ids.has(profile.workspaceId))
       .map(shownProduct),
     growth: inputs.growth.filter(item => ids.has(item.workspaceId)).slice(0, MIRROR_WORKSPACES_MAX),
+    audience: (inputs.audience ?? []).filter(item => ids.has(item.workspaceId)).slice(0, MIRROR_WORKSPACES_MAX),
     updatedAt: now,
   };
 }
@@ -207,6 +211,8 @@ export interface WorkspacesApplyDeps {
   };
   // "Read now": the same as the panel's button
   readNow: (workspaceId: string) => Promise<void>;
+  // The audience builder's changes (audience/app.ts); missing in a build without it
+  audience?: (change: Extract<WorkspacesChange, { kind: `audience-${string}` }>) => Promise<void>;
 }
 
 /**
@@ -307,6 +313,20 @@ export async function applyWorkspacesChange(deps: WorkspacesApplyDeps, change: W
         return;
       }
       await deps.products.save(profile);
+      return;
+    }
+    case 'audience-settings':
+    case 'audience-profile':
+    case 'audience-answer':
+    case 'audience-stop':
+    case 'audience-start':
+    case 'audience-style-reset':
+    case 'audience-dne':
+    case 'audience-add':
+    case 'audience-handoff': {
+      workspaceOf(change.workspaceId);
+      if (!deps.audience) throw new Error('This browser’s Ava Copilot cannot do that yet. Update it.');
+      await deps.audience(change);
       return;
     }
     case 'growth-read': {

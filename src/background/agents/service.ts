@@ -1,6 +1,7 @@
 import { AppError, toAppError } from '@extension/shared';
 import { createThreadStore } from '@extension/storage';
 import type {
+  EngageGrant,
   AgentHandoff,
   AgentProfile,
   AgentProfileFields,
@@ -38,7 +39,7 @@ import {
   validateProfile,
 } from './profile';
 import { checkGrowthWorkspace, setGrowthModels } from '../growth-team/setup';
-import { agentTemplate, isGrowthTemplate, SOCIAL_TEMPLATE_IDS } from './templates';
+import { agentTemplate, AUDIENCE_AGENT_TEMPLATE, isGrowthTemplate, SOCIAL_TEMPLATE_IDS } from './templates';
 import type { AgentTemplateId } from './templates';
 import {
   agentsForInboxItem,
@@ -124,6 +125,8 @@ export interface RunRequest {
   queueIfBusy?: boolean;
   // Handed over from a chat: its answer goes back there
   handoff?: AgentHandoff | null;
+  // An audience-builder step: the one thing its chat may do (gate/engage.ts). Only audience/driver.ts sets it
+  engage?: EngageGrant | null;
 }
 
 /** What the agent service needs from the thread manager. */
@@ -500,6 +503,10 @@ export class AgentService {
       throw new AppError('unavailable', `"${agent.name}" needs the Ava Brain companion, which is not set up yet.`);
     }
     if (!request.attended && !agent.enabled) throw new AppError('invalid', `"${agent.name}" is paused.`);
+    // The audience builder's agent runs only its own one-step runs, each with its grant (gate/engage.ts)
+    if (agent.template === AUDIENCE_AGENT_TEMPLATE && !request.engage) {
+      throw new AppError('invalid', `"${agent.name}" runs only the audience builder's own steps.`);
+    }
     if (request.firingKey) {
       const same = await this.runByFiringKey(agentId, request.firingKey);
       if (same) return same;
@@ -517,6 +524,7 @@ export class AgentService {
       hops: request.hops ?? 0,
       busMessageId: request.busMessageId ?? null,
       ...(request.handoff ? { handoff: { ...request.handoff, postedAt: null } } : {}),
+      ...(request.engage ? { engage: request.engage } : {}),
     };
     const run: RunRecord = {
       id: crypto.randomUUID(),
@@ -749,6 +757,8 @@ export class AgentService {
       tainted: run.tainted,
       boundGroupId: tab.groupId,
       boundUrl: startUrl,
+      // An audience-builder step does only what its grant says (gate/engage.ts)
+      ...(spec.engage ? { engage: spec.engage } : {}),
       // Kept out of the user's own chat list; the agent's page and run log open it
       archived: true,
       tags: ['agent'],

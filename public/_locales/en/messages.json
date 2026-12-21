@@ -13933,5 +13933,23 @@
   },
   "settings_permissions_reason_guessed": {
     "message": "Kind of step was a guess"
+  },
+  "audience_inbox_waiting_title": {
+    "message": "Audience builder: actions wait for your tick"
+  },
+  "audience_inbox_waiting_body": {
+    "message": "$1 follows, likes and replies are planned. Open Settings › Audience in the Ava app to approve or skip them."
+  },
+  "audience_inbox_stopped_title": {
+    "message": "Audience builder stopped"
+  },
+  "audience_inbox_challenge_title": {
+    "message": "Audience builder stopped: the platform pushed back"
+  },
+  "audience_inbox_challenge_body": {
+    "message": "It saw $1. Nothing more runs for this workspace until you look at the account and click Start again in Settings › Audience."
+  },
+  "audience_inbox_stopped_body": {
+    "message": "$1 Nothing more runs for this workspace until you click Start again in Settings › Audience."
   }
 }

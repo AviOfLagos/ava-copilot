@@ -3103,6 +3103,22 @@ Left for A2: voiceprints (every utterance is `speaker: 'unknown'`).
 - Tests: `e2e/controls.e2e.mjs` (6 cases; 1/6 before, 2 of the 5 failures hung the task), unit tests in
   `src/background/control/__tests__`.
 
+### Audience builder (2026-12-21, #482, epic #82)
+
+- Spec and the platforms' rules: `docs/audience-builder.md`. Engine `src/background/audience` (job `audience_tick`
+  every 5 min, one browser step at a time per workspace, plain code; the model only drafts replies and the target
+  profile). State in `storage.local` `audience` (ledger + lock). Pane: Ava app › Settings › Workspaces › Audience.
+- X's and LinkedIn's published rules forbid automated following and unasked replies, so free fire is locked on both
+  by a code table (`policy.ts`, `unattended: []`); the mechanism is tested on a made-up open platform. X: Ava acts
+  only on his tick. LinkedIn: hand-off only (Ava opens the page, he clicks); no discovery there.
+- Each step's thread carries an `EngageGrant` (read / follow / like / reply with the exact text). The gate
+  (`gate/engage.ts`, called from `reviewAction`) refuses anything outside it and lets the one approved click through
+  once without a second card. `requestRun` refuses the audience agent without a grant.
+- Any challenge, warning, limit or sign-in (or a step that waits for him) stops the workspace and files an urgent
+  Inbox item. Three failures in a row stop it too. Blocked or muted people go on the do-not-engage list.
+- Tests: `src/background/audience/__tests__`, `gate/__tests__/engage.test.ts`, desktop `audience-text.test.ts`,
+  Brain `workspaces.test.ts`. Mocked platforms only.
+
 ## 5. Risks, in order
 
 1. **The gate misses a commit action.** This is the only risk that can do real damage (a sent email, a deleted record). Mitigation is layer 2 in section 3 and the M1 fixtures.

@@ -84,6 +84,7 @@ const mirror = (): WorkspacesMirror => ({
   ],
   moves: [{ id: 'wsm_aaaaaaaaaa', by: 'rule', workspaceName: 'Example', count: 1, at: 1, undoUntil: 10 }],
   products: [product()],
+  audience: [],
   growth: [
     {
       workspaceId: 'w1',
@@ -149,6 +150,22 @@ describe('workspaces changes', () => {
     expect(() =>
       checkWorkspacesChange({ kind: 'product-save', workspaceId: 'w1', base: 4, profile: fields }, picture),
     ).toThrow(/changed in the browser/);
+  });
+
+  it('asks twice to switch the audience builder on or to turn free fire on, never to stop or answer it', () => {
+    const picture = mirror();
+    const settings = (changes: object) => ({ kind: 'audience-settings' as const, workspaceId: 'w1', ...changes });
+    expect(checkWorkspacesChange(settings({ enabled: true }), picture)).toBe(true);
+    expect(checkWorkspacesChange(settings({ freeFire: true }), picture)).toBe(true);
+    expect(checkWorkspacesChange(settings({ freeFire: false, enabled: false }), picture)).toBe(false);
+    expect(checkWorkspacesChange(settings({ description: 'founders' }), picture)).toBe(false);
+    expect(checkWorkspacesChange({ kind: 'audience-stop', workspaceId: 'w1' }, picture)).toBe(false);
+    expect(checkWorkspacesChange({ kind: 'audience-answer', workspaceId: 'w1', approve: [], skip: [] }, picture)).toBe(
+      false,
+    );
+    expect(() => checkWorkspacesChange({ kind: 'audience-stop', workspaceId: 'gone' }, picture)).toThrow(
+      /no such workspace/,
+    );
   });
 
   it('asks twice for a budget or beta rule raised, not for one lowered or a fact changed', () => {
