@@ -47,7 +47,7 @@ function parse(raw: unknown): { projects: Record<string, ProjectRule> } | string
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'not a JSON object';
   const projects = (raw as { projects?: unknown }).projects;
   if (!projects || typeof projects !== 'object' || Array.isArray(projects)) return '"projects" is not an object';
-  const out: Record<string, ProjectRule> = {};
+  const out: Record<string, ProjectRule> = Object.create(null) as Record<string, ProjectRule>;
   for (const [name, value] of Object.entries(projects as Record<string, unknown>)) {
     const rule = value as { commands?: unknown; folders?: unknown };
     if (!rule || typeof rule !== 'object') return `${name}: not an object`;
@@ -109,9 +109,10 @@ export function checkAllowed(
   if (list.state === 'none') return null;
   if (list.state === 'broken')
     return `the allow-list ~/.ava-keys/${ALLOW_FILE} is broken (${list.why}), so nothing runs until it is fixed`;
-  const rule = list.projects[run.project] ?? list.projects['*'];
+  const own = Object.hasOwn(list.projects, run.project);
+  const rule = own ? list.projects[run.project] : Object.hasOwn(list.projects, '*') ? list.projects['*'] : undefined;
   if (!rule) return null;
-  const where = list.projects[run.project] ? run.project : '"*"';
+  const where = own ? run.project : '"*"';
   const allowed = rule.commands.some(entry => {
     let program: string;
     try {
@@ -119,9 +120,8 @@ export function checkAllowed(
     } catch {
       return false;
     }
-    const want = real(program) ?? program;
-    const have = real(run.exe) ?? run.exe;
-    if (want !== have) return false;
+    // The path itself, not where a symlink leads: programs that act on their own name (bunx -> bun) stay apart
+    if (program !== run.exe) return false;
     return entry.slice(1).every((arg, i) => run.args[i] === arg);
   });
   if (!allowed)

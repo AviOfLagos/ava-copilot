@@ -40,20 +40,23 @@ function ensureDir(home: string): string {
   return dir;
 }
 
-// launcher: the program that started this agent's Ava Keys process (its parent), as macOS reports it (#60)
-type Seen = Record<string, { firstSeen: number; lastSeen: number; launcher?: string }>;
+// launchers: the programs that started this agent's Ava Keys process (its parent), as macOS reports them (#60)
+type Seen = Record<string, { firstSeen: number; lastSeen: number; launchers?: string[] }>;
+const LAUNCHERS_MAX = 8;
 
 const seenOf = (home: string): Seen => {
   const raw = readJson<unknown>(join(keysDirOf(home), SEEN_FILE), {});
   if (!raw || typeof raw !== 'object') return {};
   const seen: Seen = {};
   for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
-    const entry = value as { firstSeen?: unknown; lastSeen?: unknown; launcher?: unknown };
+    const entry = value as { firstSeen?: unknown; lastSeen?: unknown; launchers?: unknown };
     if (typeof entry?.firstSeen === 'number' && typeof entry.lastSeen === 'number') {
       seen[name] = {
         firstSeen: entry.firstSeen,
         lastSeen: entry.lastSeen,
-        ...(typeof entry.launcher === 'string' && entry.launcher ? { launcher: entry.launcher } : {}),
+        ...(Array.isArray(entry.launchers)
+          ? { launchers: entry.launchers.filter((item): item is string => typeof item === 'string' && !!item) }
+          : {}),
       };
     }
   }
@@ -85,12 +88,16 @@ export function seeAgent(home: string, name: string, now: number, launcher?: str
   const dir = ensureDir(home);
   const seen = seenOf(home);
   const before = seen[name];
+  const off = new Set(offOf(home));
+  // Launchers are only added, never replaced, and an off agent's are frozen at his click: a call from somewhere else
+  // can neither move its record (a rename would then pass) nor widen it (other programs would be locked out)
+  const launchers = [...(before?.launchers ?? [])];
+  if (launcher && !off.has(name) && !launchers.includes(launcher)) launchers.push(launcher);
   seen[name] = {
     firstSeen: before?.firstSeen ?? now,
     lastSeen: now,
-    ...(launcher ? { launcher } : before?.launcher ? { launcher: before.launcher } : {}),
+    ...(launchers.length ? { launchers: launchers.slice(-LAUNCHERS_MAX) } : {}),
   };
-  const off = new Set(offOf(home));
   const kept = Object.entries(seen)
     .sort((a, b) => Number(off.has(b[0])) - Number(off.has(a[0])) || b[1].lastSeen - a[1].lastSeen)
     .slice(0, AGENTS_MAX);
@@ -111,7 +118,7 @@ export function isAgentOff(home: string, name: string, launcher?: string): boole
   if (off.includes(name)) return true;
   if (!launcher) return false;
   const seen = seenOf(home);
-  return off.some(item => seen[item]?.launcher === launcher);
+  return off.some(item => seen[item]?.launchers?.includes(launcher) ?? false);
 }
 
 /** Ava Brain, on his click: an agent off (refused everything) or on again. */

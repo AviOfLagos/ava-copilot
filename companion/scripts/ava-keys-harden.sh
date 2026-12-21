@@ -9,6 +9,8 @@
 #      ("Requested by claude-code: run db migration"). Skipped when the installed vault already does.
 #   2. the Ava Keys masker at /usr/local/libexec/ava-keys/mask, started by offboard's own root-owned node.
 # Run it again after an Ava update only if Ava Keys says so (get_status: masker "root-stale").
+# What it trusts: your offboard checkout (clean, at origin/main) and this Ava build's masker. Whatever it installs is
+# trusted as root-owned from then on, so run it from a build you got from Ava's own update, not one an agent changed.
 #
 # Optional: $1 = the masker bundle (default: ava-keys-mask.mjs next to this script, or ../dist/ava-keys-mask.mjs);
 # OFFBOARD_CHECKOUT = your offboard checkout (default ~/Desktop/26/Nexprove/offboard).
@@ -40,6 +42,12 @@ else
     echo "1/2 offboard: your checkout at $OFFBOARD is older than the --label change. Update it to main, then run this again."
     exit 1
   fi
+  # Only a clean checkout at GitHub's main: the code built here becomes root-owned (offboard's own rule)
+  git -C "$OFFBOARD" fetch -q origin main
+  if [ -n "$(git -C "$OFFBOARD" status --porcelain)" ] || [ "$(git -C "$OFFBOARD" rev-parse HEAD)" != "$(git -C "$OFFBOARD" rev-parse origin/main)" ]; then
+    echo "1/2 offboard: $OFFBOARD has local changes or is not at origin/main; nothing installed."
+    exit 1
+  fi
   # offboard installs only the official node from nodejs.org (it checks the signature); same version as installed now
   VER=$("$NODE" --version)
   case "$(uname -m)" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) echo "unknown Mac type $(uname -m)"; exit 1 ;; esac
@@ -49,10 +57,14 @@ else
   curl -fsSL --proto '=https' -o "$TMP/SHASUMS256.txt" "https://nodejs.org/dist/$VER/SHASUMS256.txt"
   (cd "$TMP" && grep "  $NAME.tar.gz\$" SHASUMS256.txt | shasum -a 256 -c - >/dev/null) || { echo "the download does not match nodejs.org's checksum; nothing installed"; exit 1; }
   tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP"
-  OUT=$(cd "$OFFBOARD" && node offboard.mjs vault init --node "$TMP/$NAME/bin/node")
+  # Run by offboard's root-owned node, not a node on PATH that any of your programs could replace
+  OUT=$(cd "$OFFBOARD" && env -i HOME="$HOME" PATH=/usr/bin:/bin "$NODE" offboard.mjs vault init --node "$TMP/$NAME/bin/node")
   LINE=$(printf '%s\n' "$OUT" | sed -n 's/^  \(cd .*\)$/\1/p' | head -n 1)
   if [ -z "$LINE" ]; then printf '%s\n' "$OUT"; echo "offboard vault init printed no install line; nothing installed"; exit 1; fi
-  echo "1/2 offboard: installing (your Mac password)..."
+  printf '%s\n' "$OUT"
+  printf '1/2 offboard: run the install line above now? It asks for your Mac password. [y/N] '
+  read -r ANSWER
+  case "$ANSWER" in y|Y|yes) ;; *) echo "Nothing installed."; exit 1 ;; esac
   sh -c "$LINE"
   echo "1/2 offboard: done. The next vault use asks once for your login password (the keychain sees a new helper); that is expected."
 fi

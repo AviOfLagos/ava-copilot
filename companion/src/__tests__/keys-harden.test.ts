@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -288,6 +289,27 @@ describe('allow-lists (~/.ava-keys/allow.json)', () => {
     expect(check('/usr/bin/curl', [], project, 'unlisted')).toBeNull(); // projects not named stay open without "*"
   });
 
+  it('matches the program path itself, not where a symlink leads', () => {
+    const bin = join(dir.path, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'bun'), '#!/bin/sh\n');
+    chmodSync(join(bin, 'bun'), 0o755);
+    symlinkSync(join(bin, 'bun'), join(bin, 'bunx'));
+    write({ projects: { proj: { commands: [['bun', 'run', 'x']] } } });
+    const run = (exe: string) =>
+      checkAllowed(loadAllowList(home), { project: 'proj', exe, args: ['run', 'x'], cwd: project, searchPath: bin });
+    expect(run(join(bin, 'bun'))).toBeNull();
+    expect(run(join(bin, 'bunx'))).toMatch(/does not include this command/);
+  });
+
+  it('never takes a built-in object property for a project rule', () => {
+    write({ projects: { '*': { commands: [] } } });
+    for (const name of ['constructor', 'toString', '__proto__'])
+      expect(check('/usr/bin/true', [], project, name)).toMatch(/allow-list for "\*"/);
+    write({ projects: { proj: { commands: [['true']] } } });
+    expect(check('/usr/bin/true', [], project, 'constructor')).toBeNull();
+  });
+
   it('uses "*" for projects not named, so a closed default is possible', () => {
     write({ projects: { proj: { commands: [['true']] }, '*': { commands: [] } } });
     expect(check('/usr/bin/true', [], project, 'other')).toMatch(/allow-list for "\*"/);
@@ -339,6 +361,23 @@ describe('allow-lists (~/.ava-keys/allow.json)', () => {
     rmSync(short, { recursive: true, force: true });
     expect(result).toMatchObject({ approved: false, ran: false });
     expect(result.message).toMatch(/not run: the allow-list for proj/);
+    // An allowed run starts in the resolved folder, the one that was checked
+    const short2 = mkdtempSync('/tmp/ak-');
+    writeFileSync(join(short2, 'mask'), 'm');
+    const ok = fakeRunner(call => (call.args[0] === 'list' ? { stdout: LIST } : { stdout: REPORT }));
+    await runWithSecrets(
+      {
+        project: 'proj',
+        env: 'local',
+        command: 'true',
+        purpose: 'ok',
+        agent: 'claude-code',
+        cwd: join(project, 'escape'),
+      },
+      { runner: ok, maskPath: join(short2, 'mask'), expectedMaskHash: sha256('m'), home, searchPath: '/usr/bin:/bin' },
+    );
+    rmSync(short2, { recursive: true, force: true });
+    expect(ok.calls.find(call => call.args[0] === 'run')?.options.cwd).toBe(realpathSync(other));
     expect(runner.calls.every(call => call.args[0] === 'list')).toBe(true);
   });
 });
@@ -358,6 +397,10 @@ describe('the off switch, keyed on the launching program too', () => {
     expect(isAgentOff(h, 'claude-code')).toBe(false);
     // An off agent is never dropped from the seen list, or its launcher would be forgotten
     for (let i = 0; i < 60; i++) seeAgent(h, `agent-${i}`, 100 + i, `/bin/a${i}`);
+    expect(isAgentOff(h, 'renamed', '/Applications/Cursor.app/Contents/MacOS/Cursor')).toBe(true);
+    // A call from elsewhere under the off name neither moves nor widens its record
+    seeAgent(h, 'cursor', 500, '/bin/zsh');
+    expect(isAgentOff(h, 'renamed', '/bin/zsh')).toBe(false);
     expect(isAgentOff(h, 'renamed', '/Applications/Cursor.app/Contents/MacOS/Cursor')).toBe(true);
     setAgentOff(h, 'cursor', false);
     expect(isAgentOff(h, 'renamed', '/Applications/Cursor.app/Contents/MacOS/Cursor')).toBe(false);

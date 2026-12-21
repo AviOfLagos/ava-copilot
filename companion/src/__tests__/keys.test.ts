@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -243,7 +243,7 @@ describe('run_with_secrets', () => {
     ]);
     // offboard's helper refuses NODE_* and friends; nothing of this process's environment goes along
     expect(Object.keys(run.options.env).sort()).toEqual(Object.keys(vaultEnv(dir.path, dir.path)).sort());
-    expect(run.options.cwd).toBe(dir.path);
+    expect(run.options.cwd).toBe(realpathSync(dir.path));
   });
 
   it('never says nothing ran once the command started, even when the result is lost', async () => {

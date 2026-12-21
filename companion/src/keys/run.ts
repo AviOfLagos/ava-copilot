@@ -5,7 +5,7 @@
  * masker prints masked JSON. This side never holds a value: it reads names from the vault and masked text back.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { ProcessRunner } from '../sandbox/process';
 import { redactSecrets } from '../security/secrets';
@@ -141,12 +141,14 @@ const refuse = (message: string): RunResult => ({
 export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<RunResult> {
   const vault = deps.vaultBin ?? VAULT_BIN;
   const home = deps.home ?? process.env.HOME ?? '/';
-  const cwd = req.cwd ?? home;
+  let cwd = req.cwd ?? home;
   if (!PURPOSE.test(req.purpose))
     return refuse("purpose may use letters, digits, spaces and . , : ; ! ? ' ( ) / + & @ # % _ - only");
   if (!isAbsolute(cwd)) return refuse('cwd must be an absolute path');
   try {
     if (!statSync(cwd).isDirectory()) return refuse(`cwd is not a folder: ${cwd}`);
+    // Run in the resolved folder, the one the allow-list checked: a symlink swapped during the prompt changes nothing
+    cwd = realpathSync(cwd);
   } catch {
     return refuse(`cwd does not exist: ${cwd}`);
   }

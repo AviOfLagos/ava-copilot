@@ -272,7 +272,15 @@ there but broken refuses every run. Checked before any prompt.
 **Off switch.** The agent's name is its own claim (MCP client name). Each call also records the program that started
 the Keys process (its parent, from `ps`); an agent is off when its name is off or when it was started by the same
 program as an agent he switched off, so renaming itself does not get past his click. Agents that share a launcher go
-off together.
+off together. An agent with a shell can still start its own `keys-mcp` under a new name (its launcher is then its
+shell), and a launcher path changes when the agent updates itself; this narrows renaming, it does not close it.
+
+**What the script trusts.** The offboard checkout (it refuses one with local changes or not at `origin/main`) and the
+Ava build's masker bundle. What it installs is trusted as root-owned from then on (by protocol, not by bytes), so run it
+from a build Ava's own update delivered.
+
+**The label is the agent's claim.** "Requested by claude-code: …" is what the agent says; the line above it (offboard's
+own "requested by" and the exact command) is what the helper checked.
 
 **What this is not.** The allow-list and the off list live in `~/.ava-keys`, and Ava Brain's code is user-writable:
 they stop an agent that plays by the rules, not a program with a shell running as Avi. The Touch ID prompt, which
