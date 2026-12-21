@@ -1,4 +1,6 @@
 import type { ThreadRecord } from '@extension/storage';
+import { TOOL_CATALOGUE, toolMeta } from './catalogue';
+import type { ToolMeta } from './catalogue';
 
 /**
  * Where each tool can be used. A chat runs for one origin (the panel, WhatsApp, an agent, a routine or the daily
@@ -30,50 +32,22 @@ export function channelOfOrigin(origin: ThreadRecord['origin'] | string | undefi
   }
 }
 
-// What only makes sense with the user at the screen, or speaks into a live call. WhatsApp has the user on a phone;
-// an agent or a routine has no one waiting. The gate still decides every action that changes something.
-const NEEDS_THE_SCREEN: ReadonlySet<string> = new Set([
-  'open_place',
-  'check_audio',
-  'check_model',
-  'switch_model',
-  'say_in_meeting',
-  'stop_speaking_in_call',
-  'leave_call',
-  'end_call_for_everyone',
-  'remove_ava_from_call',
-  'join_next_meeting',
-  'start_meeting_notes',
-  'stop_meeting_notes',
-  'ask_meeting',
-]);
+// What needs the user at the screen, what needs a product and what belongs to one channel are read from the one
+// catalogue (tools/catalogue.ts). WhatsApp has the user on a phone; an agent or a routine has no one waiting. The gate
+// still decides every action that changes something.
+const names = (keep: (meta: ToolMeta) => boolean): ReadonlySet<string> =>
+  new Set(Object.entries(TOOL_CATALOGUE).flatMap(([name, meta]) => (keep(meta) ? [name] : [])));
+
+export const NEEDS_THE_SCREEN: ReadonlySet<string> = names(meta => Boolean(meta.needsScreen));
 
 // The growth team's chat actions (docs/growth-team.md). Without a product to act for they only answer "no product".
 // update_product_profile is left out: it is how a product gets set.
-export const GROWTH_TOOLS: ReadonlySet<string> = new Set([
-  'add_channel',
-  'draft_follow_up',
-  'draft_outreach',
-  'make_link',
-  'metrics_query',
-  'post_results',
-  'propose_channel_test',
-  'queue_for_approval',
-  'rank_channels',
-  'read_feedback',
-  'request_beta_grant',
-  'request_spend',
-  'sort_feedback',
-  'stop_contact',
-]);
+export const GROWTH_TOOLS: ReadonlySet<string> = names(meta => Boolean(meta.needsProduct));
 
 // Actions that only make sense in one channel: offered there and nowhere else
-export const ONLY_IN: ReadonlyMap<string, ToolChannel> = new Map([
-  ['send_whatsapp_picture', 'whatsapp'],
-  ['send_whatsapp_file', 'whatsapp'],
-  ['whatsapp_guests', 'whatsapp'],
-  ['whatsapp_groups', 'whatsapp'],
-]);
+export const ONLY_IN: ReadonlyMap<string, ToolChannel> = new Map(
+  Object.entries(TOOL_CATALOGUE).flatMap(([name, meta]) => (meta.only ? [[name, meta.only] as const] : [])),
+);
 
 const AWAY_FROM_THE_SCREEN: ReadonlySet<ToolChannel> = new Set(['whatsapp', 'agent', 'routine']);
 
@@ -114,7 +88,12 @@ const NOT_IN_VOICE: ReadonlySet<string> = new Set();
 
 /** The voice tools the voice assistant is offered. */
 export function voiceToolAllowed(name: string): boolean {
-  return !NOT_IN_VOICE.has(name);
+  return !NOT_IN_VOICE.has(name) && (toolMeta(name)?.only ?? 'voice') === 'voice';
+}
+
+/** Only the voice tools the voice assistant is offered, in their order. */
+export function voiceToolsForChannel<T extends { name: string }>(tools: T[]): T[] {
+  return tools.filter(tool => voiceToolAllowed(tool.name));
 }
 
 /** The channels that can call a voice tool. */

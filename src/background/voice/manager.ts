@@ -50,8 +50,9 @@ import { systemMessage, userMessage } from '../llm/messages';
 import { resolveModels } from '../threads/factory';
 import { economyVoiceOptions } from './engines/options';
 import { mediaOf } from '../threads/attachments';
-import { compactCapabilities } from '../capabilities/catalog';
-import { currentCapabilities } from '../capabilities/sources';
+import { channelViewNow } from '../tools/abilities';
+import { voiceToolsForChannel } from '../tools/channels';
+import { modelAbilities } from '../tools/specs';
 import { currentTabLine, currentTarget, tabTracker } from '../capabilities/instance';
 import { agentSpeaker, speakerTts, spokenLine } from '../personalities/voices';
 import type { Speaker } from '../personalities/voices';
@@ -401,7 +402,7 @@ export class VoiceManager {
           capabilitySection(),
           self,
         ),
-        tools: [...VOICE_TOOLS, ...registeredVoiceTools().map(tool => tool.declaration)],
+        tools: voiceToolsForChannel([...VOICE_TOOLS, ...registeredVoiceTools().map(tool => tool.declaration)]),
         // Echoed in every status, so a panel knows which chat holds the conversation
         threadId: thread.id,
       },
@@ -1028,7 +1029,7 @@ A picture of the screen was sent to you just now: describe what you see in it, a
 function capabilitySection(): string {
   const tab = currentTabLine();
   return `What you can do (your tools by group; what_can_you_do gives the full list):
-${compactCapabilities(currentCapabilities())}${tab ? `\n${tab}` : ''}`;
+${modelAbilities(channelViewNow('voice'))}${tab ? `\n${tab}` : ''}`;
 }
 
 /** What decides how a personality sounds and talks, to tell a real switch from the same one again. */
