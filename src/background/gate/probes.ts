@@ -230,7 +230,8 @@ export const readCommitContent = (start: Element | null): CommitContent => {
   // addresses ("Bob"), an address in another single-line field (a hidden Bcc, a label in another language), a
   // form with more fields than were read, or more chips or recipients than are kept.
   const EMAIL = /[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/gi;
-  const RECIPIENT_LABEL = /^\s*(to|cc|bcc|recipients?)\b/i;
+  const RECIPIENT_LABEL =
+    /^\s*(to|cc|bcc|recipients?|para|cco|an|à|destinat[aá]rios?)(\b|\s|:|$)|^\s*(收件者|副本|密件副本)/i;
   const MAX_CHIPS = 100;
   const MAX_RECIPIENTS = 50;
   const recipients = new Set<string>();
@@ -259,12 +260,29 @@ export const readCommitContent = (start: Element | null): CommitContent => {
         '';
       (raw.match(EMAIL) ?? []).forEach(address => recipients.add(address.toLowerCase()));
     }
-    // Single-line inputs, seen or not, that hold an address but are not a recipient field read above
-    for (const input of Array.from(root.querySelectorAll('input')).slice(0, 500)) {
-      const type = input.type.toLowerCase();
-      if (['submit', 'button', 'image', 'reset', 'checkbox', 'radio', 'file', 'password'].includes(type)) continue;
-      if (type === 'hidden' && ['to', 'cc', 'bcc'].includes(input.name.toLowerCase())) continue;
-      const found = (input.value.match(EMAIL) ?? []).map(address => address.toLowerCase());
+    // Fields, seen or not, holding an address that is not one read above: a hidden Bcc, a label in another
+    // language. Inputs and lists always count; an editor counts when its value is one short line (a message body,
+    // which may quote an address, is several lines and shows in full on the card).
+    const MAX_SCANNED = 500;
+    const scanned = Array.from(root.querySelectorAll(FIELD_SELECTOR));
+    if (scanned.length > MAX_SCANNED) recipientsUnread = true;
+    for (const field of scanned.slice(0, MAX_SCANNED)) {
+      let value = '';
+      if (field instanceof HTMLInputElement) {
+        const type = field.type.toLowerCase();
+        if (['submit', 'button', 'image', 'reset', 'checkbox', 'radio', 'file', 'password'].includes(type)) continue;
+        if (type === 'hidden' && ['to', 'cc', 'bcc'].includes(field.name.toLowerCase())) continue;
+        value = field.value;
+      } else if (field instanceof HTMLSelectElement) {
+        value = Array.from(field.selectedOptions)
+          .map(option => `${option.value} ${option.textContent ?? ''}`)
+          .join(' ');
+      } else {
+        const text = field instanceof HTMLTextAreaElement ? field.value : (field.textContent ?? '');
+        if (text.trim().includes('\n') || text.length > 300) continue;
+        value = text;
+      }
+      const found = (value.match(EMAIL) ?? []).map(address => address.toLowerCase());
       if (found.some(address => !recipients.has(address))) recipientsUnread = true;
     }
   }
