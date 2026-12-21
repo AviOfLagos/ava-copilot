@@ -7,10 +7,18 @@ import { realpathSync } from 'node:fs';
 
 /** The masker's report line marker; a line without it did not come from the masker. */
 export const MASK_MARKER = 'ava-keys-mask/1';
+/**
+ * How Ava Brain talks to the masker (its arguments and report). A root-owned masker that carries this exact text is
+ * usable by this Ava Brain even when it came from another build, so an update does not need Avi's sudo again. Change it
+ * whenever the masker's arguments or report change: older root-owned maskers are then refused until the hardening
+ * script runs again.
+ */
+export const MASK_PROTOCOL = 'ava-keys-mask-protocol/2';
 
 export interface MaskReport {
   marker: typeof MASK_MARKER;
   started?: true;
+  protocol?: typeof MASK_PROTOCOL;
   exitCode: number;
   signal: string | null;
   stdout: string;

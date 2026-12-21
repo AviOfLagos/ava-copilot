@@ -392,6 +392,8 @@ describe('install and the MCP server', () => {
       nodePath: process.execPath,
       home: dir.path,
       version: 'test',
+      rootMaskerPath: join(dir.path, 'no-root-masker'),
+      vaultLabel: () => false,
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await server.connect(a);
@@ -624,6 +626,8 @@ describe('list_secrets and get_status (issue #54)', () => {
       statusProbe: async () => true,
       vaultBin: '/nonexistent/offboard-vault',
       claudePath: '/fake/claude',
+      rootMaskerPath: join(dir.path, 'no-root-masker'),
+      vaultLabel: () => false,
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await server.connect(a);
@@ -634,6 +638,9 @@ describe('list_secrets and get_status (issue #54)', () => {
       brainUp: true,
       vaultInstalled: false,
       maskerCurrent: true,
+      masker: 'user',
+      promptLabel: false,
+      allowList: 'none',
       agents: [{ name: 'claude-code', registered: true }],
       diagnostics: { counts: {}, newest: [] },
     });

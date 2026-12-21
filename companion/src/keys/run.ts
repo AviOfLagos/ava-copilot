@@ -1,5 +1,6 @@
 /**
- * run_with_secrets: start `offboard-vault run ... -- ~/.ava-keys/mask "<agent>: <purpose>" <command>`.
+ * run_with_secrets: start `offboard-vault run ... --label "<agent>: <purpose>" -- <masker> <command>` (or, with an offboard
+ * that has no --label yet, `-- <masker> "<agent>: <purpose>" <command>`). The masker is the root-owned one when installed.
  * offboard-vault asks for Touch ID on every call and starts the masker with the values in its environment; the
  * masker prints masked JSON. This side never holds a value: it reads names from the vault and masked text back.
  */
@@ -14,6 +15,7 @@ export const VAULT_BIN = '/usr/local/bin/offboard-vault';
 // offboard's limits for the approval prompt (lib/vault.mjs MAX_REASON, MAX_CMD)
 export const MAX_REASON = 200;
 export const MAX_CMD = 150;
+export const MAX_LABEL = 80;
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 // A purpose is shown inside a quoted prompt argument: no quotes or backslashes that could make it read as more arguments
 export const PURPOSE = /^[\p{L}\p{N} .,:;!?'()\/+&@#%_-]+$/u;
@@ -50,6 +52,10 @@ export interface RunDeps {
   runner: ProcessRunner;
   maskPath: string;
   expectedMaskHash: string;
+  // offboard knows `vault run --label`: who and why go on their own prompt line instead of into the command (#60)
+  label?: boolean;
+  // The allow-list check (./allow.ts): null to go ahead, otherwise why not. Asked before any prompt.
+  checkRun?: (run: { project: string; exe: string; args: string[]; cwd: string; searchPath: string }) => string | null;
   vaultBin?: string;
   searchPath?: string;
   home?: string;
@@ -103,9 +109,12 @@ export function resolveCommand(command: string, searchPath: string): string {
   throw new Error(`${command}: command not found`);
 }
 
-/** What the approval prompt will say; throws when offboard would refuse it, before any prompt. */
-export function promptLine(maskPath: string, label: string, exe: string, args: string[]): string {
-  const parts = [maskPath, label, exe, ...args];
+/**
+ * The command part of the approval prompt; throws when offboard would refuse it, before any prompt. `label` is null
+ * when it goes to offboard's --label instead of riding in the command.
+ */
+export function promptLine(maskPath: string, label: string | null, exe: string, args: string[]): string {
+  const parts = [maskPath, ...(label === null ? [] : [label]), exe, ...args];
   for (const part of parts)
     if (UNSAFE.test(part)) throw new Error('the command contains control or invisible characters');
   return parts.map(part => JSON.stringify(part)).join(' ');
@@ -167,15 +176,19 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
   let exe: string;
   let line: string;
   const label = `${req.agent}: ${req.purpose}`;
+  const useLabel = !!deps.label;
+  if (useLabel && label.length > MAX_LABEL)
+    return refuse(`who and why are ${label.length} characters (max ${MAX_LABEL})`);
+  const searchPath = deps.searchPath ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin';
   try {
-    exe = resolveCommand(
-      req.command,
-      deps.searchPath ?? '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-    );
-    line = promptLine(deps.maskPath, label, exe, req.args ?? []);
+    exe = resolveCommand(req.command, searchPath);
+    line = promptLine(deps.maskPath, useLabel ? null : label, exe, req.args ?? []);
+    if (useLabel && UNSAFE.test(label)) throw new Error('the command contains control or invisible characters');
   } catch (error) {
     return refuse((error as Error).message);
   }
+  const notAllowed = deps.checkRun?.({ project: req.project, exe, args: req.args ?? [], cwd, searchPath });
+  if (notAllowed) return refuse(`not run: ${notAllowed}`);
   const reason = `Run with ${count} secrets of project=${req.project} env=${req.env}: ${line}`;
   if (line.length > MAX_CMD || reason.length > MAX_REASON) {
     return refuse(
@@ -191,9 +204,10 @@ export async function runWithSecrets(req: RunRequest, deps: RunDeps): Promise<Ru
     '--env',
     req.env,
     ...(only ? ['--only', only.join(',')] : []),
+    ...(useLabel ? ['--label', label] : []),
     '--',
     deps.maskPath,
-    label,
+    ...(useLabel ? [] : [label]),
     exe,
     ...(req.args ?? []),
   ];

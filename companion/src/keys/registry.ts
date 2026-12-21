@@ -40,16 +40,21 @@ function ensureDir(home: string): string {
   return dir;
 }
 
-type Seen = Record<string, { firstSeen: number; lastSeen: number }>;
+// launcher: the program that started this agent's Ava Keys process (its parent), as macOS reports it (#60)
+type Seen = Record<string, { firstSeen: number; lastSeen: number; launcher?: string }>;
 
 const seenOf = (home: string): Seen => {
   const raw = readJson<unknown>(join(keysDirOf(home), SEEN_FILE), {});
   if (!raw || typeof raw !== 'object') return {};
   const seen: Seen = {};
   for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
-    const entry = value as { firstSeen?: unknown; lastSeen?: unknown };
+    const entry = value as { firstSeen?: unknown; lastSeen?: unknown; launcher?: unknown };
     if (typeof entry?.firstSeen === 'number' && typeof entry.lastSeen === 'number') {
-      seen[name] = { firstSeen: entry.firstSeen, lastSeen: entry.lastSeen };
+      seen[name] = {
+        firstSeen: entry.firstSeen,
+        lastSeen: entry.lastSeen,
+        ...(typeof entry.launcher === 'string' && entry.launcher ? { launcher: entry.launcher } : {}),
+      };
     }
   }
   return seen;
@@ -72,13 +77,22 @@ const offOrNull = (home: string): string[] | null => {
 };
 const offOf = (home: string): string[] => offOrNull(home) ?? [];
 
-/** The Keys process: an agent called a tool. Kept to the most recent AGENTS_MAX. */
-export function seeAgent(home: string, name: string, now: number): void {
+/**
+ * The Keys process: an agent called a tool. Kept to the most recent AGENTS_MAX, never dropping one that is off (its
+ * launcher is what stops it coming back under another name).
+ */
+export function seeAgent(home: string, name: string, now: number, launcher?: string): void {
   const dir = ensureDir(home);
   const seen = seenOf(home);
-  seen[name] = { firstSeen: seen[name]?.firstSeen ?? now, lastSeen: now };
+  const before = seen[name];
+  seen[name] = {
+    firstSeen: before?.firstSeen ?? now,
+    lastSeen: now,
+    ...(launcher ? { launcher } : before?.launcher ? { launcher: before.launcher } : {}),
+  };
+  const off = new Set(offOf(home));
   const kept = Object.entries(seen)
-    .sort((a, b) => b[1].lastSeen - a[1].lastSeen)
+    .sort((a, b) => Number(off.has(b[0])) - Number(off.has(a[0])) || b[1].lastSeen - a[1].lastSeen)
     .slice(0, AGENTS_MAX);
   writeJson(join(dir, SEEN_FILE), Object.fromEntries(kept));
 }
@@ -86,8 +100,19 @@ export function seeAgent(home: string, name: string, now: number): void {
 /**
  * Whether Avi switched this agent off. Read on every call, so his click counts at once. A list that is there but
  * cannot be read refuses every agent: a broken file never switches them all on.
+ *
+ * The name is the agent's own claim (its MCP client name), so it is not the only key: an agent is also off when it was
+ * started by the same program (`launcher`) as an agent he switched off, so renaming itself does not get it past his
+ * switch (#60). Agents that share a launcher go off together; that errs on the side of his click.
  */
-export const isAgentOff = (home: string, name: string): boolean => offOrNull(home)?.includes(name) ?? true;
+export function isAgentOff(home: string, name: string, launcher?: string): boolean {
+  const off = offOrNull(home);
+  if (!off) return true;
+  if (off.includes(name)) return true;
+  if (!launcher) return false;
+  const seen = seenOf(home);
+  return off.some(item => seen[item]?.launcher === launcher);
+}
 
 /** Ava Brain, on his click: an agent off (refused everything) or on again. */
 export function setAgentOff(home: string, name: string, off: boolean): void {

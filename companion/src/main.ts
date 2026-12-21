@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createBrain } from './app';
 import { PairingStore } from './auth/pairing';
 import { loadConfig } from './config';
@@ -8,6 +8,8 @@ import { hostToolEnv, runProcess } from './sandbox/process';
 import {
   ensureMasker,
   findClaude,
+  ROOT_MASKER,
+  rootMaskerState,
   registerClaude,
   removeClaude,
   removeMasker,
@@ -129,8 +131,13 @@ async function main(): Promise<void> {
           if (!r.ok) clean = false;
           process.stdout.write(`${r.message}\n`);
         }
-        if (clean) process.stdout.write(`${removeMasker(homedir())}\n`);
-        else {
+        if (clean) {
+          process.stdout.write(`${removeMasker(homedir())}\n`);
+          if (rootMaskerState({}).state !== 'missing')
+            process.stdout.write(
+              `Root masker: left at ${ROOT_MASKER} (root-owned). To remove it: sudo rm ${ROOT_MASKER} && sudo rmdir ${dirname(ROOT_MASKER)}\n`,
+            );
+        } else {
           process.stdout.write('Masker kept: something is still registered. Fix the lines above and run it again.\n');
           process.exitCode = 1;
         }
@@ -143,6 +150,14 @@ async function main(): Promise<void> {
       }
       const masker = ensureMasker({ packageDir: config.packageDir, nodePath: stableNode(), home: homedir() });
       process.stdout.write(`Masker: ${masker.path} (${masker.wrote ? 'written' : 'up to date'})\n`);
+      const root = rootMaskerState({});
+      process.stdout.write(
+        root.state === 'current'
+          ? `Root masker: ${root.path} (current; it is the one runs use)\n`
+          : root.state === 'missing'
+            ? `Root masker: not installed. To harden, run once: sh '${join(config.packageDir, 'dist', 'ava-keys-harden.sh')}'\n`
+            : `Root masker: ${root.why}; runs are refused until you run: sh '${join(config.packageDir, 'dist', 'ava-keys-harden.sh')}'\n`,
+      );
       if (!vaultInstalled()) {
         process.stdout.write(
           'Vault: offboard-vault is not installed. In the offboard repo run: node offboard.mjs vault init\n',

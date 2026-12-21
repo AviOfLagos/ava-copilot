@@ -1,0 +1,73 @@
+#!/bin/sh
+# Ava Keys hardening (#60). Run it yourself, as yourself (not with sudo):
+#
+#   sh ava-keys-harden.sh
+#
+# It asks for your Mac password (sudo) and installs two things root-owned, so no program running as you can change what
+# runs after you approve a Touch ID prompt:
+#   1. offboard's vault, updated so the Touch ID prompt shows who asked and why on a line of its own
+#      ("Requested by claude-code: run db migration"). Skipped when the installed vault already does.
+#   2. the Ava Keys masker at /usr/local/libexec/ava-keys/mask, started by offboard's own root-owned node.
+# Run it again after an Ava update only if Ava Keys says so (get_status: masker "root-stale").
+#
+# Optional: $1 = the masker bundle (default: ava-keys-mask.mjs next to this script, or ../dist/ava-keys-mask.mjs);
+# OFFBOARD_CHECKOUT = your offboard checkout (default ~/Desktop/26/Nexprove/offboard).
+set -eu
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+if [ -n "${1:-}" ]; then BUNDLE=$1
+elif [ -f "$HERE/ava-keys-mask.mjs" ]; then BUNDLE=$HERE/ava-keys-mask.mjs
+else BUNDLE=$HERE/../dist/ava-keys-mask.mjs
+fi
+OFFBOARD=${OFFBOARD_CHECKOUT:-$HOME/Desktop/26/Nexprove/offboard}
+LIBEXEC=/usr/local/libexec/offboard
+NODE=$LIBEXEC/node
+DEST_DIR=/usr/local/libexec/ava-keys
+DEST=$DEST_DIR/mask
+
+if [ "$(id -u)" = 0 ]; then echo "Run this as yourself, not with sudo: it asks for your password when it needs it."; exit 1; fi
+if [ ! -x "$NODE" ]; then echo "offboard's vault is not installed ($NODE is missing). Set it up first: node offboard.mjs vault init"; exit 1; fi
+if [ ! -f "$BUNDLE" ]; then echo "$BUNDLE is missing: build Ava Brain first (pnpm build in companion)."; exit 1; fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+# ---- 1. offboard: who asked, on its own line of the prompt ----
+if grep -q -- '"--label"' "$LIBEXEC/app/lib/vault-cli.mjs"; then
+  echo "1/2 offboard: already shows who asked on its own line."
+else
+  if ! grep -q -- '"--label"' "$OFFBOARD/lib/vault-cli.mjs" 2>/dev/null; then
+    echo "1/2 offboard: your checkout at $OFFBOARD is older than the --label change. Update it to main, then run this again."
+    exit 1
+  fi
+  # offboard installs only the official node from nodejs.org (it checks the signature); same version as installed now
+  VER=$("$NODE" --version)
+  case "$(uname -m)" in arm64) ARCH=arm64 ;; x86_64) ARCH=x64 ;; *) echo "unknown Mac type $(uname -m)"; exit 1 ;; esac
+  NAME=node-$VER-darwin-$ARCH
+  echo "1/2 offboard: downloading the official $NAME from nodejs.org..."
+  curl -fsSL --proto '=https' -o "$TMP/$NAME.tar.gz" "https://nodejs.org/dist/$VER/$NAME.tar.gz"
+  curl -fsSL --proto '=https' -o "$TMP/SHASUMS256.txt" "https://nodejs.org/dist/$VER/SHASUMS256.txt"
+  (cd "$TMP" && grep "  $NAME.tar.gz\$" SHASUMS256.txt | shasum -a 256 -c - >/dev/null) || { echo "the download does not match nodejs.org's checksum; nothing installed"; exit 1; }
+  tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP"
+  OUT=$(cd "$OFFBOARD" && node offboard.mjs vault init --node "$TMP/$NAME/bin/node")
+  LINE=$(printf '%s\n' "$OUT" | sed -n 's/^  \(cd .*\)$/\1/p' | head -n 1)
+  if [ -z "$LINE" ]; then printf '%s\n' "$OUT"; echo "offboard vault init printed no install line; nothing installed"; exit 1; fi
+  echo "1/2 offboard: installing (your Mac password)..."
+  sh -c "$LINE"
+  echo "1/2 offboard: done. The next vault use asks once for your login password (the keychain sees a new helper); that is expected."
+fi
+
+# ---- 2. the masker, root-owned, run by offboard's node ----
+# The exact text Ava Brain writes for its own masker: a #! line, then the bundle without its own #! line
+"$NODE" -e 'const fs=require("fs");const s=fs.readFileSync(process.argv[1],"utf8");fs.writeFileSync(process.argv[2],"#!"+process.argv[3]+"\n"+s.replace(/^#!.*\n/,""))' "$BUNDLE" "$TMP/mask" "$NODE"
+grep -q 'ava-keys-mask-protocol/' "$TMP/mask" || { echo "$BUNDLE is not an Ava Keys masker; nothing installed"; exit 1; }
+HASH=$(shasum -a 256 "$TMP/mask" | cut -d ' ' -f 1)
+echo "2/2 masker: installing $DEST (sha256 $HASH; your Mac password)..."
+sudo install -d -o root -g wheel -m 755 "$DEST_DIR"
+sudo install -o root -g wheel -m 755 "$TMP/mask" "$DEST"
+if ! echo "$HASH  $DEST" | shasum -a 256 -c - >/dev/null; then
+  sudo rm -f "$DEST"
+  echo "2/2 masker: the installed copy differs from what was checked, so it was removed. Run this again."
+  exit 1
+fi
+echo "2/2 masker: done. Ava Keys now runs every approved command through $DEST."
