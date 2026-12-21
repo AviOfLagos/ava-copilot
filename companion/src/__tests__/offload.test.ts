@@ -38,10 +38,10 @@ describe('offloadLarge (#325)', () => {
 
   it('cuts a result too big to save, and one the agent could not read back', async () => {
     const sandbox = memory();
-    const huge = 'x'.repeat(2_100_000);
+    const huge = 'x'.repeat(1_100_000);
     expect(await offloadLarge(sandbox, 'p', 'mcp_read', 'c', huge)).toMatchObject({
       offloaded: true,
-      bytes: 2_100_000,
+      bytes: 1_100_000,
     });
     expect(await offloadLarge(sandbox, 'p', 'mcp_read', 'c', big, { canRead: false })).not.toHaveProperty('path');
     expect(sandbox.files.size).toBe(0);

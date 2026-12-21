@@ -12,8 +12,8 @@ import { randomBytes } from 'node:crypto';
 export const OFFLOAD_MAX_BYTES = 20_000;
 export const OFFLOADED_TOOLS = ['gh', 'mcp_read', 'mcp_call'] as const;
 export const OFFLOAD_DIR = '.tool-results';
-// The workspace takes files up to 2 MB (MAX_WRITE_BYTES); a bigger result is cut instead
-const MAX_SAVED_BYTES = 2_000_000;
+// read_file reads files up to 1 MB (MAX_READ_BYTES), so a bigger result could not be read back: it is cut instead
+const MAX_SAVED_BYTES = 1_000_000;
 const PREVIEW_LINES = 20;
 const PREVIEW_CHARS = 2_000;
 
