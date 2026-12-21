@@ -16,7 +16,11 @@ let meetingUrl;
 
 const panelText = async () => (await panel.evaluate(() => document.body.innerText)).replace(/\s+/g, ' ');
 const waitForText = (text, timeout = 20000) =>
-  panel.waitForFunction(t => document.body.innerText.includes(t), { timeout, polling: 250 }, text);
+  panel
+    .waitForFunction(t => document.body.innerText.includes(t), { timeout, polling: 250 }, text)
+    .catch(async error => {
+      throw new Error(`${error.message}: "${text}". Panel shows: ${(await panelText().catch(() => '')).slice(0, 600)}`);
+    });
 // Waits for the button first: a view opened by the click before renders a moment later
 const click = async label => {
   await panel
@@ -139,6 +143,10 @@ before(async () => {
 
 // The panel is per tab and closes with its tab, so a test that did not press the toolbar button gets a plain one
 beforeEach(async () => {
+  // A call page an earlier test left open would still be what the panel sees
+  for (const page of await extension.browser.pages()) {
+    if (page.url().includes('meet.google.com')) await page.close().catch(() => {});
+  }
   if (panel && !panel.isClosed()) return;
   panel = await extension.browser.newPage();
   await panel.goto(`${extension.origin}/sidepanel.html`);
@@ -560,11 +568,15 @@ test('a call where nothing can be recorded raises a visible alert, and the toolb
 
   // The toolbar click on the call is what lets Chrome hand over the audio: the same meeting records it
   await pressToolbarButton(extension, meet);
-  await waitFor(async () => (await latestMeeting()).source === 'audio', 'the audio to be recorded').catch(async error => {
-    const last = await latestMeeting();
-    const inbox = (await readTable('inbox')).map(item => `${item.id}: ${item.title}`).slice(-4);
-    throw new Error(`${error.message}. Meeting: ${JSON.stringify({ source: last.source, status: last.status, warnings: last.warnings })}. Inbox: ${inbox.join(' | ')}`);
-  });
+  await waitFor(async () => (await latestMeeting()).source === 'audio', 'the audio to be recorded').catch(
+    async error => {
+      const last = await latestMeeting();
+      const inbox = (await readTable('inbox')).map(item => `${item.id}: ${item.title}`).slice(-4);
+      throw new Error(
+        `${error.message}. Meeting: ${JSON.stringify({ source: last.source, status: last.status, warnings: last.warnings })}. Inbox: ${inbox.join(' | ')}`,
+      );
+    },
+  );
   assert.equal((await latestMeeting()).id, meeting.id);
   assert.ok(!(await latestMeeting()).warnings.includes('nothing_captured'));
   assert.ok(!(await latestMeeting()).warnings.includes('captions_off'));
@@ -654,8 +666,16 @@ test('a summary that fails says so loudly, and Retry writes it later', async () 
   await web.goto(`${meetingUrl}?captions=1`);
   await web.bringToFront();
   await sleep(500);
-  await panel.bringToFront();
   await click('Take meeting notes');
+  // The first-run reminder shows once per profile, and another test may have used it up or put it back
+  await panel.waitForFunction(
+    () => /from the meeting captions|Tell people you are taking notes/.test(document.body.innerText),
+    {
+      polling: 250,
+      timeout: 10000,
+    },
+  );
+  if ((await panelText()).includes('Tell people you are taking notes')) await click('Start notes');
   await waitForText('from the meeting captions');
   const meeting = await latestMeeting();
   await waitFor(
