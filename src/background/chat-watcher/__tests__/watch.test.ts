@@ -22,16 +22,13 @@ vi.mock('../../models/light', () => ({ lightModel: async () => ({ chatModel: {} 
 vi.mock('../../inbox/store', () => ({ addInboxItem: async () => undefined }));
 vi.mock('../../log', () => ({ createLogger: () => ({ info() {}, warning() {}, error() {} }) }));
 vi.mock('../../whatsapp/selectors', () => ({ whatsappSelectors: async () => ({}) }));
-vi.mock('../../whatsapp/page', () => ({
-  readOpenChat: 'readOpenChat',
-  typeInComposer: 'typeInComposer',
-  clickSend: 'clickSend',
-}));
+vi.mock('../../whatsapp/page', () => ({ readOpenChat: 'readOpenChat' }));
+vi.mock('../observer', () => ({ installObserver: 'installObserver', typeIfChat: 'typeIfChat' }));
 vi.mock('../../whatsapp/tab', () => ({
   findWhatsappTab: async () => ({ id: 7 }),
   probeTab: async () => ({ state: 'chat_open', header: state.header, composerText: '', outgoing: 0 }),
-  runInTab: async (_tab: number, fn: string) => {
-    state.calls.push(fn);
+  runInTab: async (_tab: number, fn: string, arg: { send?: boolean }) => {
+    state.calls.push(fn === 'typeIfChat' ? (arg.send ? 'sendReply' : 'draftReply') : fn);
     if (fn === 'readOpenChat')
       return [{ from: 'them', sender: 'Tomi', stamp: `t${++state.reads}`, text: 'Ava, how does suture work?' }];
     return { ok: true, text: '' };
@@ -75,7 +72,26 @@ describe('watcher on the WhatsApp Web tab', () => {
     expect(state.calls).toEqual(['readOpenChat']);
     state.calls.length = 0;
     await onPoke(); // a new message (new stamp)
-    expect(state.calls).toEqual(['readOpenChat', 'model', 'typeInComposer']);
+    expect(state.calls).toEqual(['readOpenChat', 'model', 'draftReply']);
+  });
+
+  it('does not type if the kill switch is flipped while the reply is being written', async () => {
+    state.header = 'Ellum Devs - same';
+    const mod = await import('../watch');
+    await mod.onPoke();
+    state.reply = 'It opens a fix PR.';
+    const original = state.config;
+    // The model call flips the switch, as an owner pausing mid-reply would
+    const gen = await import('../../llm/generate');
+    const spy = vi.spyOn(gen, 'generatePlainText').mockImplementation(async () => {
+      state.config = { ...(original as object), off: true };
+      return 'It opens a fix PR.';
+    });
+    state.calls.length = 0;
+    await mod.onPoke();
+    expect(state.calls).not.toContain('draftReply');
+    expect(state.calls).not.toContain('sendReply');
+    spy.mockRestore();
   });
 
   it('draft mode types the reply but never clicks send; auto mode clicks send', async () => {
@@ -83,14 +99,14 @@ describe('watcher on the WhatsApp Web tab', () => {
     let mod = await import('../watch');
     await mod.onPoke();
     await mod.onPoke();
-    expect(state.calls).not.toContain('clickSend');
+    expect(state.calls).not.toContain('sendReply');
     vi.resetModules();
     state.calls.length = 0;
     state.config = config('auto');
     mod = await import('../watch');
     await mod.onPoke();
     await mod.onPoke();
-    expect(state.calls).toContain('clickSend');
+    expect(state.calls).toContain('sendReply');
   });
 });
 

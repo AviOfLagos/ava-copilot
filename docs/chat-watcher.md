@@ -21,6 +21,8 @@ listed; the chat is under 3 replies per 10 minutes. Anything else is skipped and
 through any webhook (none exists); anything on a platform with no adapter. If WhatsApp changes its page, watching
 breaks until the selectors in the `whatsapp-web` skill are updated.
 
+**Known limit:** WhatsApp Web shows a chat's name, not a stable id, so two chats with the same name look alike. Do not add a chat whose name another chat shares. Before typing or sending, Ava checks in the same step that the open chat is still the one the reply is for, and re-reads the settings (kill switch, list, mode).
+
 ## Modes, per chat
 
 - `draft` (default): Ava types the reply in the box (WhatsApp Web) or DMs it to you (Slack). You send it.
