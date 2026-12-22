@@ -1,0 +1,7 @@
+{
+  // Chat Watcher webhook (docs/chat-watcher.md). Free plan. Secrets are set with `wrangler secret put`, never here.
+  "name": "ava-chat-watcher",
+  "main": "../../src/chat-watcher-worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI" }
+}

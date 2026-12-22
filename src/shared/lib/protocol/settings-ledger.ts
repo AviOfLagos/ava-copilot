@@ -138,6 +138,8 @@ export const SETTINGS_KEYS: readonly SettingsKey[] = [
     'favorites',
     'meet-voice-settings',
     'whatsapp-bulk-settings',
+    // Chat Watcher: allowlist, modes, kill switch (docs/chat-watcher.md)
+    'chat-watcher-settings',
     // The audience builder per workspace (docs/audience-builder.md): targeting, mode, queue, log
     'audience',
   ]),

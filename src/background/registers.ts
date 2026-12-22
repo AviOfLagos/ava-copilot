@@ -51,3 +51,4 @@ import './recordings/register';
 import './call-tasks/register';
 import './telemetry/suture';
 import './tools/register';
+import './chat-watcher/register';

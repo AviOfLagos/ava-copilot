@@ -17,6 +17,7 @@ export const SETTINGS_PORT_NAME = MODELS_PORT_NAME;
 // Calendar and Obsidian through Ava Brain, the update checker, and ambient listening
 export const SETTINGS_COMMAND_PREFIXES = [
   'models_',
+  'chat_watcher_',
   'voice_engine_',
   'voice_models_',
   'voice_preview',

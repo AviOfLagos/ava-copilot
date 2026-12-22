@@ -13951,5 +13951,35 @@
   },
   "audience_inbox_stopped_body": {
     "message": "$1 在你於「設定 › 受眾」點選「重新開始」之前，此工作區不會再執行任何動作。"
+  },
+  "chatw_title": {
+    "message": "Chat watcher"
+  },
+  "chatw_intro": {
+    "message": "Ava watches only the WhatsApp Web chats you add here, and answers only when someone talks to her. Keep the WhatsApp Web tab open and signed in. Replies are drafted for you to send unless you switch a chat to auto."
+  },
+  "chatw_off": {
+    "message": "Pause the chat watcher"
+  },
+  "chatw_empty": {
+    "message": "No chats added. Ava reads none."
+  },
+  "chatw_remove": {
+    "message": "Remove"
+  },
+  "chatw_auto": {
+    "message": "Send replies myself without asking (auto)"
+  },
+  "chatw_notes": {
+    "message": "Notes Ava may answer from"
+  },
+  "chatw_add_placeholder": {
+    "message": "Chat name exactly as WhatsApp shows it"
+  },
+  "chatw_add": {
+    "message": "Add chat"
+  },
+  "chatw_limits": {
+    "message": "At most 3 replies per chat every 10 minutes. Ava never sends prices, dates, promises or secrets. WhatsApp can change its page and break watching."
   }
 }
