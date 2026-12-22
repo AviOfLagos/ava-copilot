@@ -31,6 +31,8 @@ export async function handleChatEvent(event: ChatEvent, deps: WatcherDeps): Prom
   const decision = shouldReply(event, deps.config, deps.recentReplies(event), now);
   if (!decision.reply) return { kind: 'skipped', reason: decision.reason };
   const chat = findChat(deps.config, event.platform, event.chatId);
+  // Reserve the rate slot before the model call, so every attempt counts, held or silent ones too
+  deps.noteReply(event, now);
   let raw: string;
   try {
     raw = await deps.generate(buildReplyPrompt(event, chat?.knowledge ?? ''));
@@ -41,7 +43,6 @@ export async function handleChatEvent(event: ChatEvent, deps: WatcherDeps): Prom
   const checked = guardReply(raw, deps.config.maxReplyChars);
   if (!checked.ok)
     return { kind: 'held', reason: checked.reason, draft: raw.trim().slice(0, deps.config.maxReplyChars) };
-  deps.noteReply(event, now);
   if (decision.mode === 'auto') {
     await deps.send(event, checked.text);
     return { kind: 'sent', text: checked.text };

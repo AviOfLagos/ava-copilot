@@ -1,15 +1,15 @@
 import { chatWatcherStore } from '@extension/storage';
-import { handleChatEvent, mayRead } from '@src/shared/lib/chat-watcher';
+import { findChat, handleChatEvent, mayRead } from '@src/shared/lib/chat-watcher';
 import type { ChatEvent, ChatWatcherConfig, Outcome, WatcherDeps } from '@src/shared/lib/chat-watcher';
 import { wrapUntrustedContent } from '../agent/messages/utils';
 import { generatePlainText } from '../llm/generate';
 import { createLogger } from '../log';
 import { lightModel } from '../models/light';
-import { readOpenChat, typeInComposer, clickSend } from '../whatsapp/page';
+import { readOpenChat } from '../whatsapp/page';
 import { whatsappSelectors } from '../whatsapp/selectors';
 import { findWhatsappTab, probeTab, runInTab } from '../whatsapp/tab';
 import { addInboxItem } from '../inbox/store';
-import { installObserver } from './observer';
+import { installObserver, typeIfChat } from './observer';
 import { SeenMessages } from './seen';
 
 const logger = createLogger('ChatWatcher');
@@ -48,6 +48,12 @@ async function generate(prompt: { system: string; user: string }): Promise<strin
   });
 }
 
+/** The chat's current mode if it may still be answered, else null. */
+async function stillAllowed(chatId: string): Promise<'draft' | 'auto' | null> {
+  const now = await chatWatcherStore.getConfig();
+  return mayRead(now, PLATFORM, chatId) ? (findChat(now, PLATFORM, chatId)?.mode ?? null) : null;
+}
+
 function depsFor(
   tabId: number,
   config: ChatWatcherConfig,
@@ -63,13 +69,16 @@ function depsFor(
       ]);
     },
     generate,
-    leaveDraft: async (_event, text) => {
-      await runInTab(tabId, typeInComposer, { sel, text });
+    // Config is read again right before anything is typed: a kill switch, a removed chat or a changed mode wins
+    leaveDraft: async (event, text) => {
+      if (!(await stillAllowed(event.chatId))) return;
+      await runInTab(tabId, typeIfChat, { sel, chat: event.chatId, text, send: false });
     },
     // Auto mode: the owner turned it on for this chat on purpose; the output guard has already passed this text
-    send: async (_event, text) => {
-      const typed = await runInTab(tabId, typeInComposer, { sel, text });
-      if (typed?.ok) await runInTab(tabId, clickSend, { sel });
+    send: async (event, text) => {
+      const mode = await stillAllowed(event.chatId);
+      if (!mode) return;
+      await runInTab(tabId, typeIfChat, { sel, chat: event.chatId, text, send: mode === 'auto' });
     },
   };
 }
@@ -96,8 +105,9 @@ export async function onPoke(): Promise<void> {
     const store = await seenStore();
     const fresh = store.fresh(probe.header, incoming);
     await chrome.storage.session.set({ [SEEN_KEY]: store.toJSON() });
-    const deps = depsFor(tab.id, config, sel);
     for (const message of fresh) {
+      const current = await chatWatcherStore.getConfig();
+      const deps = depsFor(tab.id, current, sel);
       const event: ChatEvent = {
         platform: PLATFORM,
         chatId: probe.header,

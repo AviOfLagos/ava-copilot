@@ -23,3 +23,45 @@ export const installObserver = (): boolean => {
   observer.observe(document.body, { childList: true, subtree: true });
   return true;
 };
+
+/**
+ * Types a reply, and clicks send when asked, in ONE injection that first checks the open chat is still the one the
+ * reply is for. If the owner switched chats meanwhile nothing is typed. Self-contained: it runs in the page.
+ */
+export const typeIfChat = (arg: {
+  sel: Record<string, string[]>;
+  chat: string;
+  text: string;
+  send: boolean;
+}): { ok: boolean; reason?: string } => {
+  const find = (key: string): HTMLElement | null => {
+    for (const selector of arg.sel[key] ?? []) {
+      try {
+        const found = document.querySelector(selector) as HTMLElement | null;
+        if (found) return found;
+      } catch {
+        // Next selector
+      }
+    }
+    return null;
+  };
+  const header = find('chatHeader');
+  const open = (header?.getAttribute('title') || header?.textContent || '').trim().toLowerCase();
+  if (!open || open !== arg.chat.trim().toLowerCase()) return { ok: false, reason: 'chat changed' };
+  const composer = find('composer');
+  if (!composer) return { ok: false, reason: 'no box' };
+  composer.focus();
+  document.execCommand('selectAll', false);
+  document.execCommand('delete', false);
+  arg.text.split('\n').forEach((line, index) => {
+    if (index > 0) document.execCommand('insertLineBreak', false);
+    if (line) document.execCommand('insertText', false, line);
+  });
+  if (arg.send) {
+    const found = find('sendButton');
+    const button = (found?.closest('button, [role="button"]') as HTMLElement | null) ?? found;
+    if (!button) return { ok: false, reason: 'no send button' };
+    button.click();
+  }
+  return { ok: true };
+};

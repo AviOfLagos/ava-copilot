@@ -53,6 +53,9 @@ export function slackEvent(payload: SlackPayload, env: WorkerEnv): ChatEvent | n
   };
 }
 
+/** Slack reads &, < and > as control characters (<!channel>, <@U...>, links): model text is escaped. */
+export const escapeSlack = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 function slackTransport(env: WorkerEnv, doFetch: typeof fetch, ts: (e: ChatEvent) => string | undefined): Transport {
   const post = async (channel: string, text: string, threadTs?: string) => {
     await doFetch('https://slack.com/api/chat.postMessage', {
@@ -62,10 +65,11 @@ function slackTransport(env: WorkerEnv, doFetch: typeof fetch, ts: (e: ChatEvent
     });
   };
   return {
-    send: (event, text) => post(event.chatId, text, ts(event)),
+    send: (event, text) => post(event.chatId, escapeSlack(text), ts(event)),
     // Draft mode: the suggestion goes to the owner privately, the channel sees nothing
     draft: async (event, text) => {
-      if (env.SLACK_OWNER_ID) await post(env.SLACK_OWNER_ID, `Suggested reply for <#${event.chatId}>:\n${text}`);
+      if (env.SLACK_OWNER_ID)
+        await post(env.SLACK_OWNER_ID, `Suggested reply for <#${event.chatId}>:\n${escapeSlack(text)}`);
     },
   };
 }
