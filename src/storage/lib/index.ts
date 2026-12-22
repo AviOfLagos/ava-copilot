@@ -40,3 +40,4 @@ export * from './tasks';
 export * from './people';
 export * from './followups';
 export * from './recordings';
+export * from './chat-watcher';

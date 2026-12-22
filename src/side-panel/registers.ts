@@ -30,3 +30,4 @@ import './call-tasks/register';
 import './people/register';
 import './recordings/register';
 import './followups/register';
+import './chat-watcher/register';
