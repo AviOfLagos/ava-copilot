@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { z } from 'zod';
 import type { McpServerState, ToolCallReply, ToolDescriptor } from '@protocol';
 import { AppError, fail, toAppError } from '../errors';
 import type { Logger } from '../log';
-import { sandboxedCommand } from './sandbox';
+import { mcpOwnFolder, sandboxedCommand, writeRefusedWhy } from './sandbox';
 import type { McpSandboxOptions } from './sandbox';
 
 /**
@@ -41,6 +42,18 @@ export const mcpConfigSchema = z.object({
         // Local service ports this server may reach although they run commands for a caller (mcp/sandbox.ts
         // COMMAND_PORTS), e.g. [5432] for a Postgres server; whole numbers only, so nothing else reaches the profile
         allowPorts: z.array(z.number().int().min(1).max(65535)).max(20).default([]),
+        // Folders this server may change besides its own (mcp/sandbox.ts writeRefusedWhy says which are refused): full
+        // paths only, no control characters
+        allowWrite: z
+          .array(
+            z
+              .string()
+              .min(2)
+              .max(500)
+              .regex(/^\/[^\u0000-\u001f\u007f]*$/),
+          )
+          .max(20)
+          .default([]),
       }),
     )
     .default({}),
@@ -111,18 +124,69 @@ export function toContent(raw: unknown): ToolCallReply['content'] {
   });
 }
 
-/** The SDK's stdio client for one configured server, started inside the file fence unless mcp.json turns it off. */
-export const sdkConnect: McpConnect = async (name, config, fence) => {
-  const run =
-    config.sandbox && fence
-      ? sandboxedCommand(config.command, config.args, { ...fence, allowPorts: config.allowPorts })
-      : { command: config.command, args: config.args, sandboxed: false };
-  const transport = new StdioClientTransport({
-    command: run.command,
-    args: run.args,
+// Where package managers keep their caches: each fenced server gets its own, in its own folder (#464)
+const CACHE_ENV = {
+  npm_config_cache: 'npm',
+  XDG_CACHE_HOME: '',
+  UV_CACHE_DIR: 'uv',
+  UV_PYTHON_INSTALL_DIR: 'uv-python',
+  PIP_CACHE_DIR: 'pip',
+  BUN_INSTALL_CACHE_DIR: 'bun',
+  YARN_CACHE_FOLDER: 'yarn',
+} as const;
+
+/**
+ * How one server starts: inside the fence unless mcp.json turns it off. A fenced server may change only its own
+ * folder (mcp.json `cwd` when writeRefusedWhy allows it, else mcpOwnFolder), temp and its allowWrite folders; it runs
+ * there. Its package caches always live in `mcpOwnFolder/.cache` (also writable), unless its env says otherwise.
+ */
+export function launchFor(
+  name: string,
+  config: McpServerConfig,
+  fence: McpSandboxOptions | undefined,
+  options: { platform?: NodeJS.Platform; exists?: (path: string) => boolean } = {},
+): { command: string; args: string[]; env: Record<string, string>; cwd: string; folders: string[] } {
+  const plain = {
+    command: config.command,
+    args: [...config.args],
     env: { ...getDefaultEnvironment(), ...config.env },
     // Never the companion's own folder: his home unless mcp.json names a folder
     cwd: config.cwd ?? homedir(),
+    folders: [] as string[],
+  };
+  if (!config.sandbox || !fence) return plain;
+  const cwdAllowed = config.cwd !== undefined && writeRefusedWhy(config.cwd, fence) === null;
+  const avaFolder = mcpOwnFolder(name, fence.home);
+  const ownFolder = cwdAllowed ? config.cwd! : avaFolder;
+  const run = sandboxedCommand(config.command, config.args, {
+    ...fence,
+    allowPorts: config.allowPorts,
+    ownFolder,
+    allowWrite: [...config.allowWrite, avaFolder],
+    ...options,
+  });
+  if (!run.sandboxed) return plain;
+  const caches = Object.fromEntries(
+    Object.entries(CACHE_ENV).map(([key, sub]) => [key, join(avaFolder, '.cache', sub)]),
+  );
+  return {
+    command: run.command,
+    args: run.args,
+    env: { ...getDefaultEnvironment(), ...caches, ...config.env },
+    cwd: config.cwd ?? ownFolder,
+    folders: [avaFolder],
+  };
+}
+
+/** The SDK's stdio client for one configured server, started inside the file fence unless mcp.json turns it off. */
+export const sdkConnect: McpConnect = async (name, config, fence) => {
+  const run = launchFor(name, config, fence);
+  for (const folder of run.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const transport = new StdioClientTransport({
+    command: run.command,
+    args: run.args,
+    env: run.env,
+    cwd: run.cwd,
     stderr: 'ignore',
   });
   const client = new Client({ name: 'avi-brain', version: '1' }, { capabilities: {} });
@@ -198,6 +262,12 @@ export class McpManager {
     try {
       if (!config.sandbox) this.deps.log.warn('mcp server runs without the file fence (mcp.json)', { server: name });
       const fence = this.deps.fence ?? { dataDir: dirname(this.deps.configPath) };
+      if (config.sandbox) {
+        for (const path of [...(config.cwd ? [config.cwd] : []), ...config.allowWrite]) {
+          const why = writeRefusedWhy(path, fence);
+          if (why) this.deps.log.warn('mcp.json folder not made writable', { server: name, why });
+        }
+      }
       entry.connection = await (this.deps.connect ?? sdkConnect)(name, config, fence);
       entry.tools = (await entry.connection.listTools()).map(tool => ({
         server: name,

@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
+import { DENIED_HOME, ownCheckoutOf, protectedWhy, realPath } from '../security/paths';
 import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
 
 /**
@@ -25,6 +25,12 @@ import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
  * (launch constraints), and SBPL cannot match a signing identity on exec, so path plus the shut doors is the fence.
  * A server that wants to open a sign-in page in the browser cannot; it should print the link instead.
  *
+ * It changes files only where it may (#464): its own folder (mcp.json `cwd` if it sets one that is allowed, else
+ * `~/Library/Application Support/Ava MCP/<server>`, where it runs and keeps its npm, uv, pip and other caches), temp
+ * (/tmp, /var/tmp and his folder under /var/folders), devices (/dev) and the folders mcp.json lists for it in
+ * `allowWrite`. An entry or a `cwd` that is not a full path, is his home or holds it, holds or sits in his logins and
+ * keys, Ava's own files or what runs at login, or is an app, system or tool folder is refused (writeRefusedWhy) and
+ * logged. This is one more deny, never an allow, so every other deny still wins inside these folders.
  * What runs later outside the fence is not written either (#464, the deterministic part, read when the profile is built,
  * so at each server start; runsLater.ts):
  * - every job in his LaunchAgents (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, read with plutil) and his crontab
@@ -44,12 +50,10 @@ import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
  * addresses such as ::ffff:127.0.0.1, and the Mac's own LAN address reaches the same service), plus the Unix sockets
  * Postgres, MySQL, MongoDB and Redis put in /tmp. A server that needs one of these ports (a Postgres server, a browser
  * driver) names it in mcp.json: `"allowPorts": [5432]`.
- * Still not covered (a denylist cannot; it needs a write allow-list or a container): a job added after the server
- * starts, code a job reaches only indirectly (a file its script sources, a path built at run time, a program found on
- * a PATH outside his home), the libraries of an interpreter outside these folders (an nvm or pipx install, an app in
- * /Applications), bin folders on his shell's PATH that are not listed above, whatever his shell or editor runs from a
- * project, and every other loopback service (other ports, other sockets).
- * Everything else (the network, the rest of his files) stays as the server needs it. The same list as
+ * Still not covered: what runs later from inside the folders a server may change (temp, its own folder, its
+ * allowWrite folders: denied above where it is known, never by guess), anything the user later runs from a folder he
+ * gave a server, and every other loopback service (other ports, other sockets).
+ * Everything else (the network, reading the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
 
@@ -154,6 +158,68 @@ export interface McpSandboxOptions {
   launchAgentDirs?: readonly string[];
   readPlist?: (file: string) => unknown;
   crontab?: string;
+  // The one folder the server may change as a whole (#464): its own; see mcpOwnFolder. Left out, only temp, devices
+  // and allowWrite are writable
+  ownFolder?: string;
+  // More folders it may change (mcp.json `allowWrite`); an entry writeRefusedWhy refuses is left out
+  allowWrite?: readonly string[];
+}
+
+// Places outside his home a server may never be given (apps, system and tool folders run later or are the system)
+const NEVER_WRITABLE = [
+  '/Applications',
+  '/Library',
+  '/System',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/opt',
+  '/etc',
+  '/private/etc',
+];
+const AVA_MCP_FOLDERS = 'Library/Application Support/Ava MCP';
+
+/**
+ * The folder a server owns when mcp.json gives it no working folder: `~/Library/Application Support/Ava MCP/<name>`,
+ * outside Ava Brain's own folder. It is its working folder, and its caches (npm, uv, pip…) live in `.cache` there.
+ */
+export function mcpOwnFolder(name: string, home: string = homedir()): string {
+  return join(home, AVA_MCP_FOLDERS, name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'server');
+}
+
+/**
+ * Why a folder may not be made writable for a server (its working folder or an allowWrite entry), or null if it may.
+ * Refused: anything not a plain full path; the whole disk, his home or a folder holding it; anything protected
+ * (security/paths.ts); a folder holding or inside his logins and keys, Ava's own files, Ava Brain's folder or what runs
+ * at login; and apps, system and tool folders. Checked on the real path, so links and `..` do not get round it.
+ */
+export function writeRefusedWhy(
+  path: string,
+  options: { home?: string; dataDir?: string; ownRoots?: readonly string[] },
+): string | null {
+  if (typeof path !== 'string' || !isAbsolute(path) || /[\u0000-\u001f\u007f]/.test(path)) return 'not a full path';
+  const home = realPath(options.home ?? homedir());
+  const real = realPath(path);
+  if (real === '/') return 'the whole disk';
+  if (real === home || home.startsWith(`${real}/`)) return 'his whole home folder';
+  const why = protectedWhy(real, { home, dataDir: options.dataDir, ownRoots: options.ownRoots });
+  if (why) return why;
+  const overlaps = (guarded: string) =>
+    guarded === real || guarded.startsWith(`${real}/`) || real.startsWith(`${guarded}/`);
+  const guarded = [
+    ...[...SECRET_DIRS, ...DENIED_HOME, ...NO_WRITE_HOME, 'Applications'].map(dir => realPath(join(home, dir))),
+    ...(options.dataDir ? [realPath(options.dataDir)] : []),
+    ...(options.ownRoots ?? []).map(realPath),
+  ];
+  if (guarded.some(overlaps)) return 'it holds logins, keys, Ava’s own files or what runs at login';
+  if (NEVER_WRITABLE.map(realPath).some(overlaps)) return 'apps, the system or installed tools';
+  return null;
+}
+
+/** Temp folders every program writes: /tmp, /var/tmp and his own one under /var/folders (TMPDIR and its caches). */
+function tempFolders(): string[] {
+  const own = /^\/private\/var\/folders\/[^/]+\/[^/]+/.exec(realPath(tmpdir()))?.[0];
+  return ['/private/tmp', '/private/var/tmp', ...(own ? [own] : [realPath(tmpdir())])];
 }
 
 /** A path as an SBPL string literal. */
@@ -200,9 +266,20 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     `(remote ip "*:${port}")`,
     ...(COMMAND_SOCKETS[port] ?? []).map(path => `(literal ${literal(path)})`),
   ]);
+  // Writes only where it may (#464): its own folder, temp, devices and allowWrite. Every deny here still wins inside
+  // them, since this is one more deny, never an allow
+  const fence = { home, dataDir: options.dataDir, ownRoots: options.ownRoots ?? defaultOwnRoots() };
+  const writable = [
+    '/dev',
+    ...tempFolders(),
+    ...[...(options.ownFolder ? [options.ownFolder] : []), ...(options.allowWrite ?? [])]
+      .filter(path => writeRefusedWhy(path, fence) === null)
+      .map(realPath),
+  ];
   return [
     '(version 1)',
     '(allow default)',
+    `(deny file-write* (require-all\n    ${[...new Set(writable)].map(path => `(require-not (subpath ${literal(path)}))`).join('\n    ')}))`,
     '(deny file-read* file-write*',
     `    ${subpaths}`,
     // Login and key folders, wherever they are (macOS ignores case, so the patterns do too)

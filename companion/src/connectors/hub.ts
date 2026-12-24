@@ -72,7 +72,8 @@ export type ConnectorConnect = (
     // A key in a header of his choosing ("header" auth)
     headers?: Record<string, string>;
     // A program on this Mac (stdio) instead of the address
-    stdio?: { command: string; args: string[]; env: Record<string, string> };
+    // name: the connector's own, for its own folder in the fence (mcp/sandbox.ts mcpOwnFolder)
+    stdio?: { command: string; args: string[]; env: Record<string, string>; name?: string };
     fetch?: FetchLike;
     timeoutMs?: number;
   },
@@ -122,7 +123,7 @@ export function sdkConnectorConnectWith(fence?: McpSandboxOptions): ConnectorCon
       if (!fence || !fenced)
         throw new AppError('unavailable', 'Ava Brain cannot fence programs here, so it runs none.');
       const connection = await sdkConnect(
-        'connector',
+        stdio.name ?? 'connector',
         {
           command: stdio.command,
           args: stdio.args,
@@ -131,6 +132,7 @@ export function sdkConnectorConnectWith(fence?: McpSandboxOptions): ConnectorCon
           disabled: false,
           sandbox: true,
           allowPorts: [],
+          allowWrite: [],
         },
         fence,
       );
@@ -631,6 +633,7 @@ export class ConnectorHub implements ConnectorsForAva {
                 command: row.command.command,
                 args: row.command.args,
                 env: row.authKind === 'token' && secret.token && keyName ? { [keyName]: secret.token } : {},
+                name: `connector-${id}`,
               }
             : undefined,
         authProvider: row.authKind === 'oauth' && !stdio ? this.provider(row, false) : undefined,
