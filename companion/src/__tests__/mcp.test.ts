@@ -756,6 +756,9 @@ describe('the MCP fence: writes only where it may (#464)', () => {
       symlinkSync(join(home, 'real'), join(home, 'link'));
       expect(sh(`echo x > '${join(home, 'link', 'a.txt')}'`, { allowWrite: [join(home, 'link')] }).status).not.toBe(0);
       expect(existsSync(join(home, 'real', 'a.txt'))).toBe(false);
+      // Coding agents' scratch folders in /tmp stay shut in any case (macOS ignores case)
+      expect(sh(`mkdir /private/tmp/CLAUDE-${process.pid}`).status).not.toBe(0);
+      expect(existsSync(`/private/tmp/claude-${process.pid}`)).toBe(false);
       // Preferences are not changed through cfprefsd either (what Terminal or another app runs at its next start)
       const domain = `test.ava.fence.${process.pid}`;
       const plist = join(homedir(), 'Library', 'Preferences', `${domain}.plist`);

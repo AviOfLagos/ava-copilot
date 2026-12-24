@@ -353,7 +353,7 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     '(deny file-write*',
     `    ${noWrite}`,
     // Coding agents' scratch folders, whose scripts they run and whose files they read back
-    '    (regex #"^/private/tmp/claude-[0-9]+(/|$)")',
+    `    ${regex('^/private/tmp/claude-[0-9]+(/|$)')}`,
     `    ${regex('/\\.git/(hooks|config)(/|$)')})`,
     // What his LaunchAgents and his tools run later (#464): never written, and their folders never swapped
     `(deny file-write*\n    ${laterLines.join('\n    ')})`,
@@ -361,7 +361,7 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
     // Preferences are written by cfprefsd, outside the fence, so a server could set what Terminal or another app runs
     // at its next start: its service is shut (deny user-preference-write alone does not stop that)
-    '(deny mach-lookup (global-name "com.apple.cfprefsd.agent"))',
+    '(deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
     '(deny network-outbound (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
     `    ${regex('/\\.(docker|orbstack|colima|lima)/.*\\.sock$')})`,
     // Nothing starts outside the fence (#451): the doors any binary would use are shut, not only the tools' paths
