@@ -1,8 +1,9 @@
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DENIED_HOME, ownCheckoutOf, realPath } from '../security/paths';
+import { DENIED_HOME, ownCheckoutOf, protectedWhy, realPath } from '../security/paths';
 import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
 
 /**
@@ -25,6 +26,18 @@ import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
  * (launch constraints), and SBPL cannot match a signing identity on exec, so path plus the shut doors is the fence.
  * A server that wants to open a sign-in page in the browser cannot; it should print the link instead.
  *
+ * It changes files only where it may (#464): the folder Ava makes for it (`~/Library/Application Support/Ava MCP/
+ * <name>-<hash>`, where its npm, uv, pip and other caches and its TMPDIR live, and where it runs unless mcp.json names a
+ * `cwd`), its `cwd` when allowed, temp (/tmp, /var/tmp and his TMPDIR), devices (/dev) and the folders mcp.json lists
+ * for it in `allowWrite`. A `cwd` or entry is refused (writeRefusedWhy, and logged) when it is not a plain full path,
+ * goes through a link, is his home or holds it, holds or sits in his logins and keys, Ava's own files, Ava's folders
+ * for servers, what runs at login or his tool folders (~/.local/bin, ~/.cargo, ~/.nvm, ~/.vscode…), is in temp, or is
+ * an app or system folder (/Applications, /Library, /System, /usr, /opt, /etc). This is one more deny, never an allow,
+ * so every other deny still wins inside these folders. The writable folders and those above them may not be removed,
+ * renamed or made, so a server cannot swap one for a link and be handed another folder at its next start, Ava does
+ * not start a server whose own folder is a link, and macOS refuses a hard link to a file the server may not write.
+ * Coding agents' scratch folders in /tmp (`/tmp/claude-<uid>`) are never written, and preferences cannot be changed
+ * through cfprefsd (its service is shut; `user-preference-write` alone does not stop it).
  * What runs later outside the fence is not written either (#464, the deterministic part, read when the profile is built,
  * so at each server start; runsLater.ts):
  * - every job in his LaunchAgents (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, read with plutil) and his crontab
@@ -44,12 +57,11 @@ import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
  * addresses such as ::ffff:127.0.0.1, and the Mac's own LAN address reaches the same service), plus the Unix sockets
  * Postgres, MySQL, MongoDB and Redis put in /tmp. A server that needs one of these ports (a Postgres server, a browser
  * driver) names it in mcp.json: `"allowPorts": [5432]`.
- * Still not covered (a denylist cannot; it needs a write allow-list or a container): a job added after the server
- * starts, code a job reaches only indirectly (a file its script sources, a path built at run time, a program found on
- * a PATH outside his home), the libraries of an interpreter outside these folders (an nvm or pipx install, an app in
- * /Applications), bin folders on his shell's PATH that are not listed above, whatever his shell or editor runs from a
- * project, and every other loopback service (other ports, other sockets).
- * Everything else (the network, the rest of his files) stays as the server needs it. The same list as
+ * Still not covered: what runs later from inside the folders a server may change (temp, its `cwd`, its allowWrite
+ * folders: denied above where it is known, never by guess), anything the user later runs from a folder he gave a
+ * server, a link swapped in the moment between the check and the start, and every other loopback service (other ports,
+ * other sockets).
+ * Everything else (the network, reading the rest of his files) stays as the server needs it. The same list as
  * `security/paths.ts`, as a second wall at the operating system: plain code, never a model.
  */
 
@@ -154,6 +166,116 @@ export interface McpSandboxOptions {
   launchAgentDirs?: readonly string[];
   readPlist?: (file: string) => unknown;
   crontab?: string;
+  // The folder Ava made for this server (mcpOwnFolder), always writable: its caches and temp files live there
+  serverFolder?: string;
+  // Its working folder from mcp.json, writable when writeRefusedWhy allows it
+  ownFolder?: string;
+  // More folders it may change (mcp.json `allowWrite`); an entry writeRefusedWhy refuses is left out
+  allowWrite?: readonly string[];
+}
+
+// Places outside his home a server may never be given (apps, system and tool folders run later or are the system)
+const NEVER_WRITABLE = [
+  '/Applications',
+  '/Library',
+  '/System',
+  '/usr',
+  '/bin',
+  '/sbin',
+  '/opt',
+  '/etc',
+  '/private/etc',
+];
+const AVA_MCP_FOLDERS = 'Library/Application Support/Ava MCP';
+// Folders in his home whose tools he runs later (the runs-later deny covers what it finds there; these are never given)
+const HOME_TOOLS = [
+  'Applications',
+  '.local/bin',
+  'bin',
+  '.cargo',
+  '.bun',
+  '.deno',
+  '.nvm',
+  '.volta',
+  '.pyenv',
+  '.rbenv',
+  'go/bin',
+  'Library/pnpm',
+  '.vscode',
+  '.cursor',
+];
+
+/**
+ * The folder Ava makes for one server: `~/Library/Application Support/Ava MCP/<name>-<hash of the exact name>`, outside
+ * Ava Brain's own folder, so two names never share one. Its caches (npm, uv, pip…) and temp files live there, and it
+ * is its working folder when mcp.json gives none.
+ */
+export function mcpOwnFolder(name: string, home: string = homedir()): string {
+  const hash = createHash('sha256').update(name).digest('hex').slice(0, 10);
+  return join(home, AVA_MCP_FOLDERS, `${name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60)}-${hash}`);
+}
+
+/** Whether a path goes through a link anywhere along it (the system's own /tmp, /var and /etc aside). */
+function throughLink(path: string): boolean {
+  const parts = path.split('/').filter(Boolean);
+  for (let i = 1; i <= parts.length; i++) {
+    const prefix = `/${parts.slice(0, i).join('/')}`;
+    if (i === 1 && ['/tmp', '/var', '/etc'].includes(prefix)) continue;
+    try {
+      if (lstatSync(prefix).isSymbolicLink()) return true;
+    } catch {
+      // Not there (yet): nothing further to follow
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Why a folder may not be made writable for a server (its working folder or an allowWrite entry), or null if it may.
+ * Refused: anything not a plain full path; the whole disk, his home or a folder holding it; anything protected
+ * (security/paths.ts); a folder holding or inside his logins and keys, Ava's own files, Ava Brain's folder or what runs
+ * at login; Ava's folders for servers; temp (already writable, and any server could swap a folder there); a path
+ * through a link (a server could have made it, and be handed another folder); and apps, system and tool folders.
+ * Checked on the real path as well, so `..` does not get round it.
+ */
+export function writeRefusedWhy(
+  path: string,
+  options: { home?: string; dataDir?: string; ownRoots?: readonly string[] },
+): string | null {
+  if (typeof path !== 'string' || !isAbsolute(path) || /[\u0000-\u001f\u007f]/.test(path)) return 'not a full path';
+  if (throughLink(resolve(path))) return 'it goes through a link';
+  const home = realPath(options.home ?? homedir());
+  const real = realPath(path);
+  if (real === '/') return 'the whole disk';
+  if (real === home || home.startsWith(`${real}/`)) return 'his whole home folder';
+  const why = protectedWhy(real, { home, dataDir: options.dataDir, ownRoots: options.ownRoots });
+  if (why) return why;
+  const overlaps = (guarded: string) =>
+    guarded === real || guarded.startsWith(`${real}/`) || real.startsWith(`${guarded}/`);
+  const guarded = [
+    ...[...SECRET_DIRS, ...DENIED_HOME, ...NO_WRITE_HOME, ...HOME_TOOLS, AVA_MCP_FOLDERS].map(dir =>
+      realPath(join(home, dir)),
+    ),
+    ...(options.dataDir ? [realPath(options.dataDir)] : []),
+    ...(options.ownRoots ?? []).map(realPath),
+  ];
+  if (guarded.some(overlaps)) return 'it holds logins, keys, Ava’s own files, tools or what runs at login';
+  if (tempFolders().some(temp => temp === real || real.startsWith(`${temp}/`))) return 'temp is writable already';
+  if (NEVER_WRITABLE.map(realPath).some(overlaps)) return 'apps, the system or installed tools';
+  return null;
+}
+
+/** Folders above a path, nearest first, without the root. */
+function parentsOf(path: string): string[] {
+  const out: string[] = [];
+  for (let up = dirname(path); up !== dirname(up); up = dirname(up)) out.push(up);
+  return out;
+}
+
+/** Temp folders every program writes: /tmp, /var/tmp and his TMPDIR (only its T folder under /var/folders). */
+function tempFolders(): string[] {
+  return [...new Set(['/private/tmp', '/private/var/tmp', realPath(tmpdir())])];
 }
 
 /** A path as an SBPL string literal. */
@@ -200,9 +322,24 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     `(remote ip "*:${port}")`,
     ...(COMMAND_SOCKETS[port] ?? []).map(path => `(literal ${literal(path)})`),
   ]);
+  // Writes only where it may (#464): its own folder, temp, devices and allowWrite. Every deny here still wins inside
+  // them, since this is one more deny, never an allow
+  const fence = { home, dataDir: options.dataDir, ownRoots: options.ownRoots ?? defaultOwnRoots() };
+  const writable = [
+    '/dev',
+    ...tempFolders(),
+    ...(options.serverFolder ? [realPath(options.serverFolder)] : []),
+    ...[...(options.ownFolder ? [options.ownFolder] : []), ...(options.allowWrite ?? [])]
+      .filter(path => writeRefusedWhy(path, fence) === null)
+      .map(realPath),
+  ];
   return [
     '(version 1)',
     '(allow default)',
+    `(deny file-write* (require-all\n    ${[...new Set(writable)].map(path => `(require-not (subpath ${literal(path)}))`).join('\n    ')}))`,
+    // A writable folder and the folders above it may not be removed, renamed or made, so a server cannot swap one for a
+    // link and be given another folder at its next start; files inside stay writable
+    `(deny file-write*\n    ${[...new Set(writable.filter(path => path !== '/dev').flatMap(path => [path, ...parentsOf(path)]))].map(path => `(literal ${literal(path)})`).join('\n    ')})`,
     '(deny file-read* file-write*',
     `    ${subpaths}`,
     // Login and key folders, wherever they are (macOS ignores case, so the patterns do too)
@@ -215,11 +352,16 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     // What would run later without the fence: never written
     '(deny file-write*',
     `    ${noWrite}`,
+    // Coding agents' scratch folders, whose scripts they run and whose files they read back
+    `    ${regex('^/private/tmp/claude-[0-9]+(/|$)')}`,
     `    ${regex('/\\.git/(hooks|config)(/|$)')})`,
     // What his LaunchAgents and his tools run later (#464): never written, and their folders never swapped
     `(deny file-write*\n    ${laterLines.join('\n    ')})`,
     // The keychain (where gh, git and browsers keep their logins) and Docker's socket are never reached
     '(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc"))',
+    // Preferences are written by cfprefsd, outside the fence, so a server could set what Terminal or another app runs
+    // at its next start: its service is shut (deny user-preference-write alone does not stop that)
+    '(deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))',
     '(deny network-outbound (literal "/private/var/run/docker.sock") (literal "/var/run/docker.sock")',
     `    ${regex('/\\.(docker|orbstack|colima|lima)/.*\\.sock$')})`,
     // Nothing starts outside the fence (#451): the doors any binary would use are shut, not only the tools' paths

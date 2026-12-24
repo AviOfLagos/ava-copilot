@@ -1,13 +1,32 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
 import { createServer } from 'node:net';
 import type { Server } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { toolListReplySchema } from '@protocol';
-import { fingerprintOf, mcpConfigSchema, McpManager, toContent } from '../mcp/manager';
+import { fingerprintOf, launchFor, mcpConfigSchema, McpManager, toContent } from '../mcp/manager';
 import type { McpConnection } from '../mcp/manager';
-import { anyCase, COMMAND_PORTS, mcpSandboxProfile, SANDBOX_EXEC, sandboxedCommand } from '../mcp/sandbox';
+import {
+  anyCase,
+  COMMAND_PORTS,
+  mcpOwnFolder,
+  mcpSandboxProfile,
+  SANDBOX_EXEC,
+  sandboxedCommand,
+  writeRefusedWhy,
+} from '../mcp/sandbox';
 import { memoryLogger } from '../log';
 import { AppError } from '../errors';
 import { startTestBrain, tempDir } from './helpers';
@@ -305,11 +324,11 @@ print(json.dumps(out))
         const wrapped = sandboxedCommand(cmd, args, fence);
         return spawnSync(wrapped.command, wrapped.args, { encoding: 'utf8' });
       };
-      const probe = run(PYTHON!, ['-I', '-c', PROBE, app, ...XPC_DOORS, 'com.apple.cfprefsd.agent']);
+      const probe = run(PYTHON!, ['-I', '-c', PROBE, app, ...XPC_DOORS, 'com.apple.system.notification_center']);
       expect(probe.status, probe.stderr).toBe(0);
       const seen = JSON.parse(probe.stdout) as Record<string, number>;
       // The fence still lets an ordinary service through, so the probe itself is sound
-      expect(seen['com.apple.cfprefsd.agent']).toBe(0);
+      expect(seen['com.apple.system.notification_center']).toBe(0);
       for (const name of XPC_DOORS) expect(seen[name], name).not.toBe(0);
       expect(seen['appleevent-send']).toBe(1);
       expect(seen.lsopen).toBe(1);
@@ -404,7 +423,7 @@ describe('the MCP fence: what runs later and command ports (#464)', () => {
     }
     // What every program writes is never denied, nor the shared temp folder
     expect(profile).not.toContain('"/dev/null"');
-    expect(profile).not.toContain('(subpath "/private/tmp")');
+    expect(profile).not.toMatch(/^\s+\(subpath "\/private\/tmp"\)$/m);
   });
 
   it('never writes a LaunchAgent’s script, its folder or the folders above it', () => {
@@ -583,6 +602,180 @@ describe('the MCP fence: what runs later and command ports (#464)', () => {
         else expect(opted).not.toBe('EPERM');
       } finally {
         server?.close();
+      }
+    },
+  );
+});
+
+// #464, the rest: a server changes files only in its own folder, temp and what mcp.json allows it
+describe('the MCP fence: writes only where it may (#464)', () => {
+  const quiet = { launchAgentDirs: [] as string[], crontab: '' };
+  const server = (extra: Record<string, unknown> = {}) =>
+    mcpConfigSchema.parse({ servers: { files: { command: '/bin/sh', ...extra } } }).servers.files;
+
+  it('writes only in its own folder, temp, devices and allowWrite, and refuses what must never be writable', () => {
+    const fence = {
+      home: '/zz/home',
+      dataDir: '/zz/home/Library/Application Support/Avi Brain',
+      ownRoots: ['/zz/own'],
+    };
+    const profile = mcpSandboxProfile({
+      ...fence,
+      ...quiet,
+      ownFolder: '/zz/home/work',
+      allowWrite: [
+        '/zz/shared',
+        '/zz/q")(allow file-write*)(x "',
+        // Each of these is refused and left out
+        '/zz/home',
+        '/',
+        '/zz',
+        'relative/dir',
+        '/zz/home/.ssh/keys',
+        '/zz/home/Library',
+        '/zz/home/Library/Application Support/Avi Brain/sub',
+        '/zz/own/src',
+        '/Applications/Some.app',
+        '/opt/homebrew/bin',
+        '/zz/new\nline',
+        '/zz/home/Library/Application Support/Ava MCP',
+        '/zz/home/Library/Application Support/Ava MCP/other-1234567890',
+        '/zz/home/.cargo/bin',
+        '/private/tmp/shared',
+      ],
+    });
+    const start = profile.indexOf('(deny file-write* (require-all');
+    const rule = profile.slice(start, profile.indexOf('(deny file-write*\n', start));
+    for (const path of ['/dev', '/private/tmp', '/private/var/tmp', '/zz/home/work', '/zz/shared']) {
+      expect(rule, path).toContain(`(require-not (subpath "${path}"))`);
+    }
+    expect(rule).toContain('(require-not (subpath "/zz/q\\")(allow file-write*)(x \\""))');
+    // The writable folders and those above them may not be swapped
+    for (const path of ['/zz/home/work', '/zz/home', '/zz/shared', '/private/tmp'])
+      expect(profile).toContain(`(literal "${path}")`);
+    for (const path of [
+      '"/zz/home"',
+      '"/"',
+      '"/zz"',
+      'relative',
+      '.ssh',
+      '"/zz/home/Library"',
+      'Avi Brain',
+      '/zz/own',
+      'Some.app',
+      'homebrew',
+      'new',
+      'Ava MCP',
+      '.cargo',
+      '/private/tmp/shared',
+    ]) {
+      expect(rule, path).not.toContain(path);
+    }
+    // One deny with exceptions, never an allow, so every other deny still wins inside the folders
+    // (with every string literal blanked, so an allow can only be our own)
+    expect(profile.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/\(allow /g)).toEqual(['(allow ']);
+    expect(writeRefusedWhy('/zz/home/notes', fence)).toBeNull();
+    expect(writeRefusedWhy('/zz/home', fence)).toMatch(/home/);
+  });
+
+  it('accepts only full paths without control characters in mcp.json', () => {
+    const parse = (allowWrite: unknown) =>
+      mcpConfigSchema.safeParse({ servers: { s: { command: 'x', allowWrite } } }).success;
+    expect(parse(['/Users/me/notes'])).toBe(true);
+    for (const bad of [['notes'], ['~/notes'], ['/a\nb'], ['/a\u0000'], ['/'], [5]])
+      expect(parse(bad), String(bad)).toBe(false);
+    expect(server().allowWrite).toEqual([]);
+  });
+
+  it('runs a fenced server in its own folder with its own caches; an allowed cwd is its own folder instead', () => {
+    const fence = { home: '/zz/home', dataDir: '/zz/data', ownRoots: [], ...quiet };
+    const mac = { platform: 'darwin' as const, exists: () => true };
+    const own = mcpOwnFolder('files', '/zz/home');
+    expect(own).toMatch(/^\/zz\/home\/Library\/Application Support\/Ava MCP\/files-[0-9a-f]{10}$/);
+    // Names that look alike never share a folder
+    expect(mcpOwnFolder('a.b', '/h')).not.toBe(mcpOwnFolder('a_b', '/h'));
+    const plain = launchFor('files', server(), fence, mac);
+    expect(plain).toMatchObject({ command: SANDBOX_EXEC, cwd: own, folders: [own, join(own, '.tmp')] });
+    expect(plain.env.TMPDIR).toBe(join(own, '.tmp'));
+    expect(plain.env.npm_config_cache).toBe(join(own, '.cache', 'npm'));
+    expect(plain.env.UV_CACHE_DIR).toBe(join(own, '.cache', 'uv'));
+    expect(plain.args[1]).toContain(`(require-not (subpath "${own}"))`);
+    // His own env wins over the caches
+    expect(launchFor('files', server({ env: { npm_config_cache: '/zz/c' } }), fence, mac).env.npm_config_cache).toBe(
+      '/zz/c',
+    );
+    const project = launchFor('files', server({ cwd: '/zz/home/project' }), fence, mac);
+    expect(project.cwd).toBe('/zz/home/project');
+    expect(project.args[1]).toContain('(require-not (subpath "/zz/home/project"))');
+    // A cwd that may not be writable (his home) still runs there, but writes go to the Ava folder only
+    const home = launchFor('files', server({ cwd: '/zz/home' }), fence, mac);
+    expect(home.cwd).toBe('/zz/home');
+    expect(home.args[1]).not.toContain('(require-not (subpath "/zz/home"))');
+    // Off the fence nothing changes
+    expect(launchFor('files', server({ sandbox: false }), fence, mac)).toMatchObject({
+      command: '/bin/sh',
+      folders: [],
+    });
+  });
+
+  // A home under his real home, so it is not temp (temp is always writable)
+  const onMac = process.platform === 'darwin' && existsSync(SANDBOX_EXEC);
+  it.runIf(onMac)(
+    'refuses a real write outside the allowed folders, allows allowWrite, and node and npx still run',
+    () => {
+      const home = realpathSync(mkdtempSync(join(homedir(), '.ava-fence-test-')));
+      const data = tempDir();
+      dirs.push(data, { remove: () => rmSync(home, { recursive: true, force: true }) });
+      mkdirSync(join(home, 'shared'));
+      const fence = { home, dataDir: data.path, ownRoots: [], ...quiet };
+      const start = (extra: Record<string, unknown>, cmd: string, args: string[]) => {
+        const run = launchFor('files', server({ command: cmd, args, ...extra }), fence);
+        for (const folder of run.folders) mkdirSync(folder, { recursive: true });
+        return spawnSync(run.command, run.args, { cwd: run.cwd, env: run.env, encoding: 'utf8', timeout: 60_000 });
+      };
+      const sh = (code: string, extra: Record<string, unknown> = {}) => start(extra, '/bin/sh', ['-c', code]);
+      expect(sh(`echo x > '${join(home, 'outside.txt')}'`).status).not.toBe(0);
+      expect(existsSync(join(home, 'outside.txt'))).toBe(false);
+      expect(sh(`echo x > '${join(home, 'shared', 'a.txt')}'`).status).not.toBe(0);
+      expect(sh(`echo x > '${join(home, 'shared', 'a.txt')}'`, { allowWrite: [join(home, 'shared')] }).status).toBe(0);
+      // Its own folder (where it runs) and temp are writable
+      expect(sh('echo x > own.txt && echo y > "$(mktemp)"').status).toBe(0);
+      expect(existsSync(join(mcpOwnFolder('files', home), 'own.txt'))).toBe(true);
+      // It cannot swap its own folder (or the folder above it) for a link to get another folder at its next start,
+      // nor hard-link a file from outside into it and write that
+      const own = mcpOwnFolder('files', home);
+      expect(sh(`mv '${own}' '${own}-old'`).status).not.toBe(0);
+      expect(sh(`mv '${join(own, '..')}' '${join(own, '..')}-old'`).status).not.toBe(0);
+      expect(sh(`rm -rf '${own}'`).status).not.toBe(0);
+      expect(existsSync(own)).toBe(true);
+      writeFileSync(join(home, 'outside.cfg'), 'original');
+      expect(sh(`ln '${join(home, 'outside.cfg')}' linked && echo pwned >> linked`).status).not.toBe(0);
+      expect(readFileSync(join(home, 'outside.cfg'), 'utf8')).toBe('original');
+      // A folder reached through a link is never given (a server could have made the link)
+      mkdirSync(join(home, 'real'));
+      symlinkSync(join(home, 'real'), join(home, 'link'));
+      expect(sh(`echo x > '${join(home, 'link', 'a.txt')}'`, { allowWrite: [join(home, 'link')] }).status).not.toBe(0);
+      expect(existsSync(join(home, 'real', 'a.txt'))).toBe(false);
+      // Coding agents' scratch folders in /tmp stay shut in any case (macOS ignores case)
+      expect(sh(`mkdir /private/tmp/CLAUDE-${process.pid}`).status).not.toBe(0);
+      expect(existsSync(`/private/tmp/claude-${process.pid}`)).toBe(false);
+      // Preferences are not changed through cfprefsd either (what Terminal or another app runs at its next start)
+      const domain = `test.ava.fence.${process.pid}`;
+      const plist = join(homedir(), 'Library', 'Preferences', `${domain}.plist`);
+      try {
+        expect(start({}, '/usr/bin/defaults', ['write', domain, 'k', '-string', 'v']).status).not.toBe(0);
+        expect(existsSync(plist)).toBe(false);
+      } finally {
+        rmSync(plist, { force: true });
+      }
+      // node and npx run, and npm writes its cache in the server's own folder
+      expect(start({}, process.execPath, ['-e', 'console.log(6 * 7)'])).toMatchObject({ status: 0, stdout: '42\n' });
+      const npx = join(process.execPath, '..', 'npx');
+      if (existsSync(npx)) {
+        expect(start({}, npx, ['--version']).status).toBe(0);
+        const npm = start({}, join(process.execPath, '..', 'npm'), ['cache', 'verify']);
+        expect(npm.status, npm.stderr).toBe(0);
+        expect(existsSync(join(mcpOwnFolder('files', home), '.cache', 'npm'))).toBe(true);
       }
     },
   );
