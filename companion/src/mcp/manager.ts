@@ -157,12 +157,12 @@ export function launchFor(
   if (!config.sandbox || !fence) return plain;
   const cwdAllowed = config.cwd !== undefined && writeRefusedWhy(config.cwd, fence) === null;
   const avaFolder = mcpOwnFolder(name, fence.home);
-  const ownFolder = cwdAllowed ? config.cwd! : avaFolder;
   const run = sandboxedCommand(config.command, config.args, {
     ...fence,
     allowPorts: config.allowPorts,
-    ownFolder,
-    allowWrite: [...config.allowWrite, avaFolder],
+    serverFolder: avaFolder,
+    ownFolder: cwdAllowed ? config.cwd : undefined,
+    allowWrite: config.allowWrite,
     ...options,
   });
   if (!run.sandboxed) return plain;
@@ -172,9 +172,9 @@ export function launchFor(
   return {
     command: run.command,
     args: run.args,
-    env: { ...getDefaultEnvironment(), ...caches, ...config.env },
-    cwd: config.cwd ?? ownFolder,
-    folders: [avaFolder],
+    env: { ...getDefaultEnvironment(), ...caches, TMPDIR: join(avaFolder, '.tmp'), ...config.env },
+    cwd: config.cwd ?? avaFolder,
+    folders: [avaFolder, join(avaFolder, '.tmp')],
   };
 }
 
@@ -184,7 +184,7 @@ export const sdkConnect: McpConnect = async (name, config, fence) => {
   for (const folder of run.folders) {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     // Its own folder is a real folder, never a link to somewhere else
-    if (!lstatSync(folder).isDirectory() || lstatSync(dirname(folder)).isSymbolicLink()) {
+    if ([folder, dirname(folder)].some(path => !lstatSync(path).isDirectory())) {
       throw new AppError(
         'forbidden',
         `The folder of the MCP server "${name}" is not a plain folder, so it does not start.`,

@@ -7,6 +7,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -323,11 +324,11 @@ print(json.dumps(out))
         const wrapped = sandboxedCommand(cmd, args, fence);
         return spawnSync(wrapped.command, wrapped.args, { encoding: 'utf8' });
       };
-      const probe = run(PYTHON!, ['-I', '-c', PROBE, app, ...XPC_DOORS, 'com.apple.cfprefsd.agent']);
+      const probe = run(PYTHON!, ['-I', '-c', PROBE, app, ...XPC_DOORS, 'com.apple.system.notification_center']);
       expect(probe.status, probe.stderr).toBe(0);
       const seen = JSON.parse(probe.stdout) as Record<string, number>;
       // The fence still lets an ordinary service through, so the probe itself is sound
-      expect(seen['com.apple.cfprefsd.agent']).toBe(0);
+      expect(seen['com.apple.system.notification_center']).toBe(0);
       for (const name of XPC_DOORS) expect(seen[name], name).not.toBe(0);
       expect(seen['appleevent-send']).toBe(1);
       expect(seen.lsopen).toBe(1);
@@ -637,6 +638,10 @@ describe('the MCP fence: writes only where it may (#464)', () => {
         '/Applications/Some.app',
         '/opt/homebrew/bin',
         '/zz/new\nline',
+        '/zz/home/Library/Application Support/Ava MCP',
+        '/zz/home/Library/Application Support/Ava MCP/other-1234567890',
+        '/zz/home/.cargo/bin',
+        '/private/tmp/shared',
       ],
     });
     const start = profile.indexOf('(deny file-write* (require-all');
@@ -660,6 +665,9 @@ describe('the MCP fence: writes only where it may (#464)', () => {
       'Some.app',
       'homebrew',
       'new',
+      'Ava MCP',
+      '.cargo',
+      '/private/tmp/shared',
     ]) {
       expect(rule, path).not.toContain(path);
     }
@@ -683,9 +691,12 @@ describe('the MCP fence: writes only where it may (#464)', () => {
     const fence = { home: '/zz/home', dataDir: '/zz/data', ownRoots: [], ...quiet };
     const mac = { platform: 'darwin' as const, exists: () => true };
     const own = mcpOwnFolder('files', '/zz/home');
-    expect(own).toBe('/zz/home/Library/Application Support/Ava MCP/files');
+    expect(own).toMatch(/^\/zz\/home\/Library\/Application Support\/Ava MCP\/files-[0-9a-f]{10}$/);
+    // Names that look alike never share a folder
+    expect(mcpOwnFolder('a.b', '/h')).not.toBe(mcpOwnFolder('a_b', '/h'));
     const plain = launchFor('files', server(), fence, mac);
-    expect(plain).toMatchObject({ command: SANDBOX_EXEC, cwd: own, folders: [own] });
+    expect(plain).toMatchObject({ command: SANDBOX_EXEC, cwd: own, folders: [own, join(own, '.tmp')] });
+    expect(plain.env.TMPDIR).toBe(join(own, '.tmp'));
     expect(plain.env.npm_config_cache).toBe(join(own, '.cache', 'npm'));
     expect(plain.env.UV_CACHE_DIR).toBe(join(own, '.cache', 'uv'));
     expect(plain.args[1]).toContain(`(require-not (subpath "${own}"))`);
@@ -740,6 +751,20 @@ describe('the MCP fence: writes only where it may (#464)', () => {
       writeFileSync(join(home, 'outside.cfg'), 'original');
       expect(sh(`ln '${join(home, 'outside.cfg')}' linked && echo pwned >> linked`).status).not.toBe(0);
       expect(readFileSync(join(home, 'outside.cfg'), 'utf8')).toBe('original');
+      // A folder reached through a link is never given (a server could have made the link)
+      mkdirSync(join(home, 'real'));
+      symlinkSync(join(home, 'real'), join(home, 'link'));
+      expect(sh(`echo x > '${join(home, 'link', 'a.txt')}'`, { allowWrite: [join(home, 'link')] }).status).not.toBe(0);
+      expect(existsSync(join(home, 'real', 'a.txt'))).toBe(false);
+      // Preferences are not changed through cfprefsd either (what Terminal or another app runs at its next start)
+      const domain = `test.ava.fence.${process.pid}`;
+      const plist = join(homedir(), 'Library', 'Preferences', `${domain}.plist`);
+      try {
+        expect(start({}, '/usr/bin/defaults', ['write', domain, 'k', '-string', 'v']).status).not.toBe(0);
+        expect(existsSync(plist)).toBe(false);
+      } finally {
+        rmSync(plist, { force: true });
+      }
       // node and npx run, and npm writes its cache in the server's own folder
       expect(start({}, process.execPath, ['-e', 'console.log(6 * 7)'])).toMatchObject({ status: 0, stdout: '42\n' });
       const npx = join(process.execPath, '..', 'npx');
