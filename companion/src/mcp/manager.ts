@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -181,7 +181,16 @@ export function launchFor(
 /** The SDK's stdio client for one configured server, started inside the file fence unless mcp.json turns it off. */
 export const sdkConnect: McpConnect = async (name, config, fence) => {
   const run = launchFor(name, config, fence);
-  for (const folder of run.folders) mkdirSync(folder, { recursive: true, mode: 0o700 });
+  for (const folder of run.folders) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // Its own folder is a real folder, never a link to somewhere else
+    if (!lstatSync(folder).isDirectory() || lstatSync(dirname(folder)).isSymbolicLink()) {
+      throw new AppError(
+        'forbidden',
+        `The folder of the MCP server "${name}" is not a plain folder, so it does not start.`,
+      );
+    }
+  }
   const transport = new StdioClientTransport({
     command: run.command,
     args: run.args,

@@ -30,7 +30,10 @@ import { readCrontab, readPlistCached, runsLaterPlaces } from './runsLater';
  * (/tmp, /var/tmp and his folder under /var/folders), devices (/dev) and the folders mcp.json lists for it in
  * `allowWrite`. An entry or a `cwd` that is not a full path, is his home or holds it, holds or sits in his logins and
  * keys, Ava's own files or what runs at login, or is an app, system or tool folder is refused (writeRefusedWhy) and
- * logged. This is one more deny, never an allow, so every other deny still wins inside these folders.
+ * logged. This is one more deny, never an allow, so every other deny still wins inside these folders. These folders
+ * and the folders above them may not be removed, renamed or made, so a server cannot swap one for a link and be given
+ * another folder at its next start (and Ava does not start a server whose own folder is a link); macOS refuses a hard
+ * link to a file the server may not write.
  * What runs later outside the fence is not written either (#464, the deterministic part, read when the profile is built,
  * so at each server start; runsLater.ts):
  * - every job in his LaunchAgents (`~/Library/LaunchAgents`, `/Library/LaunchAgents`, read with plutil) and his crontab
@@ -216,6 +219,13 @@ export function writeRefusedWhy(
   return null;
 }
 
+/** Folders above a path, nearest first, without the root. */
+function parentsOf(path: string): string[] {
+  const out: string[] = [];
+  for (let up = dirname(path); up !== dirname(up); up = dirname(up)) out.push(up);
+  return out;
+}
+
 /** Temp folders every program writes: /tmp, /var/tmp and his own one under /var/folders (TMPDIR and its caches). */
 function tempFolders(): string[] {
   const own = /^\/private\/var\/folders\/[^/]+\/[^/]+/.exec(realPath(tmpdir()))?.[0];
@@ -280,6 +290,9 @@ export function mcpSandboxProfile(options: McpSandboxOptions): string {
     '(version 1)',
     '(allow default)',
     `(deny file-write* (require-all\n    ${[...new Set(writable)].map(path => `(require-not (subpath ${literal(path)}))`).join('\n    ')}))`,
+    // A writable folder and the folders above it may not be removed, renamed or made, so a server cannot swap one for a
+    // link and be given another folder at its next start; files inside stay writable
+    `(deny file-write*\n    ${[...new Set(writable.filter(path => path !== '/dev').flatMap(path => [path, ...parentsOf(path)]))].map(path => `(literal ${literal(path)})`).join('\n    ')})`,
     '(deny file-read* file-write*',
     `    ${subpaths}`,
     // Login and key folders, wherever they are (macOS ignores case, so the patterns do too)

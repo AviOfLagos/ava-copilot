@@ -639,11 +639,15 @@ describe('the MCP fence: writes only where it may (#464)', () => {
         '/zz/new\nline',
       ],
     });
-    const rule = profile.slice(profile.indexOf('(deny file-write* (require-all'), profile.indexOf('(deny file-read*'));
+    const start = profile.indexOf('(deny file-write* (require-all');
+    const rule = profile.slice(start, profile.indexOf('(deny file-write*\n', start));
     for (const path of ['/dev', '/private/tmp', '/private/var/tmp', '/zz/home/work', '/zz/shared']) {
       expect(rule, path).toContain(`(require-not (subpath "${path}"))`);
     }
     expect(rule).toContain('(require-not (subpath "/zz/q\\")(allow file-write*)(x \\""))');
+    // The writable folders and those above them may not be swapped
+    for (const path of ['/zz/home/work', '/zz/home', '/zz/shared', '/private/tmp'])
+      expect(profile).toContain(`(literal "${path}")`);
     for (const path of [
       '"/zz/home"',
       '"/"',
@@ -726,6 +730,16 @@ describe('the MCP fence: writes only where it may (#464)', () => {
       // Its own folder (where it runs) and temp are writable
       expect(sh('echo x > own.txt && echo y > "$(mktemp)"').status).toBe(0);
       expect(existsSync(join(mcpOwnFolder('files', home), 'own.txt'))).toBe(true);
+      // It cannot swap its own folder (or the folder above it) for a link to get another folder at its next start,
+      // nor hard-link a file from outside into it and write that
+      const own = mcpOwnFolder('files', home);
+      expect(sh(`mv '${own}' '${own}-old'`).status).not.toBe(0);
+      expect(sh(`mv '${join(own, '..')}' '${join(own, '..')}-old'`).status).not.toBe(0);
+      expect(sh(`rm -rf '${own}'`).status).not.toBe(0);
+      expect(existsSync(own)).toBe(true);
+      writeFileSync(join(home, 'outside.cfg'), 'original');
+      expect(sh(`ln '${join(home, 'outside.cfg')}' linked && echo pwned >> linked`).status).not.toBe(0);
+      expect(readFileSync(join(home, 'outside.cfg'), 'utf8')).toBe('original');
       // node and npx run, and npm writes its cache in the server's own folder
       expect(start({}, process.execPath, ['-e', 'console.log(6 * 7)'])).toMatchObject({ status: 0, stdout: '42\n' });
       const npx = join(process.execPath, '..', 'npx');
